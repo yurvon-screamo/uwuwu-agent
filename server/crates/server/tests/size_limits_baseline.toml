@@ -17,7 +17,7 @@
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 346
-"server/crates/server/src/api/test_support.rs" = 1148
+"server/crates/server/src/api/test_support.rs" = 1039
 "server/crates/server/src/api/tools.rs" = 3424
 "server/crates/server/src/api/tools_pins_tests.rs" = 4517
 "server/crates/server/src/api/tools_tests.rs" = 6677
@@ -55,7 +55,7 @@
 "server/crates/server/src/s3.rs" = 700
 "server/crates/server/src/search/pg_backend.rs" = 590
 "server/crates/server/src/search/semantic.rs" = 425
-"server/crates/server/src/secrets.rs" = 504
+"server/crates/server/src/secrets.rs" = 699
 "server/crates/server/src/state.rs" = 2650
 "server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 622
@@ -150,7 +150,7 @@
 "server/crates/usecase/src/router.rs" = 598
 "server/crates/usecase/src/router_tests.rs" = 765
 "server/crates/usecase/src/runtime_values_tests.rs" = 246
-"server/crates/usecase/src/secrets.rs" = 472
+"server/crates/usecase/src/secrets.rs" = 377
 "server/crates/usecase/src/spawn_model_tests.rs" = 593
 "server/crates/usecase/src/spawn_models.rs" = 238
 "server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 466

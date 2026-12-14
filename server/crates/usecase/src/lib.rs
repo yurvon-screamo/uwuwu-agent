@@ -20,6 +20,8 @@ mod error;
 pub mod fm_guard;
 mod fm_lite;
 pub mod goals;
+#[cfg(any(test, feature = "test-support"))]
+pub mod mem_secret_store;
 #[cfg(test)]
 mod model_alias_map_tests;
 mod model_aliases;
@@ -34,6 +36,8 @@ pub mod runtime_values;
 #[cfg(test)]
 mod runtime_values_tests;
 pub mod secrets;
+#[cfg(any(test, feature = "test-support"))]
+pub use mem_secret_store::MemSecretStore;
 pub use runtime_values::RuntimeValues;
 mod search;
 #[cfg(test)]

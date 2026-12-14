@@ -339,6 +339,9 @@ pub struct App {
     pub(crate) secrets_load: SecretsLoad,
     pub(crate) secrets_in_flight: bool,
     pub(crate) revealed: std::collections::HashMap<String, String>,
+    /// Reveal-запросы в полёте по ключу (#2507 ревью): двойной клик
+    /// «Показать» не плодит второй GET и второе событие в лог.
+    pub(crate) revealing: std::collections::HashSet<String>,
     pub(crate) secret_modal: SecretModal,
     /// Подтверждение удаления секрета: ключ + ошибка внутри окна.
     pub(crate) secret_delete: Option<String>,
@@ -481,6 +484,7 @@ impl App {
             secrets_load: SecretsLoad::Loading,
             secrets_in_flight: false,
             revealed: std::collections::HashMap::new(),
+            revealing: std::collections::HashSet::new(),
             secret_modal: SecretModal {
                 open: false,
                 editing: false,
@@ -565,6 +569,7 @@ impl App {
         self.connections_load = ConnectionsLoad::Loading;
         // Показанные значения секретов на экране входа не живут (#2507).
         self.revealed.clear();
+        self.revealing.clear();
         self.secret_modal.open = false;
         self.secret_modal.error = None;
         self.secret_delete = None;

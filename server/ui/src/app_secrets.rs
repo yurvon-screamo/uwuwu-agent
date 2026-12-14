@@ -90,8 +90,12 @@ impl App {
         let Some((action, row)) = action else { return };
         match action {
             SecretAction::Reveal => {
-                self.api
-                    .spawn_secret_reveal(self.tx(), self.project.clone(), row.key.clone());
+                // In-flight по ключу: повторный клик до ответа — no-op
+                // (одно событие показа в логе, ревью #2507).
+                if self.revealing.insert(row.key.clone()) {
+                    self.api
+                        .spawn_secret_reveal(self.tx(), self.project.clone(), row.key.clone());
+                }
             }
             SecretAction::Hide => {
                 self.revealed.remove(&row.key);
@@ -183,6 +187,7 @@ impl App {
     /// Исход reveal (#2507): значение живёт только в карте показанных
     /// до скрытия/сброса (решение 2 плана).
     pub(crate) fn on_secret_revealed(&mut self, key: &str, result: Result<String, String>) {
+        self.revealing.remove(key);
         match result {
             Ok(value) => {
                 self.revealed.insert(key.to_string(), value);

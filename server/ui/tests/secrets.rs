@@ -28,11 +28,18 @@ fn tab_click_loads_list_and_reveal_only_on_action() {
         "значения в списке нет до reveal"
     );
     ui.click_label("Показать секрет: SENTRY_AUTH_TOKEN");
-    assert!(
-        ui.request_paths()
-            .iter()
-            .any(|p| p == "GET /api/projects/uwuwu/secrets/SENTRY_AUTH_TOKEN/reveal"),
-        "reveal уходит отдельным GET: {:?}",
+    // Двойной клик до ответа: второй reveal не уходит (ревью #2507 —
+    // одно событие показа в логе сервера на одно намерение).
+    ui.click_label("Показать секрет: SENTRY_AUTH_TOKEN");
+    let reveal_count = ui
+        .request_paths()
+        .iter()
+        .filter(|p| p.ends_with("/reveal"))
+        .count();
+    assert_eq!(
+        reveal_count,
+        1,
+        "reveal в полёте один: {:?}",
         ui.request_paths()
     );
     ui.inject(Msg::SecretRevealed {

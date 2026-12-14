@@ -94,6 +94,7 @@ impl App {
             self.project_selector_open = false;
             // Показанные значения старого проекта не живут (#2507).
             self.revealed.clear();
+            self.revealing.clear();
             self.refresh_board();
             self.refresh_goals();
             if self.tab == Tab::Secrets {

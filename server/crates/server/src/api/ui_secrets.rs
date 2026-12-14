@@ -100,20 +100,14 @@ pub(crate) async fn put_secret(
         );
     }
     let value = b.value.map(SecretValue::new);
-    let existed = match ui
+    // Описание возвращается из записи стора — без перечтения списка
+    // и гонки с параллельной записью (ревью #2507).
+    let (existed, description) = match ui
         .secrets
         .put_entry(&p, &key, value.as_ref(), b.description.as_deref())
         .await
     {
-        Ok(existed) => existed,
-        Err(e) => return map_err(e),
-    };
-    // Текущее описание после записи — без чтения значения.
-    let description = match ui.secrets.list_entries(&p).await {
-        Ok(entries) => entries
-            .iter()
-            .find(|e| e.key == key)
-            .and_then(|e| e.description.clone()),
+        Ok(outcome) => outcome,
         Err(e) => return map_err(e),
     };
     ok(json!({

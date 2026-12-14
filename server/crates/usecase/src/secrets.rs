@@ -24,14 +24,18 @@ pub trait SecretStore: Send + Sync {
     /// Ключи с описаниями (#2507), сортировка по ключу; значения нет.
     async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<SecretEntry>>;
     /// Частичная запись (#2507): `None` — поле не трогать; описание
-    /// после trim пустое — очистить. `true` — ключ уже существовал.
+    /// после trim пустое — очистить. Возврат — `(existed, описание
+    /// после записи)`: описание возвращается из записи, без перечтения
+    /// списка (ревью #2507). `value=None` на отсутствующий ключ —
+    /// `SecretAbsent` внутри транзакции носителя (атомарно с записью
+    /// meta — призрак описания при конкурентном удалении невозможен).
     async fn put_entry(
         &self,
         project: &str,
         key: &SecretKey,
         value: Option<&SecretValue>,
         description: Option<&str>,
-    ) -> UsecaseResult<bool>;
+    ) -> UsecaseResult<(bool, Option<String>)>;
     /// Текущие значения всех бакетов — только для редакции экспорта.
     async fn values_snapshot(&self) -> UsecaseResult<Vec<SecretValue>>;
 }
@@ -118,26 +122,19 @@ impl SecretsUseCase {
         self.store()?.list_entries(project.trim()).await
     }
 
-    /// Частичная запись (#2507): `value=None` на отсутствующий ключ —
-    /// `SecretAbsent` (проверка существования здесь, до записи);
-    /// `description` — как в порте стора.
+    /// Частичная запись (#2507): существование при `value=None`
+    /// проверяет носитель в своей транзакции (`SecretAbsent`);
+    /// описание возвращается из записи.
     pub async fn put_entry(
         &self,
         project: &str,
         key: &SecretKey,
         value: Option<&SecretValue>,
         description: Option<&str>,
-    ) -> UsecaseResult<bool> {
+    ) -> UsecaseResult<(bool, Option<String>)> {
         self.project(project)?;
-        let project = project.trim();
-        if value.is_none() && self.store()?.get(project, key).await?.is_none() {
-            return Err(UsecaseError::SecretAbsent(format!(
-                "{project}:{}",
-                key.as_str()
-            )));
-        }
         self.store()?
-            .put_entry(project, key, value, description)
+            .put_entry(project.trim(), key, value, description)
             .await
     }
 
@@ -254,108 +251,6 @@ pub fn redact_values(text: &str, values: &[SecretValue]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct MemStore {
-        data: Mutex<HashMap<(String, String), String>>,
-        meta: Mutex<HashMap<(String, String), String>>,
-    }
-
-    #[async_trait]
-    impl SecretStore for MemStore {
-        async fn put(
-            &self,
-            project: &str,
-            key: &SecretKey,
-            value: &SecretValue,
-        ) -> UsecaseResult<bool> {
-            let mut map = self.data.lock().expect("mem lock");
-            let existed = map.contains_key(&(project.into(), key.as_str().into()));
-            map.insert((project.into(), key.as_str().into()), value.as_str().into());
-            Ok(existed)
-        }
-        async fn get(&self, project: &str, key: &SecretKey) -> UsecaseResult<Option<SecretValue>> {
-            let map = self.data.lock().expect("mem lock");
-            Ok(map
-                .get(&(project.into(), key.as_str().into()))
-                .map(|v| SecretValue::new(v.clone())))
-        }
-        async fn delete(&self, project: &str, key: &SecretKey) -> UsecaseResult<bool> {
-            let mut map = self.data.lock().expect("mem lock");
-            let removed = map.remove(&(project.into(), key.as_str().into())).is_some();
-            self.meta
-                .lock()
-                .expect("mem lock")
-                .remove(&(project.into(), key.as_str().into()));
-            Ok(removed)
-        }
-        async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<SecretEntry>> {
-            let descriptions: Vec<(String, Option<String>)> = self
-                .list_keys(project)
-                .await?
-                .into_iter()
-                .map(|k| {
-                    let d = self
-                        .meta
-                        .lock()
-                        .expect("mem lock")
-                        .get(&(project.into(), k.as_str().into()))
-                        .cloned();
-                    (k.as_str().to_string(), d)
-                })
-                .collect();
-            let mut out: Vec<SecretEntry> = descriptions
-                .into_iter()
-                .filter_map(|(k, description)| {
-                    SecretKey::parse(&k).map(|key| SecretEntry { key, description })
-                })
-                .collect();
-            out.sort();
-            Ok(out)
-        }
-        async fn put_entry(
-            &self,
-            project: &str,
-            key: &SecretKey,
-            value: Option<&SecretValue>,
-            description: Option<&str>,
-        ) -> UsecaseResult<bool> {
-            let id = (project.to_string(), key.as_str().to_string());
-            let existed = self.data.lock().expect("mem lock").contains_key(&id);
-            if let Some(v) = value {
-                self.data
-                    .lock()
-                    .expect("mem lock")
-                    .insert(id.clone(), v.as_str().to_string());
-            }
-            if let Some(d) = description {
-                let mut meta = self.meta.lock().expect("mem lock");
-                let trimmed = d.trim();
-                if trimmed.is_empty() {
-                    meta.remove(&id);
-                } else {
-                    meta.insert(id, trimmed.to_string());
-                }
-            }
-            Ok(existed)
-        }
-        async fn list_keys(&self, project: &str) -> UsecaseResult<Vec<SecretKey>> {
-            let map = self.data.lock().expect("mem lock");
-            let mut keys: Vec<SecretKey> = map
-                .keys()
-                .filter(|(p, _)| p == project)
-                .filter_map(|(_, k)| SecretKey::parse(k))
-                .collect();
-            keys.sort();
-            Ok(keys)
-        }
-        async fn values_snapshot(&self) -> UsecaseResult<Vec<SecretValue>> {
-            let map = self.data.lock().expect("mem lock");
-            Ok(map.values().map(|v| SecretValue::new(v.clone())).collect())
-        }
-    }
 
     fn key(s: &str) -> SecretKey {
         SecretKey::parse(s).expect("fixture key")
@@ -363,7 +258,10 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_and_empty_project_refused_before_store() {
-        let uc = SecretsUseCase::ready(Arc::new(MemStore::default()), vec!["uwuwu".to_string()]);
+        let uc = SecretsUseCase::ready(
+            Arc::new(crate::MemSecretStore::default()),
+            vec!["uwuwu".to_string()],
+        );
         let v = SecretValue::new("x".into());
         assert!(matches!(
             uc.put("nope", &key("k"), &v).await,
@@ -389,7 +287,7 @@ mod tests {
     #[tokio::test]
     async fn projects_are_isolated() {
         let uc = SecretsUseCase::ready(
-            Arc::new(MemStore::default()),
+            Arc::new(crate::MemSecretStore::default()),
             vec!["a".to_string(), "b".to_string()],
         );
         assert!(!uc
@@ -411,21 +309,28 @@ mod tests {
     /// ключ это `SecretAbsent`; на существующий меняет только описание.
     #[tokio::test]
     async fn put_entry_partial_semantics() {
-        let uc = SecretsUseCase::ready(Arc::new(MemStore::default()), vec!["uwuwu".into()]);
+        let uc = SecretsUseCase::ready(
+            Arc::new(crate::MemSecretStore::default()),
+            vec!["uwuwu".into()],
+        );
         assert!(matches!(
             uc.put_entry("uwuwu", &key("k"), None, Some("описание"))
                 .await,
             Err(UsecaseError::SecretAbsent(_))
         ));
         let v = SecretValue::new("значение-ловушка".into());
-        assert!(!uc
+        let (existed, desc) = uc
             .put_entry("uwuwu", &key("k"), Some(&v), Some(" описание "))
             .await
-            .unwrap());
-        assert!(uc
+            .unwrap();
+        assert!(!existed);
+        assert_eq!(desc.as_deref(), Some("описание"));
+        let (existed, desc) = uc
             .put_entry("uwuwu", &key("k"), None, Some("новое"))
             .await
-            .unwrap());
+            .unwrap();
+        assert!(existed);
+        assert_eq!(desc.as_deref(), Some("новое"));
         assert_eq!(
             uc.get("uwuwu", &key("k")).await.unwrap().unwrap().as_str(),
             "значение-ловушка"
