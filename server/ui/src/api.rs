@@ -385,6 +385,11 @@ pub struct CronRow {
     pub name: String,
     pub title: String,
     pub schedule: String,
+    /// Русская подпись расписания сервера (S8 #2508, К5).
+    #[serde(default)]
+    pub schedule_ru: String,
+    #[serde(default)]
+    pub active: bool,
     pub project: String,
     pub agent: Option<String>,
     pub last_fire_ms: Option<i64>,

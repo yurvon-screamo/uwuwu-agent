@@ -306,6 +306,37 @@ pub fn schedule_label(s: &Schedule) -> String {
     }
 }
 
+/// Русская подпись расписания для веб-UI (#2508 S8, контракт К5):
+/// зеркало `schedule_label` по видам, cron-выражение — как есть.
+pub fn schedule_label_ru(s: &Schedule) -> String {
+    match s.kind() {
+        ScheduleKind::Interval(m) => plural_ru_schedule(m.get()),
+        ScheduleKind::Daily(at) => format!(
+            "Каждый день {:02}:{:02}",
+            at.minute_of_day() / 60,
+            at.minute_of_day() % 60
+        ),
+        ScheduleKind::Once { at, on } => {
+            let (day, month) = on.parts();
+            format!(
+                "Однажды {day:02}.{month:02} {:02}:{:02}",
+                at.minute_of_day() / 60,
+                at.minute_of_day() % 60
+            )
+        }
+        ScheduleKind::Cron(c) => format!("{c}"),
+    }
+}
+
+/// «Каждую минуту» для единицы, иначе «Каждые N мин» (формат К5).
+fn plural_ru_schedule(minutes: u64) -> String {
+    if minutes == 1 {
+        "Каждую минуту".to_string()
+    } else {
+        format!("Каждые {minutes} мин")
+    }
+}
+
 /// Каноническое имя канала комментария (#2399): носитель (колонка
 /// `channel`, аргументы MCP/REST) хранит эти строки 1:1.
 pub fn channel_name(channel: uwuwu_domain::CommentChannel) -> &'static str {
@@ -510,6 +541,27 @@ mod tests {
             CronField::Any,
         ))));
         assert_eq!(cron, "30 8 * * * (JST)");
+    }
+
+    /// S8 #2508 (К5): русская подпись UI по тем же видам расписания.
+    #[test]
+    fn schedule_label_ru_is_russian() {
+        let every = schedule_label_ru(&Schedule::new(ScheduleKind::Interval(
+            IntervalMinutes::new(15).expect("valid interval"),
+        )));
+        assert_eq!(every, "Каждые 15 мин");
+        let daily = schedule_label_ru(&Schedule::new(ScheduleKind::Daily(
+            JstTime::new(9, 0).expect("valid time"),
+        )));
+        assert_eq!(daily, "Каждый день 09:00");
+        let cron = schedule_label_ru(&Schedule::new(ScheduleKind::Cron(CronSchedule::new(
+            CronField::list(vec![30]),
+            CronField::list(vec![8]),
+            CronField::Any,
+            CronField::Any,
+            CronField::Any,
+        ))));
+        assert_eq!(cron, "30 8 * * *");
     }
 
     #[test]

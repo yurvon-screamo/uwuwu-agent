@@ -102,6 +102,8 @@ pub fn cron_row(name: &str, title: &str, schedule: &str) -> CronRow {
         name: name.into(),
         title: title.into(),
         schedule: schedule.into(),
+        schedule_ru: String::new(),
+        active: true,
         project: "uwuwu".into(),
         agent: Some("developer".into()),
         last_fire_ms: None,
