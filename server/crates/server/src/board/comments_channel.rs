@@ -22,7 +22,9 @@ impl PostgresBoard {
                 "postgres board: пустой комментарий отклонён".into(),
             ));
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.comments_channel")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let node_id = format!("task-comment-{}", uuid::Uuid::new_v4());
@@ -66,7 +68,9 @@ impl PostgresBoard {
         limit: usize,
         channel: CommentChannel,
     ) -> UsecaseResult<CommentsWindow> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.comments_channel")
+            .await
+            .map_err(db::map_err)?;
         let name = channel_name(channel);
         let total_row = client
             .query_one(

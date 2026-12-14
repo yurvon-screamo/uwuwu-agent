@@ -12,7 +12,7 @@ use axum::http::{Request, StatusCode};
 use serde_json::json;
 use std::sync::Arc;
 use tower::ServiceExt;
-use uwuwu_usecase::{TaskBoardRepo, TaskWriteUseCase};
+use uwuwu_usecase::{TaskBoardRepo, TaskPatch, TaskWriteUseCase, TaskWriter};
 
 fn stand_env() -> Option<String> {
     match std::env::var("TEST_DATABASE_URL") {
@@ -114,6 +114,7 @@ async fn delete_with_attachment_links_to_task_and_reason_comment() {
             wiki: Arc::new(StubWiki),
             crons,
             attachments: att.clone(),
+            blobs: crate::api::test_support::blob_usecase(),
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
         });
         let state = Arc::new(crate::api::http::AppState {
@@ -257,6 +258,7 @@ async fn owner_comment_channel_system_refused_valid_written() {
             wiki: Arc::new(StubWiki),
             crons,
             attachments: att.clone(),
+            blobs: crate::api::test_support::blob_usecase(),
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
         });
         let state = Arc::new(crate::api::http::AppState {
@@ -309,6 +311,244 @@ async fn owner_comment_channel_system_refused_valid_written() {
             .expect("окно dev");
         assert_eq!(win.total, 1);
         assert_eq!(win.comments[0].body, "в dev");
+    }
+    .await;
+    if let Ok(admin) = crate::db::open_pool(&url) {
+        if let Ok(client) = admin.get().await {
+            let _ = client
+                .execute(
+                    &format!("DROP DATABASE IF EXISTS \"{dbname}\" WITH (FORCE)"),
+                    &[],
+                )
+                .await;
+        }
+    }
+}
+
+/// #2482 раунд ревью (Common + Low): составной `task_edit` на живом
+/// PG-адаптере — `{status: Review, pr}` и `{status: Review,
+/// automerge: false}` одним вызовом проходят usecase-гард по
+/// effective-значениям (портовая запись адаптером не судится);
+/// REST-отказ предохранителя в override/restore — 400 с маркером
+/// `#2482` в теле, а не 500.
+#[tokio::test]
+async fn review_composite_edit_and_rest_refusal_on_pg() {
+    let Some(url) = stand_env() else {
+        return;
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dbname = format!("uwuwu_rev2482_{}_{nanos}", std::process::id());
+    let admin = crate::db::open_pool(&url).expect("admin pool");
+    {
+        let client = admin.get().await.expect("admin client");
+        client
+            .execute(&format!("CREATE DATABASE \"{dbname}\""), &[])
+            .await
+            .expect("create test database");
+    }
+    admin.close();
+    let test_url = {
+        let (base, query) = match url.find('?') {
+            Some(i) => (&url[..i], &url[i..]),
+            None => (&url[..], ""),
+        };
+        format!(
+            "{}/{dbname}{query}",
+            &base[..base.rfind('/').expect("db path")]
+        )
+    };
+    crate::db::migrations::migrate(&test_url)
+        .await
+        .expect("миграции");
+    let pool = crate::db::open_pool(&test_url).expect("test pool");
+    let pg = Arc::new(crate::board::PostgresBoard::new(
+        pool.clone(),
+        vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+    ));
+    async {
+        let clock: Arc<dyn uwuwu_usecase::Clock> = Arc::new(crate::clock::SystemClock);
+        let writer = Arc::new(TaskWriteUseCase {
+            board: pg.clone(),
+            fields: pg.clone(),
+            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            clock: clock.clone(),
+            state: Arc::new(StubState),
+        });
+        let sessions = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            StubSessions,
+        )));
+        let crons = Arc::new(uwuwu_usecase::CronUseCase::new(
+            Arc::new(StubWiki),
+            sessions.clone(),
+            clock.clone(),
+            Arc::new(models_fixture()),
+            Default::default(),
+            7,
+            Arc::new(StubCronState::default()),
+        ));
+        let store: Arc<dyn uwuwu_usecase::BlobStore> =
+            Arc::new(crate::s3::MemoryBlobStore::default());
+        let att = Arc::new(uwuwu_usecase::AttachmentUseCase::ready(
+            store,
+            pg.clone(),
+            blob_limits(),
+            "https://example.test".to_string(),
+        ));
+        let ui_state = Arc::new(UiState {
+            pg: pg.clone(),
+            writer: writer.clone(),
+            sessions,
+            wiki: Arc::new(StubWiki),
+            crons,
+            attachments: att.clone(),
+            blobs: crate::api::test_support::blob_usecase(),
+            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        });
+        let state = Arc::new(crate::api::http::AppState {
+            mode: "test",
+            wiki_db: None,
+            gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
+            login_password: None,
+            web_login_limiter: Arc::new(crate::api::oauth::IpLimiter::new(
+                10,
+                900_000,
+                Arc::new(crate::clock::SystemClock),
+            )),
+            ui: Some(ui_state),
+            attachments: Some(att),
+            oauth: None,
+        });
+        let app = crate::api::http::router(state);
+        let client = pool.get().await.expect("client");
+        let mk = |title: &'static str| {
+            let pg = pg.clone();
+            async move {
+                let n = pg
+                    .create_issue("Задачи uwuwu", "uwuwu", title, "Тело.", None)
+                    .await
+                    .expect("create task");
+                n
+            }
+        };
+        // Составной вызов с PR одним task_edit — легален на живом адаптере.
+        let a = mk("Составной PR #2482").await;
+        client
+            .execute(
+                "UPDATE tasks SET status = 'Testing', automerge = true, pr_url = NULL WHERE number = $1",
+                &[&(a as i64)],
+            )
+            .await
+            .expect("arrange a");
+        writer
+            .edit(
+                "uwuwu",
+                a,
+                TaskPatch {
+                    status: Some(uwuwu_domain::Status::UserReview),
+                    pr: Some("https://agent.example.com/wiki/a".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("составной вызов с PR проходит на PG");
+        assert_eq!(
+            pg.row_status("Задачи uwuwu", a).await.expect("status a"),
+            Some(uwuwu_domain::Status::UserReview)
+        );
+        // Составной вызов с automerge:false одним task_edit — тоже легален.
+        let b = mk("Составной automerge #2482").await;
+        client
+            .execute(
+                "UPDATE tasks SET status = 'Testing', automerge = true, pr_url = NULL WHERE number = $1",
+                &[&(b as i64)],
+            )
+            .await
+            .expect("arrange b");
+        writer
+            .edit(
+                "uwuwu",
+                b,
+                TaskPatch {
+                    status: Some(uwuwu_domain::Status::UserReview),
+                    automerge: Some(false),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("составной вызов с automerge off проходит на PG");
+        assert_eq!(
+            pg.row_status("Задачи uwuwu", b).await.expect("status b"),
+            Some(uwuwu_domain::Status::UserReview)
+        );
+        // REST override в Review без PR под automerge — 400 с маркером, не 500.
+        let c = mk("REST override #2482").await;
+        client
+            .execute(
+                "UPDATE tasks SET automerge = true, pr_url = NULL WHERE number = $1",
+                &[&(c as i64)],
+            )
+            .await
+            .expect("arrange c");
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri(format!("/api/tasks/{c}"))
+                    .header("cookie", "oc_gate=test-hash")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"status": "Review", "override_status": true}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("patch override");
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "override-отказ — 400");
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .expect("body override");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("#2482"), "тело несёт маркер рецепта: {text}");
+        assert_eq!(
+            pg.row_status("Задачи uwuwu", c).await.expect("status c"),
+            Some(uwuwu_domain::Status::Analys),
+            "отказ до записи: статус не сменён"
+        );
+        // REST restore в Review без PR под automerge — тоже 400 с маркером.
+        client
+            .execute(
+                "UPDATE tasks SET status = 'Deleted', prev_status = 'Review', automerge = true, pr_url = NULL WHERE number = $1",
+                &[&(b as i64)],
+            )
+            .await
+            .expect("arrange b deleted");
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/tasks/{b}/restore"))
+                    .header("cookie", "oc_gate=test-hash")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("restore");
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "restore-отказ — 400");
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .expect("body restore");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("#2482"), "тело несёт маркер рецепта: {text}");
+        assert_eq!(
+            pg.row_status("Задачи uwuwu", b).await.expect("status b"),
+            Some(uwuwu_domain::Status::Deleted),
+            "отказ до записи: строка осталась удалённой"
+        );
     }
     .await;
     if let Ok(admin) = crate::db::open_pool(&url) {

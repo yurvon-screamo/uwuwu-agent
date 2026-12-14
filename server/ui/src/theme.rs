@@ -20,6 +20,8 @@ pub const ON_MINT: Color32 = Color32::from_rgb(0x08, 0x24, 0x19);
 pub const SKY: Color32 = Color32::from_rgb(0x7e, 0xb6, 0xf7);
 pub const LAVENDER: Color32 = Color32::from_rgb(0xc4, 0xa5, 0xf5);
 pub const ERROR: Color32 = Color32::from_rgb(0xf8, 0x71, 0x71);
+/// Янтарь баннера секрета OAuth-клиента (S11 #2508, amber-500 макета).
+pub const AMBER: Color32 = Color32::from_rgb(0xf5, 0x9e, 0x0b);
 pub const SUCCESS: Color32 = Color32::from_rgb(0x4a, 0xde, 0x80);
 
 /// Тот же цвет с заданной альфой (полупрозрачные слои макета).
@@ -27,8 +29,15 @@ pub fn alpha(c: Color32, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
 }
 
+/// Радиусы макета (DESIGN.md v2.4.0): теги и поля — 3px, контейнеры
+/// и кнопки — 4px, модалки — 6px. `rounded-full` разрешён только
+/// орбам фона и точкам-индикаторам; пилюли — прямоугольные теги.
+pub const RADIUS_TAG: u8 = 3;
+pub const RADIUS_CONTAINER: u8 = 4;
+pub const RADIUS_MODAL: u8 = 6;
+
 /// Пилюля макета: тёмный тонированный фон + рамка в цвет акцента,
-/// текст тем же акцентом (rounded-full — только пилюли, DESIGN.md).
+/// текст тем же акцентом; форма — прямоугольный тег 3px.
 #[derive(Clone, Copy)]
 pub struct Pill {
     pub fg: Color32,
@@ -155,8 +164,8 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.open.weak_bg_fill = alpha(FIELD_BG, 250);
     v.widgets.open.bg_stroke = Stroke::new(1.0, MINT);
     v.widgets.open.corner_radius = CornerRadius::same(4);
-    v.window_corner_radius = CornerRadius::same(8);
-    v.menu_corner_radius = CornerRadius::same(6);
+    v.window_corner_radius = CornerRadius::same(RADIUS_MODAL);
+    v.menu_corner_radius = CornerRadius::same(RADIUS_CONTAINER);
     ctx.set_visuals(v);
 
     // Высота контролов макета (~34pt полей/комбо вместо щели 20pt egui):

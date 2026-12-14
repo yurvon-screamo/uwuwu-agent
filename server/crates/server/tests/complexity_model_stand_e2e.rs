@@ -15,27 +15,10 @@ use std::time::{Duration, Instant};
 
 const EV_SPAWN: &str = "spawn.done";
 const EV_ACTUALIZED: &str = "wakeup.model_actualized";
-const FLASH: &str = "hy4-flash-free";
-const COMMON: &str = "deepseek-v4.1-flash";
-
-/// Карта стенда с различимыми flash и common: иначе сдвиг сложности
-/// не виден и пин ничего не проверяет.
-const MODELS: &str = r#"
-[executor.model_aliases]
-flash = "opencode-go/hy4-flash-free"
-common = "opencode-go/deepseek-v4.1-flash"
-smart = "zai-coding-plan/glm-5.4"
-[executor.models]
-default = "flash"
-developer = "flash"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "flash"
-analyst-reviewer = "smart"
-dreamer = "common"
-"#;
+/// Стендовая фикстура memory-источника (#2475) держит flash и common
+/// различимыми: иначе сдвиг сложности не виден и пин ничего не проверяет.
+const FLASH: &str = "flash-model";
+const COMMON: &str = "common-model";
 
 fn last_event(log: &Path, event: &str) -> Option<Value> {
     std::fs::read_to_string(log)
@@ -71,7 +54,7 @@ async fn complexity_edit_switches_the_live_session_model() {
         &dir,
         StandOptions {
             mock_env: &[],
-            config_extra: MODELS,
+            config_extra: "",
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", "Задачи stand:903:In Progress")],
             capture_sessions: false,
@@ -134,7 +117,7 @@ async fn complexity_edit_switches_the_live_session_model() {
     );
     assert_eq!(
         actualized["fields"]["model"],
-        format!("opencode-go/{COMMON}"),
+        format!("test/{COMMON}"),
         "event несёт сдвинутую модель: {actualized}"
     );
 

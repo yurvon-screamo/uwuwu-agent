@@ -13,6 +13,16 @@ struct FakeGw {
     name: &'static str,
     list: Option<Vec<SessionInfo>>,
     exports: HashMap<String, String>,
+    /// Класс отказа экспорта отсутствующей сессии (#2496): Session —
+    /// прежний; NotFound — typed dead-session; Transport — отказ связи.
+    miss: MissKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MissKind {
+    Session,
+    NotFound,
+    Transport,
 }
 
 impl FakeGw {
@@ -38,6 +48,7 @@ impl FakeGw {
                 .iter()
                 .map(|id| ((*id).to_string(), format!("export-of-{id}")))
                 .collect(),
+            miss: MissKind::Session,
         }
     }
 
@@ -46,6 +57,17 @@ impl FakeGw {
             name,
             list: None,
             exports: HashMap::new(),
+            miss: MissKind::Session,
+        }
+    }
+
+    /// Живой список пуст, экспорт любого id — заданный класс отказа (#2496).
+    fn missing(name: &'static str, miss: MissKind) -> Self {
+        Self {
+            name,
+            list: Some(vec![]),
+            exports: HashMap::new(),
+            miss,
         }
     }
 }
@@ -83,10 +105,18 @@ impl AgentSessionGateway for FakeGw {
         }
     }
     async fn export_session(&self, s: &str) -> UsecaseResult<String> {
-        self.exports
-            .get(s)
-            .cloned()
-            .ok_or_else(|| crate::error::UsecaseError::Session("нет сессии".into()))
+        match self.exports.get(s).cloned() {
+            Some(text) => Ok(text),
+            None => Err(match self.miss {
+                MissKind::Session => crate::error::UsecaseError::Session("нет сессии".into()),
+                MissKind::NotFound => {
+                    crate::error::UsecaseError::SessionNotFound(format!("export {s}: HTTP 404"))
+                }
+                MissKind::Transport => {
+                    crate::error::UsecaseError::ExecutorTransport("соединение оборвано".into())
+                }
+            }),
+        }
     }
 }
 
@@ -199,6 +229,116 @@ async fn export_fails_when_session_nowhere_found() {
         err.contains("«node-a»") && err.contains("«node-b»"),
         "{err}"
     );
+}
+
+/// #2496 срез 1 + Low ревью-раунда: весь веер ответил SessionNotFound —
+/// typed возврат с прежним исполнительским агрегатом в тексте, а tracked-
+/// вариант отдаёт имена снимка именно этого веера (вердикт не переснимает
+/// роутер после lookup).
+#[tokio::test]
+async fn export_all_not_found_is_typed_session_not_found() {
+    let router = two(
+        FakeGw::missing("node-a", MissKind::NotFound),
+        FakeGw::missing("node-b", MissKind::NotFound),
+    );
+    let (result, names) = router.export_session_any_tracked("ses_zzzzzzzz").await;
+    let err = result.expect_err("all-404 — typed");
+    assert!(
+        matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
+        "{err:?}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("«node-a»") && text.contains("«node-b»"),
+        "{text}"
+    );
+    assert_eq!(names, vec!["node-a".to_string(), "node-b".to_string()]);
+    // Плоский API — та же семантика без tracked-кортежа.
+    let err = router
+        .export_session_any("ses_zzzzzzzz")
+        .await
+        .expect_err("all-404 — typed");
+    assert!(
+        matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
+        "{err:?}"
+    );
+}
+
+/// #2496 Low-1: смешанный точный веер (404 + транспортный отказ) без
+/// живых кандидатов префикса — прежний Session, НЕ typed: lookup и
+/// вердикт по такому отказу выдумывались бы.
+#[tokio::test]
+async fn export_mixed_exact_fan_without_candidates_stays_session() {
+    let router = two(
+        FakeGw::missing("node-a", MissKind::NotFound),
+        FakeGw::missing("node-b", MissKind::Transport),
+    );
+    let err = router
+        .export_session_any("ses_zzzzzzzz")
+        .await
+        .expect_err("смешанный веер — отказ");
+    assert!(
+        matches!(err, crate::error::UsecaseError::Session(_)),
+        "{err:?}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("«node-a»") && text.contains("«node-b»"),
+        "{text}"
+    );
+}
+
+/// #2496 Low-1: ноль исполнителей в снимке — прежний Session (пустой
+/// веер вакуумно «весь not-found», вердикт из него выдумывать нельзя).
+#[tokio::test]
+async fn export_zero_executors_stays_session() {
+    let source: Arc<dyn crate::ports::DeviceRouteSource> = Arc::new(FakeSource(Default::default()));
+    let router = SessionRouter::dynamic(source, Arc::new(|_, _| gw(FakeGw::failing("stub"))));
+    let err = router
+        .export_session_any("ses_zzzzzzzz")
+        .await
+        .expect_err("ноль исполнителей — отказ");
+    assert!(
+        matches!(err, crate::error::UsecaseError::Session(_)),
+        "{err:?}"
+    );
+}
+
+/// #2496 срез 1: префикс разрешён в живой полный id (node-a держит его
+/// в списке, экспорт — not-found), повторный веер по нему отказывает
+/// с классом `b_miss` на node-b — общий вход двух пинов ниже.
+async fn resolved_prefix_export_err(b_miss: MissKind) -> crate::error::UsecaseError {
+    let mut a = FakeGw::serving("node-a", &["ses_aaaaaaaa111"]);
+    a.exports.clear();
+    a.miss = MissKind::NotFound;
+    two(a, FakeGw::missing("node-b", b_miss))
+        .export_session_any("ses_aaaaaaaa")
+        .await
+        .expect_err("повторный веер отказал")
+}
+
+/// #2496 срез 1: повторный веер по разрешённому id весь not-found —
+/// typed с агрегатом полного id.
+#[tokio::test]
+async fn export_resolved_prefix_all_not_found_is_typed() {
+    let err = resolved_prefix_export_err(MissKind::NotFound).await;
+    assert!(
+        matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("ses_aaaaaaaa111"), "{err}");
+}
+
+/// #2496 срез 1: повторный веер по разрешённому id смешанный —
+/// прежний Session с агрегатом полного id.
+#[tokio::test]
+async fn export_resolved_prefix_mixed_stays_session() {
+    let err = resolved_prefix_export_err(MissKind::Transport).await;
+    assert!(
+        matches!(err, crate::error::UsecaseError::Session(_)),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("ses_aaaaaaaa111"), "{err}");
 }
 
 fn two(a: FakeGw, b: FakeGw) -> SessionRouter {
@@ -444,6 +584,172 @@ async fn export_without_ses_prefix_never_resolves() {
     );
     assert!(!err.contains("export-of-"), "{err}");
     assert!(!err.contains("ambiguous"), "{err}");
+}
+
+/// Фейковый источник маршрутов реестра (#2475): содержимое правится
+/// между refresh — роутер обязан перечитать снимок без пересоздания.
+struct FakeSource(std::sync::Mutex<Vec<crate::ports::DeviceRoute>>);
+
+#[async_trait::async_trait]
+impl crate::ports::DeviceRouteSource for FakeSource {
+    async fn device_routes(&self) -> UsecaseResult<Vec<crate::ports::DeviceRoute>> {
+        Ok(self.0.lock().expect("fake source").clone())
+    }
+}
+
+fn route(
+    name: &str,
+    url: &str,
+    is_default: bool,
+    enabled: bool,
+    projects: &[&str],
+) -> crate::ports::DeviceRoute {
+    crate::ports::DeviceRoute {
+        name: name.to_string(),
+        url: url.to_string(),
+        is_default,
+        enabled,
+        projects: projects.iter().map(|p| p.to_string()).collect(),
+    }
+}
+
+fn dynamic_router(
+    routes: Vec<crate::ports::DeviceRoute>,
+    factory_calls: Arc<std::sync::atomic::AtomicUsize>,
+) -> (SessionRouter, Arc<FakeSource>) {
+    let source = Arc::new(FakeSource(std::sync::Mutex::new(routes)));
+    let factory: crate::router::GatewayFactory =
+        Arc::new(move |name: &str, _url: &str| -> crate::router::Gateway {
+            factory_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let label: &'static str = match name {
+                "node-a" => "node-a",
+                _ => "node-b",
+            };
+            gw(FakeGw::serving(label, &[]))
+        });
+    (SessionRouter::dynamic(source.clone(), factory), source)
+}
+
+#[tokio::test]
+async fn dynamic_router_routes_by_registry_and_reuses_gateway_until_url_changes() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (router, source) = dynamic_router(
+        vec![
+            route("node-a", "http://a", true, true, &[]),
+            route("node-b", "http://b", false, true, &["game-project"]),
+        ],
+        calls.clone(),
+    );
+    router.refresh().await.expect("refresh");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(router.project_executor_name("game-project"), "node-b");
+    assert_eq!(router.project_executor_name("uwuwu"), "node-a");
+    let id = router
+        .project("game-project")
+        .create_session(&spec())
+        .await
+        .expect("spawn на привязанное устройство");
+    assert_eq!(id, "ses-on-node-b");
+
+    // Тот же url — гейтвеи переиспользуются (фабрика молчит).
+    router.refresh().await.expect("refresh без изменений");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    // Смена url — гейтвей node-b пересобирается, node-a не тронут.
+    {
+        let mut routes = source.0.lock().expect("fake source");
+        routes[1].url = "http://b2".to_string();
+    }
+    router.refresh().await.expect("refresh со сменой url");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn dynamic_router_bound_disabled_device_fails_loudly_without_fallback() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (router, source) = dynamic_router(
+        vec![
+            route("node-a", "http://a", true, true, &[]),
+            route("node-b", "http://b", false, true, &["game-project"]),
+        ],
+        calls,
+    );
+    router.refresh().await.expect("refresh");
+    {
+        let mut routes = source.0.lock().expect("fake source");
+        routes[1].enabled = false;
+    }
+    router
+        .refresh()
+        .await
+        .expect("refresh с выключенным устройством");
+    assert_eq!(router.project_executor_name("game-project"), "node-b");
+    let err = router
+        .project("game-project")
+        .create_session(&spec())
+        .await
+        .expect_err("привязанный проект на выключенное устройство не спавнится");
+    let text = err.to_string();
+    assert!(
+        text.contains("node-b") && text.contains("game-project"),
+        "ошибка называет проект и устройство: {text}"
+    );
+    // Дефолт при этом жив.
+    let id = router
+        .project("uwuwu")
+        .create_session(&spec())
+        .await
+        .expect("дефолт работает");
+    assert_eq!(id, "ses-on-node-a");
+}
+
+/// Нет usable-дефолта (#2475 ревью): непривязанный проект получает
+/// громкую заглушку, а не молча первое устройство; привязанный — жив.
+#[tokio::test]
+async fn dynamic_router_without_usable_default_fails_loudly() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (router, _source) = dynamic_router(
+        vec![
+            route("node-a", "http://a", false, true, &[]),
+            route("node-b", "http://b", true, true, &["game-project"]),
+        ],
+        calls,
+    );
+    router.refresh().await.expect("refresh");
+    // node-b — дефолт и включён: сначала снимаем его доступность через
+    // второй refresh с пустым url дефолта в свежем роутере ниже.
+    let id = router
+        .project("uwuwu")
+        .create_session(&spec())
+        .await
+        .expect("дефолт node-b работает");
+    assert_eq!(id, "ses-on-node-b");
+
+    let calls2 = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (router2, _s2) = dynamic_router(
+        vec![
+            route("node-a", "http://a", false, true, &[]),
+            route("node-b", "", true, true, &["game-project"]),
+        ],
+        calls2,
+    );
+    router2.refresh().await.expect("refresh без usable-дефолта");
+    let err = router2
+        .project("uwuwu")
+        .create_session(&spec())
+        .await
+        .expect_err("без дефолта непривязанный проект не спавнится молча");
+    assert!(
+        err.to_string().contains("по умолчанию"),
+        "ошибка называет причину: {err}"
+    );
+    // Привязанный к недоступному (без url) устройству — именованная заглушка.
+    let err2 = router2
+        .project("game-project")
+        .create_session(&spec())
+        .await
+        .expect_err("привязанный проект без адреса не спавнится");
+    assert!(err2.to_string().contains("node-b"), "{err2}");
 }
 
 fn spec() -> SessionSpec {

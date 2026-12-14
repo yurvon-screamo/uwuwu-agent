@@ -79,7 +79,7 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
 
   test("агрегатор «CI» держит прежний needs — required-контекст ADR-063", () => {
     expect(lastMapping(aggregator, "needs")).toBe(
-      "[changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty]",
+      "[changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty, migration-number-gate]",
     )
   })
 })

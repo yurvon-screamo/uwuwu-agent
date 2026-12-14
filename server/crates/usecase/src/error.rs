@@ -18,6 +18,13 @@ pub enum UsecaseError {
     ExecutorTransport(String),
     /// PR-шлюз (пробы/мерж).
     Pr(String),
+    /// Проба PR не состоялась по инфраструктурной причине (#2466):
+    /// сеть/таймаут/тело ответа, HTTP 401/403/429/5xx и прочие не-2xx
+    /// не-404, rate-limit тексты gherr. Состояние PR неизвестно —
+    /// в отличие от `Pr` (definitive-вердикт о PR или malformed-ответ
+    /// адаптера) строка не отбивается в работу: эпизодная публикация
+    /// в delivery, следующий тик повторит пробу.
+    PrTransient(String),
     /// Персистентное состояние тика.
     State(String),
     /// Telegram Bot API (сигнализация [notify], #1150).
@@ -44,6 +51,9 @@ pub enum UsecaseError {
     DocReadFailed(String),
     /// Удаление дока: бэкап не состоялся — мутация запрещена.
     BackupFailed(String),
+    /// Ожидаемый sha клиента не совпал с живым снимком (#2414): мутация
+    /// не начата — ни бэкапа, ни записи.
+    DocConflict(String),
     /// Удаление дока: ref изменился между чтением и коммитом (#1653).
     RaceRef(String),
     /// Удаление дока (#1697): файла уже нет в дереве коммита, с которым
@@ -78,6 +88,7 @@ impl fmt::Display for UsecaseError {
             Self::Session(m) => write!(f, "session: {m}"),
             Self::ExecutorTransport(m) => write!(f, "executor transport: {m}"),
             Self::Pr(m) => write!(f, "pr: {m}"),
+            Self::PrTransient(m) => write!(f, "pr: {m}"),
             Self::State(m) => write!(f, "state: {m}"),
             Self::Telegram(m) => write!(f, "telegram: {m}"),
             Self::SessionNotFound(m) => write!(f, "session not found (dead-session): {m}"),
@@ -88,6 +99,7 @@ impl fmt::Display for UsecaseError {
             Self::AppendMissing(m) => write!(f, "append target missing: {m}"),
             Self::DocAbsent(m) => write!(f, "doc absent: {m}"),
             Self::DocReadFailed(m) => write!(f, "doc read failed: {m}"),
+            Self::DocConflict(m) => write!(f, "doc conflict: {m}"),
             Self::BackupFailed(m) => write!(f, "backup failed: {m}"),
             Self::RaceRef(m) => write!(f, "competing ref: {m}"),
             Self::DocAbsentAtRef(m) => write!(f, "doc absent at ref: {m}"),
@@ -114,7 +126,7 @@ impl fmt::Display for UsecaseError {
 /// Человекочитаемая длительность retry-after (#1473, срез В): сырые секунды
 /// остаются машинным контрактом, добавка — чтобы агент видел масштаб отказа
 /// («суточный, не мгновенный») без календарной математики и clock-проводки.
-fn humanize_retry_secs(secs: u64) -> String {
+pub fn humanize_retry_secs(secs: u64) -> String {
     let mins = secs / 60;
     if mins < 60 {
         format!("≈{mins} мин")
@@ -134,6 +146,13 @@ impl UsecaseError {
     /// мутации без контрольного чтения недопустим (ADR-093).
     pub fn is_executor_transport(&self) -> bool {
         matches!(self, Self::ExecutorTransport(_))
+    }
+
+    /// Инфраструктурный отказ пробы PR (#2466): состояние PR неизвестно,
+    /// bounce строки в работу не положен — эпизодная публикация одного
+    /// комментария, строка остаётся в Review до следующего тика.
+    pub fn is_pr_transient(&self) -> bool {
+        matches!(self, Self::PrTransient(_))
     }
 }
 

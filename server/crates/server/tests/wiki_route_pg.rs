@@ -273,6 +273,22 @@ async fn diff_from_deleted_rev_is_additions_and_unknown_from_is_named() {
     pg.cleanup().await;
 }
 
+/// #2491 NFT-1: живая БД — GET /ready отвечает 200 {"ready":true}
+/// без гейта; /health при этом прежний liveness.
+#[tokio::test]
+async fn ready_live_db_is_200() {
+    let Some((app, pg)) = seeded_app().await else {
+        return;
+    };
+    let (status, _, body) = get(&app, "/ready", false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json ready");
+    assert_eq!(json["ready"], true);
+    let (status, _, body) = get(&app, "/health", false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    pg.cleanup().await;
+}
+
 /// ?rev= на несуществующем слаге — 404 с названной причиной, не тело дока.
 #[tokio::test]
 async fn rev_on_unknown_slug_is_404() {

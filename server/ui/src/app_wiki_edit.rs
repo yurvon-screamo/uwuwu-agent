@@ -1,0 +1,383 @@
+//! Главная панель вики (#2414): просмотр с блоком «Вложения»,
+//! инлайн-форма правки/создания, подтверждения chrome `modals`.
+
+use super::app::App;
+use crate::fields::{text_field, TextFieldCfg};
+use crate::theme;
+use crate::widgets;
+use crate::wiki::WikiCtx;
+use crate::wiki::{candidate_slug, normalize_path, WikiEdit};
+use egui::RichText;
+use std::collections::BTreeSet;
+
+impl App {
+    pub(crate) fn wiki_new_doc(&mut self, ctx: WikiCtx, folder: &str, prefix: &str) {
+        let taken: BTreeSet<String> = self.wiki_state(ctx).slugs.iter().cloned().collect();
+        // Папка — полный слаг папки дерева; корень — сам префикс.
+        let rel = folder
+            .strip_prefix(prefix)
+            .and_then(|r| r.strip_prefix('/'))
+            .unwrap_or("");
+        let folder_full = if rel.is_empty() {
+            prefix.to_string()
+        } else {
+            format!("{prefix}/{rel}")
+        };
+        let full = candidate_slug(&taken, &folder_full, "новый-документ");
+        let st = self.wiki_state_mut(ctx);
+        st.active = None;
+        // Просмотр не должен показывать прежний документ под черновиком.
+        st.doc = None;
+        st.editing = Some(WikiEdit {
+            title: String::new(),
+            path: full,
+            body: String::new(),
+            expected_sha: None,
+            move_from: None,
+            is_new: true,
+            attach: Default::default(),
+            error: None,
+            saving: false,
+        });
+    }
+
+    pub(crate) fn wiki_start_edit(&mut self, ctx: WikiCtx) {
+        let st = self.wiki_state_mut(ctx);
+        let Some(doc) = st.doc.clone() else { return };
+        st.editing = Some(WikiEdit {
+            title: doc.title.clone(),
+            path: doc.slug.clone(),
+            body: doc.body.clone(),
+            expected_sha: Some(doc.blob_sha.clone()),
+            move_from: Some(doc.slug.clone()),
+            is_new: false,
+            attach: Default::default(),
+            error: None,
+            saving: false,
+        });
+    }
+
+    pub(crate) fn wiki_main_pane(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
+        let editing = self.wiki_state(ctx).editing.is_some();
+        egui::ScrollArea::vertical()
+            .id_salt(format!("wiki_main_{ctx:?}"))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if editing {
+                    self.wiki_edit_form(ui, ctx);
+                } else {
+                    self.wiki_viewer(ui, ctx);
+                }
+            });
+    }
+
+    fn wiki_edit_form(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
+        // Поля вынимаются из состояния до рендера вложенных виджетов.
+        let Some(mut edit) = self.wiki_state_mut(ctx).editing.take() else {
+            return;
+        };
+        let can_save = !edit.title.trim().is_empty() && !edit.attach.is_busy() && !edit.saving;
+        // Заголовок и путь — в две колонки, лишних подписей нет (S9 #2508).
+        ui.columns(2, |cols| {
+            text_field(
+                &mut cols[0],
+                TextFieldCfg {
+                    label: "Заголовок",
+                    mono: false,
+                    enabled: true,
+                    hint: "",
+                },
+                &mut edit.title,
+            );
+            text_field(
+                &mut cols[1],
+                TextFieldCfg {
+                    label: "Путь",
+                    mono: true,
+                    enabled: true,
+                    hint: "",
+                },
+                &mut edit.path,
+            );
+        });
+        crate::fields::field(ui, "Содержимое", |ui, lab| {
+            let resp = ui.add(
+                egui::TextEdit::multiline(&mut edit.body)
+                    .desired_rows(12)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Содержимое документа..."),
+            );
+            let focused = resp.has_focus();
+            resp.labelled_by(lab);
+            if focused {
+                self.attach_focus = Some(ctx.attach_target());
+            }
+        });
+        self.wiki_edit_attachments(ui, ctx, &mut edit);
+        if let Some(err) = &edit.error {
+            ui.add_space(6.0);
+            ui.label(RichText::new(err).color(theme::ERROR));
+        }
+        ui.add_space(12.0);
+        let mut cancel = false;
+        let mut save = false;
+        // Отмена/Сохранить — в правом нижнем углу (S9 #2508).
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if widgets::primary_button_enabled(
+                ui,
+                "Сохранить",
+                can_save,
+                Some("Сохранить документ"),
+                false,
+            ) {
+                save = true;
+            }
+            ui.add_space(8.0);
+            if widgets::ghost_button(ui, "Отмена") {
+                cancel = true;
+            }
+        });
+        self.wiki_state_mut(ctx).editing = Some(edit);
+        if save {
+            self.wiki_save(ctx);
+        } else if cancel {
+            self.wiki_cancel_edit(ctx);
+        }
+    }
+
+    fn wiki_edit_attachments(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, edit: &mut WikiEdit) {
+        ui.add_space(10.0);
+        ui.separator();
+        ui.label(
+            RichText::new("ВЛОЖЕНИЯ")
+                .monospace()
+                .size(12.0)
+                .color(theme::TEXT_DIM),
+        );
+        ui.add_space(6.0);
+        for (_, name, _) in &edit.attach.uploading {
+            ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
+        }
+        for (_, name, _, err) in &edit.attach.failed {
+            ui.label(RichText::new(format!("{name}: {err}")).color(theme::ERROR));
+        }
+        let atts = crate::wiki_links::derived_attachments(&edit.body);
+        let mut remove: Option<String> = None;
+        for att in &atts {
+            // Карточка вложения с рамкой и превью-боксом (S9 #2508).
+            egui::Frame::new()
+                .fill(theme::alpha(theme::SURFACE, 200))
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        egui::Frame::new()
+                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(4))
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                let glyph = if att.image { "IMG" } else { "FILE" };
+                                ui.label(
+                                    RichText::new(glyph)
+                                        .monospace()
+                                        .size(10.0)
+                                        .color(theme::MINT),
+                                );
+                            });
+                        ui.label(RichText::new(&att.name).color(theme::TEXT));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if widgets::text_button_named(
+                                ui,
+                                RichText::new("×").color(theme::TEXT_DIM),
+                                &format!("Снять вложение {}", att.name),
+                            ) {
+                                remove = Some(att.snippet.clone());
+                            }
+                        });
+                    });
+                });
+            ui.add_space(6.0);
+        }
+        if atts.is_empty() {
+            ui.label(RichText::new("Ничего не прикреплено").color(theme::TEXT_DIM));
+        }
+        if widgets::ghost_button(ui, "Прикрепить файл или картинку") {
+            self.attach_focus = Some(ctx.attach_target());
+            #[cfg(target_arch = "wasm32")]
+            crate::web_transport::open_file_picker(self.tx());
+        }
+        if let Some(snippet) = remove {
+            edit.body = crate::wiki_links::strip_snippet(&edit.body, &snippet);
+        }
+    }
+
+    fn wiki_save(&mut self, ctx: WikiCtx) {
+        let Some(edit) = self.wiki_state(ctx).editing.as_ref() else {
+            return;
+        };
+        if edit.title.trim().is_empty() {
+            self.wiki_state_mut(ctx)
+                .editing
+                .as_mut()
+                .expect("editing")
+                .error = Some("Укажите заголовок документа".into());
+            return;
+        }
+        let path = normalize_path(&edit.path);
+        let original = edit.move_from.clone();
+        let mut body = serde_json::json!({ "title": edit.title, "body": edit.body });
+        if let Some(sha) = &edit.expected_sha {
+            body["expected_sha"] = serde_json::json!(sha);
+        }
+        // Перемещение: путь формы ушёл от исходного слага — серверу
+        // нужен исходник (fm и снос старого идут там).
+        if let Some(from) = &original {
+            if !edit.is_new && path != *from {
+                body["move_from"] = serde_json::json!(from);
+            }
+        }
+        self.wiki_state_mut(ctx)
+            .editing
+            .as_mut()
+            .expect("editing")
+            .saving = true;
+        self.api.spawn_wiki_save(
+            self.tx(),
+            ctx,
+            ctx.prefix(&self.project.clone()),
+            path,
+            body,
+        );
+    }
+
+    fn wiki_cancel_edit(&mut self, ctx: WikiCtx) {
+        let st = self.wiki_state_mut(ctx);
+        let dirty = match (&st.editing, &st.doc) {
+            (Some(e), Some(d)) => e.dirty_vs(d),
+            (Some(e), None) => !e.title.trim().is_empty() || !e.body.trim().is_empty(),
+            _ => false,
+        };
+        if dirty {
+            st.pending_switch = Some(String::new()); // маркер «сброса черновика»
+            return;
+        }
+        st.editing = None;
+    }
+}
+
+// Сиды инвентаря снимков (#2414, срез 5): детерминированные состояния
+// без транспорта — те же поля, что ставит приход Msg.
+impl App {
+    fn debug_wiki_seed(
+        &mut self,
+        ctx: WikiCtx,
+        slugs: Vec<String>,
+        doc: Option<crate::wiki::WikiDoc>,
+    ) {
+        let prefix = ctx.prefix(&self.project.clone());
+        let st = self.wiki_state_mut(ctx);
+        st.context_key = prefix;
+        st.load = crate::wiki::WikiLoad::Loaded;
+        st.slugs = slugs;
+        if let Some(d) = &doc {
+            st.active = Some(d.slug.clone());
+        }
+        st.doc = doc;
+    }
+
+    fn debug_wiki_doc() -> crate::wiki::WikiDoc {
+        crate::wiki::WikiDoc {
+            slug: "Projects/uwuwu/Guide/intro".into(),
+            title: "Введение в контур".into(),
+            updated: "13.12 10:20".into(),
+            body: "# Введение\n\nПервый абзац проектного документа.\n\n![скрин.png](file://tests/fixtures/inline-photo.jpg)\n\n[отчёт](https://example.test/report.pdf)\n".into(),
+            blob_sha: "seed-sha".into(),
+        }
+    }
+
+    fn debug_wiki_slugs() -> Vec<String> {
+        vec![
+            "Projects/uwuwu/Guide/intro".into(),
+            "Projects/uwuwu/Guide/start".into(),
+            "Projects/uwuwu/Alpha".into(),
+            "Projects/uwuwu/zeta".into(),
+        ]
+    }
+
+    /// Сид чтения Документации (workspace, вкладка Docs).
+    pub fn debug_seed_wiki_docs(&mut self) {
+        self.debug_workspace_seed();
+        self.tab = crate::app::Tab::Docs;
+        let doc = Self::debug_wiki_doc();
+        self.debug_wiki_seed(WikiCtx::Docs, Self::debug_wiki_slugs(), Some(doc));
+    }
+
+    /// Сид формы правки открытого документа.
+    pub fn debug_open_wiki_edit(&mut self) {
+        self.debug_seed_wiki_docs();
+        self.wiki_start_edit(WikiCtx::Docs);
+    }
+
+    /// Сид пустой формы нового документа (кандидат мока).
+    pub fn debug_open_wiki_new(&mut self) {
+        self.debug_workspace_seed();
+        self.tab = crate::app::Tab::Docs;
+        let empty = crate::wiki::WikiDoc {
+            slug: "Projects/uwuwu/Alpha".into(),
+            title: "Alpha".into(),
+            updated: String::new(),
+            body: String::new(),
+            blob_sha: "seed-sha".into(),
+        };
+        self.debug_wiki_seed(WikiCtx::Docs, Self::debug_wiki_slugs(), Some(empty));
+        self.wiki_new_doc(WikiCtx::Docs, "Projects/uwuwu", "Projects/uwuwu");
+    }
+
+    /// Сид пустого дерева Документации.
+    pub fn debug_open_wiki_empty(&mut self) {
+        self.debug_workspace_seed();
+        self.tab = crate::app::Tab::Docs;
+        self.debug_wiki_seed(WikiCtx::Docs, Vec::new(), None);
+    }
+
+    /// Сид ошибки загрузки списка Документации.
+    pub fn debug_open_wiki_error(&mut self) {
+        self.debug_workspace_seed();
+        self.tab = crate::app::Tab::Docs;
+        let st = self.wiki_state_mut(WikiCtx::Docs);
+        st.context_key = "Projects/uwuwu".into();
+        st.load = crate::wiki::WikiLoad::Failed("сервер недоступен".into());
+    }
+
+    /// Сид формы правки статьи опыта.
+    pub fn debug_open_experience_edit(&mut self) {
+        self.debug_open_experience();
+        self.wiki_start_edit(WikiCtx::Experience);
+    }
+
+    /// Сид пустой формы нового документа опыта.
+    pub fn debug_open_experience_new(&mut self) {
+        self.debug_open_experience();
+        self.wiki_new_doc(WikiCtx::Experience, "Experience", "Experience");
+    }
+
+    /// Сид глобального экрана Опыта с открытым документом.
+    pub fn debug_open_experience(&mut self) {
+        self.debug_workspace_seed();
+        self.screen = crate::app::Screen::Experience;
+        let doc = crate::wiki::WikiDoc {
+            slug: "Experience/Note".into(),
+            title: "Заметка опыта".into(),
+            updated: "12.12 09:00".into(),
+            body: "Текст статьи опыта.\n\n[файл](https://example.test/file.pdf)\n".into(),
+            blob_sha: "seed-sha".into(),
+        };
+        self.debug_wiki_seed(
+            WikiCtx::Experience,
+            vec!["Experience/Note".into(), "Experience/Guide/start".into()],
+            Some(doc),
+        );
+    }
+}

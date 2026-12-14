@@ -7,6 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
   <style>
+    :root { color-scheme: dark; }
     html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
     body { overscroll-behavior: none; }
     ::-webkit-scrollbar { width: 5px; height: 6px; }
@@ -118,42 +119,41 @@
   </div>
 
   <!-- Верхняя панель уровня аккаунта -->
-  <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
-    <div class="h-full w-full px-4 sm:px-6 flex items-center justify-between gap-2">
+  <header class="fixed top-0 left-0 right-0 z-40 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
+    <div class="h-12 w-full px-4 sm:px-6 flex items-center justify-between gap-2">
       <div class="flex items-center gap-3 sm:gap-6 min-w-0 flex-1">
         <div class="flex items-center gap-2 shrink-0">
           <span class="font-label text-label-sm text-primary">◈</span>
           <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
         </div>
-        <nav class="flex items-center gap-1 overflow-x-auto min-w-0">
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../projects/index.html">Проекты</a>
-          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0" href="../devices/index.html">Устройства</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../experience/index.html">Опыт</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../oauth_clients/index.html">OAuth клиенты</a>
-        </nav>
+        <nav class="hidden sm:flex items-center gap-1"><a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../projects/index.html">Проекты</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0 rounded" href="../devices/index.html">Устройства</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../experience/index.html">Опыт</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../oauth_clients/index.html">OAuth клиенты</a></nav>
       </div>
-      <a href="../login/index.html" aria-label="Выйти" class="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+      <a href="../login/index.html" aria-label="Выйти" class="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 rounded">
         <span class="material-symbols-outlined text-[16px]">logout</span>
         <span class="hidden sm:inline">Выйти</span>
       </a>
     </div>
+    <nav class="sm:hidden border-t border-outline-variant/60 px-2 py-1 flex items-center justify-between gap-1 rounded" aria-label="Мобильная навигация">
+      <a class="px-2 text-[12px] py-1 font-body  text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../projects/index.html">Проекты</a>
+          <a aria-current="page" class="px-2 text-[12px] py-1 font-body  bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0 rounded" href="../devices/index.html">Устройства</a>
+          <a class="px-2 text-[12px] py-1 font-body  text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../experience/index.html">Опыт</a>
+          <a class="px-2 text-[12px] py-1 font-body  text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../oauth_clients/index.html">OAuth клиенты</a>
+    </nav>
   </header>
 
-  <main class="w-full pt-12 min-h-screen relative z-10">
+  <main class="w-full pt-[88px] sm:pt-12 min-h-screen relative z-10">
     <div class="w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
-      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
         <div class="flex flex-col gap-1">
-          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
-            <span class="text-primary">⌘</span>
-            <span>NODES // УСТРОЙСТВА КОНТУРА</span>
-            <span class="text-secondary">⟐</span>
-          </div>
           <div class="flex items-center gap-3 flex-wrap">
-            <h1 class="glitch-title font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Устройства">Устройства</h1>
-            <span id="devices-count" class="px-2.5 py-0.5 rounded-full bg-surface-container border border-outline-variant font-label text-label-md text-on-surface-variant whitespace-nowrap">3 устройства</span>
+            <h1 class="font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Устройства">Устройства</h1>
+            <span id="devices-count" class="font-label text-label-md text-on-surface-variant whitespace-nowrap">3 устройства</span>
           </div>
         </div>
-        <button onclick="openDeviceModal()" type="button" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 self-start sm:self-auto">
+        <button onclick="openDeviceModal()" type="button" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 self-start sm:self-auto rounded">
           <span class="material-symbols-outlined text-[18px]">add</span>
           <span>Подключить</span>
         </button>
@@ -165,10 +165,10 @@
 
   <!-- Модалка подключения устройства -->
   <div id="device-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="device-modal-heading">
-    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
-      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h2 id="device-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Подключить устройство</h2>
-        <button onclick="closeDeviceModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <button onclick="closeDeviceModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
           <span class="material-symbols-outlined text-[20px]">close</span>
         </button>
       </div>
@@ -176,19 +176,19 @@
       <form onsubmit="submitDevice(event)" class="p-6 flex flex-col gap-4">
         <div class="flex flex-col gap-1.5">
           <label for="device-name-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Имя устройства</label>
-          <input id="device-name-input" type="text" required placeholder="worker-gpu-02" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+          <input id="device-name-input" type="text" required placeholder="worker-gpu-02" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
         <div class="flex flex-col gap-1.5">
           <label for="device-spec-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Конфигурация</label>
-          <input id="device-spec-input" type="text" required placeholder="Ubuntu 24.04 · 32 GB RAM" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+          <input id="device-spec-input" type="text" required placeholder="Ubuntu 24.04 · 32 GB RAM" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
-        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5">
-          <button onclick="closeDeviceModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5 rounded">
+          <button onclick="closeDeviceModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
             Отмена
           </button>
-          <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
             Подключить
           </button>
         </div>
@@ -239,17 +239,17 @@
       countEl.textContent = `${n} ${word}`;
 
       if (n === 0) {
-        list.innerHTML = `<div class="py-12 text-center border border-outline-variant bg-surface-container/60 text-body-sm text-on-surface-variant">Нет подключённых устройств</div>`;
+        list.innerHTML = `<div class="py-12 text-center border border-outline-variant bg-surface-container/60 text-body-sm text-on-surface-variant rounded">Нет подключённых устройств</div>`;
         return;
       }
 
       list.innerHTML = DEVICES.map(d => {
         const statusPill = d.online
-          ? `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-primary/40 bg-primary/10 font-label text-label-sm text-primary"><span class="w-1.5 h-1.5 rounded-full bg-primary"></span>онлайн</span>`
-          : `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-outline-variant bg-surface-container-low font-label text-label-sm text-on-surface-variant"><span class="w-1.5 h-1.5 rounded-full bg-on-surface-variant"></span>не в сети</span>`;
+          ? `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border border-primary/40 bg-primary/10 font-label text-label-sm text-primary"><span class="w-1.5 h-1.5 rounded-full bg-primary"></span>онлайн</span>`
+          : `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border border-outline-variant bg-surface-container-low font-label text-label-sm text-on-surface-variant"><span class="w-1.5 h-1.5 rounded-full bg-on-surface-variant"></span>не в сети</span>`;
 
         return `
-          <article class="cyber-card bg-surface-container/80 backdrop-blur-md border border-outline-variant px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <article class="cyber-card bg-surface-container/80 backdrop-blur-md border border-outline-variant px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded">
             <div class="min-w-0 flex flex-col gap-1">
               <div class="flex items-center gap-2.5 flex-wrap">
                 <span class="material-symbols-outlined text-[18px] ${d.online ? 'text-primary' : 'text-on-surface-variant'}">dns</span>
@@ -260,10 +260,10 @@
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               <span class="font-label text-label-sm text-on-surface-variant pr-1">${escapeHtml(d.lastSeen)}</span>
-              <button onclick="openDeviceModal(${d.id})" type="button" title="Редактировать" aria-label="Редактировать ${escapeHtml(d.name)}" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              <button onclick="openDeviceModal(${d.id})" type="button" title="Редактировать" aria-label="Редактировать ${escapeHtml(d.name)}" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
                 <span class="material-symbols-outlined text-[18px]">edit</span>
               </button>
-              <button onclick="removeDevice(${d.id})" type="button" title="Отключить устройство" aria-label="Отключить ${escapeHtml(d.name)}" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              <button onclick="removeDevice(${d.id})" type="button" title="Отключить устройство" aria-label="Отключить ${escapeHtml(d.name)}" class="p-1.5 ml-1.5 pl-2 border-l border-outline-variant text-outline hover:text-error hover:bg-error/10 hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
                 <span class="material-symbols-outlined text-[18px]">delete</span>
               </button>
             </div>

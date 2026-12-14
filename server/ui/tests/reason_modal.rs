@@ -35,7 +35,7 @@ fn needs_attention_modal_sends_owner_answer() {
         app.debug_open_reason("status:Testing", 2395, "владелец: продолжай");
     });
     ui.settle();
-    ui.click_label("Подтвердить");
+    ui.click_label("Подтвердить выход");
     let req = ui
         .requests()
         .into_iter()

@@ -6,7 +6,7 @@ pub mod inner;
 
 // PG-хелперы доски: своя БД на тест (паттерн wiki_pg_contract).
 use crate::db;
-use inner::PostgresBoard;
+pub use inner::PostgresBoard;
 pub async fn pg_board(
     label: &str,
 ) -> Option<(PostgresBoard, deadpool_postgres::Pool, String, String)> {

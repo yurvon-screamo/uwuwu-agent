@@ -38,6 +38,10 @@ pub(crate) async fn list_crons(
                     "slug": m.slug,
                     "title": m.title,
                     "schedule": uwuwu_usecase::schedule_label(&m.schedule),
+                    // Русская подпись и активность (S8 #2508, К5):
+                    // запись в реестре masters + вычислен next_fire.
+                    "schedule_ru": uwuwu_usecase::schedule_label_ru(&m.schedule),
+                    "active": next_fire_ms.is_some(),
                     "project": m.project,
                     "agent": agent,
                     "last_fire_ms": row.last_fire_ms,

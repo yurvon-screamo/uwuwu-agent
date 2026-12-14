@@ -38,16 +38,17 @@ pub(crate) fn page_scroll(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut e
                 ui.add_space(side);
                 ui.vertical(|ui| {
                     ui.set_width(w);
+                    // Зазор между карточками списков макета — 12px (S2 #2508).
+                    ui.spacing_mut().item_spacing.y = 12.0;
                     add(ui);
                 });
             });
         });
 }
 
-/// Шапка страницы списка: eyebrow, заголовок со счётчиком, первичная кнопка.
+/// Шапка страницы списка: заголовок + серый счётчик plain-текстом
+/// без синего бокса и eyebrow-ромбов (S2/S8 #2508), первичная кнопка.
 struct PageHead<'a> {
-    glyph: &'a str,
-    eyebrow: &'a str,
     title: &'a str,
     count_text: String,
     button_text: &'a str,
@@ -55,8 +56,6 @@ struct PageHead<'a> {
 }
 
 fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
-    widgets::eyebrow(ui, h.glyph, h.eyebrow);
-    ui.add_space(6.0);
     let mut clicked = false;
     // Переносимый ряд (#2420, приём #2393): RTL-блок сам не
     // переносится — когда остаток строки уже кнопки, она наползает
@@ -68,7 +67,7 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
     // потому что кнопку здесь отделяет от счётчика именно он.
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(h.title).size(26.0).strong());
-        widgets::count_chip(ui, &h.count_text, theme::SKY);
+        ui.label(RichText::new(&h.count_text).color(theme::TEXT_DIM));
         let font = egui::TextStyle::Button.resolve(ui.style());
         let text_w = ui.ctx().fonts_mut(|f| {
             f.layout_no_wrap(h.button_text.to_string(), font, egui::Color32::WHITE)
@@ -113,7 +112,7 @@ fn panel_frame(fill: egui::Color32, stroke: egui::Stroke) -> egui::Frame {
     egui::Frame::new()
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(egui::CornerRadius::ZERO)
+        .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::same(16))
 }
 impl App {
@@ -127,8 +126,6 @@ impl App {
                     if page_header(
                         ui,
                         PageHead {
-                            glyph: "◈",
-                            eyebrow: "ВЕКТОРЫ РАЗВИТИЯ",
                             title: "Цели",
                             count_text,
                             button_text: "+  Новая цель",
@@ -154,10 +151,12 @@ impl App {
     fn goals_list(&mut self, ui: &mut egui::Ui) {
         {
             if self.goals.is_empty() {
-                ui.add_space(48.0);
-                ui.label(
-                    RichText::new("Пока пусто. Создайте первую цель кнопкой выше.")
-                        .color(theme::TEXT_DIM),
+                ui.add_space(24.0);
+                widgets::empty_state(
+                    ui,
+                    "◎",
+                    "Целей пока нет",
+                    "Создайте первую цель кнопкой выше.",
                 );
             }
             let mut edit: Option<GoalRow> = None;
@@ -196,10 +195,11 @@ impl App {
         // «Достигнута». Избыток макета («В работе», «На паузе» —
         // отдельные статусы макета при бинарном домене) вынесен списком
         // для Stitch, домен не расширяем.
-        let (label, pill) = if g.status == "closed" {
-            ("Достигнута", theme::pill(theme::SUCCESS))
+        // Статус plain-текстом с цветной точкой (S8 #2508), без пилюли.
+        let (label, dot_color) = if g.status == "closed" {
+            ("Достигнута", theme::SUCCESS)
         } else {
-            ("Активна", theme::pill(theme::MINT))
+            ("Активна", theme::MINT)
         };
         let mut action = RowAction::None;
         panel_frame(
@@ -208,8 +208,8 @@ impl App {
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("◈").monospace().color(theme::MINT));
-                widgets::pill(ui, label, &pill);
+                ui.label(RichText::new("•").color(dot_color));
+                ui.label(RichText::new(label).color(dot_color));
                 action = row_icons(
                     ui,
                     &format!("Редактировать цель: {}", g.title),
@@ -269,12 +269,9 @@ impl App {
                 });
             }
             ui.add_space(8.0);
-            // Проект и агент (#2443): выбираются при создании, в списке
-            // раньше не показывались — контекст терялся.
+            // Агент и активность (S8 #2508): строка «Проект:» удалена
+            // (прямой запрет DESIGN.md); активность — из DTO сервера.
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Проект:").color(theme::TEXT_DIM));
-                ui.label(RichText::new(&c.project).color(theme::TEXT));
-                ui.add_space(10.0);
                 ui.label(RichText::new("Агент:").color(theme::TEXT_DIM));
                 ui.label(
                     RichText::new(crate::app::actor_label(
@@ -282,17 +279,31 @@ impl App {
                     ))
                     .color(theme::TEXT),
                 );
+                ui.add_space(10.0);
+                if c.active {
+                    ui.label(RichText::new("•").color(theme::MINT));
+                    ui.label(RichText::new("активно").color(theme::MINT));
+                } else {
+                    ui.label(RichText::new("•").color(theme::TEXT_DIM));
+                    ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
+                }
             });
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_HIGHEST, 140))
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::ZERO)
+                    .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::symmetric(8, 2))
                     .show(ui, |ui| {
+                        // Русская подпись сервера, фолбэк — сырая строка.
+                        let text = if c.schedule_ru.is_empty() {
+                            c.schedule.as_str()
+                        } else {
+                            c.schedule_ru.as_str()
+                        };
                         ui.label(
-                            RichText::new(&c.schedule)
+                            RichText::new(text)
                                 .monospace()
                                 .size(12.0)
                                 .color(theme::MINT),
@@ -328,11 +339,9 @@ impl App {
                     if page_header(
                         ui,
                         PageHead {
-                            glyph: "⌘",
-                            eyebrow: "ПЛАНИРОВЩИК ЗАДАЧ",
                             title: "Расписание",
                             count_text,
-                            button_text: "+  Добавить",
+                            button_text: "+  Новое расписание",
                             button_name: "＋ Расписание",
                         },
                     ) {
@@ -358,10 +367,12 @@ impl App {
     fn crons_list(&mut self, ui: &mut egui::Ui) {
         {
             if self.crons.is_empty() {
-                ui.add_space(48.0);
-                ui.label(
-                    RichText::new("Пока пусто. Добавьте задачу кнопкой выше.")
-                        .color(theme::TEXT_DIM),
+                ui.add_space(24.0);
+                widgets::empty_state(
+                    ui,
+                    "◷",
+                    "Расписаний пока нет",
+                    "Добавьте расписание кнопкой выше.",
                 );
             }
             let mut edit: Option<CronRow> = None;

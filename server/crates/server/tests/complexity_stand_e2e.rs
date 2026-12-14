@@ -27,25 +27,12 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Явная карта: три разных raw, чтобы сдвиг был виден как смена уровня алиаса.
-const CONFIG_EXTRA: &str = "[executor.model_aliases]\n\
-    flash = \"p/flash#high\"\n\
-    common = \"p/common#high\"\n\
-    smart = \"zai-coding-plan/glm-smart#high\"\n\n\
-    [executor.models]\n\
-    default = \"flash\"\n\
-    developer = \"flash\"\n\
-    plan-reviewer = \"smart\"\n\
-    code-quality-reviewer = \"smart\"\n\
-    tester = \"flash\"\n\
-    test-reviewer = \"smart\"\n\
-    analyst = \"flash\"\n\
-    analyst-reviewer = \"smart\"\n\
-    dreamer = \"common\"\n\n";
-
-const COMMON: &str = "p/common/high";
+/// Стендовая фикстура memory-источника (#2475) держит три разных raw —
+/// сдвиг виден как смена уровня алиаса: developer flash→common (+1),
+/// code-quality-reviewer smart→common (−1).
+const COMMON: &str = "test/common-model/high";
 /// Поле `model` в событии — метка провайдер/модель без вариант-хвоста.
-const COMMON_LOG: &str = "p/common";
+const COMMON_LOG: &str = "test/common-model";
 
 fn row_from_directory(directory: &str) -> Option<u64> {
     let mut parts = directory.rsplit('/');
@@ -172,7 +159,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
         &dir,
         common::stand::StandOptions {
             mock_env: &[],
-            config_extra: CONFIG_EXTRA,
+            config_extra: "",
             pre_state: None,
             server_env: &[],
             capture_sessions: true,

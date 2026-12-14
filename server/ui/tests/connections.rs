@@ -1,22 +1,26 @@
-//! Вкладка «Подключения» (#2375): клик грузит список, регистрация
-//! уходит постом и показывает секрет один раз, открытая модалка
-//! блокирует автоопрос.
+//! Экран «OAuth клиенты» (#2375, глобальный с #2476): вход из общей
+//! шапки грузит список, регистрация уходит постом и показывает
+//! секрет один раз, открытая модалка блокирует автоопрос.
 mod common;
 
 use common::{connection_row, UiTest, DESKTOP};
 use uwuwu_ui::api::Msg;
 
 #[test]
-fn tab_click_loads_connections_then_list_shows() {
+fn global_nav_click_loads_connections_then_list_shows() {
     let mut ui = UiTest::new(DESKTOP);
     ui.seed(|app| app.debug_seed_board(vec![]));
     ui.settle();
-    ui.click_label("Подключения");
+    // Вкладки в workspace больше нет (#2476): путь — Проекты (общая
+    // шапка) → OAuth клиенты, как у Устройств (#2415).
+    ui.click_label("Проекты");
+    ui.settle();
+    ui.click_label("OAuth клиенты");
     assert!(
         ui.request_paths()
             .iter()
             .any(|p| p == "GET /api/oauth-clients"),
-        "клик по вкладке читает список: {:?}",
+        "клик по пункту шапки читает список: {:?}",
         ui.request_paths()
     );
     ui.inject(Msg::Connections(vec![connection_row(
@@ -26,10 +30,7 @@ fn tab_click_loads_connections_then_list_shows() {
     )]));
     ui.settle();
     assert!(ui.has_label_contains("Основной клиент"), "строка видна");
-    assert!(
-        ui.has_label_contains("Подключено"),
-        "бейдж authorized виден"
-    );
+    assert!(ui.has_label_contains("активен"), "статус authorized виден");
 }
 
 #[test]
@@ -59,6 +60,7 @@ fn register_shows_secret_once_and_close_clears() {
         ui.has_label_contains("secret"),
         "секрет показан на экране успеха"
     );
+    ui.click_label("Я скопировал и сохранил секрет клиента");
     ui.click_label("Готово");
     assert!(
         !ui.has_label_contains("secret"),
@@ -112,7 +114,7 @@ fn delete_confirm_sends_delete_and_done_closes() {
         use egui_kittest::kittest::Queryable;
         let node = ui
             .harness
-            .query_all_by_label("Удалить подключение")
+            .query_all_by_label("Отозвать")
             .max_by(|a, b| a.rect().min.y.partial_cmp(&b.rect().min.y).unwrap())
             .expect("кнопка подтверждения удаления");
         node.click();
@@ -128,7 +130,7 @@ fn delete_confirm_sends_delete_and_done_closes() {
     ui.inject(Msg::Done(Ok(serde_json::json!({ "ok": true }))));
     ui.settle();
     assert!(
-        !ui.has_label_contains("Токены подключения будут отозваны"),
+        !ui.has_label_contains("токены будут аннулированы"),
         "Done(Ok) закрыл подтверждение удаления"
     );
     assert!(
@@ -161,7 +163,7 @@ fn delete_cancel_sends_nothing() {
         ui.request_paths()
     );
     assert!(
-        !ui.has_label_contains("Токены подключения будут отозваны"),
+        !ui.has_label_contains("токены будут аннулированы"),
         "модалка закрыта после отмены"
     );
     assert!(
@@ -198,13 +200,55 @@ fn register_failure_keeps_modal_and_input() {
         ui.has_label_contains("Зарегистрировать"),
         "модалка осталась открытой после отказа"
     );
-    assert!(
-        ui.has_value("Тестовое подключение"),
-        "введённое имя не потеряно"
-    );
+    assert!(ui.has_value("Тестовый клиент"), "введённое имя не потеряно");
     assert!(
         ui.has_value("https://example.com/callback"),
         "redirect URI — предмет отказа по политике — не потерян"
+    );
+}
+
+/// C3 #2508: load-ошибка идёт баннером под топбаром, а не заменой
+/// страницы красным текстом: шапка и содержимое остаются, баннер
+/// несёт текст, «Повторить» и крестик.
+#[test]
+fn load_error_banner_keeps_content_and_retries() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| {
+        app.debug_open_connections_error("Контур OAuth на этом сервере недоступен.");
+    });
+    ui.settle();
+    assert!(
+        ui.has_label_contains("недоступен"),
+        "текст ошибки виден в баннере"
+    );
+    assert!(
+        ui.has_label_contains("OAuth клиенты"),
+        "шапка экрана поверх баннера не стёрта"
+    );
+    assert!(ui.has_label_contains("(!)"), "баннер несёт иконку «(!)»");
+    ui.clear_requests();
+    ui.click_label("Повторить");
+    assert!(
+        ui.request_paths()
+            .iter()
+            .any(|p| p == "GET /api/oauth-clients"),
+        "повтор из баннера читает список заново: {:?}",
+        ui.request_paths()
+    );
+    // C1 раунд 2: повтор падает тем же текстом — баннер обязан
+    // показаться снова (отклонение сброшено повтором), а не молчать
+    // на пустом экране.
+    ui.inject(Msg::ConnectionsFailed(
+        "HTTP 404: oauth unavailable".to_string(),
+    ));
+    ui.settle();
+    assert!(
+        ui.has_label_contains("недоступен"),
+        "после повторного падения тем же текстом баннер виден снова"
+    );
+    assert!(
+        ui.has_label_contains("OAuth клиенты"),
+        "шапка экрана на месте и после второго падения"
     );
 }
 

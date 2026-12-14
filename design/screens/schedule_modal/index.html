@@ -7,6 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
   <style>
+    :root { color-scheme: dark; }
     html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; overflow: hidden; height: 100vh; }
     .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
     .glass-orb-1 {
@@ -41,9 +42,9 @@
     <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
   </div>
 
-  <header class="h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant px-6 flex items-center justify-between select-none relative z-10">
+  <header class="h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant px-6 flex items-center justify-between select-none relative z-10 rounded">
     <div class="flex items-center gap-6">
-      <button class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant text-on-surface" type="button">
+      <button class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant text-on-surface rounded" type="button">
         <span class="font-label text-label-sm text-primary">◈</span>
         <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
         <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
@@ -51,43 +52,38 @@
       <nav class="flex items-center gap-1">
         <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant" href="#">Доска</a>
         <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant" href="#">Цели</a>
-        <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="#">Расписание</a>
+        <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium rounded" href="#">Расписание</a>
         <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant" href="#">Документация</a>
       </nav>
     </div>
   </header>
 
   <main class="w-full max-w-5xl mx-auto px-6 py-8 opacity-30 pointer-events-none select-none relative z-10">
-    <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+    <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
       <div class="flex flex-col gap-1">
-        <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
-          <span class="text-primary">⌘</span>
-          <span>CRON // ПЛАНИРОВЩИК ЗАДАЧ</span>
-          <span class="text-secondary">⟐</span>
-        </div>
         <div class="flex items-baseline gap-3">
           <div class="font-headline text-headline-lg text-on-surface font-semibold">Расписание</div>
-          <span class="font-label text-label-md text-secondary px-2 py-0.5 bg-surface-container/80 border border-outline-variant">8 задач</span>
+          <span class="font-label text-label-md text-on-surface-variant">8 задач</span>
         </div>
       </div>
-      <div class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary text-body-sm font-medium">
+      <div class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary text-body-sm font-medium rounded">
         <span class="material-symbols-outlined text-[18px]">add</span>
         <span>Добавить</span>
       </div>
     </div>
     <div class="flex flex-col gap-2">
-      <div class="bg-surface-container/80 border border-outline-variant px-4 py-3 h-16"></div>
-      <div class="bg-surface-container/80 border border-outline-variant px-4 py-3 h-16"></div>
-      <div class="bg-surface-container/80 border border-outline-variant px-4 py-3 h-16"></div>
+      <div class="bg-surface-container/80 border border-outline-variant px-4 py-3 h-16 rounded"></div>
+      <div class="bg-surface-container/80 border border-outline-variant px-4 py-3 h-16 rounded"></div>
+      <div class="bg-surface-container/80 border border-outline-variant px-4 py-3 h-16 rounded"></div>
     </div>
   </main>
 
   <!-- Открытое окно создания / редактирования расписания -->
   <div class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="schedule-modal-heading">
-    <div class="w-full max-w-xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden my-auto">
-      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+    <div class="w-full max-w-xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden my-auto rounded">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h1 id="schedule-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Создать / редактировать расписание</h1>
-        <button type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <button type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
           <span class="material-symbols-outlined text-[20px]">close</span>
         </button>
       </div>
@@ -96,18 +92,18 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="flex flex-col gap-1.5">
             <label for="schedule-modal-title" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
-            <input id="schedule-modal-title" type="text" value="Loop: надёжность конвейера" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+            <input id="schedule-modal-title" type="text" value="Loop: надёжность конвейера" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
           </div>
           <div class="flex flex-col gap-1.5">
             <label for="schedule-modal-name" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Имя</label>
-            <input id="schedule-modal-name" type="text" value="loop_pipeline_reliability" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+            <input id="schedule-modal-name" type="text" value="loop_pipeline_reliability" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
           </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="flex flex-col gap-1.5">
             <label for="schedule-modal-project" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Проект</label>
-            <select id="schedule-modal-project" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+            <select id="schedule-modal-project" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
               <option selected>uwuwu</option>
               <option>ai-toolbox</option>
               <option>true-washing</option>
@@ -115,7 +111,7 @@
           </div>
           <div class="flex flex-col gap-1.5">
             <label for="schedule-modal-agent" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Агент</label>
-            <select id="schedule-modal-agent" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+            <select id="schedule-modal-agent" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
               <option selected>codex-worker</option>
               <option>claude-auditor</option>
               <option>gemini-reviewer</option>
@@ -125,24 +121,24 @@
 
         <div class="flex flex-col gap-1.5">
           <label for="schedule-modal-cron" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Крон</label>
-          <input id="schedule-modal-cron" type="text" value="" placeholder="cron-expr, интервал 30m, daily 09:00" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+          <input id="schedule-modal-cron" type="text" value="" placeholder="cron-expr, интервал 30m, daily 09:00" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
         <div class="flex flex-col gap-1.5">
           <label for="schedule-modal-instruction" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Инструкция</label>
-          <textarea id="schedule-modal-instruction" rows="4" placeholder="Опишите тело задачи расписания..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none">Проверить очередь зависших воркеров, перезапустить отвалившиеся MCP-сессии и зафиксировать метрики в логе.</textarea>
+          <textarea id="schedule-modal-instruction" rows="4" placeholder="Опишите тело задачи расписания..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none rounded">Проверить очередь зависших воркеров, перезапустить отвалившиеся MCP-сессии и зафиксировать метрики в логе.</textarea>
         </div>
 
-        <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5">
-          <button type="button" class="inline-flex items-center gap-1.5 px-3 py-2 bg-error/10 border border-error/40 text-body-sm text-error hover:bg-error/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5 rounded">
+          <button type="button" class="inline-flex items-center gap-1.5 px-3 py-2 bg-error/10 border border-error/40 text-body-sm text-error hover:bg-error/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
             <span class="material-symbols-outlined text-[16px]">delete</span>
             <span>Удалить</span>
           </button>
           <div class="flex items-center gap-2.5">
-            <button type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <button type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
               Отмена
             </button>
-            <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
               Сохранить
             </button>
           </div>

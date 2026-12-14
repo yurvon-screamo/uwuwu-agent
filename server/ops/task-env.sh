@@ -112,4 +112,14 @@ if [ "$reuse" = false ]; then
   fi
 fi
 
+# Merge-драйвер снимка size_limits (uwuwu#2465): конфиг общий на все
+# ворктри (common dir) — вливание master в ветку этой row не будет платным
+# bless-циклом за чужой дрейф. Одна реализация установки — установщик
+# (квотинг пути с пробелами там); task-env только зовёт его best-effort:
+# нет установщика в src (ветка ещё не в master) — пропуск, спавн не падает.
+size_limits_installer="$src/server/ops/install-size-limits-driver.sh"
+if [ -x "$size_limits_installer" ]; then
+  "$size_limits_installer" "$repo" >/dev/null 2>&1 || true
+fi
+
 echo "env ready: $repo (branch $branch)"

@@ -21,6 +21,17 @@ fn card_mobile_snapshot() {
     run_snapshot_by_id("card-mobile");
 }
 
+/// Объёмный прогон (S7 #2508, L3): тред на 200 комментариев
+/// рендерится без паники, accessibility-дерево полное.
+#[test]
+fn card_volume_200_comments_renders() {
+    let _guard = common::snapshot_serial_lock();
+    let mut ui_test = common::UiTest::new(common::DESKTOP);
+    common::seed_for_screen(ui_test.harness.state_mut(), "card-volume");
+    ui_test.harness.check_accessibility();
+    ui_test.harness.run_steps(5);
+}
+
 #[test]
 fn new_task_modal_snapshot() {
     run_snapshot_by_id("new-task-modal");
@@ -96,6 +107,36 @@ fn project_selector_popup_snapshot() {
     run_snapshot_by_id("project-selector-popup");
 }
 
+// Вкладка «Подключения» и её модалки (#2375).
+#[test]
+fn connections_desktop_snapshot() {
+    run_snapshot_by_id("connections-desktop");
+}
+#[test]
+fn connections_empty_snapshot() {
+    run_snapshot_by_id("connections-empty");
+}
+#[test]
+fn connections_error_snapshot() {
+    run_snapshot_by_id("connections-error");
+}
+#[test]
+fn connections_mobile_snapshot() {
+    run_snapshot_by_id("connections-mobile");
+}
+#[test]
+fn connection_register_modal_snapshot() {
+    run_snapshot_by_id("connection-register-modal");
+}
+#[test]
+fn connection_registered_modal_snapshot() {
+    run_snapshot_by_id("connection-registered-modal");
+}
+#[test]
+fn connection_delete_modal_snapshot() {
+    run_snapshot_by_id("connection-delete-modal");
+}
+
 // Экраны устройств (#2415): список, пусто, ошибка чтения,
 // мобильная ширина и три диалога поверх списка.
 #[test]
@@ -138,38 +179,50 @@ fn devices_disconnect_snapshot() {
     run_snapshot_by_id("devices-disconnect");
 }
 
+#[test]
+fn spawn_settings_modal_snapshot() {
+    run_snapshot_by_id("spawn-settings-modal");
+}
+
 // Вкладка «Подключения» и её модалки (#2375).
+// Вики-экраны (#2414) по инвентарю #2389.
 #[test]
-fn connections_desktop_snapshot() {
-    run_snapshot_by_id("connections-desktop");
+fn docs_read_snapshot() {
+    run_snapshot_by_id("docs-read");
 }
-
 #[test]
-fn connections_empty_snapshot() {
-    run_snapshot_by_id("connections-empty");
+fn docs_edit_snapshot() {
+    run_snapshot_by_id("docs-edit");
 }
-
 #[test]
-fn connections_error_snapshot() {
-    run_snapshot_by_id("connections-error");
+fn docs_new_snapshot() {
+    run_snapshot_by_id("docs-new");
 }
-
 #[test]
-fn connections_mobile_snapshot() {
-    run_snapshot_by_id("connections-mobile");
+fn docs_empty_snapshot() {
+    run_snapshot_by_id("docs-empty");
 }
-
 #[test]
-fn connection_register_modal_snapshot() {
-    run_snapshot_by_id("connection-register-modal");
+fn docs_error_snapshot() {
+    run_snapshot_by_id("docs-error");
 }
-
 #[test]
-fn connection_registered_modal_snapshot() {
-    run_snapshot_by_id("connection-registered-modal");
+fn docs_mobile_snapshot() {
+    run_snapshot_by_id("docs-mobile");
 }
-
 #[test]
-fn connection_delete_modal_snapshot() {
-    run_snapshot_by_id("connection-delete-modal");
+fn experience_read_snapshot() {
+    run_snapshot_by_id("experience-read");
+}
+#[test]
+fn experience_mobile_snapshot() {
+    run_snapshot_by_id("experience-mobile");
+}
+#[test]
+fn experience_edit_snapshot() {
+    run_snapshot_by_id("experience-edit");
+}
+#[test]
+fn experience_new_snapshot() {
+    run_snapshot_by_id("experience-new");
 }

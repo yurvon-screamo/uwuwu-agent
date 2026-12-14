@@ -27,6 +27,7 @@ pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
         presign_ttl_secs: PRESIGN_TTL_SECS,
         presign_put_ttl_secs: 5 * 60,
         attachment_max_bytes: 100 * 1024 * 1024,
+        attachment_gc_ttl_secs: 604_800,
     }
 }
 
@@ -412,6 +413,32 @@ impl uwuwu_usecase::AttachmentRepo for MemAttachmentRepo {
             .cloned()
             .collect())
     }
+    async fn list_gc_candidates(
+        &self,
+        cutoff_ms: i64,
+        limit: usize,
+    ) -> UsecaseResult<Vec<uwuwu_usecase::AttachmentMeta>> {
+        Ok(self
+            .rows
+            .lock()
+            .expect("lock")
+            .values()
+            .filter(|m| m.is_gc_candidate(cutoff_ms))
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+    async fn claim_gc_candidate(
+        &self,
+        id: &uwuwu_domain::AttachmentId,
+        cutoff_ms: i64,
+    ) -> UsecaseResult<Option<uwuwu_usecase::AttachmentMeta>> {
+        let mut rows = self.rows.lock().expect("lock");
+        match rows.get(id.as_str()) {
+            Some(m) if m.is_gc_candidate(cutoff_ms) => Ok(rows.remove(id.as_str())),
+            _ => Ok(None),
+        }
+    }
 }
 
 /// Фикстура usecase вложений поверх переданного носителя байтов (#2374).
@@ -550,6 +577,8 @@ pub(crate) fn tool_hub_on_boards(
             7,
             crons_state,
         )),
+        prs: None,
+        project_repos: std::collections::HashMap::new(),
     });
     (tools, aux)
 }
@@ -755,6 +784,89 @@ impl AgentSessionGateway for ExportStubSessions {
     }
     async fn export_session(&self, _: &str) -> UsecaseResult<String> {
         Ok(self.text.clone())
+    }
+    async fn last_assistant_reply(
+        &self,
+        _: &str,
+    ) -> UsecaseResult<Option<uwuwu_usecase::AssistantReply>> {
+        Ok(None)
+    }
+}
+
+/// Гейтвей «сессии нет нигде» (#2496): экспорт любого id — typed
+/// SessionNotFound, список жив и пуст (prefix-скан полон, кандидатов
+/// нет). Пин вердикта session_gone в tools_pins_tests.
+pub(crate) struct NotFoundStubSessions;
+
+#[async_trait]
+impl AgentSessionGateway for NotFoundStubSessions {
+    async fn create_session(&self, _: &SessionSpec) -> UsecaseResult<String> {
+        Ok("ses_stub".into())
+    }
+    async fn prompt(&self, _: &str, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn run_command(&self, _: &str, _: &str, _: &str, _: u64) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn liveness(&self, _: &str) -> Liveness {
+        Liveness::Unknown
+    }
+    async fn delete_session(&self, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn last_activity_ms(&self, _: &str) -> UsecaseResult<Option<u64>> {
+        Ok(None)
+    }
+    async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {
+        Ok(vec![])
+    }
+    async fn export_session(&self, s: &str) -> UsecaseResult<String> {
+        Err(uwuwu_usecase::UsecaseError::SessionNotFound(format!(
+            "export {s}: HTTP 404"
+        )))
+    }
+    async fn last_assistant_reply(
+        &self,
+        _: &str,
+    ) -> UsecaseResult<Option<uwuwu_usecase::AssistantReply>> {
+        Ok(None)
+    }
+}
+
+/// Гейтвей транспортно мёртвого исполнителя (#2496): экспорт любого id —
+/// Session-ошибка (не not-found класс), список жив и пуст (prefix-скан
+/// полон). Пара с NotFoundStubSessions — смешанный веер: вердикта
+/// session_gone быть не должно (сессия может жить на недоступном).
+pub(crate) struct TransportStubSessions;
+
+#[async_trait]
+impl AgentSessionGateway for TransportStubSessions {
+    async fn create_session(&self, _: &SessionSpec) -> UsecaseResult<String> {
+        Ok("ses_stub".into())
+    }
+    async fn prompt(&self, _: &str, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn run_command(&self, _: &str, _: &str, _: &str, _: u64) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn liveness(&self, _: &str) -> Liveness {
+        Liveness::Unknown
+    }
+    async fn delete_session(&self, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn last_activity_ms(&self, _: &str) -> UsecaseResult<Option<u64>> {
+        Ok(None)
+    }
+    async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {
+        Ok(vec![])
+    }
+    async fn export_session(&self, s: &str) -> UsecaseResult<String> {
+        Err(uwuwu_usecase::UsecaseError::Session(format!(
+            "export {s}: HTTP 502 Bad Gateway (transport)"
+        )))
     }
     async fn last_assistant_reply(
         &self,

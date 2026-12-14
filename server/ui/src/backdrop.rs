@@ -1,35 +1,128 @@
-//! Фоновая атмосфера Precision Dark (#2370): мягкие диски свечения
-//! (орбы макета) поверх базового BG. Dot-grid и scanlines удалены
-//! (#2443): DESIGN.md прямо запрещает («no scanlines or coordinate
-//! grids») — на полупрозрачных панелях они давали рябь.
+//! Фоновая атмосфера Precision Dark (#2370, #2441): шесть радиальных
+//! свечений макета Stitch мешами по CSS-стопам (`data`) поверх BG.
+//! Dot-grid и scanlines удалены в #2443 (DESIGN.md их запрещает).
+//! Блюра нарисованного кадра у egui нет:.mesh повторяет картинку орб.
 
 use crate::theme;
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect};
+mod data;
 
-/// Диск свечения эталона (A1 #2425): слои концентрических кругов
-/// спадающей альфой — мягкая кромка диска без веера треугольников:
-/// центр плотнее, к краю альфа сходит на нет за 48 шагов (ступень
-/// ~1/255 на слой, бандинг не виден).
-fn glow(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
-    const LAYERS: usize = 48;
-    for i in (0..LAYERS).rev() {
-        let frac = (i + 1) as f32 / LAYERS as f32;
-        painter.circle_filled(center, radius * frac, theme::alpha(color, 5));
+use data::{orb_specs, Stop};
+use egui::{Color32, CornerRadius, Mesh, Painter, Pos2, Rect};
+
+/// Сегментов на кольцо и шаг колец долей радиуса (ступень не видна).
+const SEGMENTS: usize = 48;
+const RING_STEP: f32 = 1.0 / 16.0;
+/// Шаг колец стеклянных орб мельче: на открытом фоне фасетки колец
+/// диска читаются глазом раньше, бюджета вершин NFT-1 хватает (#2441).
+const GLASS_RING_STEP: f32 = 1.0 / 24.0;
+const GLASS_SEGMENTS: usize = 40;
+
+/// Профиль в доле радиуса: гауссово сглаживание по стопам
+/// (премультипликация) — C1 без изломов; линейная/Smoothstep дают
+/// кольца на стопках (эффект Маха) (#2441, ревью результата).
+fn stop_color(stops: &[Stop], frac: f32) -> Color32 {
+    if frac <= stops[0].0 {
+        return stops[0].1;
     }
+    if frac >= stops[stops.len() - 1].0 {
+        return stops[stops.len() - 1].1;
+    }
+    const SIGMA: f32 = 0.09;
+    let mut acc = [0.0f32; 4];
+    let mut wsum = 0.0f32;
+    for &(f, c) in stops {
+        let u = c.to_srgba_unmultiplied();
+        let a = u[3] as f32;
+        let w = (-((frac - f) * (frac - f)) / (2.0 * SIGMA * SIGMA)).exp();
+        wsum += w;
+        for i in 0..3 {
+            acc[i] += w * u[i] as f32 * a / 255.0;
+        }
+        acc[3] += w * a;
+    }
+    if wsum <= 0.0 {
+        return Color32::TRANSPARENT;
+    }
+    let alpha = (acc[3] / wsum).round().clamp(0.0, 255.0);
+    if alpha <= 0.0 {
+        return Color32::TRANSPARENT;
+    }
+    let un = |i: usize| ((acc[i] / wsum) * 255.0 / alpha).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgba_unmultiplied(un(0), un(1), un(2), alpha as u8)
+}
+
+/// Радиальный меш орба: центр и кольца по стопам; интервал стопов
+/// делится на кольца шагом не крупнее RING_STEP. Чистый билдер —
+/// вершины считаются без GPU (гейты NFT-1).
+fn orb_mesh(center: Pos2, radius: f32, stops: &[Stop], ring_step: f32, segments: usize) -> Mesh {
+    let mut fractions: Vec<f32> = Vec::new();
+    for pair in stops.windows(2) {
+        let (f0, f1) = (pair[0].0, pair[1].0);
+        let n = ((f1 - f0) / ring_step).ceil().max(1.0) as usize;
+        for i in 1..=n {
+            fractions.push(f0 + (f1 - f0) * (i as f32 / n as f32));
+        }
+    }
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(center, stops[0].1);
+    let ring_start = |ring: usize| -> u32 { 1 + (ring * segments) as u32 };
+    for (ring, frac) in fractions.iter().enumerate() {
+        let color = stop_color(stops, *frac);
+        let r = radius * frac;
+        for seg in 0..segments {
+            let a = (seg as f32 / segments as f32) * std::f32::consts::TAU;
+            mesh.colored_vertex(
+                Pos2::new(center.x + r * a.cos(), center.y + r * a.sin()),
+                color,
+            );
+        }
+        if ring == 0 {
+            for seg in 0..segments {
+                let next = (seg + 1) % segments;
+                mesh.add_triangle(0, ring_start(0) + seg as u32, ring_start(0) + next as u32);
+            }
+        } else {
+            let (inner, outer) = (ring_start(ring - 1), ring_start(ring));
+            for seg in 0..segments {
+                let next = (seg + 1) % segments;
+                let (a, b) = (inner + seg as u32, inner + next as u32);
+                let (c, d) = (outer + seg as u32, outer + next as u32);
+                mesh.add_triangle(a, c, b);
+                mesh.add_triangle(b, c, d);
+            }
+        }
+    }
+    mesh
 }
 
 pub fn paint(painter: &Painter, rect: Rect) {
     painter.rect_filled(rect, CornerRadius::ZERO, theme::BG);
-    // Орбы макета (A1/A4 #2425): дискретные приглушённые диски на
-    // тёмном фоне — не широкая градиентная вуаль по верхнему краю.
     let w = rect.width();
     let h = rect.height();
-    let at = |fx: f32, fy: f32| Pos2::new(rect.left() + w * fx, rect.top() + h * fy);
-    let teal = Color32::from_rgb(34, 52, 50);
-    let slate = Color32::from_rgb(40, 50, 62);
-    let violet = Color32::from_rgb(50, 44, 62);
-    glow(painter, at(0.74, 0.14), w * 0.27, slate);
-    glow(painter, at(0.15, 0.74), w * 0.24, slate);
-    glow(painter, at(0.56, 0.84), w * 0.22, violet);
-    glow(painter, at(0.08, 0.08), w * 0.13, teal);
+    for (fx, fy, radius, stops, glass) in orb_specs(w, h) {
+        let center = Pos2::new(rect.left() + w * fx, rect.top() + h * fy);
+        let (step, segs) = if glass {
+            (GLASS_RING_STEP, GLASS_SEGMENTS)
+        } else {
+            (RING_STEP, SEGMENTS)
+        };
+        painter.add(orb_mesh(center, radius, &stops, step, segs));
+        if glass {
+            // Стеклянный ободок макета: CSS внутреннее свечение egui
+            // не рисует — приближаем тонким светлым кольцом по краю
+            // диска и второй, внутренней дугой блика.
+            painter.circle_stroke(
+                center,
+                radius * 0.985,
+                egui::Stroke::new(1.5, theme::alpha(theme::TEXT, 30)),
+            );
+            painter.circle_stroke(
+                center,
+                radius * 0.82,
+                egui::Stroke::new(1.0, theme::alpha(theme::TEXT, 10)),
+            );
+        }
+    }
 }
+#[cfg(test)]
+mod tests;

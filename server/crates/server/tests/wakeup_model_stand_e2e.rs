@@ -27,27 +27,10 @@ use std::time::{Duration, Instant};
 const EV_SPAWN: &str = "spawn.done";
 const EV_ACTUALIZED: &str = "wakeup.model_actualized";
 const EV_WAKE: &str = "wakeup.delivered";
-const TARGET: &str = "opencode-go/hy4-flash-free";
+/// Цель актуализации — стендовая фикстура memory-источника (#2475):
+/// developer → flash `test/flash-model#high`.
+const TARGET: &str = "test/flash-model";
 const VARIANT: &str = "high";
-
-/// Карта без #variant (ревью Common-1): живой opencode нормализует
-/// вариант в "default" — стенд обязан ловить вечный POST по такому ключу.
-const MODELS_NO_VARIANT: &str = r#"
-[executor.model_aliases]
-flash = "opencode-go/hy4-flash-free"
-common = "opencode-go/hy4-flash-free"
-smart = "zai-coding-plan/glm-5.4"
-[executor.models]
-default = "flash"
-developer = "flash"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "flash"
-analyst-reviewer = "smart"
-dreamer = "common"
-"#;
 
 /// Последнее событие JSON-лога сервера с данным event.
 fn last_event(log: &Path, event: &str) -> Option<Value> {
@@ -185,7 +168,7 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     };
     let initial = session_model(&http, stand.mock_port, &session).await;
     assert_eq!(
-        initial["providerID"], "opencode-go",
+        initial["providerID"], "test",
         "модель карты в спавне: {initial}"
     );
 
@@ -217,7 +200,7 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     loop {
         let switched = captured(&stand.dir, "/model")
             .iter()
-            .any(|rec| rec["body"]["model"]["id"].as_str() == Some("hy4-flash-free"));
+            .any(|rec| rec["body"]["model"]["id"].as_str() == Some("flash-model"));
         if switched && last_event(&server_log, EV_WAKE).is_some() {
             break;
         }
@@ -243,14 +226,8 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
         "event несёт вариант карты: {actualized}"
     );
     let after = session_model(&http, stand.mock_port, &session).await;
-    assert_eq!(
-        after["providerID"], "opencode-go",
-        "модель после wakeup: {after}"
-    );
-    assert_eq!(
-        after["id"], "hy4-flash-free",
-        "модель после wakeup: {after}"
-    );
+    assert_eq!(after["providerID"], "test", "модель после wakeup: {after}");
+    assert_eq!(after["id"], "flash-model", "модель после wakeup: {after}");
     assert_eq!(after["variant"], VARIANT, "вариант после wakeup: {after}");
 
     // Порядок: POST /model строго до POST /prompt в этом же wakeup.
@@ -261,7 +238,7 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
         .collect();
     let switch_at = records.iter().position(|r| {
         r["path"].as_str().unwrap_or_default().ends_with("/model")
-            && r["body"]["model"]["id"].as_str() == Some("hy4-flash-free")
+            && r["body"]["model"]["id"].as_str() == Some("flash-model")
     });
     let prompt_at = records.iter().position(|r| {
         r["path"].as_str().unwrap_or_default().ends_with("/prompt")
@@ -323,9 +300,12 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
     drop(stand);
 }
 
-/// Карта без варианта: живой opencode отдаёт `"variant":"default"`, поэтому
-/// совпадающая модель не должна вызывать POST /model ни на первом, ни на
-/// повторном wakeup (иначе лента сессии сдвигается каждый poll-тик).
+/// Карта без варианта (#2475 — через env моделей memory-источника):
+/// живой opencode отдаёт `"variant":"default"`, поэтому совпадающая
+/// модель не должна вызывать POST /model ни на первом, ни на повторном
+/// wakeup (иначе лента сессии сдвигается каждый poll-тик).
+const MODELS_NO_VARIANT_JSON: &str = "{\"aliases\":{\"flash\":\"test/flash-model\",\"common\":\"test/common-model\",\"smart\":\"test/smart-model\"},\"assignments\":{\"default\":\"common\",\"developer\":\"flash\",\"plan-reviewer\":\"smart\",\"code-quality-reviewer\":\"smart\",\"tester\":\"flash\",\"test-reviewer\":\"smart\",\"analyst\":\"common\",\"analyst-reviewer\":\"common\",\"dreamer\":\"smart\"}}";
+
 #[tokio::test]
 async fn wakeup_without_variant_does_not_loop_model_switch() {
     if !e2e_enabled() {
@@ -338,9 +318,12 @@ async fn wakeup_without_variant_does_not_loop_model_switch() {
         &dir,
         StandOptions {
             mock_env: &[],
-            config_extra: MODELS_NO_VARIANT,
+            config_extra: "",
             pre_state: None,
-            server_env: &[("UWUWU_MOCK_SEED", "Задачи stand:903:In Progress")],
+            server_env: &[
+                ("UWUWU_MOCK_SEED", "Задачи stand:903:In Progress"),
+                ("UWUWU_MEMORY_MODELS_JSON", MODELS_NO_VARIANT_JSON),
+            ],
             capture_sessions: true,
         },
     )

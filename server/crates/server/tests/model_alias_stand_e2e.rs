@@ -1,13 +1,11 @@
 //! E2E главного сценария #1684 (гейт `UWUWU_E2E=1`): живой uwuwu-server
-//! (hub driver=memory, executor = mock_opencode) получает алиасы из конфига
-//! и кладёт разрешённую модель в тело каждого спавна.
+//! (hub driver=memory, executor = mock_opencode) кладёт разрешённую
+//! модель в тело каждого спавна.
 //!
-//! Сценарий, воспроизведённый тестировщиком на изолированном стенде:
-//!   1. разная raw у трёх алиасов → flash-агенты и bootstrap несут flash,
-//!      tester — common, plan-reviewer — smart; code-quality-reviewer
-//!      намеренно переназначен на flash — это проверка слоя назначений;
-//!   2. правка raw только у алиаса flash → flash-группа и переназначенный
-//!      ревьювер едут на новой модели; tester и plan-reviewer не задеты.
+//! #2475: карты моделей уехали в `spawn_settings` реестра (PG-режим);
+//! memory-режим стендов питается зашитой фикстурой сервера — ожидания
+//! ниже это те самые значения: flash-агенты (developer/tester) несут
+//! flash, bootstrap и analyst — common, ревьюеры — smart.
 //!
 //! Тела POST /api/session ловит тестовый прокси из общего харнеса
 //! (`capture.jsonl`): сам mock_opencode модель в лог не пишет.
@@ -22,32 +20,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const ALIASES_V2: &str = "[executor.model_aliases]\n\
-    flash = \"p/flash-v2#high\"\n\
-    common = \"p/common-v2#high\"\n\
-    smart = \"p/smart-v2#high\"\n\n";
-
-const ALIASES_V3: &str = "[executor.model_aliases]\n\
-    flash = \"p/flash-v3#high\"\n\
-    common = \"p/common-v2#high\"\n\
-    smart = \"p/smart-v2#high\"\n\n";
-
-const ASSIGNMENTS: &str = "[executor.models]\n\
-    default = \"flash\"\n\
-    developer = \"flash\"\n\
-    analyst = \"flash\"\n\
-    tester = \"common\"\n\
-    plan-reviewer = \"smart\"\n\
-    code-quality-reviewer = \"flash\"\n\
-    test-reviewer = \"smart\"\n\
-    analyst-reviewer = \"smart\"\n\
-    dreamer = \"common\"\n\n";
-
 const SEEDS: &str = "901:Testing;902:Design;903:Analys;904:Result review;905:Plan review";
-const FLASH_V2: &str = "p/flash-v2/high";
-const FLASH_V3: &str = "p/flash-v3/high";
-const COMMON_V2: &str = "p/common-v2/high";
-const SMART_V2: &str = "p/smart-v2/high";
+/// Raw-модели стендовой фикстуры memory-источника (#2475).
+const FLASH: &str = "test/flash-model/high";
+const COMMON: &str = "test/common-model/high";
+const SMART: &str = "test/smart-model/max";
 
 fn model_of(body: &Value) -> String {
     let model = &body["model"];
@@ -104,7 +81,7 @@ async fn wait_models(dir: &Path, agents: &[&str]) -> HashMap<String, String> {
 }
 
 #[tokio::test]
-async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
+async fn alias_layers_reach_live_spawns_from_memory_fixture() {
     if !e2e_enabled() {
         println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
         return;
@@ -118,86 +95,51 @@ async fn alias_layers_reach_live_spawns_and_one_edit_moves_whole_group() {
         "plan-reviewer",
         "code-quality-reviewer",
     ];
-    let config_v2 = format!("{ALIASES_V2}{ASSIGNMENTS}");
-    let config_v3 = format!("{ALIASES_V3}{ASSIGNMENTS}");
-    let dir_v2 = stand_dir("alias-e2e-v2");
-    let dir_v3 = stand_dir("alias-e2e-v3");
+    let dir = stand_dir("alias-e2e-memory");
 
-    // 1. Раскладка алиасов и неканоническое назначение доезжают до спавнов.
-    let stand_v2 = spawn_stand(
-        &dir_v2,
+    // Раскладка стендовой фикстуры доезжает до спавнов: bootstrap и
+    // analyst — common, developer и tester — flash, ревьюеры — smart.
+    let stand = spawn_stand(
+        &dir,
         StandOptions {
             mock_env: &[],
-            config_extra: &config_v2,
+            config_extra: "",
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", SEEDS)],
             capture_sessions: true,
         },
     )
     .await;
-    let v2 = wait_models(&dir_v2, &want_agents).await;
-    for agent in ["default", "developer", "analyst"] {
-        assert_eq!(
-            v2.get(agent).map(String::as_str),
-            Some(FLASH_V2),
-            "{agent}: flash-группа не получила raw алиаса flash"
-        );
-    }
+    let seen = wait_models(&dir, &want_agents).await;
     assert_eq!(
-        v2.get("tester").map(String::as_str),
-        Some(COMMON_V2),
-        "tester — common"
+        seen.get("default").map(String::as_str),
+        Some(COMMON),
+        "bootstrap — common"
     );
     assert_eq!(
-        v2.get("plan-reviewer").map(String::as_str),
-        Some(SMART_V2),
-        "plan-reviewer — smart: алиас не тронут"
-    );
-    // Назначение неканоническое: код-ревьювер переназначен на flash.
-    // Именно этот слой доезжает до живого спавна и проверяется здесь;
-    // мутация клея, отдающая назначения как None, краснит этот ассерт.
-    assert_eq!(
-        v2.get("code-quality-reviewer").map(String::as_str),
-        Some(FLASH_V2),
-        "назначение code-quality-reviewer → flash не доехало до спавна"
-    );
-    drop(stand_v2);
-
-    // 2. Одна правка raw у алиаса flash: группа едет на новой модели,
-    //    назначения агентов и остальные алиасы не тронуты.
-    let stand_v3 = spawn_stand(
-        &dir_v3,
-        StandOptions {
-            mock_env: &[],
-            config_extra: &config_v3,
-            pre_state: None,
-            server_env: &[("UWUWU_MOCK_SEED", SEEDS)],
-            capture_sessions: true,
-        },
-    )
-    .await;
-    let v3 = wait_models(&dir_v3, &want_agents).await;
-    for agent in ["default", "developer", "analyst"] {
-        assert_eq!(
-            v3.get(agent).map(String::as_str),
-            Some(FLASH_V3),
-            "{agent}: правка алиаса flash не доехала до группы"
-        );
-    }
-    assert_eq!(
-        v3.get("tester").map(String::as_str),
-        Some(COMMON_V2),
-        "tester не должен измениться от правки flash"
+        seen.get("developer").map(String::as_str),
+        Some(FLASH),
+        "developer — flash"
     );
     assert_eq!(
-        v3.get("plan-reviewer").map(String::as_str),
-        Some(SMART_V2),
-        "ревьювер на smart не должен измениться от правки flash"
+        seen.get("analyst").map(String::as_str),
+        Some(COMMON),
+        "analyst — common"
     );
     assert_eq!(
-        v3.get("code-quality-reviewer").map(String::as_str),
-        Some(FLASH_V3),
-        "ревьювер, переназначенный на flash, едет вместе с группой"
+        seen.get("tester").map(String::as_str),
+        Some(FLASH),
+        "tester — flash"
     );
-    drop(stand_v3);
+    assert_eq!(
+        seen.get("plan-reviewer").map(String::as_str),
+        Some(SMART),
+        "plan-reviewer — smart"
+    );
+    assert_eq!(
+        seen.get("code-quality-reviewer").map(String::as_str),
+        Some(SMART),
+        "code-quality-reviewer — smart"
+    );
+    drop(stand);
 }

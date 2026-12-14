@@ -1,0 +1,337 @@
+<!DOCTYPE html><html class="dark" lang="ru"><head>
+  <meta charset="utf-8">
+  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  <title>uwuwu — Документация</title>
+  <link href="https://fonts.googleapis.com" rel="preconnect">
+  <link crossorigin href="https://fonts.gstatic.com" rel="preconnect">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
+    body { overscroll-behavior: none; }
+    ::-webkit-scrollbar { width: 5px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0d0e; }
+    ::-webkit-scrollbar-thumb { background: #262b30; }
+    ::-webkit-scrollbar-thumb:hover { background: #363d44; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
+    .glass-orb-1 {
+      background: radial-gradient(circle at 32% 28%, rgba(237, 240, 243, 0.16) 0%, rgba(143, 209, 181, 0.20) 36%, rgba(126, 182, 247, 0.06) 70%, transparent 100%);
+      box-shadow: inset 0 0 64px rgba(143, 209, 181, 0.16), 0 0 90px rgba(143, 209, 181, 0.10);
+      filter: blur(2px);
+    }
+    .glass-orb-2 {
+      background: radial-gradient(circle at 68% 30%, rgba(237, 240, 243, 0.14) 0%, rgba(126, 182, 247, 0.20) 38%, rgba(196, 165, 245, 0.08) 72%, transparent 100%);
+      box-shadow: inset 0 0 56px rgba(126, 182, 247, 0.16), 0 0 80px rgba(126, 182, 247, 0.10);
+      filter: blur(3px);
+    }
+    .glass-orb-3 {
+      background: radial-gradient(circle at 40% 35%, rgba(237, 240, 243, 0.12) 0%, rgba(196, 165, 245, 0.18) 40%, rgba(143, 209, 181, 0.06) 74%, transparent 100%);
+      box-shadow: inset 0 0 48px rgba(196, 165, 245, 0.14), 0 0 70px rgba(196, 165, 245, 0.10);
+      filter: blur(2.5px);
+    }
+  </style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+</head>
+<body class="bg-surface font-body text-body-md text-on-surface antialiased min-h-screen selection:bg-primary/20 selection:text-primary relative">
+
+  <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+    <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
+    <div class="absolute top-[28%] right-[6%] w-[500px] h-[500px] rounded-full bg-secondary/10 blur-[125px]"></div>
+    <div class="absolute -bottom-32 left-[30%] w-[480px] h-[480px] rounded-full bg-tertiary/10 blur-[125px]"></div>
+    <div class="absolute top-[10%] right-[14%] w-[380px] h-[380px] rounded-full backdrop-blur-2xl glass-orb-1 opacity-50"></div>
+    <div class="absolute top-[42%] left-[12%] w-[320px] h-[320px] rounded-full backdrop-blur-2xl glass-orb-2 opacity-45"></div>
+    <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
+  </div>
+
+  <!-- Публичная верхняя панель (без авторизации) -->
+  <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
+    <div class="h-full w-full max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <a href="index.html" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant text-on-surface shrink-0 rounded">
+          <span class="font-label text-label-sm text-primary">◈</span>
+          <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
+        </a>
+        <span class="hidden sm:inline-flex items-center font-label text-[11px] text-secondary whitespace-nowrap">
+          Документация
+        </span>
+      </div>
+
+      <div class="flex items-center gap-2.5 shrink-0">
+        <div class="relative hidden sm:block w-56">
+          <span class="material-symbols-outlined text-[16px] text-outline absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
+          <input id="docs-search" type="search" oninput="filterDocs(this.value)" placeholder="Поиск по разделам..." aria-label="Поиск по документации" class="w-full pl-8 pr-3 py-1 bg-surface-container border border-outline-variant text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+        </div>
+        <a href="../login/index.html" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded">
+          <span class="material-symbols-outlined text-[16px]">login</span>
+          <span>Войти</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="w-full pt-12 min-h-screen relative z-10">
+    <div class="w-full max-w-7xl mx-auto px-4 sm:px-6 py-8">
+      <!-- Заголовок справочника -->
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
+        <div class="flex flex-col gap-1">
+          <h1 class="font-headline text-headline-lg text-on-surface tracking-tight font-semibold">Руководство по uwuwu.agent</h1>
+        </div>
+      </div>
+
+      <!-- Поиск для мобильного -->
+      <div class="sm:hidden mb-4 relative">
+        <span class="material-symbols-outlined text-[16px] text-outline absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
+        <input type="search" oninput="filterDocs(this.value)" placeholder="Поиск по разделам..." aria-label="Поиск по документации" class="w-full pl-8 pr-3 py-2 bg-surface-container border border-outline-variant text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary rounded">
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-6 items-start">
+        <!-- Левая колонка: дерево разделов -->
+        <aside class="lg:sticky lg:top-16 bg-surface-container-low/80 backdrop-blur-md border border-outline-variant rounded">
+          <div class="px-3.5 py-2.5 border-b border-outline-variant flex items-center justify-between rounded">
+            <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Разделы</span>
+            <span id="docs-count-badge" class="font-label text-[11px] text-outline">6 статей</span>
+          </div>
+          <nav id="public-docs-tree" aria-label="Навигация по документации" class="py-2 select-none"></nav>
+        </aside>
+
+        <!-- Правая колонка: чтение статьи -->
+        <article id="public-doc-viewer" class="min-w-0 bg-surface-container/80 backdrop-blur-md border border-outline-variant p-6 sm:p-8 flex flex-col gap-5 rounded"></article>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const PUBLIC_DOCS = [
+      {
+        id: 'quickstart',
+        group: 'Начало работы',
+        title: 'Быстрый старт в uwuwu',
+        slug: 'getting-started/quickstart',
+        updated: '12.12.2026',
+        readTime: '3 мин',
+        html: `
+          <p class="text-on-surface leading-relaxed">
+            <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant rounded">uwuwu.agent</code> — система управления задачами, автономными воркерами и регулярными расписаниями. В этом справочнике собраны основные сценарии работы с доской, расписаниями и интеграциями.
+          </p>
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-2">1. Как устроена доска</h3>
+            <ul class="list-disc pl-5 flex flex-col gap-1.5 text-on-surface-variant">
+              <li><strong class="text-on-surface font-medium">Черновики</strong> — задачи вне пайплайна до перевода владельцем в работу.</li>
+              <li><strong class="text-on-surface font-medium">Аналитика и К выполнению</strong> — очередь постановки и планирования перед запуском воркера.</li>
+              <li><strong class="text-on-surface font-medium">В работе</strong> — 6 этапов от проработки плана до проверки тестирования.</li>
+              <li><strong class="text-on-surface font-medium">Требует внимания</strong> — эскалация, когда воркер ждёт решения или ответа владельца.</li>
+            </ul>
+          </div>
+          <div class="bg-surface-container-lowest border border-outline-variant p-4 font-label text-label-md overflow-x-auto rounded">
+            <div class="flex items-center justify-between gap-2 mb-2 pb-1.5 border-b border-outline-variant/60 rounded">
+              <span class="text-outline text-[11px]"># Пример запуска локального клиента</span>
+              <button type="button" onclick="copySnippet(this, 'uwuwu-cli auth login --endpoint https://uwuwu.dev')" class="inline-flex items-center gap-1 text-[11px] text-primary hover:underline cursor-pointer rounded">
+                <span class="material-symbols-outlined text-[14px]">content_copy</span>
+                <span>Копировать</span>
+              </button>
+            </div>
+            <div class="text-primary">$ uwuwu-cli auth login --endpoint https://uwuwu.dev</div>
+            <div class="text-on-surface-variant mt-1">◈ Сессия подтверждена · активный проект: uwuwu</div>
+          </div>
+          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden rounded">
+            <img src="../../images/pipeline_diagram.jpg" alt="Схема этапов конвейера uwuwu" class="w-full h-56 object-cover block">
+            <div class="px-3 py-2 border-t border-outline-variant flex items-center justify-between text-[11px] font-label text-on-surface-variant rounded">
+              <span>Схема прохождения задачи по этапам</span>
+              <span class="text-primary">pipeline_diagram.jpg</span>
+            </div>
+          </div>
+        `
+      },
+      {
+        id: 'auth',
+        group: 'Начало работы',
+        title: 'Вход и выбор проекта',
+        slug: 'getting-started/auth-and-projects',
+        updated: '10.12.2026',
+        readTime: '2 мин',
+        html: `
+          <p class="text-on-surface leading-relaxed">
+            После авторизации в системе вы попадаете на список проектов. Переключаться между проектами можно прямо из верхней панели без возврата на главную.
+          </p>
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-2">Уровни навигации</h3>
+            <ul class="list-disc pl-5 flex flex-col gap-1.5 text-on-surface-variant">
+              <li><strong class="text-on-surface font-medium">Контур аккаунта</strong> — Проекты, Устройства, Опыт и OAuth-клиенты.</li>
+              <li><strong class="text-on-surface font-medium">Контур проекта</strong> — Доска, Цели, Расписание и внутренняя документация проекта.</li>
+            </ul>
+          </div>
+        `
+      },
+      {
+        id: 'statuses',
+        group: 'Работа с задачами',
+        title: 'Статусы, глубина и прямые задачи',
+        slug: 'tasks/statuses-and-depth',
+        updated: '11.12.2026',
+        readTime: '4 мин',
+        html: `
+          <p class="text-on-surface leading-relaxed">
+            При создании задачи можно выбрать <strong class="text-on-surface font-medium">Тип</strong>, <strong class="text-on-surface font-medium">Глубину</strong> проработки и при необходимости отметить задачу как прямую или черновик.
+          </p>
+          <div>
+            <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-2">Варианты глубины</h3>
+            <ul class="list-disc pl-5 flex flex-col gap-1.5 text-on-surface-variant">
+              <li><strong class="text-on-surface font-medium">Полный</strong> — стандартный цикл с аналитикой, планом, разработкой и тестированием.</li>
+              <li><strong class="text-on-surface font-medium">Упрощённый</strong> — сокращённый проход без промежуточных ревью плана.</li>
+              <li><strong class="text-on-surface font-medium">Быстрый</strong> — минимальный проход для мелких правок.</li>
+            </ul>
+          </div>
+        `
+      },
+      {
+        id: 'needs-attention',
+        group: 'Работа с задачами',
+        title: 'Выход из Требует внимания',
+        slug: 'tasks/needs-attention',
+        updated: '09.12.2026',
+        readTime: '2 мин',
+        html: `
+          <p class="text-on-surface leading-relaxed">
+            Когда задача попадает в <span class="text-error font-medium">Требует внимания</span>, владелец может вернуть её в работу или закрыть. При возврате система фиксирует причину перехода в комментариях; если стадия-источник неизвестна, открывается пикер стадии.
+          </p>
+        `
+      },
+      {
+        id: 'schedules',
+        group: 'Автоматизация',
+        title: 'Форматы расписания (Cron)',
+        slug: 'automation/schedules',
+        updated: '08.12.2026',
+        readTime: '3 мин',
+        html: `
+          <p class="text-on-surface leading-relaxed">
+            Планировщик поддерживает стандартные cron-выражения, интервалы и ежедневные слоты.
+          </p>
+          <div class="bg-surface-container-lowest border border-outline-variant p-4 font-label text-label-md rounded">
+            <div class="text-on-surface">*/15 * * * *   <span class="text-outline"># каждые 15 минут (cron-expr)</span></div>
+            <div class="text-on-surface mt-1">30m            <span class="text-outline"># интервал 30 минут</span></div>
+            <div class="text-on-surface mt-1">daily 09:00    <span class="text-outline"># ежедневно в 09:00</span></div>
+          </div>
+        `
+      },
+      {
+        id: 'oauth',
+        group: 'API и интеграции',
+        title: 'OAuth-клиенты и доступ tool:write',
+        slug: 'api/oauth-clients',
+        updated: '07.12.2026',
+        readTime: '3 мин',
+        html: `
+          <p class="text-on-surface leading-relaxed">
+            Внешние агенты и MCP-инструменты подключаются через OAuth-клиенты с единым скоупом <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant rounded">tool:write</code>. Секрет клиента показывается один раз сразу после выпуска.
+          </p>
+        `
+      }
+    ];
+
+    let activeDocId = 'quickstart';
+    let searchQuery = '';
+
+    function filterDocs(q) {
+      searchQuery = (q || '').trim().toLowerCase();
+      renderTree();
+    }
+
+    function selectDoc(id) {
+      activeDocId = id;
+      renderTree();
+      renderDoc();
+    }
+
+    function renderTree() {
+      const treeEl = document.getElementById('public-docs-tree');
+      const countEl = document.getElementById('docs-count-badge');
+      const visible = PUBLIC_DOCS.filter(d =>
+        !searchQuery ||
+        d.title.toLowerCase().includes(searchQuery) ||
+        d.group.toLowerCase().includes(searchQuery) ||
+        d.slug.toLowerCase().includes(searchQuery)
+      );
+      if (countEl) countEl.textContent = `${visible.length} ${visible.length === 1 ? 'статья' : visible.length < 5 ? 'статьи' : 'статей'}`;
+
+      if (visible.length === 0) {
+        treeEl.innerHTML = `<div class="px-4 py-6 text-center font-label text-xs text-on-surface-variant">Ничего не найдено</div>`;
+        return;
+      }
+
+      const groups = [];
+      visible.forEach(doc => {
+        if (!groups.includes(doc.group)) groups.push(doc.group);
+      });
+
+      treeEl.innerHTML = groups.map(group => {
+        const items = visible.filter(d => d.group === group);
+        return `
+          <div class="mb-2 last:mb-0">
+            <div class="px-3.5 py-1.5 font-label text-[11px] text-outline uppercase tracking-wider">${group}</div>
+            <div class="flex flex-col">
+              ${items.map(doc => {
+                const isActive = doc.id === activeDocId;
+                return `
+                  <button
+                    type="button"
+                    onclick="selectDoc('${doc.id}')"
+                    class="w-full text-left px-3.5 py-2 flex items-center justify-between gap-2 border-l-2 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'border-primary bg-surface-container-highest/75 text-on-surface font-medium'
+                        : 'border-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/50'
+                    }">
+                    <span class="text-body-sm truncate">${doc.title}</span>
+                    ${isActive ? '<span class="material-symbols-outlined text-[15px] text-primary shrink-0">chevron_right</span>' : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderDoc() {
+      const viewer = document.getElementById('public-doc-viewer');
+      const idx = PUBLIC_DOCS.findIndex(d => d.id === activeDocId);
+      const doc = PUBLIC_DOCS[idx] || PUBLIC_DOCS[0];
+
+      viewer.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-outline-variant rounded">
+          <div class="flex flex-col gap-1 min-w-0">
+            <div class="flex items-center gap-2 font-label text-[11px] text-secondary">
+              <span>${doc.group}</span>
+              <span class="text-outline">/</span>
+              <span class="text-on-surface-variant truncate">${doc.slug}</span>
+            </div>
+            <h2 class="font-headline text-headline-md text-on-surface font-semibold">${doc.title}</h2>
+          </div>
+          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant shrink-0">
+            <span class="text-on-surface-variant">${doc.readTime}</span>
+            <span>обновлено ${doc.updated}</span>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-4 font-body text-body-md text-on-surface-variant">
+          ${doc.html}
+        </div>
+      `;
+    }
+
+    function copySnippet(btn, text) {
+      navigator.clipboard?.writeText(text);
+      const label = btn.querySelector('span:last-child');
+      if (label) {
+        const orig = label.textContent;
+        label.textContent = 'Скопировано';
+        setTimeout(() => { label.textContent = orig; }, 1500);
+      }
+    }
+
+    renderTree();
+    renderDoc();
+  </script>
+</body></html>

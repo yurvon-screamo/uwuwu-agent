@@ -10,6 +10,7 @@ fn limits() -> BlobLimits {
         presign_ttl_secs: 7 * 24 * 60 * 60,
         presign_put_ttl_secs: 5 * 60,
         attachment_max_bytes: 100 * 1024 * 1024,
+        attachment_gc_ttl_secs: 604_800,
     }
 }
 use crate::error::UsecaseError;

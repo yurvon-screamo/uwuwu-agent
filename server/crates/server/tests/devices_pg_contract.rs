@@ -9,8 +9,29 @@ mod board;
 #[path = "../src/db/mod.rs"]
 mod db;
 
-use board::inner::fields_devices::DEVICE_NAME_DUPLICATE;
+use board::inner::fields_devices::{DeviceEdit, DEVICE_NAME_DUPLICATE};
 use board::{cleanup, pg_board};
+
+fn edit<'a>(
+    name: Option<&'a str>,
+    spec: Option<&'a str>,
+    url: Option<&'a str>,
+    is_default: Option<bool>,
+    enabled: Option<bool>,
+) -> DeviceEdit<'a> {
+    DeviceEdit {
+        name,
+        spec,
+        url,
+        is_default,
+        enabled,
+        projects: None,
+    }
+}
+
+fn no_edit<'a>() -> DeviceEdit<'a> {
+    edit(None, None, None, None, None)
+}
 
 #[tokio::test]
 async fn devices_crud_duplicate_edit_heartbeat_delete() {
@@ -21,13 +42,21 @@ async fn devices_crud_duplicate_edit_heartbeat_delete() {
 
     // Регистрация: метка видения — момент подключения.
     let id1 = board
-        .create_device("mac-studio-01", "macOS 15.2 · Apple M2 Ultra · 64 GB", now)
+        .create_device(
+            "mac-studio-01",
+            "macOS 15.2 · Apple M2 Ultra · 64 GB",
+            "https://node-a.example",
+            true,
+            now,
+        )
         .await
         .expect("create first");
     let id2 = board
         .create_device(
             "dev-thinkpad",
             "Arch Linux · Ryzen 7 7840U · 32 GB",
+            "http://127.0.0.1:2",
+            false,
             now - 60_000,
         )
         .await
@@ -36,7 +65,7 @@ async fn devices_crud_duplicate_edit_heartbeat_delete() {
 
     // Дубль имени — маркер 409-контура, не общий 500.
     let dup = board
-        .create_device("mac-studio-01", "другая конфигурация", now)
+        .create_device("mac-studio-01", "другая конфигурация", "", false, now)
         .await
         .expect_err("duplicate name must fail");
     assert!(
@@ -44,16 +73,30 @@ async fn devices_crud_duplicate_edit_heartbeat_delete() {
         "дубль имени обязан нести маркер: {dup}"
     );
 
-    // Список: новые сверху (ORDER BY id DESC).
+    // Список: новые сверху (ORDER BY id DESC). Миграция V13 сидит
+    // прод-состав (kisa/redmi) — проверяем свои строки поиском.
     let rows = board.list_devices().await.expect("list");
-    assert_eq!(rows.len(), 2);
+    assert!(rows.len() >= 2, "свои две строки присутствуют");
     assert_eq!(rows[0].name, "dev-thinkpad");
     assert_eq!(rows[1].name, "mac-studio-01");
     assert_eq!(rows[0].last_seen_ms, now - 60_000);
+    let first = rows.iter().find(|r| r.id == id1).expect("first row");
+    assert_eq!(first.url, "https://node-a.example");
+    assert!(first.is_default && first.enabled);
+    assert!(first.projects.is_empty());
 
     // Правка имени/конфигурации не трогает метку видения.
     assert!(board
-        .edit_device(id1, Some("mac-studio-01pro"), Some("macOS 15.2 · M2 Ultra"))
+        .edit_device(
+            id1,
+            &edit(
+                Some("mac-studio-01pro"),
+                Some("macOS 15.2 · M2 Ultra"),
+                None,
+                None,
+                None,
+            ),
+        )
         .await
         .expect("edit"));
     let rows = board.list_devices().await.expect("list after edit");
@@ -64,7 +107,7 @@ async fn devices_crud_duplicate_edit_heartbeat_delete() {
 
     // Правка дублем имени — тот же маркер.
     let dup_edit = board
-        .edit_device(id1, Some("dev-thinkpad"), None)
+        .edit_device(id1, &edit(Some("dev-thinkpad"), None, None, None, None))
         .await
         .expect_err("duplicate rename must fail");
     assert!(dup_edit.to_string().contains(DEVICE_NAME_DUPLICATE));
@@ -87,14 +130,14 @@ async fn devices_crud_duplicate_edit_heartbeat_delete() {
     };
     let before = edit_events(&pool).await;
     assert!(board
-        .edit_device(id1, None, None)
+        .edit_device(id1, &no_edit())
         .await
         .expect("empty patch on existing row"));
     assert_eq!(edit_events(&pool).await, before, "пустой патч без события");
 
     // Отсутствующий id: правка и heartbeat — честное «нет».
     assert!(!board
-        .edit_device(999_999, Some("x"), None)
+        .edit_device(999_999, &edit(Some("x"), None, None, None, None),)
         .await
         .expect("edit missing"));
     assert_eq!(
@@ -119,8 +162,8 @@ async fn devices_crud_duplicate_edit_heartbeat_delete() {
     assert!(board.delete_device(id2).await.expect("delete"));
     assert!(!board.delete_device(id2).await.expect("delete again"));
     let rows = board.list_devices().await.expect("list after delete");
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].id, id1);
+    assert!(!rows.iter().any(|r| r.id == id2), "строка удалена");
+    assert!(rows.iter().any(|r| r.id == id1), "первая строка на месте");
 
     cleanup(pool, dbname, admin).await;
 }

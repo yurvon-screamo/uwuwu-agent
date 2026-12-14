@@ -1,6 +1,6 @@
 use uwuwu_ui::api::{
     channel_of_actor, AttachmentRow, CommentRow, ConnectionRow, CronRow, DeviceRow, GoalRow,
-    TaskCard, TaskRow, DEBUG_DEVICES_NOW_MS,
+    SpawnSettings, TaskCard, TaskRow, DEBUG_DEVICES_NOW_MS,
 };
 
 pub fn connection_row(client_id: &str, name: &str, authorized: bool) -> ConnectionRow {
@@ -97,11 +97,27 @@ pub fn goal_row(id: i64, title: &str, status: &str) -> GoalRow {
     }
 }
 
+/// Сид расписания: русская подпись — как отдал бы сервер (S8-контракт,
+/// Low #2508-ревью): снимок обязан показывать её, не фолбэк-сырьё.
+fn cron_schedule_ru(schedule: &str) -> String {
+    if let Some(time) = schedule.strip_prefix("daily ") {
+        return format!("Каждый день {time}");
+    }
+    if let Some(mins) = schedule.strip_suffix('m') {
+        if mins.chars().all(|c| c.is_ascii_digit()) && !mins.is_empty() {
+            return format!("Каждые {mins} мин");
+        }
+    }
+    schedule.to_string()
+}
+
 pub fn cron_row(name: &str, title: &str, schedule: &str) -> CronRow {
     CronRow {
         name: name.into(),
         title: title.into(),
         schedule: schedule.into(),
+        schedule_ru: cron_schedule_ru(schedule),
+        active: true,
         project: "uwuwu".into(),
         agent: Some("developer".into()),
         last_fire_ms: None,
@@ -119,20 +135,28 @@ pub fn device_row(id: i64, name: &str, spec: &str, online: bool, age_secs: i64) 
         spec: spec.into(),
         online,
         last_seen_ms: DEBUG_DEVICES_NOW_MS - age_secs * 1000,
+        url: String::new(),
+        is_default: false,
+        enabled: true,
+        projects: Vec::new(),
     }
 }
 
 /// Три устройства мока Stitch (#2415): детерминированное «виделось»
 /// — 12 сек / 1 мин / 2 дня, как в макете `devices`.
 pub fn device_rows() -> Vec<DeviceRow> {
+    let mut first = device_row(
+        1,
+        "mac-studio-01",
+        "macOS 15.2 · Apple M2 Ultra · 64 GB",
+        true,
+        12,
+    );
+    first.url = "https://opencode.uwuwu.net".to_string();
+    first.is_default = true;
+    first.projects = vec!["uwuwu".to_string()];
     vec![
-        device_row(
-            1,
-            "mac-studio-01",
-            "macOS 15.2 · Apple M2 Ultra · 64 GB",
-            true,
-            12,
-        ),
+        first,
         device_row(
             2,
             "linux-runner-eu",
@@ -148,6 +172,34 @@ pub fn device_rows() -> Vec<DeviceRow> {
             2 * 86_400 + 3_600,
         ),
     ]
+}
+
+/// Карты моделей сидов (#2475): продовая раскладка из spawn_settings.
+pub fn spawn_settings() -> SpawnSettings {
+    let pair = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    SpawnSettings {
+        aliases: pair(&[
+            ("flash", "meta/muse-ember-1.1#high"),
+            ("common", "meta/muse-ember-1.1#high"),
+            ("smart", "meta/muse-ember-1.1#max"),
+        ]),
+        assignments: pair(&[
+            ("default", "common"),
+            ("developer", "flash"),
+            ("plan-reviewer", "smart"),
+            ("code-quality-reviewer", "smart"),
+            ("tester", "flash"),
+            ("test-reviewer", "smart"),
+            ("analyst", "common"),
+            ("analyst-reviewer", "common"),
+            ("dreamer", "flash"),
+        ]),
+    }
 }
 
 /// Длинные значения без пробелов (#2415 приёмка): имя и конфигурация

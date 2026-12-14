@@ -3,6 +3,7 @@
 #   1) сервер мока:  MOCK_MODE=agent MOCK_MCP_TOKEN=$UWUWU_MCP_TOKEN \
 #                     cargo run --bin mock_opencode   (порт 8099)
 #   2) сам сервер:   UWUWU_SERVER_CONFIG=server/ops/config.mock.toml \
+#                     UWUWU_EXECUTOR_URL=http://127.0.0.1:8099 \
 #                     GH_TOKEN=… cargo run --bin uwuwu-server
 # mode=live исполняет конвейер против реальной доски — для полного цикла
 # нужна тестовая доска/строка; observe — только решения в лог.
@@ -10,33 +11,8 @@ mode = "observe"
 poll_sec = 30
 port = 8090
 
-[executor]
-name = "local-mock"
-url = "http://127.0.0.1:8099"
-session_page_limit = 1000
-session_max_pages = 100
-gate_http_timeout_secs = 20
-stale_update_ms = 1800000
-poll_limit = 5
-user_msg_poll_ms = 3000
-list_limit = 10
-# basic-пароль: env UWUWU_OPENCODE_PASSWORD (мок не проверяет — любое)
-
-[executor.model_aliases]
-flash = "opencode-go/hy4-flash-free#high"
-common = "opencode-go/hy4-flash-free#high"
-smart = "zai-coding-plan/glm-5.4#high"
-
-[executor.models]
-default = "flash"
-developer = "flash"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "flash"
-analyst-reviewer = "smart"
-dreamer = "common"
+# basic-пароль: env UWUWU_OPENCODE_PASSWORD (мок не проверяет — любое);
+# адрес мока — env UWUWU_EXECUTOR_URL (#2475, memory-источник сервера).
 
 [policy]
 cup = 7

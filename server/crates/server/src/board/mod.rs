@@ -5,6 +5,8 @@
 pub mod attachments;
 pub mod comments_channel;
 pub mod fields;
+pub mod fields_device_bindings;
+pub mod fields_device_routes;
 pub mod fields_devices;
 pub mod fields_goals;
 pub mod fields_store;
@@ -13,6 +15,8 @@ pub mod repo_read;
 pub mod repo_repair;
 pub mod repo_write;
 pub mod repo_write2;
+pub mod review_guard;
+pub mod session_lookup;
 pub mod wakeup;
 
 use crate::db;

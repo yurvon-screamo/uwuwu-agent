@@ -3,6 +3,7 @@
 
 use super::attachments::{AttachmentMeta, AttachmentUseCase};
 use crate::attachment_meta::AttachmentState;
+use crate::blobs::BlobStream;
 use crate::error::{UsecaseError, UsecaseResult};
 use uwuwu_domain::AttachmentId;
 
@@ -12,8 +13,12 @@ impl AttachmentUseCase {
         self.meta_inner(repo, id).await
     }
 
-    /// Байты только `ready`-вложения, через чтение с капом вложений.
-    pub async fn bytes(&self, id: &AttachmentId) -> UsecaseResult<(AttachmentMeta, Vec<u8>)> {
+    /// Поток байтов только `ready`-вложения (#2484): объект не
+    /// материализуется в память — потребитель тянет чанки стрима.
+    pub async fn open_ready(
+        &self,
+        id: &AttachmentId,
+    ) -> UsecaseResult<(AttachmentMeta, Option<u64>, BlobStream)> {
         let (store, repo) = self.parts()?;
         let meta = self.meta_inner(repo, id).await?;
         if meta.state != AttachmentState::Ready {
@@ -24,8 +29,11 @@ impl AttachmentUseCase {
             )));
         }
         let key = Self::key_of(&meta)?;
-        let bytes = store.get_bounded(&key, self.attachment_max_bytes()).await?;
-        Ok((meta, bytes))
+        // Declared возвращается наружу (#2484 Low ревью): Content-Length
+        // отдачи обязан следовать за живым объектом, а не метой, которая
+        // могла разойтись при перезаписи объекта под тем же ключом.
+        let (declared, stream) = store.open_stream(&key, self.attachment_max_bytes()).await?;
+        Ok((meta, declared, stream))
     }
 
     /// Предварительная проверка перед мутацией носителя: каждый id

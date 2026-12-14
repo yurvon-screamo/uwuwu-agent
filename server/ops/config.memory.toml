@@ -6,11 +6,12 @@
 # Переменная доминирует над mode = "live" в этом файле. Принимаются только точные
 # observe и live; любое другое значение тихо даёт live с реальными checkout/env_root.
 # Режим подтверждай строкой server.started в логе (cargo run печатает Finished/Running раньше).
-# Без мока на 8099 в логе будут WARN sessions.list_reachable_failed каждый тик и один
+# Без мока в логе будут WARN sessions.list_reachable_failed каждый тик и один
 # executor.unavailable_unnotified — это read-only, мутаций нет.
 # Live — только через ops/stand/e2e.sh: он поднимает мок на прогонном порту и сам
 # ставит пароль опенкода и переменную режима. Ручного live по этой шапке нет.
-# Если задан UWUWU_EXECUTOR_URL, он перекрывает [executor].url ниже.
+# Memory-источник маршрутов (#2475): адрес мока задаёт UWUWU_EXECUTOR_URL;
+# без него — мёртвый loopback-плейсхолдер (тот самый WARN выше).
 #
 # Запуск из каталога server/ (воркспейс server/Cargo.toml):
 #   UWUWU_SERVER_CONFIG=ops/config.memory.toml UWUWU_HUB_DRIVER=memory \
@@ -20,33 +21,6 @@
 mode = "live"
 poll_sec = 10
 port = 8090
-
-[executor]
-name = "local-mock"
-url = "http://127.0.0.1:8099"
-session_page_limit = 1000
-session_max_pages = 100
-gate_http_timeout_secs = 20
-stale_update_ms = 1800000
-poll_limit = 5
-user_msg_poll_ms = 3000
-list_limit = 10
-
-[executor.model_aliases]
-flash = "opencode-go/hy4-flash-free#high"
-common = "opencode-go/hy4-flash-free#high"
-smart = "zai-coding-plan/glm-5.4#high"
-
-[executor.models]
-default = "flash"
-developer = "flash"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "flash"
-analyst-reviewer = "smart"
-dreamer = "common"
 
 [policy]
 cup = 7

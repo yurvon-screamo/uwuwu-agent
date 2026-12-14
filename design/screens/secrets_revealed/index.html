@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html class="dark" lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta content="width=device-width, initial-scale=1.0" name="viewport">
+  <title>uwuwu — Секреты</title>
+  <link href="https://fonts.googleapis.com" rel="preconnect">
+  <link crossorigin href="https://fonts.gstatic.com" rel="preconnect">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
+    body { overscroll-behavior: none; }
+    ::-webkit-scrollbar { display: none; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
+    [hidden] { display: none !important; }
+    .glass-orb-1 {
+      background: radial-gradient(circle at 32% 28%, rgba(237, 240, 243, 0.16) 0%, rgba(143, 209, 181, 0.20) 36%, rgba(126, 182, 247, 0.06) 70%, transparent 100%);
+      box-shadow: inset 0 0 64px rgba(143, 209, 181, 0.16), 0 0 90px rgba(143, 209, 181, 0.10);
+      filter: blur(2px);
+    }
+    .glass-orb-2 {
+      background: radial-gradient(circle at 68% 30%, rgba(237, 240, 243, 0.14) 0%, rgba(126, 182, 247, 0.20) 38%, rgba(196, 165, 245, 0.08) 72%, transparent 100%);
+      box-shadow: inset 0 0 56px rgba(126, 182, 247, 0.16), 0 0 80px rgba(126, 182, 247, 0.10);
+      filter: blur(3px);
+    }
+    .glass-orb-3 {
+      background: radial-gradient(circle at 40% 35%, rgba(237, 240, 243, 0.12) 0%, rgba(196, 165, 245, 0.18) 40%, rgba(143, 209, 181, 0.06) 74%, transparent 100%);
+      box-shadow: inset 0 0 48px rgba(196, 165, 245, 0.14), 0 0 70px rgba(196, 165, 245, 0.10);
+      filter: blur(2.5px);
+    }
+  </style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+</head>
+<body class="bg-surface font-body text-body-md text-on-surface antialiased min-h-screen selection:bg-primary/20 selection:text-primary relative">
+
+  <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+    <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
+    <div class="absolute top-[28%] right-[6%] w-[500px] h-[500px] rounded-full bg-secondary/10 blur-[125px]"></div>
+    <div class="absolute -bottom-32 left-[30%] w-[480px] h-[480px] rounded-full bg-tertiary/10 blur-[125px]"></div>
+    <div class="absolute top-[10%] right-[14%] w-[380px] h-[380px] rounded-full backdrop-blur-2xl glass-orb-1 opacity-50"></div>
+    <div class="absolute top-[42%] left-[12%] w-[320px] h-[320px] rounded-full backdrop-blur-2xl glass-orb-2 opacity-45"></div>
+    <div class="absolute bottom-[8%] right-[24%] w-[260px] h-[260px] rounded-full backdrop-blur-2xl glass-orb-3 opacity-45"></div>
+  </div>
+
+  <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
+    <div class="h-full w-full px-6 flex items-center justify-between">
+      <div class="flex items-center gap-6">
+        <a href="../projects/index.html" aria-label="Все проекты" class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 text-on-surface-variant hover:text-on-surface font-body text-xs font-medium transition-colors rounded shrink-0">
+          <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+          <span class="hidden sm:inline">Проекты</span>
+        </a>
+        <div class="relative" id="project-switcher-wrap">
+          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded" type="button">
+            <span class="font-label text-label-sm text-primary">◈</span>
+            <span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span>
+            <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
+          </button>
+          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-56 bg-surface-container border border-outline-variant shadow-2xl z-50 py-1 rounded" role="listbox" aria-label="Выбор проекта">
+            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer rounded">
+              <span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span>
+              <span class="material-symbols-outlined text-[15px]">check</span>
+            </button>
+            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
+              <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span>
+            </button>
+            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
+              <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
+            </button>
+          </div>
+        </div>
+        <nav class="flex items-center gap-1">
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../docs/index.html">Документация</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium rounded" href="../secrets/index.html">Секреты</a>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="w-full min-h-screen pt-12 relative z-10">
+    <div class="w-full max-w-5xl mx-auto px-6 py-8">
+      <header class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+        <div class="flex items-baseline gap-3">
+          <h1 class="font-headline text-headline-lg text-on-surface font-semibold tracking-tight">Секреты</h1>
+          <span id="secrets-count" class="font-label text-label-md text-on-surface-variant">4 секрета</span>
+        </div>
+        <button onclick="openSecretModal()" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
+          <span class="material-symbols-outlined text-[16px]">add</span>
+          <span>Новый секрет</span>
+        </button>
+      </header>
+
+      <div id="secrets-list" class="flex flex-col gap-2"></div>
+    </div>
+  </main>
+
+  <!-- Модальное окно создания / редактирования секрета -->
+  <div id="secret-modal" class="hidden fixed inset-0 z-50 bg-surface/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="secret-modal-title">
+    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+        <h2 id="secret-modal-title" class="font-headline text-title-md text-on-surface">Новый секрет</h2>
+        <button onclick="closeSecretModal()" type="button" aria-label="Закрыть" class="p-1 text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <form onsubmit="saveSecret(event)" class="p-6 flex flex-col gap-4">
+        <div>
+          <label for="secret-name-input" class="block font-label text-label-md text-on-surface-variant mb-1.5">Название</label>
+          <input id="secret-name-input" type="text" required placeholder="Например: OPENAI_API_KEY" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+        </div>
+        <div>
+          <label for="secret-desc-input" class="block font-label text-label-md text-on-surface-variant mb-1.5">Описание</label>
+          <input id="secret-desc-input" type="text" required placeholder="Для чего используется секрет в проекте" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+        </div>
+        <div>
+          <label for="secret-val-input" class="block font-label text-label-md text-on-surface-variant mb-1.5">Значение</label>
+          <div class="relative flex items-center">
+            <input id="secret-val-input" type="password" required placeholder="sk-..." class="w-full pl-3 pr-10 py-2 bg-surface-container-low border border-outline-variant font-label text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+            <button type="button" onclick="toggleModalValueVisibility()" aria-label="Показать или скрыть значение" class="absolute right-2 p-1 text-outline hover:text-on-surface transition-colors cursor-pointer">
+              <span id="secret-modal-eye" class="material-symbols-outlined text-[17px]">visibility</span>
+            </button>
+          </div>
+        </div>
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5">
+          <button type="button" onclick="closeSecretModal()" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
+            Отмена
+          </button>
+          <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
+            Сохранить
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модальное окно подтверждения удаления -->
+  <div id="delete-secret-modal" class="hidden fixed inset-0 z-50 bg-surface/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="delete-secret-title">
+    <div class="w-full max-w-md bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+        <h2 id="delete-secret-title" class="font-headline text-title-md text-on-surface">Удалить секрет?</h2>
+        <button onclick="closeDeleteModal()" type="button" aria-label="Закрыть" class="p-1 text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="p-6 flex flex-col gap-4">
+        <p class="text-body-sm text-on-surface-variant leading-relaxed">
+          Секрет <span id="delete-secret-name" class="font-label text-on-surface"></span> будет удалён из проекта. Задачи, использующие эту переменную, потеряют к ней доступ.
+        </p>
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5">
+          <button type="button" onclick="closeDeleteModal()" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
+            Отмена
+          </button>
+          <button type="button" onclick="confirmDeleteSecret()" class="px-4 py-2 bg-error/15 border border-error/45 text-error font-body text-body-sm font-medium hover:bg-error/25 transition-colors cursor-pointer rounded">
+            Удалить
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SECRETS = [
+      {
+        id: 1,
+        name: 'OPENAI_API_KEY',
+        description: 'Ключ для запуска воркеров и ночного аудита кода в конвейере uwuwu.',
+        value: 'sk-proj-9fK2mL8xP4qR7vW1zA6nB3cT5yH0jD8e'
+      },
+      {
+        id: 2,
+        name: 'GITHUB_APP_TOKEN',
+        description: 'Токен приложения для создания веток, PR и чтения статусов проверок.',
+        value: 'ghs_8xK4mN9pQ2rT7vW3yZ6bC1dF5hJ0lM8n'
+      },
+      {
+        id: 3,
+        name: 'SENTRY_AUTH_TOKEN',
+        description: 'Чтение новых инцидентов и трассировок для ночного крона разбора ошибок.',
+        value: 'sntrys_eyJpYXQiOjE3MzM5MjAwMDAsInVybCI6Imh0dHBzOi8vc2VudHJ5LmlvIn0_'
+      },
+      {
+        id: 4,
+        name: 'DATABASE_URL',
+        description: 'Строка подключения к основной базе PostgreSQL проекта.',
+        value: 'postgres://uwuwu_app:p9X#mK2vL8qR4@db.internal:5432/uwuwu_prod'
+      }
+    ];
+
+    const revealedIds = new Set([1]);
+    let copiedId = 2;
+    let editingSecretId = null;
+    let deletingSecretId = null;
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function pluralizeSecrets(n) {
+      const mod10 = n % 10;
+      const mod100 = n % 100;
+      if (mod10 === 1 && mod100 !== 11) return `${n} секрет`;
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return `${n} секрета`;
+      return `${n} секретов`;
+    }
+
+    function renderSecrets() {
+      const list = document.getElementById('secrets-list');
+      const countEl = document.getElementById('secrets-count');
+      if (countEl) countEl.textContent = pluralizeSecrets(SECRETS.length);
+
+      if (SECRETS.length === 0) {
+        list.innerHTML = '<div class="py-12 text-center border border-outline-variant bg-surface-container/60 text-body-sm text-on-surface-variant rounded">В проекте пока нет секретов</div>';
+        return;
+      }
+
+      list.innerHTML = SECRETS.map(sec => {
+        const isRevealed = revealedIds.has(sec.id);
+        const isCopied = copiedId === sec.id;
+        const displayValue = isRevealed ? escapeHtml(sec.value) : '••••••••••••••••';
+
+        return `
+          <article class="bg-surface-container/80 backdrop-blur-md border border-outline-variant px-4 py-3 flex flex-col gap-1.5 rounded">
+            <div class="flex items-center justify-between gap-4">
+              <div class="flex items-center gap-3 min-w-0">
+                <h2 class="font-label text-body-md text-on-surface font-medium tracking-tight shrink-0">${escapeHtml(sec.name)}</h2>
+                <code class="px-2 py-0.5 bg-surface-container-low border border-outline-variant rounded font-label text-label-sm ${isRevealed ? 'text-on-surface' : 'text-outline'} truncate select-all max-w-[340px]">${displayValue}</code>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="toggleReveal(${sec.id})" class="inline-flex items-center gap-1 px-2 py-1 text-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
+                  <span class="material-symbols-outlined text-[15px]">${isRevealed ? 'visibility_off' : 'visibility'}</span>
+                  <span>${isRevealed ? 'Скрыть' : 'Показать'}</span>
+                </button>
+                <button type="button" onclick="copySecret(${sec.id})" class="inline-flex items-center gap-1 px-2 py-1 text-xs ${isCopied ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'} transition-colors cursor-pointer rounded">
+                  <span class="material-symbols-outlined text-[15px]">${isCopied ? 'check' : 'content_copy'}</span>
+                  <span>${isCopied ? 'Скопировано' : 'Копировать'}</span>
+                </button>
+                <span class="w-px h-4 bg-outline-variant mx-1"></span>
+                <button type="button" onclick="openSecretModal(${sec.id})" aria-label="Изменить секрет" title="Изменить" class="p-1 text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
+                  <span class="material-symbols-outlined text-[16px]">edit</span>
+                </button>
+                <button type="button" onclick="openDeleteModal(${sec.id})" aria-label="Удалить секрет" title="Удалить" class="p-1 text-outline hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
+                  <span class="material-symbols-outlined text-[16px]">delete</span>
+                </button>
+              </div>
+            </div>
+            <p class="text-body-sm text-on-surface-variant leading-snug truncate">${escapeHtml(sec.description)}</p>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function toggleReveal(id) {
+      if (revealedIds.has(id)) revealedIds.delete(id);
+      else revealedIds.add(id);
+      renderSecrets();
+    }
+
+    function copySecret(id) {
+      const sec = SECRETS.find(s => s.id === id);
+      if (!sec) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(sec.value).catch(() => {});
+      }
+      copiedId = id;
+      renderSecrets();
+      setTimeout(() => {
+        if (copiedId === id) {
+          copiedId = null;
+          renderSecrets();
+        }
+      }, 1500);
+    }
+
+    function openSecretModal(id = null) {
+      editingSecretId = id;
+      const modal = document.getElementById('secret-modal');
+      const title = document.getElementById('secret-modal-title');
+      const nameInput = document.getElementById('secret-name-input');
+      const descInput = document.getElementById('secret-desc-input');
+      const valInput = document.getElementById('secret-val-input');
+      const eye = document.getElementById('secret-modal-eye');
+
+      valInput.type = 'password';
+      eye.textContent = 'visibility';
+
+      if (id !== null) {
+        const sec = SECRETS.find(s => s.id === id);
+        if (!sec) return;
+        title.textContent = 'Изменить секрет';
+        nameInput.value = sec.name;
+        descInput.value = sec.description;
+        valInput.value = sec.value;
+      } else {
+        title.textContent = 'Новый секрет';
+        nameInput.value = '';
+        descInput.value = '';
+        valInput.value = '';
+      }
+
+      modal.classList.remove('hidden');
+      nameInput.focus();
+    }
+
+    function closeSecretModal() {
+      document.getElementById('secret-modal').classList.add('hidden');
+      editingSecretId = null;
+    }
+
+    function toggleModalValueVisibility() {
+      const input = document.getElementById('secret-val-input');
+      const eye = document.getElementById('secret-modal-eye');
+      if (input.type === 'password') {
+        input.type = 'text';
+        eye.textContent = 'visibility_off';
+      } else {
+        input.type = 'password';
+        eye.textContent = 'visibility';
+      }
+    }
+
+    function saveSecret(e) {
+      e.preventDefault();
+      const name = document.getElementById('secret-name-input').value.trim();
+      const description = document.getElementById('secret-desc-input').value.trim();
+      const value = document.getElementById('secret-val-input').value;
+      if (!name || !value) return;
+
+      if (editingSecretId !== null) {
+        const sec = SECRETS.find(s => s.id === editingSecretId);
+        if (sec) {
+          sec.name = name;
+          sec.description = description;
+          sec.value = value;
+        }
+      } else {
+        const nextId = SECRETS.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+        SECRETS.unshift({ id: nextId, name, description, value });
+      }
+      closeSecretModal();
+      renderSecrets();
+    }
+
+    function openDeleteModal(id) {
+      const sec = SECRETS.find(s => s.id === id);
+      if (!sec) return;
+      deletingSecretId = id;
+      document.getElementById('delete-secret-name').textContent = sec.name;
+      document.getElementById('delete-secret-modal').classList.remove('hidden');
+    }
+
+    function closeDeleteModal() {
+      document.getElementById('delete-secret-modal').classList.add('hidden');
+      deletingSecretId = null;
+    }
+
+    function confirmDeleteSecret() {
+      if (deletingSecretId !== null) {
+        const idx = SECRETS.findIndex(s => s.id === deletingSecretId);
+        if (idx !== -1) SECRETS.splice(idx, 1);
+      }
+      closeDeleteModal();
+      renderSecrets();
+    }
+
+    function toggleProjectMenu(e) {
+      e.stopPropagation();
+      const menu = document.getElementById('project-switcher-menu');
+      const btn = document.getElementById('project-switcher-btn');
+      const isHidden = menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', !isHidden);
+      btn.setAttribute('aria-expanded', String(isHidden));
+    }
+
+    function selectProject(name) {
+      document.getElementById('active-project-name').textContent = name;
+      document.getElementById('project-switcher-menu').classList.add('hidden');
+      document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('project-switcher-wrap');
+      if (wrap && !wrap.contains(e.target)) {
+        document.getElementById('project-switcher-menu').classList.add('hidden');
+        document.getElementById('project-switcher-btn').setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeSecretModal();
+        closeDeleteModal();
+      }
+    });
+
+    renderSecrets();
+  </script>
+</body>
+</html>

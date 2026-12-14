@@ -70,6 +70,14 @@ jobs:
             designsync=false
             while IFS= read -r f; do
               case "$f" in
+                # Контур конфига стендов (#2485): boundary-смоук среза в
+                # stand-shell джобе обязан ехать на PR, ломающих рецепты, —
+                # иначе дрейф валидации виден только на master-push. Точные
+                # пути — ВЫШЕ generic server/crates/*: case берёт первое
+                # совпадение. config.example.toml осознанно не включён
+                # (док-пример, не рецепт; остаток записан в теле #2485).
+                server/crates/server/src/config.rs) rust=true; stand=true ;;
+                server/config.toml|server/ops/config.memory.toml|server/ops/config.memory-multi.toml|server/ops/config.mock.toml) stand=true ;;
                 server/crates/*|server/Cargo.toml|server/Cargo.lock) rust=true ;;
                 # Пины prompt_carrier читают эти доки — без rust-области
                 # на docs-PR они в CI не бегают (#2314, хвост #1359).
@@ -251,13 +259,48 @@ jobs:
       # Софтверный Vulkan (lavapipe): без адаптера снимковые тесты в CI
       # краснеют, а не скипаются (#2391, S1) — скип без адаптера был
       # ложной зеленью. Проба vulkaninfo в логе — доказательство адаптера.
+      # Mesa поднимаем из kisak PPA (#2441): стоковая 26.2.4 сегфолтилась
+      # в snapshot-бинарях на параллельных wgpu-устройствах. PPA для
+      # resolute отдаёт пустой amd64v3-индекс, apt выбирает стоковую —
+      # поэтому дебы качаем напрямую из пула PPA по Packages-индексу.
       - name: lavapipe (софтверный Vulkan)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
+          cd /tmp
+          curl -fsSL -o kisak-packages.gz https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
+          for pkg in mesa-vulkan-drivers mesa-libgallium; do
+            fn=$(zcat kisak-packages.gz | grep "^Filename:.*${pkg}_" | head -1 | cut -d' ' -f2 || true)
+            if [ -z "$fn" ]; then echo "kisak $pkg не найден в индексе PPA — падаем громко, не молча на стоковой mesa"; exit 1; fi
+            sha=$(zcat kisak-packages.gz | grep -A5 "^Filename: $fn\$" | grep "^SHA256:" | head -1 | awk '{print $2}' || true)
+            if [ -z "$sha" ]; then echo "SHA256 для $fn не найден в индексе PPA"; exit 1; fi
+            curl -fsSL -O "https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/$fn"
+            echo "$sha  $(basename "$fn")" | sha256sum -c -
+          done
+          sudo dpkg -i mesa-vulkan-drivers_*_amd64.deb mesa-libgallium_*_amd64.deb || sudo apt-get install -y -fqq
+          dpkg -l mesa-vulkan-drivers | tail -1
           vulkaninfo --summary | head -40
+      # Основной контур без снимковых бинарей (#2470, S0а): проброс
+      # `-- --skip snapshot` ломает cucumber-бинарь documentation
+      # («unexpected argument», harness=false), поэтому таргеты
+      # перечислены явно; снимковые бинари идут отдельным шагом ниже.
+      # Полноту списка пинит ci_ui_gate по файлам tests/*.rs.
       - name: cargo test (ui)
-        run: cd server/ui && cargo test
+        run: cd server/ui && cargo test --lib --test audit_2443_regressions --test auto_poll --test card_header_mobile --test card_params_geometry --test ci_ui_gate --test comment_channel_fallback --test connections --test doc_contract --test documentation --test modal_geometry --test reason_modal --test schedule_overflow --test serial_lock --test snapshot_step_contract --test wiki_header_overflow
+      # Стенд повтора снимков (#2470): контракт скрипта доказывается
+      # стабами без GPU до его использования в снимковом шаге ниже.
+      - name: snapshot-retry стенд-тест
+        run: bash server/ui/snapshot-retry.test.sh
+      # Декодер попксельной дельты (#2508 S0): синтетические PNG по всем
+      # фильтрам строк — без GPU и сети, stdlib-only.
+      - name: snapshot_delta стенд-тест
+        run: python3 server/ui/tests/snapshot_delta_test.py
+      # Снимковые бинари изолированы (#2470): ровно один повтор только
+      # по сигнатуре SIGSEGV (signal: 11, SIGSEGV), mismatch краснеет
+      # с первого раза; --test-threads=1 — второй рубеж после мьютекса
+      # в run_snapshot_by_id.
+      - name: cargo test (ui snapshots)
+        run: cd server/ui && bash snapshot-retry.sh cargo test --test snapshot_board --test snapshot_screens -- --test-threads=1
       # Стенд wait-live-wasm.sh (#2418): локальный HTTP на python3 раннера,
       # сети наружу не требует; джоба и так только на server/ui/*-изменениях.
       - name: wait-live-wasm стенд-тест
@@ -344,12 +387,36 @@ jobs:
       - name: qlty check
         run: $HOME/.qlty/bin/qlty check --no-fix --no-progress --upstream origin/master
 
+  migration-number-gate:
+    # Гейт номера миграции (#2488): новый файл миграции обязан быть выше
+    # максимума базовой ветки — иначе refinery откажет на старте прода
+    # (#2444, crash-loop). Без джобы changes: проверка мгновенная, а PR с
+    # миграцией не должен зависеть от area-фильтров. На push в master и
+    # workflow_dispatch базы для сравнения нет по определению — проход
+    # с пометкой в логе; shell-тест скрипта бежит всегда.
+    name: migration number gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: migration number gate tests
+        run: bash server/ops/check-migration-numbers.test.sh
+      - name: migration number gate
+        if: github.event_name == 'pull_request'
+        run: bash server/ops/check-migration-numbers.sh "origin/${{ github.base_ref }}"
+      - name: migration number gate (no base)
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "событие ${{ github.event_name }} — базы для сравнения нет, гейт пройден как no-op (тест выше зелёный)"
+
   # Агрегатор: держит required-контекст «CI» (branch protection матчит
   # имя) — краснеет от любого упавшего входа, пропускает скипнутые
   # (path-фильтр: область не затронута), сам ничего не исполняет.
   CI:
     name: CI
-    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty]
+    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
@@ -367,8 +434,9 @@ jobs:
           UI: ${{ needs.ui.result }}
           DESIGN_SYNC: ${{ needs.design-sync.result }}
           QLTY: ${{ needs.qlty.result }}
+          MIGRATION_NUMBER_GATE: ${{ needs.migration-number-gate.result }}
         run: |
-          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI DESIGN_SYNC QLTY; do
+          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI DESIGN_SYNC QLTY MIGRATION_NUMBER_GATE; do
             r="${!name}"
             case "$r" in
               success|skipped) ;;
