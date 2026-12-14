@@ -72,7 +72,9 @@ impl PostgresBoard {
     /// Список устройств: новые сверху (`ORDER BY id DESC`, как
     /// `unshift` в моке Stitch).
     pub async fn list_devices(&self) -> UsecaseResult<Vec<DeviceRow>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.fields_devices")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query(
                 "SELECT id, name, spec, last_seen_ms, url, is_default, enabled \
@@ -120,7 +122,9 @@ impl PostgresBoard {
         is_default: bool,
         now_ms: i64,
     ) -> UsecaseResult<i64> {
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(self.pool(), "board.fields_devices")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         if is_default {
@@ -162,7 +166,9 @@ impl PostgresBoard {
     /// Heartbeat продюсера узла (#2415 контракт 1а): обновляет метку
     /// видения; будущий продюсер на узлах — отдельная строка.
     pub async fn heartbeat_device(&self, id: i64, now_ms: i64) -> UsecaseResult<Option<i64>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.fields_devices")
+            .await
+            .map_err(db::map_err)?;
         let row = client
             .query_opt(
                 "UPDATE devices SET last_seen_ms = $1 WHERE id = $2 RETURNING last_seen_ms",

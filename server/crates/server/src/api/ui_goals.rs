@@ -20,7 +20,7 @@ pub(crate) async fn list_goals(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    let client = match ui.pg.pool().get().await {
+    let client = match crate::db::checkout(ui.pg.pool(), "api.ui_goals").await {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
@@ -159,7 +159,7 @@ async fn goal_project(
     project: String,
     id: i64,
 ) -> Result<bool, Box<axum::response::Response>> {
-    let client = match ui.pg.pool().get().await {
+    let client = match crate::db::checkout(ui.pg.pool(), "api.ui_goals").await {
         Ok(c) => c,
         Err(e) => {
             return Err(Box::new(err(

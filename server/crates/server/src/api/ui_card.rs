@@ -18,7 +18,7 @@ pub(crate) async fn task_card(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    let client = match ui.pg.pool().get().await {
+    let client = match crate::db::checkout(ui.pg.pool(), "api.ui_card").await {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };

@@ -52,7 +52,9 @@ impl PostgresBoard {
     pub async fn get_spawn_settings(
         &self,
     ) -> UsecaseResult<Option<(HashMap<String, String>, HashMap<String, String>)>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.fields_device_bindings")
+            .await
+            .map_err(db::map_err)?;
         let row = client
             .query_opt(
                 "SELECT aliases_json, assignments_json FROM spawn_settings WHERE id = 1",
@@ -76,7 +78,9 @@ impl PostgresBoard {
         aliases: &HashMap<String, String>,
         assignments: &HashMap<String, String>,
     ) -> UsecaseResult<()> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.fields_device_bindings")
+            .await
+            .map_err(db::map_err)?;
         let aliases_json = serde_json::to_string(aliases).map_err(|e| db::err(e.to_string()))?;
         let assignments_json =
             serde_json::to_string(assignments).map_err(|e| db::err(e.to_string()))?;
