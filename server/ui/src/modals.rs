@@ -805,8 +805,12 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                         theme::TEXT_DIM
                     };
                     ui.label(RichText::new(dot).color(dot_c));
+                    // Подпись переносится внутри ячейки (wrap_mode стиля):
+                    // неперемещающийся selectable_label задавал фрейму
+                    // min-width по тексту и расшарял трети (баг тестера).
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                     let resp = ui
-                        .selectable_label(false, RichText::new(title).size(13.0).color(theme::TEXT))
+                        .selectable_label(false, RichText::new(title).size(12.5).color(theme::TEXT))
                         .accessible_name(accessible);
                     if resp.clicked() {
                         *mode = *value;
@@ -825,7 +829,10 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
     } else {
         // Ряд с зазорами эталона (#2531 Low 2): ui.columns(3) без
         // межколоночного интервала слипал рамки в одну плашку.
-        ui.horizontal(|ui| {
+        // horizontal_top: обычный horizontal центрирует аллокации
+        // высоты 0 по высоте ряда — карточки вставали лесенкой
+        // (баг тестера раунда 1).
+        ui.horizontal_top(|ui| {
             let cell = (ui.available_width() - 16.0) / 3.0;
             for (value, title, subtitle, accessible) in &cards {
                 ui.allocate_ui_with_layout(
