@@ -45,6 +45,7 @@ async fn hung_endpoint_times_out_at_blob_get_budget() {
         presign_put_ttl_secs: 5 * 60,
         put_sign_ttl_secs: 60,
         attachment_max_bytes: 100 * 1024 * 1024,
+        attachment_gc_ttl_secs: 604_800,
     })
     .expect("config");
     let key = BlobKey::parse("blobs/uwuwu/misc/a1b2c3d4-hang.txt").expect("ключ");
@@ -128,6 +129,7 @@ async fn live_probe_tigris_get_roundtrip_on_real_bucket() {
         presign_put_ttl_secs: 5 * 60,
         put_sign_ttl_secs: 60,
         attachment_max_bytes: 100 * 1024 * 1024,
+        attachment_gc_ttl_secs: 604_800,
     })
     .expect("config");
     let key = BlobKey::parse(&format!(

@@ -70,56 +70,6 @@ impl App {
         }
     }
 
-    /// Шапка карточки: действия владельца по статусу (#2373, слово владельца):
-    /// Todo/Wait — в работу и закрыть; аналитика и работа — ничего;
-    /// Needs attention — в работу (через причину) и закрыть; Review —
-    /// вернуть в работу и закрыть; Done — только вернуть в работу.
-    /// Стиль кнопок — макет (#2370); удаление — тихой текстовой справа.
-    fn card_header(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        // Переносимый ряд (#2393): число кнопок зависит от статуса,
-        // на узкой ширине ряд шире вьюпорта — без wrap egui срезает
-        // край. Влезающий ряд остаётся одной строкой, «Удалить» —
-        // справа на своей строке. RTL-блок сам не переносится: когда
-        // остаток текущей строки уже кнопки, она уезжает за край и
-        // перекрывает соседа (проба тестера #2393 на 390/470px) —
-        // тогда удаление идёт обычным потоком, и wrap переносит его
-        // на следующую строку. Ширина кнопки меряется тем же
-        // шрифтом, что рисует текстовая кнопка (стиль Body).
-        ui.horizontal_wrapped(|ui| {
-            let show_close = self.status_primary(ui, card);
-            if show_close {
-                self.close_button(ui, card);
-            }
-            let label = if card.status == "Deleted" {
-                "Восстановить"
-            } else {
-                "Удалить"
-            };
-            let font = ui
-                .style()
-                .text_styles
-                .get(&egui::TextStyle::Body)
-                .cloned()
-                .unwrap_or_else(|| egui::FontId::proportional(14.0));
-            let text_w = ui.ctx().fonts_mut(|f| {
-                f.layout_no_wrap(label.to_string(), font, egui::Color32::WHITE)
-                    .size()
-                    .x
-            });
-            let need = text_w + ui.spacing().button_padding.x * 2.0 + 4.0;
-            // available_width внутри wrapped — ширина контейнера,
-            // не остаток строки: остаток считаем от курсора.
-            let remaining = ui.max_rect().right() - ui.cursor().min.x;
-            if remaining >= need {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.header_delete(ui, card);
-                });
-            } else {
-                self.header_delete(ui, card);
-            }
-        });
-    }
-
     /// Статусное главное действие шапки (#2373, канон домена): каждая
     /// легальная следующая стадия — кнопка; невозможных кнопок нет.
     /// Из Needs attention — только в стадию-источник и через причину.
@@ -182,10 +132,13 @@ impl App {
         &self,
         ui: &mut egui::Ui,
         card: &crate::api::TaskCard,
-        _label_id: egui::Id,
+        label_id: egui::Id,
     ) -> egui::Rect {
+        // Значение статуса — plain-цветной текст (S7 #2508), не пилюля.
         let accent = theme::status_accent(&card.status);
-        crate::widgets::pill(ui, status_label(&card.status), &theme::pill(accent)).rect
+        ui.label(RichText::new(status_label(&card.status)).color(accent))
+            .labelled_by(label_id)
+            .rect
     }
 
     fn params_patch(&self, card: &crate::api::TaskCard, mut body: serde_json::Value) {
@@ -262,7 +215,7 @@ impl App {
                     w.bg_fill = bg;
                     w.weak_bg_fill = bg;
                     w.bg_stroke = egui::Stroke::new(1.0, border);
-                    w.corner_radius = egui::CornerRadius::same(12);
+                    w.corner_radius = egui::CornerRadius::same(4);
                 }
                 egui::ComboBox::from_id_salt(cfg.id)
                     .selected_text(RichText::new(selected).color(color))
@@ -328,14 +281,18 @@ impl App {
         });
     }
 
-    /// Строка параметров «да/нет» пилюлей (Прямая, Факт-трек).
+    /// Строка параметров «да/нет» plain-текстом (S7 #2508): «да» —
+    /// mint, «нет» — приглушённо; пилюль в параметрах больше нет.
     fn param_yes_no(ui: &mut egui::Ui, label: &str, yes: bool) {
-        Self::param_row(ui, label, |ui, _lab| {
-            if yes {
-                crate::widgets::pill(ui, "да", &theme::pill(theme::MINT)).rect
+        Self::param_row(ui, label, |ui, lab| {
+            let (text, color) = if yes {
+                ("да", theme::MINT)
             } else {
-                crate::widgets::pill(ui, "нет", &theme::pill_dim()).rect
-            }
+                ("нет", theme::TEXT_DIM)
+            };
+            ui.label(RichText::new(text).color(color))
+                .labelled_by(lab)
+                .rect
         });
     }
 
@@ -355,7 +312,7 @@ impl App {
         let btn = egui::Button::new(RichText::new(text).color(pill.fg))
             .fill(pill.bg)
             .stroke(egui::Stroke::new(1.0, pill.border))
-            .corner_radius(egui::CornerRadius::same(12));
+            .corner_radius(egui::CornerRadius::same(4));
         // Высота слота строки Параметров (~26px, D1): кнопка дефолтной
         // высоты 34 налезала на соседей — тот же локальный стиль, что
         // у комбо-пилюль (interact 20, padding y=2).
@@ -422,7 +379,7 @@ impl App {
         let resp = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::ZERO)
+            .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 // Шаг строк макета ~26px (D1 #2425): вертикальный
@@ -448,9 +405,9 @@ impl App {
                     )
                 });
                 let depth = param_or(&card.depth, "full");
-                // Порядок строк — эталон task_status_* (#2425): Статус,
-                // Тип, Глубина, Приоритет, Сложность, Прямая, Автомерж,
-                // Ветка, PR, Факт-трек.
+                // Порядок строк — эталон task_status_* (#2425, S7 #2508):
+                // Статус, Тип, Глубина, Приоритет, Сложность, Прямая,
+                // Автомерж, Ветка, PR. Строки «Факт-трек» в эталоне нет.
                 Self::param_row(ui, "Глубина", |ui, lab| {
                     self.params_enum(
                         ui,
@@ -498,22 +455,25 @@ impl App {
                 });
                 Self::params_branch(ui, card);
                 Self::params_pr(ui, card);
-                // D2 #2425: строка «Факт-трек» макета. Сырьё домена —
-                // глубина: класс fact_track выведен, его наследник —
-                // depth fast (#2163); показываем производное, не поле
-                // которого в API больше нет.
-                Self::param_yes_no(ui, "Факт-трек", card.depth == "fast");
             });
         resp.response.rect
     }
 
     /// Панель секции тела (#2370): моноширинный заголовок в цвете
     /// секции (Итог — mint, Постановка — sky) + hairline + markdown.
-    fn section_panel(&mut self, ui: &mut egui::Ui, title: &str, md: &str) -> egui::Rect {
+    /// Вложения, привязанные к тексту секции ссылкой на файл,
+    /// рендерятся карточками в самом блоке (C4 #2508).
+    fn section_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        title: &str,
+        md: &str,
+    ) -> egui::Rect {
         let resp = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 175))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::ZERO)
+            .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 if !title.is_empty() {
@@ -536,10 +496,122 @@ impl App {
                     ui.separator();
                 }
                 crate::widgets::markdown(ui, &mut self.commonmark, md);
+                // Дубли между блоками исключены: вложение, уже
+                // показанное в «Итоге», в «Постановке» не повторяется.
+                let other_md: &str = if title.eq_ignore_ascii_case("Постановка") {
+                    &card.result
+                } else {
+                    ""
+                };
+                let linked: Vec<&crate::api::AttachmentRow> =
+                    crate::attach::attachments_linked_to(&card.attachments, md)
+                        .into_iter()
+                        .filter(|a| !other_md.contains(&format!("/attachments/{}", a.id)))
+                        .collect();
+                if !linked.is_empty() {
+                    ui.add_space(10.0);
+                    ui.separator();
+                    for att in linked {
+                        crate::attach::attachment_card(ui, att);
+                    }
+                }
             });
         let rect = resp.response.rect;
         ui.add_space(12.0);
         rect
+    }
+
+    /// Контекстный топбар карточки (S7 #2508): «← Доска» | `#N` |
+    /// вкладки каналов со счётчиками; действия по статусу справа.
+    /// true — нажат возврат на доску. Широкая ширина — одна строка;
+    /// узкая — возврат и действия первой строкой, вкладки второй
+    /// (вложенные horizontal-группы в скролле страницу не врапят).
+    fn card_context_bar(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
+        let mut back = false;
+        let mut channels: Vec<&str> = vec!["user", "design", "dev", "test", "analys"];
+        if card.comments.iter().any(|c| c.channel_name() == "system") {
+            channels.push("system");
+        }
+        let mut back_btn = |ui: &mut egui::Ui, this: &mut Self| {
+            if crate::widgets::text_button_named(
+                ui,
+                RichText::new("← Доска").color(theme::TEXT),
+                "К доске",
+            ) {
+                back = true;
+                let _ = this;
+            }
+            ui.separator();
+            ui.label(
+                RichText::new(format!("#{}", card.number))
+                    .strong()
+                    .color(theme::TEXT),
+            );
+        };
+        let tabs = |ui: &mut egui::Ui, this: &mut Self| {
+            for ch in &channels {
+                let n = card
+                    .comments
+                    .iter()
+                    .filter(|c| c.channel_name() == *ch)
+                    .count();
+                let active = this.comment_filter == *ch;
+                let label = crate::comments::tab_label(ch);
+                let btn =
+                    egui::Button::new(RichText::new(format!("{label} {n}")).color(if active {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_DIM
+                    }))
+                    .fill(if active {
+                        theme::SURFACE_HIGHEST
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    })
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(egui::CornerRadius::same(4));
+                // Доступное имя с префиксом: подписи каналов совпадают
+                // с подписями статусных кнопок («Тестирование») —
+                // дереву доступности нужны разные имена.
+                let resp = ui.add(btn).accessible_name(format!("Канал «{label}»"));
+                if resp.clicked() {
+                    // Повторный клик по активной вкладке — сброс в «все» (#2524).
+                    this.comment_filter = if active {
+                        String::new()
+                    } else {
+                        ch.to_string()
+                    };
+                }
+            }
+        };
+        let actions = |ui: &mut egui::Ui, this: &mut Self| {
+            let show_close = this.status_primary(ui, card);
+            if show_close {
+                this.close_button(ui, card);
+            }
+            this.header_delete(ui, card);
+        };
+        if ui.available_width() >= 1150.0 {
+            ui.horizontal(|ui| {
+                back_btn(ui, self);
+                ui.separator();
+                tabs(ui, self);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    actions(ui, self);
+                });
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                back_btn(ui, self);
+                actions(ui, self);
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                tabs(ui, self);
+            });
+        }
+        ui.separator();
+        back
     }
 
     pub(crate) fn card_view(&mut self, ui: &mut egui::Ui) {
@@ -548,54 +620,62 @@ impl App {
         };
         // Центрированная колонка макета (#2370): поля по бокам, сквозь
         // которые видна атмосфера; на мобильной ширине поля нулевые.
-        // Единый страничный скролл у края окна (#2397-3): шапка, Итог,
-        // Параметры, Постановка и комментарии едут вместе; локального
+        // Единый страничный скролл у края окна (#2397-3); локального
         // скролла у колонки макета больше нет.
         crate::app_views::page_scroll(ui, "card-page-scroll", |ui| {
-            if crate::widgets::text_button_named(
-                ui,
-                RichText::new("←  Доска").color(theme::TEXT_DIM),
-                "К доске",
-            ) {
+            if self.card_context_bar(ui, &card) {
                 self.card = None;
                 return;
             }
             ui.add_space(10.0);
-            crate::widgets::eyebrow(ui, "◈", &format!("ЗАДАЧА-{}", card.number));
-            ui.add_space(6.0);
             crate::widgets::wrap_label(
                 ui,
                 RichText::new(crate::widgets::soft_breaks(&card.title))
                     .size(26.0)
                     .strong(),
             );
-            ui.add_space(10.0);
-            self.card_header(ui, &card);
             ui.add_space(14.0);
-            // Итог и Параметры — две колонки над постановкой (#2373, слово
-            // владельца); узкий экран складывает вертикально. Панели — макет (#2370).
             let result_md = if card.result.trim().is_empty() {
                 "Итога ещё нет.".to_string()
             } else {
                 card.result.clone()
             };
+            // Раскладка эталона (S7 #2508): слева «Ответы владельцу»,
+            // справа «Параметры» (65/35 на широкой ширине); ниже на всю
+            // ширину «Итог», затем «Постановка». Узкая ширина — тот же
+            // порядок одним стеком.
             if ui.available_width() >= 1000.0 {
-                // Две равные колонки (#2373). Панель «Итог» — естественной
-                // высоты (#2443): прежняя растяжка до высоты «Параметров»
-                // оставляла пустой чёрный прямоугольник под коротким итогом.
-                ui.columns(2, |cols| {
-                    self.section_panel(&mut cols[0], "Итог", &result_md);
-                    self.card_params(&mut cols[1], &card);
+                let total = ui.available_width();
+                // allocate_ui_with_layout с точной шириной: scope в
+                // horizontal_top ширину не держит (textarea формы
+                // с desired_width INF распирает колонку за страницу).
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(total * 0.65 - 8.0, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            self.card_comments(ui, &card);
+                        },
+                    );
+                    ui.add_space(16.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(total * 0.35 - 8.0, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            self.card_params(ui, &card);
+                        },
+                    );
                 });
             } else {
-                self.section_panel(ui, "Итог", &result_md);
-                ui.add_space(4.0);
+                self.card_comments(ui, &card);
+                ui.add_space(12.0);
                 self.card_params(ui, &card);
             }
             ui.add_space(12.0);
-            self.section_panel(ui, "Постановка", &card.statement.clone());
+            self.section_panel(ui, &card, "Итог", &result_md);
+            ui.add_space(4.0);
+            self.section_panel(ui, &card, "Постановка", &card.statement.clone());
             self.attachments_strip(ui, &card);
-            self.card_comments(ui, &card);
         });
     }
 }

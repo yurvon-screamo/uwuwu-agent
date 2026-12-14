@@ -35,6 +35,8 @@ source "$STAND_DIR/stand_ports.sh"
 ports="$(stand_pick_ports 3)"
 read -r PORT_A_D PORT_B_D PORT_SRV_D <<<"$ports"
 PORT_A="${PORT_MOCK_A:-$PORT_A_D}"; PORT_B="${PORT_MOCK_B:-$PORT_B_D}"; PORT_SRV="${PORT_SRV:-$PORT_SRV_D}"
+# #2475: маршруты памяти — env стенда (проект p2 — на node-b-mock).
+export UWUWU_MEMORY_ROUTES_JSON="[{\"name\":\"node-a-mock\",\"url\":\"http://127.0.0.1:$PORT_A\",\"is_default\":true,\"enabled\":true,\"projects\":[\"uwuwu\"]},{\"name\":\"node-b-mock\",\"url\":\"http://127.0.0.1:$PORT_B\",\"is_default\":false,\"enabled\":true,\"projects\":[\"p2\"]}]"
 TOKEN_FILE="/tmp/uwuwu-stand-token-$PORT_SRV"  # OAuth-токен стенда (#2318): свежий после каждого старта сервера
 export GH_TOKEN="${GH_TOKEN:-stand-e2e-dummy}"
 RUN_DIR="${UWUWU_STAND_RUN_DIR:-$(mktemp -d /tmp/uwuwu-stand-cup-XXXXXX)}"
@@ -75,36 +77,21 @@ mode = "live"
 poll_sec = 10
 port = $PORT_SRV
 
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-driver = "memory"
-
-[executor]
-name = "node-a-mock"
-url = "http://127.0.0.1:$PORT_A"
-
-[[executors]]
-name = "node-b-mock"
-url = "http://127.0.0.1:$PORT_B"
-
 [policy]
 cup = 2
 peak = { enabled = false, start_min = 0, end_min = 0 }
 
 [[project]]
 name = "uwuwu"
-board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
 
 [[project]]
 name = "p2"
-board = "Доска p2"
 repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
-executor = "node-b-mock"
 EOF
   stand_append_runtime_sections "$1"
   stand_append_oauth_section "$1" "$PORT_SRV"

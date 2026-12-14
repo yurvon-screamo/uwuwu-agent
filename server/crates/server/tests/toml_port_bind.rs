@@ -35,26 +35,6 @@ fn spawn_server(port: u16) -> (Child, PathBuf, PathBuf) {
 poll_sec = 3600
 port = {port}
 
-[executor]
-name = "node-a"
-url = "http://127.0.0.1:1"
-
-[executor.model_aliases]
-flash = "opencode-go/hy4-flash-free#high"
-common = "opencode-go/hy4-flash-free#high"
-smart = "zai-coding-plan/glm-5.4#high"
-
-[executor.models]
-default = "flash"
-developer = "flash"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "flash"
-analyst-reviewer = "smart"
-dreamer = "common"
-
 [policy]
 cup = 1
 peak = {{ enabled = false, start_min = 0, end_min = 0 }}

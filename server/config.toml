@@ -16,43 +16,9 @@ env_gc_hours = 1
 env_gc_observe = false
 port = 8090
 
-[executor]
-name = "kisa"
-url = "https://opencode.uwuwu.net"
-session_page_limit = 1000
-session_max_pages = 100
-gate_http_timeout_secs = 20
-stale_update_ms = 1800000
-poll_limit = 5
-user_msg_poll_ms = 3000
-list_limit = 10
-# basic-пароль опенкода: env UWUWU_OPENCODE_PASSWORD
-
-# Алиасы моделей (#1684): raw-модель указывается один раз на алиасе.
-# Уровни flash < common < smart; канон и оба файла конфига синхронны.
-# Раскладка: все три алиаса — meta muse-ember-1.1 (#2330,
-# решение владельца 11.12): flash/common — #high, smart — #max;
-# провайдеры opencode-go и opencode убраны из-за рейт-лимитов.
-# GLM из раскладки убран целиком: пик-окно провайдера zai-coding-plan
-# никого больше не держит (#1680 оставлен как мёртвая настройка).
-[executor.model_aliases]
-flash = "meta/muse-ember-1.1#high"
-common = "meta/muse-ember-1.1#high"
-smart = "meta/muse-ember-1.1#max"
-
-# Агент/default → алиас. Raw-моделей здесь нет (#1684).
-[executor.models]
-default = "common"
-developer = "flash"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "common"
-analyst-reviewer = "common"
-# Временно (решение владельца 10.12, #2284): дример выгребает накопленную
-# очередь корневых сессий; считаем на flash, вернуть smart после разгрузки.
-dreamer = "flash"
+# Исполнители и карты моделей — в реестре устройств (UI + DB, #2475):
+# kisa (дефолт), redmi (1xgames), алиасы и назначения моделей перенесены
+# миграцией V13. basic-пароль опенкода — env UWUWU_OPENCODE_PASSWORD.
 
 [policy]
 cup = 20
@@ -103,19 +69,14 @@ repo = "yurvon-screamo/foilcap"
 checkout = "/home/yurvon/foilcap"
 env_root = "/home/yurvon/agents-env"
 
-# Мульти-экзекьютор (#1203): redmi — второй исполнитель (ноут-2, через релей).
 # 1xgames: каркасное GitHub-репо (основной код в проприетарном GitLab,
 # доступ только у redmi; агент в MR 1xGames не пишет — комменты владельца).
-[[executors]]
-name = "redmi"
-url = "http://relay.railway.internal:2336"
-
+# Привязка к устройству redmi — в реестре устройств (#2475).
 [[project]]
 name = "1xgames"
 repo = "yurvon-screamo/1xgames"
 checkout = "D:/1xgames/game-service"
 env_root = "D:/agents-env"
-executor = "redmi"
 
 # Владельцы бакетов секретов без доски и спавнов (#1892 NFT-4): полей
 # конвейера нет намеренно; бакет secrets_<project> заводится на старте.
@@ -239,6 +200,7 @@ presign_ttl_secs = 604800
 presign_put_ttl_secs = 300
 put_sign_ttl_secs = 60
 asset_name_max_bytes = 120
+attachment_gc_ttl_secs = 604800
 
 [quota]
 base_url = "https://api.z.ai"

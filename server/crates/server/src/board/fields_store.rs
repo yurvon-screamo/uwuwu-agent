@@ -11,7 +11,9 @@ impl PostgresBoard {
         number: u64,
         patch: &[(&str, Option<String>)],
     ) -> UsecaseResult<()> {
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(self.pool(), "board.fields_store")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let exists = tx

@@ -7,6 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
   <style>
+    :root { color-scheme: dark; }
     html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
     body { overscroll-behavior: none; }
     .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
@@ -52,13 +53,13 @@
           <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
         </div>
         <nav class="flex items-center gap-1">
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../projects/index.html">Проекты</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../devices/index.html">Устройства</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../experience/index.html">Опыт</a>
-          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../oauth_clients/index.html">OAuth клиенты</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../projects/index.html">Проекты</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../devices/index.html">Устройства</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../experience/index.html">Опыт</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium rounded" href="../oauth_clients/index.html">OAuth клиенты</a>
         </nav>
       </div>
-      <a href="../login/index.html" class="inline-flex items-center gap-1.5 px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors">
+      <a href="../login/index.html" class="inline-flex items-center gap-1.5 px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded">
         <span class="material-symbols-outlined text-[16px]">logout</span>
         <span>Выйти</span>
       </a>
@@ -67,26 +68,17 @@
 
   <main class="w-full pt-12 min-h-screen relative z-10">
     <div class="w-full max-w-5xl mx-auto px-6 py-10">
-      <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+      <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
         <div class="flex flex-col gap-1">
-          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
-            <span class="text-primary">⌘</span>
-            <span>MCP // OAUTH КЛИЕНТЫ</span>
-            <span class="text-secondary">⟐</span>
-          </div>
           <div class="flex items-baseline gap-3">
             <h1 class="font-headline text-headline-lg text-on-surface tracking-tight font-semibold">OAuth клиенты</h1>
-            <span class="px-2.5 py-0.5 rounded-full bg-surface-container border border-outline-variant font-label text-label-md text-on-surface-variant">0 клиентов</span>
+            <span class="px-2.5 py-0.5 rounded bg-surface-container border border-outline-variant font-label text-label-md text-on-surface-variant">0 клиентов</span>
           </div>
         </div>
-        <a href="../oauth_client_modal/index.html" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity shrink-0">
-          <span class="material-symbols-outlined text-[18px]">add</span>
-          <span>Новый клиент</span>
-        </a>
       </div>
 
-      <div class="bg-surface-container/75 backdrop-blur-md border border-outline-variant px-6 py-16 flex flex-col items-center text-center gap-4">
-        <div class="w-11 h-11 bg-surface-container-low border border-outline-variant flex items-center justify-center text-primary">
+      <div class="bg-surface-container/75 backdrop-blur-md border border-outline-variant px-6 py-16 flex flex-col items-center text-center gap-4 rounded">
+        <div class="w-11 h-11 bg-surface-container-low border border-outline-variant flex items-center justify-center text-primary rounded">
           <span class="material-symbols-outlined text-[24px]">key</span>
         </div>
         <div class="flex flex-col gap-1 max-w-md">
@@ -95,11 +87,12 @@
             Зарегистрируйте клиента, чтобы подключать по MCP внешних агентов с доступом <span class="font-label text-secondary">tool:write</span>.
           </p>
         </div>
-        <a href="../oauth_client_modal/index.html" class="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity">
+        <a href="../oauth_client_modal/index.html" class="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity rounded">
           <span class="material-symbols-outlined text-[18px]">add</span>
           <span>Новый клиент</span>
         </a>
       </div>
     </div>
   </main>
+
 </body></html>

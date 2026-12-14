@@ -4,8 +4,8 @@
 //!
 //! Главный путь (живой стенд с типизированным снимком) — `e2e.sh` и
 //! `model_alias_stand_e2e`. Здесь — границы старта:
-//!   1. лишний ключ обязательной секции и секции `[executor]` — отказ
-//!      с именем ключа;
+//!   1. лишний ключ обязательной секции и старая секция `[executor]`
+//!      (#2475: executor уехал в реестр) — отказ с именем ключа/поля;
 //!   2. ноль подключённого ключа — отказ с секцией и ключом;
 //!   3. `spawns_max_per_hour = 0` — легальный kill-switch, сервер поднимается.
 //!
@@ -23,14 +23,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Базовый memory-контур: локальная часть (режим, хуб, executor, проект)
-/// плюс общий носитель секций и карт моделей.
+/// Базовый memory-контур: локальная часть (режим, хуб, проект)
+/// плюс общий носитель обязательных секций.
 fn base_config(port: u16) -> String {
     let mut text = String::new();
     text.push_str("mode = \"observe\"\npoll_sec = 3600\nport = ");
     text.push_str(&port.to_string());
-    text.push_str("\n\n[executor]\nname = \"node-a\"\nurl = \"http://127.0.0.1:1\"\n");
-    text.push_str(common::DEFAULT_MODELS);
     text.push_str(
         "\n[policy]\ncup = 1\npeak = { enabled = false, start_min = 0, end_min = 0 }\n\n[[project]]\nname = \"p\"\nrepo = \"a/c\"\ncheckout = \"/tmp/co\"\nenv_root = \"/tmp/env\"\n",
     );
@@ -173,17 +171,20 @@ fn extra_key_in_required_section_refuses_start_naming_the_key() {
     );
 }
 
+/// #2475: старая секция `[executor]` в конфиге — громкий отказ старта
+/// с именем поля (deny_unknown_fields на корне), а не тихий игнор.
 #[test]
-fn extra_key_in_executor_section_refuses_start_naming_the_key() {
+fn legacy_executor_section_refuses_start_naming_the_field() {
     refused_start(
-        "executor-extra",
+        "executor-legacy",
         |src| {
-            src.replace(
-                "[executor]\nname = \"node-a\"",
-                "[executor]\nuwuwu_tester_executor_extra = 1\nname = \"node-a\"",
+            src.replacen(
+                "[policy]",
+                "[executor]\nname = \"node-a\"\nurl = \"http://127.0.0.1:1\"\n\n[policy]",
+                1,
             )
         },
-        "uwuwu_tester_executor_extra",
+        "executor",
     );
 }
 

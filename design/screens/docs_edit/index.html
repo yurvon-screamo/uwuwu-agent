@@ -7,6 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
   <style>
+    :root { color-scheme: dark; }
     html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
     body { overscroll-behavior: none; }
     ::-webkit-scrollbar { width: 5px; height: 6px; }
@@ -94,35 +95,35 @@
   <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
     <div class="h-full w-full px-6 flex items-center justify-between">
       <div class="flex items-center gap-6">
-        <div class="relative" id="project-switcher-wrap">
-          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer" type="button">
+        <a href="../projects/index.html" aria-label="Все проекты" class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 text-on-surface-variant hover:text-on-surface font-body text-xs font-medium transition-colors rounded shrink-0">
+        <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+        <span class="hidden sm:inline">Проекты</span>
+      </a>
+      <div class="relative" id="project-switcher-wrap">
+          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded" type="button">
             <span class="font-label text-label-sm text-primary">◈</span>
             <span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span>
             <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
           </button>
-          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-52 bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl z-50 py-1" role="listbox" aria-label="Выбор проекта">
-            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer">
+          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-56 bg-surface-container border border-outline-variant shadow-2xl z-50 py-1 rounded" role="listbox" aria-label="Выбор проекта">
+            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer rounded">
               <span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span>
               <span class="material-symbols-outlined text-[15px]">check</span>
             </button>
-            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
               <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span>
             </button>
-            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
               <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
             </button>
-            <div class="my-1 border-t border-outline-variant"></div>
-            <a href="../projects/index.html" class="w-full px-3 py-2 flex items-center gap-2 text-left font-body text-body-sm text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors">
-              <span class="material-symbols-outlined text-[15px]">arrow_back</span>
-              <span>Все проекты</span>
-            </a>
           </div>
         </div>
         <nav class="flex items-center gap-1">
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
-          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../docs/index.html">Документация</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium rounded" href="../docs/index.html">Документация</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../secrets/index.html">Секреты</a>
         </nav>
       </div>
     </div>
@@ -130,25 +131,20 @@
 
   <main class="w-full pt-12 min-h-screen relative z-10">
     <div class="w-full max-w-5xl mx-auto px-6 py-8">
-      <div class="relative flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+      <div class="relative flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
         <div class="flex flex-col gap-1">
-          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
-            <span class="text-primary">⌘</span>
-            <span>DOCS // БАЗА ЗНАНИЙ ПРОЕКТА</span>
-            <span class="text-secondary">⟐</span>
-          </div>
           <div class="flex items-baseline gap-3">
-            <h1 class="glitch-title font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Документация">Документация</h1>
+            <h1 class="font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Документация">Документация</h1>
           </div>
         </div>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <!-- Левая колонка: компактное дерево документов -->
-        <aside class="lg:col-span-4 bg-surface-container-low/80 backdrop-blur-md border border-outline-variant">
-          <div class="group px-3 py-2 border-b border-outline-variant flex items-center justify-between">
+        <aside class="lg:col-span-4 bg-surface-container-low/80 backdrop-blur-md border border-outline-variant rounded">
+          <div class="group px-3 py-2 border-b border-outline-variant flex items-center justify-between rounded">
             <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Структура</span>
-            <button type="button" onclick="createDocInFolder('')" title="Новый документ в корне" aria-label="Новый документ в корне" class="p-0.5 text-on-surface-variant hover:text-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer">
+            <button type="button" onclick="createDocInFolder('')" title="Новый документ в корне" aria-label="Новый документ в корне" class="p-0.5 text-on-surface-variant hover:text-primary opacity-80 hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer rounded">
               <span class="material-symbols-outlined text-[15px] block">add</span>
             </button>
           </div>
@@ -156,7 +152,7 @@
         </aside>
 
         <!-- Правая колонка: просмотр выбранного документа -->
-        <section id="doc-viewer" class="lg:col-span-8 bg-surface-container/80 backdrop-blur-md border border-outline-variant p-6 flex flex-col gap-5"></section>
+        <section id="doc-viewer" class="lg:col-span-8 bg-surface-container/80 backdrop-blur-md border border-outline-variant p-6 flex flex-col gap-5 rounded"></section>
       </div>
     </div>
   </main>
@@ -172,17 +168,17 @@
         html: `
           <div>
             <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Обзор</h3>
-            <p>Конвейер <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant">uwuwu</code> работает поверх однопоточного <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant">tick_loop</code>, который опрашивает доску и запускает изолированные воркеры по этапам.</p>
+            <p>Конвейер <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant rounded">uwuwu</code> работает поверх однопоточного <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant rounded">tick_loop</code>, который опрашивает доску и запускает изолированные воркеры по этапам.</p>
           </div>
           <div>
             <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Этапы выполнения</h3>
             <ul class="list-disc pl-5 flex flex-col gap-1.5">
               <li>Аналитика и проработка плана до старта разработки.</li>
-              <li>Разработка в отдельной ветке <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant">work/task-ID</code>.</li>
+              <li>Разработка в отдельной ветке <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant rounded">work/task-ID</code>.</li>
               <li>Автоматические гейты: ревью плана, ревью кода и интеграционное тестирование.</li>
             </ul>
           </div>
-          <div class="bg-surface-container-lowest border border-outline-variant p-4 font-label text-label-md overflow-x-auto">
+          <div class="bg-surface-container-lowest border border-outline-variant p-4 font-label text-label-md overflow-x-auto rounded">
             <div class="text-outline mb-1"># config/runner.toml</div>
             <div class="text-primary">[runner]</div>
             <div class="text-on-surface">max_parallel_workers = 4</div>
@@ -203,7 +199,7 @@
         html: `
           <div>
             <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Однопоточный цикл</h3>
-            <p><code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant">tick_loop</code> опрашивает доску каждые 15 секунд и диспетчеризует изолированные воркеры.</p>
+            <p><code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant rounded">tick_loop</code> опрашивает доску каждые 15 секунд и диспетчеризует изолированные воркеры.</p>
           </div>
         `
       },
@@ -216,7 +212,7 @@
         html: `
           <div>
             <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Лимиты времени</h3>
-            <p>Все таймауты в <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant">config/gates.toml</code> задаются строго в секундах (суффикс <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant">_secs</code>) и валидируются на старте раннера.</p>
+            <p>Все таймауты в <code class="font-label text-label-md text-primary bg-surface-container-low px-1.5 py-0.5 border border-outline-variant rounded">config/gates.toml</code> задаются строго в секундах (суффикс <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant rounded">_secs</code>) и валидируются на старте раннера.</p>
           </div>
           <div>
             <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Контрольные пороги</h3>
@@ -236,7 +232,7 @@
         html: `
           <div>
             <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Критерии автомержа</h3>
-            <p>Ветка с флагом <code class="font-label text-label-md text-success bg-surface-container-low px-1 py-0.5 border border-outline-variant">автомерж: да</code> вливается автоматически после approve на этапе проверки тестирования.</p>
+            <p>Ветка с флагом <code class="font-label text-label-md text-success bg-surface-container-low px-1 py-0.5 border border-outline-variant rounded">автомерж: да</code> вливается автоматически после approve на этапе проверки тестирования.</p>
           </div>
           <div>
             <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Счётчик раундов</h3>
@@ -253,11 +249,11 @@
         html: `
           <div>
             <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">OAuth и обновление токенов</h3>
-            <p>MCP-сервер поддерживает Dynamic Client Registration и стандартную пару эндпоинтов <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant">/authorize</code> + <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant">/token</code>.</p>
+            <p>MCP-сервер поддерживает Dynamic Client Registration и стандартную пару эндпоинтов <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant rounded">/authorize</code> + <code class="font-label text-label-md text-secondary bg-surface-container-low px-1 py-0.5 border border-outline-variant rounded">/token</code>.</p>
           </div>
           <div>
             <h3 class="font-headline text-headline-sm text-on-surface font-medium mb-1.5">Обработка 401</h3>
-            <p>При получении <code class="font-label text-label-md text-error bg-surface-container-low px-1 py-0.5 border border-outline-variant">401 Unauthorized</code> воркер инициирует рестарт сессии и повторяет запрос с обновлённым токеном.</p>
+            <p>При получении <code class="font-label text-label-md text-error bg-surface-container-low px-1 py-0.5 border border-outline-variant rounded">401 Unauthorized</code> воркер инициирует рестарт сессии и повторяет запрос с обновлённым токеном.</p>
           </div>
         `
       },
@@ -331,12 +327,12 @@
         const isOpen = expandedFolders.has(folderPath);
         const padLeft = depth * 14 + 8;
         html += `
-          <div class="group flex items-center hover:bg-surface-container-high/60 transition-colors">
+          <div class="group flex items-center hover:bg-surface-container-high/60 transition-colors rounded">
             <button
               type="button"
               onclick="toggleFolder('${escapeHtml(folderPath)}')"
               style="padding-left: ${padLeft}px"
-              class="flex-1 min-w-0 pr-1.5 py-1.5 flex items-center gap-1.5 text-left font-label text-label-md text-on-surface-variant group-hover:text-on-surface cursor-pointer">
+              class="flex-1 min-w-0 pr-1.5 py-1.5 flex items-center gap-1.5 text-left font-label text-label-md text-on-surface-variant group-hover:text-on-surface cursor-pointer rounded">
               <span class="material-symbols-outlined text-[16px] text-outline shrink-0">${isOpen ? 'expand_more' : 'chevron_right'}</span>
               <span class="material-symbols-outlined text-[16px] text-secondary shrink-0">${isOpen ? 'folder_open' : 'folder'}</span>
               <span class="truncate">${escapeHtml(name)}</span>
@@ -346,7 +342,7 @@
               onclick="event.stopPropagation(); createDocInFolder('${escapeHtml(folderPath)}')"
               title="Новый документ в ${escapeHtml(folderPath)}"
               aria-label="Новый документ в папке ${escapeHtml(folderPath)}"
-              class="mr-2 p-0.5 text-on-surface-variant hover:text-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0">
+              class="mr-2 p-0.5 text-on-surface-variant hover:text-primary opacity-80 hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0 rounded">
               <span class="material-symbols-outlined text-[15px] block">add</span>
             </button>
           </div>
@@ -368,7 +364,7 @@
             onclick="selectDoc(${doc.id})"
             style="padding-left: ${padLeft}px"
             title="${escapeHtml(doc.title)}"
-            class="w-full pr-3 py-1.5 flex items-center gap-1.5 text-left font-label text-label-md transition-colors cursor-pointer ${rowClass}">
+            class="w-full pr-3 py-1.5 flex items-center gap-1.5 text-left font-label text-label-md transition-colors cursor-pointer ${rowClass} rounded">
             <span class="material-symbols-outlined text-[15px] ${isActive ? 'text-primary' : 'text-outline'} shrink-0">description</span>
             <span class="truncate">${escapeHtml(name)}</span>
           </button>
@@ -388,7 +384,7 @@
                 onclick="${action}"
                 style="padding-left: ${attPad}px"
                 title="${escapeHtml(att.name)} (${escapeHtml(att.size)})"
-                class="w-full pr-3 py-1 flex items-center gap-1.5 text-left font-label text-label-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/40 transition-colors cursor-pointer">
+                class="w-full pr-3 py-1 flex items-center gap-1.5 text-left font-label text-label-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/40 transition-colors cursor-pointer rounded">
                 <span class="material-symbols-outlined text-[14px] ${iconColor} shrink-0">${iconName}</span>
                 <span class="truncate">${escapeHtml(att.name)}</span>
               </button>
@@ -433,31 +429,31 @@
       if (editingDocId === doc.id) {
         viewer.innerHTML = `
           <form onsubmit="saveInlineDoc(event)" class="flex flex-col gap-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-4 border-b border-outline-variant">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-4 border-b border-outline-variant rounded">
               <div class="flex flex-col gap-1.5">
                 <label for="inline-doc-title" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Заголовок</label>
-                <input id="inline-doc-title" type="text" required value="${escapeHtml(doc.title)}" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+                <input id="inline-doc-title" type="text" required value="${escapeHtml(doc.title)}" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
               </div>
               <div class="flex flex-col gap-1.5">
                 <label for="inline-doc-path" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Путь</label>
-                <input id="inline-doc-path" type="text" required value="${escapeHtml(doc.path)}" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+                <input id="inline-doc-path" type="text" required value="${escapeHtml(doc.path)}" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
               </div>
             </div>
-            <textarea id="inline-doc-body" rows="10" placeholder="Содержимое документа..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y">${escapeHtml(doc.raw)}</textarea>
-            <div class="flex flex-col gap-2 pt-2 border-t border-outline-variant">
+            <textarea id="inline-doc-body" rows="14" placeholder="Содержимое документа..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y rounded">${escapeHtml(doc.raw)}</textarea>
+            <div class="flex flex-col gap-2 pt-2 border-t border-outline-variant rounded">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Вложения</span>
-                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-low border border-outline-variant hover:border-primary/50 text-body-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-low border border-outline-variant hover:border-primary/50 text-body-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer rounded">
                   <span class="material-symbols-outlined text-[15px]">attach_file</span>
                   <span>Прикрепить файл или картинку</span>
-                  <input type="file" multiple class="hidden" onchange="addDraftDocFiles(this.files)">
+                  <input type="file" multiple class="hidden rounded" onchange="addDraftDocFiles(this.files)">
                 </label>
               </div>
               <div id="doc-draft-attachments">${renderDocAttachments(draftAttachments !== null ? draftAttachments : (doc.attachments || []), true)}</div>
             </div>
             <div class="flex items-center justify-end gap-2.5">
-              <button type="button" onclick="cancelEditDoc()" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">Отмена</button>
-              <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity cursor-pointer">Сохранить</button>
+              <button type="button" onclick="cancelEditDoc()" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">Отмена</button>
+              <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity cursor-pointer rounded">Сохранить</button>
             </div>
           </form>
         `;
@@ -469,7 +465,7 @@
         : `<p class="text-on-surface-variant italic">Пустой документ</p>`;
 
       viewer.innerHTML = `
-        <div class="flex items-start justify-between gap-4 pb-4 border-b border-outline-variant">
+        <div class="flex items-start justify-between gap-4 pb-4 border-b border-outline-variant rounded">
           <div class="min-w-0 flex flex-col gap-1">
             <div class="flex items-center gap-2 font-label text-label-sm text-on-surface-variant">
               <span class="text-primary">${escapeHtml(doc.path)}</span>
@@ -479,10 +475,10 @@
             <h2 class="font-headline text-headline-md text-on-surface font-medium leading-snug">${escapeHtml(doc.title)}</h2>
           </div>
           <div class="flex items-center gap-1 shrink-0">
-            <button onclick="startEditDoc(${doc.id})" type="button" title="Редактировать" aria-label="Редактировать документ" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <button onclick="startEditDoc(${doc.id})" type="button" title="Редактировать" aria-label="Редактировать документ" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
               <span class="material-symbols-outlined text-[18px]">edit</span>
             </button>
-            <button onclick="deleteDoc(${doc.id})" type="button" title="Удалить" aria-label="Удалить документ" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <button onclick="deleteDoc(${doc.id})" type="button" title="Удалить" aria-label="Удалить документ" class="ml-1.5 pl-2 border-l border-outline-variant p-1.5 text-outline hover:text-error hover:bg-error/10 hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
               <span class="material-symbols-outlined text-[18px]">delete</span>
             </button>
           </div>
@@ -490,7 +486,7 @@
         <div class="flex flex-col gap-4 font-body text-body-md text-on-surface-variant leading-relaxed">
           ${bodyContent}
         </div>
-        ${(doc.attachments && doc.attachments.length) ? `<div class="pt-4 border-t border-outline-variant flex flex-col gap-2.5"><span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Вложения</span>${renderDocAttachments(doc.attachments, false)}</div>` : ''}
+        ${(doc.attachments && doc.attachments.length) ? `<div class="pt-4 border-t border-outline-variant flex flex-col gap-2.5 rounded"><span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Вложения</span>${renderDocAttachments(doc.attachments, false)}</div>` : ''}
       `;
     }
 
@@ -547,15 +543,15 @@
       if (images.length > 0) {
         html += '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">';
         html += images.map(({ att, idx }) => `
-          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden">
-            <button type="button" onclick="openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')" class="block w-full text-left cursor-zoom-in focus:outline-none">
+          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden rounded">
+            <button type="button" onclick="openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')" class="block w-full text-left cursor-zoom-in focus:outline-none rounded">
               <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-full h-40 object-cover block">
             </button>
-            <div class="px-2.5 py-1.5 border-t border-outline-variant flex items-center justify-between gap-2">
+            <div class="px-2.5 py-1.5 border-t border-outline-variant flex items-center justify-between gap-2 rounded">
               <span class="font-label text-[11px] text-on-surface-variant truncate">${escapeHtml(att.name)}</span>
               <div class="flex items-center gap-1.5 shrink-0">
                 <span class="font-label text-[11px] text-primary">${escapeHtml(att.size)}</span>
-                ${editable ? `<button type="button" onclick="removeDraftDocFile(${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>` : ''}
+                ${editable ? `<button type="button" onclick="removeDraftDocFile(${idx})" aria-label="Удалить" class="p-0.5 text-on-surface-variant hover:text-error cursor-pointer rounded"><span class="material-symbols-outlined text-[14px]">close</span></button>` : ''}
               </div>
             </div>
           </div>
@@ -565,14 +561,14 @@
       if (files.length > 0) {
         html += '<div class="flex flex-col gap-1.5">';
         html += files.map(({ att, idx }) => `
-          <div class="bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between gap-3">
+          <div class="bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between gap-3 rounded">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">description</span>
               <span class="font-label text-label-sm text-on-surface truncate">${escapeHtml(att.name)}</span>
               <span class="font-label text-[11px] text-on-surface-variant shrink-0">${escapeHtml(att.size)}</span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-              ${!editable ? `<button type="button" onclick="downloadMockFile('${escapeHtml(att.name)}')" class="inline-flex items-center gap-1 px-2 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 font-label text-[11px] text-on-surface hover:text-primary transition-colors cursor-pointer"><span class="material-symbols-outlined text-[14px]">download</span><span>Скачать</span></button>` : `<button type="button" onclick="removeDraftDocFile(${idx})" aria-label="Удалить" class="p-1 text-on-surface-variant hover:text-error cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button>`}
+              ${!editable ? `<button type="button" onclick="downloadMockFile('${escapeHtml(att.name)}')" class="inline-flex items-center gap-1 px-2 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 font-label text-[11px] text-on-surface hover:text-primary transition-colors cursor-pointer rounded"><span class="material-symbols-outlined text-[14px]">download</span><span>Скачать</span></button>` : `<button type="button" onclick="removeDraftDocFile(${idx})" aria-label="Удалить" class="p-1 text-on-surface-variant hover:text-error cursor-pointer rounded"><span class="material-symbols-outlined text-[14px]">close</span></button>`}
             </div>
           </div>
         `).join('');
@@ -742,14 +738,14 @@
     renderDocViewer();
   </script>
   <div id="image-lightbox" onclick="closeImageLightbox()" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm items-center justify-center p-4">
-    <div onclick="event.stopPropagation()" class="max-w-4xl w-full bg-surface-container border border-outline-variant shadow-2xl overflow-hidden">
-      <div class="px-4 py-2.5 border-b border-outline-variant flex items-center justify-between">
+    <div onclick="event.stopPropagation()" class="max-w-4xl w-full bg-surface-container border border-outline-variant shadow-2xl overflow-hidden rounded">
+      <div class="px-4 py-2.5 border-b border-outline-variant flex items-center justify-between rounded">
         <span id="lightbox-caption" class="font-label text-label-sm text-on-surface truncate"></span>
-        <button type="button" onclick="closeImageLightbox()" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface cursor-pointer">
+        <button type="button" onclick="closeImageLightbox()" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface cursor-pointer rounded">
           <span class="material-symbols-outlined text-[18px]">close</span>
         </button>
       </div>
-      <img id="lightbox-img" src="" alt="" class="w-full max-h-[75vh] object-contain bg-surface-container-lowest">
+      <img id="lightbox-img" src="" alt="" class="w-full max-h-[75vh] object-contain bg-surface-container-lowest rounded">
     </div>
   </div>
 </body></html>

@@ -2,7 +2,11 @@
 //! query-presign; reqwest — транспорт), e2e/пробы — память. Контракты
 //! уровня носителя; тул-поверхность тестируется в api/tools_tests.
 
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
+
+use futures_core::Stream;
 
 use async_trait::async_trait;
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
@@ -46,6 +50,8 @@ pub struct TigrisConfig {
     pub put_sign_ttl_secs: u64,
     /// Кап вложений из `[blob] attachment_max_bytes` (#2374).
     pub attachment_max_bytes: usize,
+    /// TTL GC вложений из `[blob] attachment_gc_ttl_secs` (#2484).
+    pub attachment_gc_ttl_secs: u64,
 }
 
 /// Прод-носитель: приватный бакет Tigris (ACL private). Анонимные
@@ -60,6 +66,10 @@ pub struct TigrisBlobStore {
     /// Чтение стоит на пути MCP-запроса — отдельный клиент с бюджетом,
     /// чтобы медленная заливка put не диктовала таймаут чтения.
     get_client: reqwest::Client,
+    /// Стриминг отдачи/confirm (#2484): только idle-read таймаут, без
+    /// общего срока на всё тело — медленный клиент не обязан влезть
+    /// в 30 секунд на 100 МиБ, а зависший носитель отсекается тишиной.
+    stream_client: reqwest::Client,
 }
 
 impl TigrisBlobStore {
@@ -86,6 +96,7 @@ impl TigrisBlobStore {
                 presign_ttl_secs: config.presign_ttl_secs,
                 presign_put_ttl_secs: config.presign_put_ttl_secs,
                 attachment_max_bytes: config.attachment_max_bytes,
+                attachment_gc_ttl_secs: config.attachment_gc_ttl_secs,
             },
             put_sign_ttl_secs: config.put_sign_ttl_secs,
             client: reqwest::Client::new(),
@@ -93,6 +104,10 @@ impl TigrisBlobStore {
                 .timeout(BLOB_GET_TIMEOUT)
                 .build()
                 .map_err(|e| format!("UWUWU_S3_ENDPOINT: HTTP client: {e}"))?,
+            stream_client: reqwest::Client::builder()
+                .read_timeout(BLOB_GET_TIMEOUT)
+                .build()
+                .map_err(|e| format!("UWUWU_S3_ENDPOINT: HTTP stream client: {e}"))?,
         })
     }
 }
@@ -137,6 +152,40 @@ impl BlobStore for TigrisBlobStore {
             .error_for_status()
             .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?;
         read_bounded(response, max, key.as_str()).await
+    }
+
+    async fn open_stream(
+        &self,
+        key: &BlobKey,
+        max: usize,
+    ) -> UsecaseResult<(Option<u64>, uwuwu_usecase::BlobStream)> {
+        let url = self
+            .bucket
+            .get_object(Some(&self.credentials), key.as_str())
+            .sign(BLOB_GET_SIGN_TTL);
+        let response = self
+            .stream_client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?
+            .error_for_status()
+            .map_err(|e| UsecaseError::Blob(format!("get {}: {e}", key.as_str())))?;
+        let declared = response.content_length();
+        if declared.is_some_and(|d| d as usize > max) {
+            return Err(UsecaseError::BlobTooBig(format!(
+                "get {}: declared length over the {max} limit",
+                key.as_str()
+            )));
+        }
+        let capped = CappedByteStream {
+            inner: response.bytes_stream(),
+            seen: 0,
+            max,
+            key: key.as_str().to_string(),
+            done: false,
+        };
+        Ok((declared, Box::pin(capped)))
     }
 
     async fn head(&self, key: &BlobKey) -> UsecaseResult<Option<u64>> {
@@ -225,6 +274,52 @@ impl MemoryBlobStore {
     }
 }
 
+/// Кап-обёртка транспорта (#2484): считает чанки на лету; превышение
+/// капа — терминальный `BlobTooBig` вместо тела целиком. Ошибка
+/// транспорта — терминальный `Blob` с ключом.
+struct CappedByteStream<S> {
+    inner: S,
+    seen: usize,
+    max: usize,
+    key: String,
+    done: bool,
+}
+
+impl<S> Stream for CappedByteStream<S>
+where
+    S: Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Unpin,
+{
+    type Item = UsecaseResult<bytes::Bytes>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.done {
+            return Poll::Ready(None);
+        }
+        match Pin::new(&mut self.inner).poll_next(cx) {
+            Poll::Ready(Some(Ok(chunk))) => {
+                if self.seen + chunk.len() > self.max {
+                    self.done = true;
+                    return Poll::Ready(Some(Err(UsecaseError::BlobTooBig(format!(
+                        "get {}: object over the {} limit",
+                        self.key, self.max
+                    )))));
+                }
+                self.seen += chunk.len();
+                Poll::Ready(Some(Ok(chunk)))
+            }
+            Poll::Ready(Some(Err(e))) => {
+                self.done = true;
+                Poll::Ready(Some(Err(UsecaseError::Blob(format!(
+                    "get {}: {e}",
+                    self.key
+                )))))
+            }
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
 /// Потоковое чтение с потолком до буферизации: пресайн-заливка размером
 /// не ограничена, поэтому объём проверяется по объявленной длине и по
 /// каждому чанку — память не растёт до размера чужого объекта. Одна
@@ -298,6 +393,25 @@ impl BlobStore for MemoryBlobStore {
             .map(|(_, bytes, _)| bytes.len() as u64))
     }
 
+    /// Чанки по 4 байта (#2484): стенд обязан доказывать сборку
+    /// многочанкового стрима на отдаче и confirm-инкремент.
+    async fn open_stream(
+        &self,
+        key: &BlobKey,
+        max: usize,
+    ) -> UsecaseResult<(Option<u64>, uwuwu_usecase::BlobStream)> {
+        let bytes = self.get_bounded(key, max).await?;
+        let declared = bytes.len() as u64;
+        let chunks = bytes
+            .chunks(4)
+            .map(|c| Ok(bytes::Bytes::from(c.to_vec())))
+            .collect();
+        Ok((
+            Some(declared),
+            uwuwu_usecase::blobs::ChunksStream::chunk_stream(chunks),
+        ))
+    }
+
     async fn delete(&self, key: &BlobKey) -> UsecaseResult<()> {
         self.files
             .lock()
@@ -331,6 +445,7 @@ mod tests {
             presign_put_ttl_secs: 5 * 60,
             put_sign_ttl_secs: 60,
             attachment_max_bytes: 100 * 1024 * 1024,
+            attachment_gc_ttl_secs: 604_800,
         })
         .expect("конфиг валиден")
     }
@@ -348,6 +463,7 @@ mod tests {
             presign_put_ttl_secs: 5 * 60,
             put_sign_ttl_secs: 60,
             attachment_max_bytes: 100 * 1024 * 1024,
+            attachment_gc_ttl_secs: 604_800,
         })
         .expect_err("громкий отказ конфига");
         assert!(err.contains("UWUWU_S3_ENDPOINT"), "{err}");
@@ -495,6 +611,7 @@ mod tests {
             presign_put_ttl_secs: 5 * 60,
             put_sign_ttl_secs: 60,
             attachment_max_bytes: 100 * 1024 * 1024,
+            attachment_gc_ttl_secs: 604_800,
         })
         .expect("конфиг валиден");
         let key = BlobKey::parse("blobs/uwuwu/1292/a1b2c3d4-скрин.png").expect("ключ валиден");

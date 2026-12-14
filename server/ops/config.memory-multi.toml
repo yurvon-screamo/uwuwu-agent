@@ -1,40 +1,9 @@
-# uwuwu-server — memory-стенд мульти-экзекьютора (#1203): два исполнителя,
-# проекты на разных executor'ах. Запуск — ops/stand/e2e.sh, фаза 3
-# (моки: 8099 = дефолтный mock1 agent-режим, 8098 = mock2).
+# uwuwu-server — memory-стенд мультиустройства (#2475): два мока,
+# проекты на разных устройствах. Маршруты задаёт e2e.sh фазой 3 через
+# UWUWU_MEMORY_ROUTES_JSON (mock1 — дефолт agent-режим, mock2).
 mode = "live"
 poll_sec = 10
 port = 8090
-
-[executor]
-name = "mock1"
-url = "http://127.0.0.1:8099"
-session_page_limit = 1000
-session_max_pages = 100
-gate_http_timeout_secs = 20
-stale_update_ms = 1800000
-poll_limit = 5
-user_msg_poll_ms = 3000
-list_limit = 10
-
-[executor.model_aliases]
-flash = "opencode-go/hy4-flash-free#high"
-common = "opencode-go/hy4-flash-free#high"
-smart = "zai-coding-plan/glm-5.4#high"
-
-[executor.models]
-default = "flash"
-developer = "flash"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "flash"
-analyst-reviewer = "smart"
-dreamer = "common"
-
-[[executors]]
-name = "mock2"
-url = "http://127.0.0.1:8098"
 
 [policy]
 cup = 7
@@ -53,7 +22,6 @@ name = "game-project-mock"
 repo = "yurvon-screamo/uwuwu-agent"
 checkout = "D:/game-project/game-app"
 env_root = "D:/agents-env"
-executor = "mock2"
 
 [search]
 semantic_sync_budget = 512

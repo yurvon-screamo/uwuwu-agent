@@ -37,6 +37,8 @@ fn hub_with_secrets(secrets: Arc<uwuwu_usecase::SecretsUseCase>) -> Arc<ToolHub>
         goals: base.goals.clone(),
         questions: base.questions.clone(),
         grep: base.grep.clone(),
+        prs: base.prs.clone(),
+        project_repos: base.project_repos.clone(),
     })
 }
 
@@ -216,6 +218,8 @@ async fn session_export_redacts_current_secret_values_on_wire_path() {
         goals: base.goals.clone(),
         questions: base.questions.clone(),
         grep: base.grep.clone(),
+        prs: base.prs.clone(),
+        project_repos: base.project_repos.clone(),
     });
     call(
         &tools,

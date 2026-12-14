@@ -6,10 +6,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use deadpool_postgres::Pool;
+use deadpool_postgres::{Pool, Timeouts};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct AppState {
     pub mode: &'static str,
@@ -38,6 +39,7 @@ pub struct AppState {
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/ready", get(ready))
         .route(
             "/attachments/{id}",
             get(super::ui_attachments::serve_attachment),
@@ -65,6 +67,82 @@ async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
                 .unwrap_or_else(|_| "unknown".into()),
         })),
     )
+}
+
+/// Причина отказа пробы одним словом из таксономии #2491: только вариант
+/// исхода checkout, не Debug с содержимым сервера и не DSN.
+fn checkout_reason(e: &deadpool_postgres::PoolError) -> &'static str {
+    match crate::db::pool_error_kind(e) {
+        "timeout" => "checkout_timeout",
+        "closed" => "checkout_closed",
+        _ => "checkout_backend",
+    }
+}
+
+/// Проба БД (#2491, NFT-1): checkout со своим бюджетом + SELECT 1.
+/// Гарантию «ответ ≤3 с» даёт только внешний конверт на весь хендлер:
+/// фазы timeout_get (wait/create/recycle по 2 с) последовательны и без
+/// конверта суммируются выше бюджета. Исходы конверта и запроса пробы —
+/// собственные reason в таксономии.
+async fn probe_db(pool: &Pool) -> Result<(), &'static str> {
+    let timeouts = Timeouts {
+        wait: Some(Duration::from_secs(2)),
+        create: Some(Duration::from_secs(2)),
+        recycle: Some(Duration::from_secs(2)),
+    };
+    let inner = async {
+        // Проба — второй осознанный путь взятия коннекта мимо db::checkout
+        // (бюджет пробы), поэтому её отказ логируем тем же событием с
+        // ctx = "api.ready", иначе сигнал виден только в HTTP-ответе пробы
+        // (Low ревью #2491). Снимок — после завершения timeout_get.
+        let started = std::time::Instant::now();
+        let client = match pool.timeout_get(&timeouts).await {
+            Ok(client) => client,
+            Err(e) => {
+                let status = pool.status();
+                tracing::error!(
+                    event = "db.pool_checkout_failed",
+                    ctx = "api.ready",
+                    wait_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                    size = status.size,
+                    max_size = status.max_size,
+                    available = status.available,
+                    waiting = status.waiting,
+                    error = crate::db::pool_error_kind(&e),
+                    "ready probe pool checkout failed"
+                );
+                return Err(checkout_reason(&e));
+            }
+        };
+        client
+            .query_one("SELECT 1", &[])
+            .await
+            .map_err(|_| "probe_query_failed")?;
+        Ok(())
+    };
+    match tokio::time::timeout(Duration::from_secs(3), inner).await {
+        Ok(result) => result,
+        Err(_) => Err("budget_exceeded"),
+    }
+}
+
+/// Readiness БД (#2491, NFT-1): без гейта, как /health; 200 при успехе,
+/// 503 с причиной при отказе; memory-режим — честный 503 not_configured.
+/// /health остаётся liveness и пробу не дублирует.
+async fn ready(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let Some(pool) = &state.wiki_db else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"ready": false, "reason": "not_configured"})),
+        );
+    };
+    match probe_db(pool).await {
+        Ok(()) => (StatusCode::OK, Json(json!({"ready": true}))),
+        Err(reason) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"ready": false, "reason": reason})),
+        ),
+    }
 }
 
 /// Гейт артефакта вики (#2277): только кука oc_gate опенкода (#2318).
@@ -113,7 +191,9 @@ enum RevContent {
 
 /// Контент по ревизии: пост-образ строки ревизии (rev — колонка rev).
 async fn content_at_rev(pool: &Pool, slug: &str, rev: &str) -> Result<RevContent, String> {
-    let client = pool.get().await.map_err(|e| e.to_string())?;
+    let client = crate::db::checkout(pool, "api.http")
+        .await
+        .map_err(|e| e.to_string())?;
     let row = client
         .query_opt(
             "SELECT content FROM wiki_doc_revisions WHERE slug = $1 AND rev = $2",
@@ -310,7 +390,7 @@ async fn wiki_artifact(
             Err(e) => text_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")),
         };
     }
-    match pool.get().await {
+    match crate::db::checkout(pool, "api.http").await {
         Ok(client) => match client
             .query_opt("SELECT content FROM wiki_docs WHERE slug = $1", &[&slug])
             .await
@@ -332,9 +412,13 @@ mod tests {
     use tower::ServiceExt;
 
     fn app() -> Router {
+        app_with_pool(None)
+    }
+
+    fn app_with_pool(wiki_db: Option<Pool>) -> Router {
         let state = Arc::new(AppState {
             mode: "observe",
-            wiki_db: None,
+            wiki_db,
             gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
             login_password: None,
             web_login_limiter: Arc::new(super::super::oauth::IpLimiter::new(
@@ -369,6 +453,74 @@ mod tests {
         assert_eq!(json["mode"], "observe");
 
         assert!(json.get("tick").is_none(), "tick из /health убран: {json}");
+    }
+
+    /// #2491 NFT-1: memory-режим — честный 503 not_configured на /ready.
+    #[tokio::test]
+    async fn ready_in_memory_mode_is_503_not_configured() {
+        let res = app()
+            .oneshot(
+                Request::builder()
+                    .uri("/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["ready"], false);
+        assert_eq!(json["reason"], "not_configured");
+    }
+
+    /// #2491 NFT-1: мёртвый DSN — 503 из таксономии checkout за бюджет
+    /// пробы (elapsed < 4 с: конверт 3 с + допуск планировщика), а не
+    /// ожидание wait_timeout пула (15 с).
+    #[tokio::test]
+    async fn ready_dead_dsn_is_503_within_budget() {
+        let pool = crate::db::open_pool("postgres://postgres:postgres@127.0.0.1:1/uwuwu_test")
+            .expect("dead pool builds");
+        let app = app_with_pool(Some(pool));
+        // Закрытая БД: liveness жив прежним 200, readiness — честный 503.
+        let health = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(health.status(), StatusCode::OK);
+        let started = std::time::Instant::now();
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["ready"], false);
+        let reason = json["reason"].as_str().unwrap_or_default();
+        assert!(
+            matches!(
+                reason,
+                "checkout_timeout" | "checkout_backend" | "checkout_closed" | "budget_exceeded"
+            ),
+            "reason из таксономии: {json}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(4),
+            "проба не висит на wait_timeout пула 15 с: {elapsed:?}"
+        );
     }
 
     #[tokio::test]

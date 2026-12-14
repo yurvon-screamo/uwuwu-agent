@@ -12,8 +12,13 @@ description = "Юзкейсы uwuwu: оркестрация агрегатами
 [dependencies]
 uwuwu-domain = { path = "../domain" }
 async-trait = { workspace = true }
+# #2439: async-мьютекс одиночного полёта кэша проб PR (pr_cache) —
+# без новой внешней библиотеки, фича существующего воркспейс-токио.
+tokio = { workspace = true, features = ["sync"] }
 serde = { workspace = true }
 sha2 = { workspace = true }
+futures-core = { workspace = true }
+bytes = { workspace = true }
 uuid = { workspace = true }
 tracing = { workspace = true }
 

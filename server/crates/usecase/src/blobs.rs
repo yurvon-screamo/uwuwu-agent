@@ -5,9 +5,18 @@
 
 use crate::error::{UsecaseError, UsecaseResult};
 use async_trait::async_trait;
+use bytes::Bytes;
+use futures_core::Stream;
+use std::collections::VecDeque;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use uuid::Uuid;
 use uwuwu_domain::BlobKey;
+
+/// Поток чанков объекта (#2484): отдача и confirm-чтение не
+/// материализуют файл целиком в память.
+pub type BlobStream = Pin<Box<dyn Stream<Item = UsecaseResult<Bytes>> + Send>>;
 
 /// Лимиты хранилища — `[blob]` загруженного конфига (uwuwu#1798).
 /// Единственный источник — типизированный `Config`, второго слоя нет.
@@ -20,6 +29,8 @@ pub struct BlobLimits {
     /// — вложения возят произвольные файлы до 100 МиБ, текстовые блобы
     /// остаются на старом капе.
     pub attachment_max_bytes: usize,
+    /// TTL висячих/pending вложений до GC (#2484): секунды, 0 — выключено.
+    pub attachment_gc_ttl_secs: u64,
 }
 
 #[cfg(test)]
@@ -29,6 +40,7 @@ pub(crate) fn test_blob_limits() -> BlobLimits {
         presign_ttl_secs: 7 * 24 * 60 * 60,
         presign_put_ttl_secs: 5 * 60,
         attachment_max_bytes: 100 * 1024 * 1024,
+        attachment_gc_ttl_secs: 604_800,
     }
 }
 
@@ -38,6 +50,40 @@ pub struct BlobPlace {
     pub project: String,
     pub task: Option<u64>,
     pub filename: String,
+}
+
+/// Ручной стрим чанков для дефолтной реализации `open_stream` и тестов:
+/// без зависимости usecase от futures-util.
+pub struct ChunksStream {
+    chunks: VecDeque<UsecaseResult<Bytes>>,
+}
+
+impl ChunksStream {
+    pub(crate) fn once(chunk: UsecaseResult<Bytes>) -> BlobStream {
+        Box::pin(Self {
+            chunks: VecDeque::from([chunk]),
+        })
+    }
+
+    pub(crate) fn from_chunks(chunks: Vec<UsecaseResult<Bytes>>) -> BlobStream {
+        Box::pin(Self {
+            chunks: chunks.into(),
+        })
+    }
+
+    /// Публичный конструктор чанкового стрима для носителей-фейков
+    /// композиционного корня (#2484, стенд/тесты сервера).
+    pub fn chunk_stream(chunks: Vec<UsecaseResult<Bytes>>) -> BlobStream {
+        Self::from_chunks(chunks)
+    }
+}
+
+impl Stream for ChunksStream {
+    type Item = UsecaseResult<Bytes>;
+
+    fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Ready(self.chunks.pop_front())
+    }
 }
 
 /// S3-носитель blob-канала: запись/чтение объекта + локальная presign-подпись.
@@ -62,6 +108,19 @@ pub trait BlobStore: Send + Sync {
             )));
         }
         Ok(bytes)
+    }
+    /// Потоковое чтение под кап (#2484): объявленная длина (если
+    /// известна) и чанки без материализации объекта целиком. Дефолт —
+    /// через `get_bounded` одним чанком (фейки и мелкие носители);
+    /// прод-адаптер переопределяет настоящим стримингом транспорта.
+    async fn open_stream(
+        &self,
+        key: &BlobKey,
+        max: usize,
+    ) -> UsecaseResult<(Option<u64>, BlobStream)> {
+        let bytes = self.get_bounded(key, max).await?;
+        let declared = bytes.len() as u64;
+        Ok((Some(declared), ChunksStream::once(Ok(Bytes::from(bytes)))))
     }
     /// Размер объекта без чтения байтов (#2374, confirm до чтения под
     /// sha256): None — объекта нет.

@@ -2,11 +2,12 @@
 //! заголовкам (включая комбинированный кейс), формат reset-времени,
 //! graphql-детект в 200-ответе.
 
-use crate::gherr::{classify, classify_gql_errors, format_reset, GhFail};
+use crate::gherr::{classify, classify_gql_errors, format_reset, GhFail, RestDeferGate};
 use chrono::{Duration, TimeZone, Utc};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::StatusCode;
 use serde_json::json;
+use std::time::{Duration as StdDuration, Instant as StdInstant};
 
 fn hdr(pairs: &[(&str, &str)]) -> HeaderMap {
     let mut map = HeaderMap::new();
@@ -223,4 +224,153 @@ fn core_message_renders_live_reset_epoch() {
     let rendered = format_reset(1794878220, now);
     assert!(rendered.contains("2026-11-17 01:17 UTC"), "abs: {rendered}");
     assert!(rendered.contains("~21 min"), "relative: {rendered}");
+}
+
+fn deferred_fields(state: Option<uwuwu_usecase::PrState>) -> (Option<i64>, Option<u64>) {
+    match state {
+        Some(uwuwu_usecase::PrState::Deferred {
+            reset_epoch,
+            retry_after_secs,
+        }) => (reset_epoch, retry_after_secs),
+        other => panic!("ожидался Deferred, получено {other:?}"),
+    }
+}
+
+#[test]
+fn gate_arms_on_core_reset_and_reports_epoch() {
+    // #2439: Core с reset — дедлайн по reset, Deferred несёт epoch.
+    let gate = RestDeferGate::new();
+    let now = StdInstant::now();
+    let epoch_now = 1_800_000_000;
+    let fail = GhFail::Core {
+        reset_epoch: Some(epoch_now + 600),
+    };
+    assert!(gate.arm(&fail, now, epoch_now, StdDuration::from_secs(300)));
+    assert_eq!(
+        deferred_fields(gate.deferred_state(now)),
+        (Some(epoch_now + 600), None)
+    );
+    let later = now + StdDuration::from_secs(601);
+    assert!(
+        gate.deferred_state(later).is_none(),
+        "после reset гейт мёртв"
+    );
+}
+
+#[test]
+fn gate_core_without_reset_uses_backoff() {
+    // #2439: Core без reset и GraphQL-лимит — применённый backoff.
+    let gate = RestDeferGate::new();
+    let now = StdInstant::now();
+    let fail = GhFail::Core { reset_epoch: None };
+    assert!(gate.arm(&fail, now, 1_800_000_000, StdDuration::from_secs(300)));
+    assert_eq!(deferred_fields(gate.deferred_state(now)), (None, Some(300)));
+}
+
+#[test]
+fn gate_secondary_uses_retry_after_effective_delay() {
+    // #2439: Secondary — эффективная задержка гейта, не сырой заголовок
+    // после истечения части окна; дедлайн от момента arm.
+    let gate = RestDeferGate::new();
+    let now = StdInstant::now();
+    let fail = GhFail::Secondary {
+        retry_after_secs: 120,
+    };
+    assert!(gate.arm(&fail, now, 1_800_000_000, StdDuration::from_secs(300)));
+    assert_eq!(deferred_fields(gate.deferred_state(now)), (None, Some(120)));
+    let mid = now + StdDuration::from_secs(30);
+    assert_eq!(deferred_fields(gate.deferred_state(mid)), (None, Some(90)));
+}
+
+#[test]
+fn gate_permission_never_arms() {
+    // #2439: Permission — bounce автомержа по #2422, гейт молчит.
+    let gate = RestDeferGate::new();
+    let now = StdInstant::now();
+    assert!(!gate.arm(
+        &GhFail::Permission,
+        now,
+        1_800_000_000,
+        StdDuration::from_secs(300)
+    ));
+    assert!(gate.deferred_state(now).is_none());
+}
+
+#[test]
+fn gate_absurd_reset_and_absurd_secondary_capped_at_a_day() {
+    // #2439 Low-3: единый суточный кап правдоподобности на оба класса.
+    let gate = RestDeferGate::new();
+    let now = StdInstant::now();
+    let absurd_reset = GhFail::Core {
+        reset_epoch: Some(1_800_000_000 + 10 * 86_400),
+    };
+    assert!(gate.arm(
+        &absurd_reset,
+        now,
+        1_800_000_000,
+        StdDuration::from_secs(300)
+    ));
+    assert_eq!(
+        deferred_fields(gate.deferred_state(now)),
+        (None, Some(300)),
+        "абсурдный reset деградирует в backoff, не в epoch"
+    );
+
+    let gate = RestDeferGate::new();
+    let absurd_retry = GhFail::Secondary {
+        retry_after_secs: 10 * 86_400,
+    };
+    assert!(gate.arm(
+        &absurd_retry,
+        now,
+        1_800_000_000,
+        StdDuration::from_secs(300)
+    ));
+    assert_eq!(
+        deferred_fields(gate.deferred_state(now)),
+        (None, Some(86_400)),
+        "абсурдный Retry-After капится сутками"
+    );
+}
+
+#[test]
+fn gate_rearm_never_shortens_deadline() {
+    // #2345/#2439: повторный arm с меньшим сроком дедлайн не укорачивает
+    // и не меняет вид (epoch остаётся epoch).
+    let gate = RestDeferGate::new();
+    let now = StdInstant::now();
+    let epoch_now = 1_800_000_000;
+    assert!(gate.arm(
+        &GhFail::Core {
+            reset_epoch: Some(epoch_now + 3600)
+        },
+        now,
+        epoch_now,
+        StdDuration::from_secs(300)
+    ));
+    assert!(!gate.arm(
+        &GhFail::Secondary {
+            retry_after_secs: 60
+        },
+        now,
+        epoch_now,
+        StdDuration::from_secs(300)
+    ));
+    assert_eq!(
+        deferred_fields(gate.deferred_state(now)),
+        (Some(epoch_now + 3600), None)
+    );
+    // Продление большим сроком — принимается и меняет вид.
+    assert!(gate.arm(
+        &GhFail::Secondary {
+            retry_after_secs: 7200
+        },
+        now,
+        epoch_now,
+        StdDuration::from_secs(300)
+    ));
+    assert_eq!(
+        deferred_fields(gate.deferred_state(now)),
+        (None, Some(7200))
+    );
 }

@@ -75,7 +75,7 @@ impl TickUseCase {
             .await?;
         // любой сбой после создания bootstrap гасит его (нет утечки сессий)
         let result = self
-            .spawn_stage_inner(sessions, &bootstrap, &env_repo, board, task, slot)
+            .spawn_stage_inner(&sessions, &bootstrap, &env_repo, board, task, slot)
             .await;
         let _ = sessions.delete_session(&bootstrap).await;
         result
@@ -1055,11 +1055,18 @@ impl TickUseCase {
             .await
         {
             Ok(probe) => probe,
+            Err(e) if e.is_pr_transient() => {
+                // #2466 (граница владельца, вариант 1): инфраструктурный
+                // отказ пробы — состояние PR неизвестно, bounce ложен
+                // (инстанс #2391: 401 на смерженном PR зацикленно отбивал
+                // строку). Ошибка уходит наверх: эпизодную публикацию
+                // одного комментария делает delivery.rs.
+                return Err(e);
+            }
             Err(e) => {
-                // #2422 (слово владельца): проба отказала — строку в
-                // In Progress, а не вечный Review с одним комментом.
-                // Транзиентность отказа неважна: разработчик чинит на
-                // месте и возвращает строку в ревью сам.
+                // #2422 (слово владельца): definitive-отказ пробы — строку
+                // в In Progress, а не вечный Review с одним комментом:
+                // разработчик чинит на месте и возвращает строку в ревью сам.
                 self.bounce(board, task, &format!("probe refused: {e}"), out)
                     .await?;
                 return Ok(false);
@@ -1073,8 +1080,27 @@ impl TickUseCase {
             );
             return Ok(false);
         }
+        if let PrState::Deferred {
+            reset_epoch,
+            retry_after_secs,
+        } = probe.state
+        {
+            // #2439 NFT-3 (слово владельца 14.12.2026): квотный отказ —
+            // ожидание до reset, как Pending; bounce по #2422 остаётся
+            // для Permission и прочих Err пробы.
+            tracing::info!(
+                event = "automerge.deferred",
+                number = task.number(),
+                reset_epoch = ?reset_epoch,
+                retry_after_secs = ?retry_after_secs,
+                "Automerge: квота GitHub исчерпана — строка ждёт reset в Review без bounce (#2439)"
+            );
+            return Ok(false);
+        }
         match probe.state {
-            PrState::Pending => unreachable!("pending обработан выше"),
+            PrState::Pending | PrState::Deferred { .. } => {
+                unreachable!("pending/deferred обработаны выше")
+            }
             // Уже влит (вручную или раньше, либо ячейка пуста/протухла, а
             // веточная проба нашла смерженный PR — state=all, ревью Common
             // #1519): no-op — merge-API не зовётся, строка остаётся в Review
@@ -1211,7 +1237,12 @@ impl TickUseCase {
                             .probe(&board.repo, Some(url), task.branch().map(|b| b.as_str()))
                             .await;
                         match reprobe {
-                            Ok(p) if matches!(p.state, PrState::Merged | PrState::Pending) => {
+                            Ok(p)
+                                if matches!(
+                                    p.state,
+                                    PrState::Merged | PrState::Pending | PrState::Deferred { .. }
+                                ) =>
+                            {
                                 tracing::info!(
                                     event = "automerge.merge_race_resolved",
                                     number = task.number(),
