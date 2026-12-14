@@ -80,7 +80,14 @@ echo "-- x" > "$repo/$MIG_DIR/V9__comment_channels.sql"
 git -C "$repo" add -A && git -C "$repo" commit -qm "add V9 below base max"
 run_gate "$repo"
 check "V9 ниже максимума базы V10 краснеет" fail "V9__comment_channels.sql"
-check "подсказка следующего свободного номера V11" fail "11"
+check "подсказка следующего свободного номера V11" fail "следующий свободный номер — V11"
+
+# 1b. Граница равенства — ядро UC-1 («не выше максимума»): V10 при базе V10 краснеет.
+repo="$(make_repo equal)"
+echo "-- x" > "$repo/$MIG_DIR/V10__dup.sql"
+git -C "$repo" add -A && git -C "$repo" commit -qm "add V10 equal to base max"
+run_gate "$repo"
+check "V10 равен максимуму базы V10 краснеет" fail "V10__dup.sql"
 
 # 2. Новая миграция выше максимума базы проходит.
 repo="$(make_repo above)"

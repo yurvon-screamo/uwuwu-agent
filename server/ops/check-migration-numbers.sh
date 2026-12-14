@@ -58,7 +58,6 @@ fi
 
 declare -A seen=()
 problems=()
-new_numbers=()
 while IFS= read -r path; do
   [ -n "$path" ] || continue
   name="${path##*/}"
@@ -71,7 +70,6 @@ while IFS= read -r path; do
   esac
   if [[ "$name" =~ $PATTERN ]]; then
     n=$((10#${BASH_REMATCH[1]}))
-    new_numbers+=("$n")
     if [ -n "${seen[$n]:-}" ]; then
       problems+=("$path: дубль номера V$n внутри PR (уже есть ${seen[$n]})")
     else
