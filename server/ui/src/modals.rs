@@ -453,6 +453,14 @@ impl App {
         let title = title.as_str();
         let picker_ready =
             self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
+        // Мятное подтверждение NA-пикера — «В работу» (S7 #2508).
+        let primary_text = if delete {
+            "Удалить задачу"
+        } else if self.reason_modal.action.starts_with("status:") {
+            "В работу"
+        } else {
+            "Подтвердить"
+        };
         let attach_busy = self.reason_modal.attach.is_busy();
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Reason);
         let outcome = widgets::modal_window(
@@ -466,7 +474,7 @@ impl App {
                 }
                 if delete {
                     let card_title = self.card.as_ref().map(|c| c.title.clone());
-                    Self::reason_delete_card(ui, card_title.as_deref());
+                    Self::reason_delete_card(ui, self.reason_modal.number, card_title.as_deref());
                 }
                 field(
                     ui,
@@ -501,11 +509,7 @@ impl App {
                     widgets::FooterCfg {
                         // E4 #2425: удаление — красная кнопка с именем
                         // действия, прочие причины — mint-подтверждение.
-                        primary_text: if delete {
-                            "Удалить задачу"
-                        } else {
-                            "Подтвердить"
-                        },
+                        primary_text,
                         primary_name: None,
                         danger_primary: delete,
                         // Пикер без выбранной стадии не подтверждается (#2409);
@@ -526,7 +530,7 @@ impl App {
     fn reason_title(&self) -> String {
         match self.reason_modal.action.as_str() {
             "delete" => format!("Удалить задачу №{}", self.reason_modal.number),
-            a if a.starts_with("status:") => "Причина выхода из Needs attention".to_string(),
+            a if a.starts_with("status:") => "Причина выхода из Требует внимания".to_string(),
             _ => "Вернуть в работу".to_string(),
         }
     }
@@ -536,45 +540,54 @@ impl App {
     /// функция с полевым аргументом: тело модалки держит заимствование
     /// `reason_modal.open`, и метод `&mut self` там недоступен.
     fn reason_picker(ui: &mut egui::Ui, target: &mut String) {
-        field(ui, "Стадия возврата", |ui, _lab| {
-            // Рамка списка и радио-маркеры (#2443): голый selectable_label
-            // без выбора неотличим от статичного текста.
-            egui::Frame::new()
-                .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
-                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
-                .inner_margin(egui::Margin::same(8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    for to in crate::card::resume_targets() {
-                        let name = crate::card::status_name(to);
-                        let selected = *target == name;
-                        let mark = if selected { "●  " } else { "○  " };
-                        let label = format!("{mark}{}", crate::app_board::status_label(name));
-                        let resp = ui.selectable_label(selected, label);
-                        // Доступное имя — чистая подпись стадии: тесты
-                        // кликают пункт по имени «Дизайн» (#2443).
-                        resp.clone()
-                            .accessible_name(crate::app_board::status_label(name));
-                        if resp.clicked() {
-                            *target = name.to_string();
-                        }
-                    }
-                });
+        // Компактный комбобокс стадии-источника (S7 #2508) вместо
+        // списка из девяти радиокнопок.
+        field(ui, "Стадия-источник", |ui, lab| {
+            let opts: Vec<(&'static str, &'static str)> = crate::card::resume_targets()
+                .iter()
+                .map(|to| {
+                    let name = crate::card::status_name(*to);
+                    (name, crate::app_board::status_label(name))
+                })
+                .collect();
+            let w = ui.available_width();
+            super::app::enum_combo_w(
+                ui,
+                ComboCfg {
+                    id: "reason_target",
+                    width: w,
+                    label_id: Some(lab),
+                },
+                target,
+                &opts,
+            );
         });
     }
 
     /// Название удаляемой задачи над причиной (E4 #2421): подпись
     /// контекста без рамки поля ввода (#2443) — read-only заголовок
     /// не должен выглядеть как редактируемый инпут.
-    fn reason_delete_card(ui: &mut egui::Ui, title: Option<&str>) {
+    fn reason_delete_card(ui: &mut egui::Ui, number: i64, title: Option<&str>) {
         if let Some(title) = title {
             crate::widgets::field_label(ui, "Удаляемая задача");
             ui.add_space(4.0);
-            crate::widgets::wrap_label(
-                ui,
-                egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
-            );
+            // «#N» и название в рамке read-only (S7 #2508).
+            egui::Frame::new()
+                .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("#{number}"))
+                            .monospace()
+                            .color(crate::theme::TEXT_DIM),
+                    );
+                    crate::widgets::wrap_label(
+                        ui,
+                        egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
+                    );
+                });
             ui.add_space(12.0);
         }
     }

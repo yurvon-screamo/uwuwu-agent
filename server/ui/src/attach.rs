@@ -123,9 +123,9 @@ pub fn format_size(bytes: i64) -> String {
     if n < 1024.0 {
         format!("{bytes} Б")
     } else if n < 1024.0 * 1024.0 {
-        format!("{:.1} КиБ", n / 1024.0)
+        format!("{:.1} КБ", n / 1024.0)
     } else {
-        format!("{:.1} МиБ", n / (1024.0 * 1024.0))
+        format!("{:.1} МБ", n / (1024.0 * 1024.0))
     }
 }
 
@@ -507,35 +507,78 @@ impl App {
                 });
                 ui.separator();
                 for att in &card.attachments {
-                    ui.horizontal_wrapped(|ui| {
-                        let name = crate::widgets::soft_breaks(&att.filename);
-                        ui.label(RichText::new(name).color(theme::TEXT));
-                        if let Some(size) = att.size {
-                            ui.label(
-                                RichText::new(format_size(size))
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                        }
-                        if let Some(cid) = att.comment_id {
-                            ui.label(
-                                RichText::new(format!("к комментарию #{cid}"))
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let url = absolute_url(&format!("/attachments/{}", att.id));
-                            if crate::widgets::text_button(
-                                ui,
-                                RichText::new("Скачать").color(theme::MINT),
-                            ) {
-                                ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
-                            }
+                    // Карточка вложения с рамкой (S7 #2508): бокс типа
+                    // файла слева, имя и мета, «↓ Скачать» справа.
+                    // Крестика нет: DELETE-вложения на сервере нет,
+                    // мёртвый контрол не вводим.
+                    egui::Frame::new()
+                        .fill(theme::alpha(theme::SURFACE, 200))
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let ext = att
+                                    .filename
+                                    .rsplit('.')
+                                    .next()
+                                    .filter(|e| e.len() <= 4 && *e != att.filename)
+                                    .unwrap_or("file")
+                                    .to_uppercase();
+                                egui::Frame::new()
+                                    .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                                    .corner_radius(egui::CornerRadius::same(4))
+                                    .inner_margin(egui::Margin::same(6))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(ext)
+                                                .monospace()
+                                                .size(11.0)
+                                                .color(theme::MINT),
+                                        );
+                                    });
+                                ui.vertical(|ui| {
+                                    let name = crate::widgets::soft_breaks(&att.filename);
+                                    ui.label(RichText::new(name).color(theme::TEXT));
+                                    let mut meta = String::new();
+                                    if let Some(size) = att.size {
+                                        meta.push_str(&format_size(size));
+                                    }
+                                    if let Some(cid) = att.comment_id {
+                                        if !meta.is_empty() {
+                                            meta.push_str(" · ");
+                                        }
+                                        meta.push_str(&format!("к комментарию #{cid}"));
+                                    }
+                                    if !meta.is_empty() {
+                                        ui.label(
+                                            RichText::new(meta)
+                                                .monospace()
+                                                .size(12.0)
+                                                .color(theme::TEXT_DIM),
+                                        );
+                                    }
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let url =
+                                            absolute_url(&format!("/attachments/{}", att.id));
+                                        if crate::widgets::text_button(
+                                            ui,
+                                            RichText::new("↓ Скачать").color(theme::MINT),
+                                        ) {
+                                            ui.ctx().open_url(egui::OpenUrl {
+                                                url,
+                                                new_tab: true,
+                                            });
+                                        }
+                                    },
+                                );
+                            });
                         });
-                    });
+                    ui.add_space(8.0);
                 }
             });
         ui.add_space(12.0);
@@ -576,8 +619,8 @@ mod tests {
     #[test]
     fn format_size_scales() {
         assert_eq!(format_size(512), "512 Б");
-        assert_eq!(format_size(2048), "2.0 КиБ");
-        assert_eq!(format_size(3 * 1024 * 1024 / 2), "1.5 МиБ");
+        assert_eq!(format_size(2048), "2.0 КБ");
+        assert_eq!(format_size(3 * 1024 * 1024 / 2), "1.5 МБ");
     }
 
     #[test]

@@ -906,8 +906,12 @@ impl eframe::App for App {
                 self.modals(ui.ctx());
             }
             Screen::Workspace => {
-                self.top_bar(ui);
-                self.error_banner(ui);
+                // Открытая карточка задачи несёт контекстный топбар
+                // вместо проектного (S7 #2508, card_view).
+                if self.card.is_none() {
+                    self.top_bar(ui);
+                    self.error_banner(ui);
+                }
                 match self.tab {
                     Tab::Board => self.board_view(ui),
                     Tab::Goals => self.goals_view(ui),

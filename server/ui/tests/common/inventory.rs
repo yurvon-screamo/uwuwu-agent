@@ -213,6 +213,23 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
         "projects-error" => {
             app.debug_open_projects_error("HTTP 503: ui unavailable in memory mode")
         }
+        // Объём (#2508 S7/L3): карточка с тредом на 200 комментариев.
+        "card-volume" => {
+            const ACTORS: [&str; 7] = [
+                "owner", "developer", "design", "analyst", "tester", "plan-reviewer", "system",
+            ];
+            let mut card = task_card(9100, "Объёмный тред презентации");
+            card.comments = (0..200)
+                .map(|i| {
+                    comment_row(
+                        7000 + i as i64,
+                        ACTORS[i % ACTORS.len()],
+                        &format!("Комментарий объёма номер {} в треде задачи.", i + 1),
+                    )
+                })
+                .collect();
+            app.debug_seed_card(card)
+        }
         // Вики (#2414): Документация и Опыт.
         "docs-read" => app.debug_seed_wiki_docs(),
         "docs-edit" => app.debug_open_wiki_edit(),
