@@ -8,6 +8,12 @@ mod board;
 #[path = "../src/db/mod.rs"]
 mod db;
 
+use std::fmt::Debug;
+use std::sync::{Arc, Mutex, Once, OnceLock};
+
+use tracing::field::{Field, Visit};
+use tracing_subscriber::layer::{Context, Layer};
+use tracing_subscriber::prelude::*;
 use uwuwu_domain::{Depth, Slot, Status};
 use uwuwu_usecase::{CommentChannel, GoalsRepo, IssueFieldStore, IssueIndexSource, TaskBoardRepo};
 
@@ -831,6 +837,88 @@ async fn seed_split_row(client: &deadpool_postgres::Object, number: i64, node: &
         .expect("seed комментария");
 }
 
+/// Захват warn-событий расхождения (#2495, Low тест-ревьюера): Layer в
+/// глобальный subscriber (паттерн db_pool_checkout.rs), фильтр по событию
+/// и номеру — параллельным тестам бинарника не мешает.
+#[derive(Clone, Debug, Default)]
+struct DivergentEvent {
+    event: String,
+    number: Option<u64>,
+    column: String,
+    closed: Option<bool>,
+}
+
+#[derive(Clone, Default)]
+struct DivergentCapture(Arc<Mutex<Vec<DivergentEvent>>>);
+
+static DIVERGENT_CAPTURE: OnceLock<DivergentCapture> = OnceLock::new();
+
+fn divergent_capture() -> &'static DivergentCapture {
+    DIVERGENT_CAPTURE.get_or_init(DivergentCapture::default)
+}
+
+fn init_divergent_capture() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(divergent_capture().clone()),
+        )
+        .expect("один глобальный subscriber на бинарник теста");
+    });
+}
+
+#[derive(Default)]
+struct DivergentVisitor {
+    out: DivergentEvent,
+}
+
+impl DivergentVisitor {
+    fn set_str(&mut self, name: &str, v: &str) {
+        match name {
+            "event" => self.out.event = v.trim_matches('"').to_string(),
+            "column" => self.out.column = v.trim_matches('"').to_string(),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for DivergentVisitor {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.set_str(field.name(), value);
+    }
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        if field.name() == "number" {
+            self.out.number = Some(value);
+        }
+    }
+    fn record_i64(&mut self, field: &Field, value: i64) {
+        if field.name() == "number" && value >= 0 {
+            self.out.number = Some(value as u64);
+        }
+    }
+    fn record_bool(&mut self, field: &Field, value: bool) {
+        if field.name() == "closed" {
+            self.out.closed = Some(value);
+        }
+    }
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        self.set_str(field.name(), &format!("{value:?}"));
+    }
+}
+
+impl<S> Layer<S> for DivergentCapture
+where
+    S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+{
+    fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+        let mut v = DivergentVisitor::default();
+        event.record(&mut v);
+        if v.out.event == "board.status_divergent" {
+            self.0.lock().expect("lock").push(v.out);
+        }
+    }
+}
+
 /// Дорожка (а) #2495 на схеме V13: список и гард читают одну правду —
 /// колонку status. До фикса w_row_status видел Done по дате и тест
 /// краснел на row_status.
@@ -848,6 +936,7 @@ async fn split_row_on_v13_board_and_guard_read_the_column() {
         Status::NeedsAttention,
         "список показывает колонку"
     );
+    init_divergent_capture();
     assert_eq!(
         board
             .row_status("Задачи uwuwu", 2495101)
@@ -856,24 +945,29 @@ async fn split_row_on_v13_board_and_guard_read_the_column() {
         Some(Status::NeedsAttention),
         "гард читает ту же колонку, а не Done по дате"
     );
+    let divergent = divergent_capture()
+        .0
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|e| e.number == Some(2495101))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert!(
+        divergent
+            .iter()
+            .any(|e| { e.column == "Needs attention" && e.closed == Some(true) }),
+        "расхождение warn-ит board.status_divergent с полями колонки и даты: {divergent:?}"
+    );
 
     cleanup(pool, dbname, admin).await;
 }
 
-/// Дорожка (б) #2495 на свежей V14: та же вставка отклоняется CHECK
-/// по имени constraint — расщепление невозможно конструкцией носителя.
-#[tokio::test]
-async fn split_row_insert_is_rejected_by_check_on_fresh_v14() {
-    let Some((_, pool, dbname, admin)) = pg_board("split-v14").await else {
-        return;
-    };
-    let client = pool.get().await.expect("client");
+/// Вставка обязана отклониться CHECK инварианта #2495 по имени
+/// constraint (общий хелпер пары дорожок (б) в обе стороны).
+async fn assert_insert_rejected_by_invariant(client: &deadpool_postgres::Object, sql: &str) {
     let err = client
-        .execute(
-            "INSERT INTO tasks (number, project, title, status, prev_status, closed_at, statement, result) \
-             VALUES (2495102, 'uwuwu', 'Фантом 2495102', 'Needs attention', 'In Progress', now(), 'Тело', '')",
-            &[],
-        )
+        .execute(sql, &[])
         .await
         .expect_err("CHECK обязан отклонить расщеплённую вставку");
     let message = err
@@ -884,6 +978,22 @@ async fn split_row_insert_is_rejected_by_check_on_fresh_v14() {
         message.contains("tasks_done_closed_at_invariant"),
         "отказ называет constraint: {message}"
     );
+}
+
+/// Дорожка (б) #2495 на свежей V14: та же вставка отклоняется CHECK
+/// по имени constraint — расщепление невозможно конструкцией носителя.
+#[tokio::test]
+async fn split_row_insert_is_rejected_by_check_on_fresh_v14() {
+    let Some((_, pool, dbname, admin)) = pg_board("split-v14").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    assert_insert_rejected_by_invariant(
+        &client,
+        "INSERT INTO tasks (number, project, title, status, prev_status, closed_at, statement, result) \
+         VALUES (2495102, 'uwuwu', 'Фантом 2495102', 'Needs attention', 'In Progress', now(), 'Тело', '')",
+    )
+    .await;
 
     cleanup(pool, dbname, admin).await;
 }
@@ -993,22 +1103,12 @@ async fn done_without_closed_at_insert_is_rejected_by_check_on_fresh_v14() {
         return;
     };
     let client = pool.get().await.expect("client");
-    let err = client
-        .execute(
-            "INSERT INTO tasks (number, project, title, status, closed_at, statement, result) \
-             VALUES (2495104, 'uwuwu', 'Done без даты 2495104', 'Done', NULL, 'Тело', '')",
-            &[],
-        )
-        .await
-        .expect_err("CHECK обязан отклонить Done без closed_at");
-    let message = err
-        .as_db_error()
-        .map(|e| e.message().to_string())
-        .unwrap_or_else(|| err.to_string());
-    assert!(
-        message.contains("tasks_done_closed_at_invariant"),
-        "отказ называет constraint: {message}"
-    );
+    assert_insert_rejected_by_invariant(
+        &client,
+        "INSERT INTO tasks (number, project, title, status, closed_at, statement, result) \
+         VALUES (2495104, 'uwuwu', 'Done без даты 2495104', 'Done', NULL, 'Тело', '')",
+    )
+    .await;
     cleanup(pool, dbname, admin).await;
 }
 
