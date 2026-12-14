@@ -242,9 +242,9 @@ jobs:
           cd /tmp
           curl -fsSL -o kisak-packages.gz https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
           for pkg in mesa-vulkan-drivers mesa-libgallium; do
-            fn=$(zcat kisak-packages.gz | grep "^Filename:.*${pkg}_" | head -1 | cut -d' ' -f2)
+            fn=$(zcat kisak-packages.gz | grep "^Filename:.*${pkg}_" | head -1 | cut -d' ' -f2 || true)
             if [ -z "$fn" ]; then echo "kisak $pkg не найден в индексе PPA — падаем громко, не молча на стоковой mesa"; exit 1; fi
-            sha=$(zcat kisak-packages.gz | grep -A5 "^Filename: $fn\$" | grep "^SHA256:" | head -1 | awk '{print $2}')
+            sha=$(zcat kisak-packages.gz | grep -A5 "^Filename: $fn\$" | grep "^SHA256:" | head -1 | awk '{print $2}' || true)
             if [ -z "$sha" ]; then echo "SHA256 для $fn не найден в индексе PPA"; exit 1; fi
             curl -fsSL -O "https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/$fn"
             echo "$sha  $(basename "$fn")" | sha256sum -c -
