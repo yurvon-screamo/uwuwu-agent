@@ -70,7 +70,6 @@ impl App {
         }
     }
 
-
     /// Статусное главное действие шапки (#2373, канон домена): каждая
     /// легальная следующая стадия — кнопка; невозможных кнопок нет.
     /// Из Needs attention — только в стадию-источник и через причину.
@@ -137,12 +136,9 @@ impl App {
     ) -> egui::Rect {
         // Значение статуса — plain-цветной текст (S7 #2508), не пилюля.
         let accent = theme::status_accent(&card.status);
-        ui.label(
-            RichText::new(status_label(&card.status))
-                .color(accent),
-        )
-        .labelled_by(label_id)
-        .rect
+        ui.label(RichText::new(status_label(&card.status)).color(accent))
+            .labelled_by(label_id)
+            .rect
     }
 
     fn params_patch(&self, card: &crate::api::TaskCard, mut body: serde_json::Value) {
@@ -534,20 +530,19 @@ impl App {
                     .count();
                 let active = this.comment_filter == *ch;
                 let label = crate::comments::tab_label(ch);
-                let btn = egui::Button::new(
-                    RichText::new(format!("{label} {n}")).color(if active {
+                let btn =
+                    egui::Button::new(RichText::new(format!("{label} {n}")).color(if active {
                         theme::TEXT
                     } else {
                         theme::TEXT_DIM
-                    }),
-                )
-                .fill(if active {
-                    theme::SURFACE_HIGHEST
-                } else {
-                    egui::Color32::TRANSPARENT
-                })
-                .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::same(4));
+                    }))
+                    .fill(if active {
+                        theme::SURFACE_HIGHEST
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    })
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(egui::CornerRadius::same(4));
                 // Доступное имя с префиксом: подписи каналов совпадают
                 // с подписями статусных кнопок («Тестирование») —
                 // дереву доступности нужны разные имена.

@@ -116,12 +116,7 @@ impl App {
         // Заголовок экрана — «OAuth клиенты» (S11 #2508, переименование
         // раздела «Подключения»): счётчик plain-текстом, без eyebrow.
         let mut clicked = false;
-        let count_text = widgets::plural(
-            self.connections.len(),
-            "клиент",
-            "клиента",
-            "клиентов",
-        );
+        let count_text = widgets::plural(self.connections.len(), "клиент", "клиента", "клиентов");
         // Узкий экран: кнопка своей строкой — впритык к правому краю
         // на ширине 540 снимок расходится между адаптерами по краю.
         if ui.available_width() < 620.0 {
@@ -363,7 +358,8 @@ impl App {
                         primary_text: "Зарегистрировать",
                         primary_name: None,
                         primary_enabled: can_register,
-                        danger_primary: false, show_cancel: true,
+                        danger_primary: false,
+                        show_cancel: true,
                     },
                     |_| {},
                 );

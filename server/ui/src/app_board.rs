@@ -197,8 +197,7 @@ impl App {
                         ui.horizontal(|ui| {
                             let num = ui.add(
                                 egui::Label::new(
-                                    RichText::new(format!("#{}", t.number))
-                                        .color(theme::TEXT_DIM),
+                                    RichText::new(format!("#{}", t.number)).color(theme::TEXT_DIM),
                                 )
                                 .sense(egui::Sense::click()),
                             );
@@ -260,11 +259,7 @@ impl App {
                     };
                     let (clabel, _) = theme::complexity_pill(cx_raw);
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Приоритет:")
-                                .small()
-                                .color(theme::TEXT_DIM),
-                        );
+                        ui.label(RichText::new("Приоритет:").small().color(theme::TEXT_DIM));
                         ui.label(RichText::new("•").small().color(ppill.fg));
                         ui.label(
                             RichText::new(lower_first(plabel))
@@ -273,11 +268,7 @@ impl App {
                         );
                     });
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Сложность:")
-                                .small()
-                                .color(theme::TEXT_DIM),
-                        );
+                        ui.label(RichText::new("Сложность:").small().color(theme::TEXT_DIM));
                         ui.label(
                             RichText::new(lower_first(clabel))
                                 .small()
@@ -377,29 +368,30 @@ impl App {
                 col.horizontal(|col| {
                     if work_toggle {
                         // Счётчик plain-текстом перед переключателем.
-                        col.label(
-                            RichText::new(count.to_string())
-                                .color(if danger { theme::ERROR } else { theme::TEXT_DIM }),
-                        );
+                        col.label(RichText::new(count.to_string()).color(if danger {
+                            theme::ERROR
+                        } else {
+                            theme::TEXT_DIM
+                        }));
                         let (label, accessible) = if detail {
                             ("Свернуть ⤡", "Свернуть этапы")
                         } else {
                             ("↕", "Развернуть этапы")
                         };
-                        let btn = egui::Button::new(
-                            RichText::new(label).color(theme::MINT).small(),
-                        )
-                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(4));
+                        let btn =
+                            egui::Button::new(RichText::new(label).color(theme::MINT).small())
+                                .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                                .corner_radius(egui::CornerRadius::same(4));
                         if col.add(btn).accessible_name(accessible).clicked() {
                             toggled = true;
                         }
                     } else {
-                        col.label(
-                            RichText::new(count.to_string())
-                                .color(if danger { theme::ERROR } else { theme::TEXT_DIM }),
-                        );
+                        col.label(RichText::new(count.to_string()).color(if danger {
+                            theme::ERROR
+                        } else {
+                            theme::TEXT_DIM
+                        }));
                     }
                 });
                 col.end_row();
@@ -426,8 +418,10 @@ impl App {
                 toggled = Self::column_header(ui, name, rows.len(), detail, work_toggle);
                 ui.add_space(6.0);
                 // Нижняя линия шапки во всю ширину колонки.
-                let (line_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+                let (line_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 1.0),
+                    egui::Sense::hover(),
+                );
                 ui.painter().line_segment(
                     [
                         egui::pos2(line_rect.left(), line_rect.center().y),
@@ -529,7 +523,9 @@ impl App {
                                                 detail,
                                                 fill_height: true,
                                                 work_toggle: work_toggle_at(
-                                                    columns_data, ci, detail,
+                                                    columns_data,
+                                                    ci,
+                                                    detail,
                                                 ),
                                             },
                                             rows,

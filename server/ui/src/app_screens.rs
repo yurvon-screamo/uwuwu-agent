@@ -42,10 +42,8 @@ impl App {
                             egui::Stroke::new(1.0, theme::BORDER),
                         );
                         let right_w = (total - left_w).max(0.0);
-                        let (rect, _resp) = ui.allocate_exact_size(
-                            egui::vec2(right_w, h),
-                            egui::Sense::hover(),
-                        );
+                        let (rect, _resp) =
+                            ui.allocate_exact_size(egui::vec2(right_w, h), egui::Sense::hover());
                         // Орбы клипятся своей областью: на левую панель не лезут.
                         let painter = ui.painter().with_clip_rect(rect);
                         crate::backdrop::paint(&painter, rect);
@@ -113,8 +111,7 @@ impl App {
             .scope(|ui| {
                 if has_error {
                     // Focus-рамка поля = красная макета (#f87171).
-                    ui.style_mut().visuals.selection.stroke =
-                        egui::Stroke::new(1.0, theme::ERROR);
+                    ui.style_mut().visuals.selection.stroke = egui::Stroke::new(1.0, theme::ERROR);
                 }
                 let w = ui.available_width();
                 ui.horizontal_top(|ui| {
@@ -403,12 +400,9 @@ impl App {
                     ui.horizontal(|ui| {
                         self.top_bar_logo(ui);
                         self.top_bar_status(ui);
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                self.top_bar_exit(ui, true);
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            self.top_bar_exit(ui, true);
+                        });
                     });
                     ui.horizontal_wrapped(|ui| {
                         self.top_bar_nav(ui, current);
@@ -479,7 +473,8 @@ impl App {
         if nav(ui, "Опыт", current == Screen::Experience) && current != Screen::Experience {
             self.screen = Screen::Experience;
         }
-        if nav(ui, "OAuth клиенты", current == Screen::Connections) && current != Screen::Connections
+        if nav(ui, "OAuth клиенты", current == Screen::Connections)
+            && current != Screen::Connections
         {
             self.open_connections();
         }
@@ -531,7 +526,8 @@ impl App {
                             dismiss = true;
                         }
                         ui.add_space(8.0);
-                        if widgets::text_button(ui, RichText::new("Повторить").color(theme::TEXT)) {
+                        if widgets::text_button(ui, RichText::new("Повторить").color(theme::TEXT))
+                        {
                             retry = true;
                         }
                     });
@@ -613,7 +609,10 @@ impl App {
                 // Заголовок макета: название + серый счётчик plain-текстом.
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Проекты").size(22.0).strong().color(theme::TEXT),
+                        RichText::new("Проекты")
+                            .size(22.0)
+                            .strong()
+                            .color(theme::TEXT),
                     );
                     ui.label(
                         RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
@@ -671,12 +670,8 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("◈").monospace().color(theme::MINT),
-                        );
-                        ui.label(
-                            RichText::new(&p.name).strong().color(theme::TEXT),
-                        );
+                        ui.label(RichText::new("◈").monospace().color(theme::MINT));
+                        ui.label(RichText::new(&p.name).strong().color(theme::TEXT));
                         if let Some(device) = &p.device {
                             crate::icons::monitor_icon(ui, 16.0);
                             ui.label(
@@ -688,9 +683,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                         }
                     });
                     if !p.description.is_empty() {
-                        ui.label(
-                            RichText::new(&p.description).color(theme::TEXT_DIM),
-                        );
+                        ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -738,9 +731,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                             .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
                         {
                             ui.with_layout(right, |ui| {
-                                ui.label(
-                                    RichText::new(rel).size(12.0).color(theme::TEXT_DIM),
-                                );
+                                ui.label(RichText::new(rel).size(12.0).color(theme::TEXT_DIM));
                             });
                         }
                     });
@@ -750,4 +741,3 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
         });
     inner.response.interact(egui::Sense::click()).clicked()
 }
-

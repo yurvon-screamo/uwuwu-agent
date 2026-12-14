@@ -55,7 +55,11 @@ pub fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), Sense::click());
     let resp = resp.accessible_name("Показать или скрыть пароль");
     resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
-    let color = if resp.hovered() { theme::TEXT } else { theme::TEXT_DIM };
+    let color = if resp.hovered() {
+        theme::TEXT
+    } else {
+        theme::TEXT_DIM
+    };
     let stroke = Stroke::new(1.3, color);
     let p = ui.painter();
     let c = rect.center();
@@ -66,7 +70,10 @@ pub fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
         stroke,
     );
     p.line_segment(
-        [Pos2::new(c.x - w * 0.4, c.y - h), Pos2::new(c.x + w * 0.4, c.y - h)],
+        [
+            Pos2::new(c.x - w * 0.4, c.y - h),
+            Pos2::new(c.x + w * 0.4, c.y - h),
+        ],
         stroke,
     );
     p.line_segment(
@@ -78,7 +85,10 @@ pub fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
         stroke,
     );
     p.line_segment(
-        [Pos2::new(c.x + w * 0.4, c.y + h), Pos2::new(c.x - w * 0.4, c.y + h)],
+        [
+            Pos2::new(c.x + w * 0.4, c.y + h),
+            Pos2::new(c.x - w * 0.4, c.y + h),
+        ],
         stroke,
     );
     p.line_segment(
@@ -88,7 +98,10 @@ pub fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
     p.circle_stroke(c, 2.6, stroke);
     if !shown {
         p.line_segment(
-            [Pos2::new(c.x - w - 1.0, c.y + h + 1.0), Pos2::new(c.x + w + 1.0, c.y - h - 1.0)],
+            [
+                Pos2::new(c.x - w - 1.0, c.y + h + 1.0),
+                Pos2::new(c.x + w + 1.0, c.y - h - 1.0),
+            ],
             stroke,
         );
     }
@@ -106,7 +119,11 @@ pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::click());
     let resp = resp.accessible_name("Выйти");
     resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
-    let color = if resp.hovered() { theme::TEXT } else { theme::TEXT_DIM };
+    let color = if resp.hovered() {
+        theme::TEXT
+    } else {
+        theme::TEXT_DIM
+    };
     let stroke = Stroke::new(1.3, color);
     let p = ui.painter();
     let x = rect.left() + 2.0;
@@ -114,11 +131,23 @@ pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
     // Дверной проём: левая стойка и верх/низ короче стены справа.
     p.line_segment([Pos2::new(x, y), Pos2::new(x, y + 14.0)], stroke);
     p.line_segment([Pos2::new(x, y), Pos2::new(x + 9.0, y)], stroke);
-    p.line_segment([Pos2::new(x, y + 14.0), Pos2::new(x + 9.0, y + 14.0)], stroke);
+    p.line_segment(
+        [Pos2::new(x, y + 14.0), Pos2::new(x + 9.0, y + 14.0)],
+        stroke,
+    );
     // Стрелка наружу: древко и наконечник.
-    p.line_segment([Pos2::new(x + 5.0, y + 7.0), Pos2::new(x + 16.0, y + 7.0)], stroke);
-    p.line_segment([Pos2::new(x + 12.0, y + 3.0), Pos2::new(x + 16.0, y + 7.0)], stroke);
-    p.line_segment([Pos2::new(x + 12.0, y + 11.0), Pos2::new(x + 16.0, y + 7.0)], stroke);
+    p.line_segment(
+        [Pos2::new(x + 5.0, y + 7.0), Pos2::new(x + 16.0, y + 7.0)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(x + 12.0, y + 3.0), Pos2::new(x + 16.0, y + 7.0)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(x + 12.0, y + 11.0), Pos2::new(x + 16.0, y + 7.0)],
+        stroke,
+    );
     if !compact {
         p.text(
             Pos2::new(x + 22.0, rect.center().y),
@@ -141,11 +170,23 @@ pub fn chevron_button(ui: &mut egui::Ui, expanded: bool, name: &str) -> bool {
     let p = ui.painter();
     let c = rect.center();
     if expanded {
-        p.line_segment([Pos2::new(c.x - 4.0, c.y - 2.0), Pos2::new(c.x, c.y + 2.5)], stroke);
-        p.line_segment([Pos2::new(c.x, c.y + 2.5), Pos2::new(c.x + 4.0, c.y - 2.0)], stroke);
+        p.line_segment(
+            [Pos2::new(c.x - 4.0, c.y - 2.0), Pos2::new(c.x, c.y + 2.5)],
+            stroke,
+        );
+        p.line_segment(
+            [Pos2::new(c.x, c.y + 2.5), Pos2::new(c.x + 4.0, c.y - 2.0)],
+            stroke,
+        );
     } else {
-        p.line_segment([Pos2::new(c.x - 2.0, c.y - 4.0), Pos2::new(c.x + 2.5, c.y)], stroke);
-        p.line_segment([Pos2::new(c.x + 2.5, c.y), Pos2::new(c.x - 2.0, c.y + 4.0)], stroke);
+        p.line_segment(
+            [Pos2::new(c.x - 2.0, c.y - 4.0), Pos2::new(c.x + 2.5, c.y)],
+            stroke,
+        );
+        p.line_segment(
+            [Pos2::new(c.x + 2.5, c.y), Pos2::new(c.x - 2.0, c.y + 4.0)],
+            stroke,
+        );
     }
     resp.clicked()
 }

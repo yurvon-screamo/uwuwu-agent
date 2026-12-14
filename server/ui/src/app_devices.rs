@@ -241,10 +241,10 @@ impl App {
                     .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::same(16))
                     .show(ui, |ui| {
-                // Узкая ширина — мобильная раскладка макета: имя и
-                // пилюля переносятся внутри карточки, время и иконки
-                // — своей строкой; длинные значения не вылезают за
-                // экран (#2415 приёмка, состояние devices-mobile-long).
+                        // Узкая ширина — мобильная раскладка макета: имя и
+                        // пилюля переносятся внутри карточки, время и иконки
+                        // — своей строкой; длинные значения не вылезают за
+                        // экран (#2415 приёмка, состояние devices-mobile-long).
                         if ui.available_width() < 620.0 {
                             self.device_row_narrow(ui, d, now_ms, &mut action);
                         } else {
@@ -273,8 +273,7 @@ impl App {
                 self.device_icons(ui, d, action, true);
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new(relative_seen(d.last_seen_ms, now_ms))
-                        .color(theme::TEXT_DIM),
+                    RichText::new(relative_seen(d.last_seen_ms, now_ms)).color(theme::TEXT_DIM),
                 );
             });
         });
@@ -496,7 +495,8 @@ impl App {
                         },
                         primary_name: None,
                         primary_enabled: can,
-                        danger_primary: false, show_cancel: true,
+                        danger_primary: false,
+                        show_cancel: true,
                     },
                     |_| {},
                 );
@@ -589,7 +589,8 @@ impl App {
                         primary_text: "Отключить",
                         primary_name: None,
                         primary_enabled: confirm_enabled,
-                        danger_primary: true, show_cancel: true,
+                        danger_primary: true,
+                        show_cancel: true,
                     },
                     |_| {},
                 );
@@ -678,7 +679,8 @@ impl App {
                         primary_text: "Сохранить",
                         primary_name: None,
                         primary_enabled: can,
-                        danger_primary: false, show_cancel: true,
+                        danger_primary: false,
+                        show_cancel: true,
                     },
                     |_| {},
                 );

@@ -101,11 +101,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(depth as f32 * 14.0);
             let expanded = !render.collapsed.contains(&node.path);
-            if crate::icons::chevron_button(
-                ui,
-                expanded,
-                &format!("Папка {}", node.name),
-            ) {
+            if crate::icons::chevron_button(ui, expanded, &format!("Папка {}", node.name)) {
                 out.toggled = Some(node.path.clone());
             }
             crate::icons::folder_icon(ui, 16.0);
@@ -134,8 +130,7 @@ impl App {
             ui.add_space(depth as f32 * 14.0);
             // Активный файл — левая мятная полоса 2px (S9 #2508).
             if is_active {
-                let (bar, _) =
-                    ui.allocate_exact_size(egui::vec2(2.0, 16.0), egui::Sense::hover());
+                let (bar, _) = ui.allocate_exact_size(egui::vec2(2.0, 16.0), egui::Sense::hover());
                 ui.painter()
                     .rect_filled(bar, egui::CornerRadius::ZERO, theme::MINT);
                 ui.add_space(4.0);

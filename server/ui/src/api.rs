@@ -806,10 +806,22 @@ mod tests {
     fn relative_ru_rounds_and_skips_empty() {
         let now = 1_800_000_000_000i64;
         assert_eq!(relative_ru(0, now), None);
-        assert_eq!(relative_ru(now - 10_000, now).as_deref(), Some("только что"));
-        assert_eq!(relative_ru(now - 90_000, now).as_deref(), Some("2 мин назад"));
-        assert_eq!(relative_ru(now - 3 * 3_600_000, now).as_deref(), Some("3 ч назад"));
-        assert_eq!(relative_ru(now - 2 * 86_400_000, now).as_deref(), Some("2 дн назад"));
+        assert_eq!(
+            relative_ru(now - 10_000, now).as_deref(),
+            Some("только что")
+        );
+        assert_eq!(
+            relative_ru(now - 90_000, now).as_deref(),
+            Some("2 мин назад")
+        );
+        assert_eq!(
+            relative_ru(now - 3 * 3_600_000, now).as_deref(),
+            Some("3 ч назад")
+        );
+        assert_eq!(
+            relative_ru(now - 2 * 86_400_000, now).as_deref(),
+            Some("2 дн назад")
+        );
         let _ = now_ms();
     }
 

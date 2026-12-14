@@ -130,7 +130,10 @@ async fn wiki_read_allowlist_and_dto() {
 fn format_updated_ru_pins_utc9_midnight() {
     use super::format_updated_ru;
     assert_eq!(format_updated_ru("2026-01-01T15:00:00Z"), "02.01 00:00");
-    assert_eq!(format_updated_ru("2026-01-01T00:00:00+09:00"), "01.01 00:00");
+    assert_eq!(
+        format_updated_ru("2026-01-01T00:00:00+09:00"),
+        "01.01 00:00"
+    );
     assert_eq!(format_updated_ru("2026-12-12 14:20:00"), "12.12 23:20");
     assert_eq!(format_updated_ru("2026-12-12"), "12.12");
     assert_eq!(format_updated_ru(""), "");

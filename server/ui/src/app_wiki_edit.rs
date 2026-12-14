@@ -187,18 +187,15 @@ impl App {
                                 );
                             });
                         ui.label(RichText::new(&att.name).color(theme::TEXT));
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if widgets::text_button_named(
-                                    ui,
-                                    RichText::new("×").color(theme::TEXT_DIM),
-                                    &format!("Снять вложение {}", att.name),
-                                ) {
-                                    remove = Some(att.snippet.clone());
-                                }
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if widgets::text_button_named(
+                                ui,
+                                RichText::new("×").color(theme::TEXT_DIM),
+                                &format!("Снять вложение {}", att.name),
+                            ) {
+                                remove = Some(att.snippet.clone());
+                            }
+                        });
                     });
                 });
             ui.add_space(6.0);

@@ -425,7 +425,8 @@ pub(crate) fn attach_field_widget(
     let mut remove_ready: Option<usize> = None;
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        if attach_button && crate::widgets::ghost_button(ui, "Прикрепить файл или картинку") {
+        if attach_button && crate::widgets::ghost_button(ui, "Прикрепить файл или картинку")
+        {
             // Кнопка заявляет своё поле целью paste-маршрутизации:
             // файл из пикера прилетит именно сюда, а не в дефолт (Common-1).
             *focus = Some(target);
@@ -563,16 +564,12 @@ impl App {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let url =
-                                            absolute_url(&format!("/attachments/{}", att.id));
+                                        let url = absolute_url(&format!("/attachments/{}", att.id));
                                         if crate::widgets::text_button(
                                             ui,
                                             RichText::new("↓ Скачать").color(theme::MINT),
                                         ) {
-                                            ui.ctx().open_url(egui::OpenUrl {
-                                                url,
-                                                new_tab: true,
-                                            });
+                                            ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
                                         }
                                     },
                                 );

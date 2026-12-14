@@ -4,12 +4,10 @@ use super::app::{
     enum_combo_w, App, ComboCfg, SaveKind, TaskMode, COMPLEXITY_OPTIONS, DEPTH_OPTIONS,
     KIND_OPTIONS, PRIORITY_OPTIONS,
 };
-use crate::fields::{
-    enum_field, field, text_combo, text_field, EnumFieldCfg, TextFieldCfg,
-};
+use crate::fields::{enum_field, field, text_combo, text_field, EnumFieldCfg, TextFieldCfg};
 use crate::theme;
-use egui::RichText;
 use crate::widgets;
+use egui::RichText;
 
 impl App {
     pub(crate) fn modals(&mut self, ctx: &egui::Context) {
@@ -36,8 +34,8 @@ impl App {
         let depth_on = self.new_task.mode == TaskMode::Normal;
         // Занятость attach-поля блокирует сабмит (ревью Common-1):
         // иначе ids ещё пуст, а модалка уже закрылась с потерей вложения.
-        let can_create = !self.new_task.title.trim().is_empty()
-            && !self.new_task.attach_statement.is_busy();
+        let can_create =
+            !self.new_task.title.trim().is_empty() && !self.new_task.attach_statement.is_busy();
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::NewStatement);
         let outcome = widgets::modal_window(
             ctx,
@@ -149,7 +147,8 @@ impl App {
                         primary_text: "Создать задачу",
                         primary_name: Some("Создать"),
                         primary_enabled: can_create,
-                        danger_primary: false, show_cancel: true,
+                        danger_primary: false,
+                        show_cancel: true,
                     },
                     |_| {},
                 );
@@ -233,7 +232,8 @@ impl App {
                         primary_text: "Сохранить",
                         primary_name: None,
                         primary_enabled: !attach_busy,
-                        danger_primary: false, show_cancel: true,
+                        danger_primary: false,
+                        show_cancel: true,
                     },
                     |ui| {
                         if crate::icons::danger_delete_button(ui, id.is_some(), "Удалить цель")
@@ -335,7 +335,8 @@ impl App {
                         primary_text: "Сохранить",
                         primary_name: None,
                         primary_enabled: !attach_busy,
-                        danger_primary: false, show_cancel: true,
+                        danger_primary: false,
+                        show_cancel: true,
                     },
                     |ui| {
                         if crate::icons::danger_delete_button(ui, editing, "Удалить") {
@@ -565,7 +566,9 @@ impl App {
                 .map(|(_, l)| *l)
                 .unwrap_or("Выберите стадию");
             let open_id = egui::Id::new("reason_picker_open");
-            let mut open = ui.ctx().data_mut(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+            let mut open = ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
             let btn = egui::Button::new(egui::RichText::new(format!("{selected} ▾")))
                 .fill(crate::theme::alpha(crate::theme::FIELD_BG, 242))
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
@@ -592,9 +595,7 @@ impl App {
                                 ui.set_width(resp.rect.width() - 12.0);
                                 ui.vertical(|ui| {
                                     for (value, label) in &opts {
-                                        if ui
-                                            .selectable_label(*target == *value, *label)
-                                            .clicked()
+                                        if ui.selectable_label(*target == *value, *label).clicked()
                                         {
                                             chosen = Some(value.to_string());
                                         }
@@ -707,7 +708,12 @@ impl App {
 /// сохранены для сценарных шагов модалки.
 fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
     let cards: [(TaskMode, &str, &str, &str); 3] = [
-        (TaskMode::Normal, "Обычная", "полный пайплайн", "Обычная задача"),
+        (
+            TaskMode::Normal,
+            "Обычная",
+            "полный пайплайн",
+            "Обычная задача",
+        ),
         (
             TaskMode::Direct,
             "Прямая",
@@ -723,39 +729,44 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
     ];
     // На узкой модалке карточки стеком: три в ряд шире клампа окна.
     let narrow = ui.available_width() < 400.0;
-    let mut render = |ui: &mut egui::Ui, value: &TaskMode, title: &str, subtitle: &str, accessible: &str| {
-            let selected = *mode == *value;
-            let stroke_c = if selected { theme::MINT } else { theme::BORDER };
-            let frame = egui::Frame::new()
-                .fill(theme::alpha(theme::SURFACE_LOW, 190))
-                .stroke(egui::Stroke::new(1.0, stroke_c))
-                .corner_radius(egui::CornerRadius::same(4))
-                .inner_margin(egui::Margin::same(10))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let dot = if selected { "●" } else { "○" };
-                        let dot_c = if selected { theme::MINT } else { theme::TEXT_DIM };
-                        ui.label(RichText::new(dot).color(dot_c));
-                        let resp = ui
-                            .selectable_label(
-                                false,
-                                RichText::new(title).strong().color(theme::TEXT),
-                            )
-                            .accessible_name(accessible);
-                        if resp.clicked() {
-                            *mode = *value;
-                        }
-                    });
-                    // Подзаголовок переносится по ширине карточки:
-                    // иначе длинный текст растягивал окно за кламп (320pt).
-                    crate::widgets::wrap_label(
-                        ui,
-                        RichText::new(subtitle).small().color(theme::TEXT_DIM),
-                    );
+    let mut render = |ui: &mut egui::Ui,
+                      value: &TaskMode,
+                      title: &str,
+                      subtitle: &str,
+                      accessible: &str| {
+        let selected = *mode == *value;
+        let stroke_c = if selected { theme::MINT } else { theme::BORDER };
+        let frame = egui::Frame::new()
+            .fill(theme::alpha(theme::SURFACE_LOW, 190))
+            .stroke(egui::Stroke::new(1.0, stroke_c))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let dot = if selected { "●" } else { "○" };
+                    let dot_c = if selected {
+                        theme::MINT
+                    } else {
+                        theme::TEXT_DIM
+                    };
+                    ui.label(RichText::new(dot).color(dot_c));
+                    let resp = ui
+                        .selectable_label(false, RichText::new(title).strong().color(theme::TEXT))
+                        .accessible_name(accessible);
+                    if resp.clicked() {
+                        *mode = *value;
+                    }
                 });
-            if frame.response.interact(egui::Sense::click()).clicked() {
-                *mode = *value;
-            }
+                // Подзаголовок переносится по ширине карточки:
+                // иначе длинный текст растягивал окно за кламп (320pt).
+                crate::widgets::wrap_label(
+                    ui,
+                    RichText::new(subtitle).small().color(theme::TEXT_DIM),
+                );
+            });
+        if frame.response.interact(egui::Sense::click()).clicked() {
+            *mode = *value;
+        }
     };
     if narrow {
         for (value, title, subtitle, accessible) in &cards {

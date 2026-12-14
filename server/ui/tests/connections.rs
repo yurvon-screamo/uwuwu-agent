@@ -30,10 +30,7 @@ fn global_nav_click_loads_connections_then_list_shows() {
     )]));
     ui.settle();
     assert!(ui.has_label_contains("Основной клиент"), "строка видна");
-    assert!(
-        ui.has_label_contains("активен"),
-        "статус authorized виден"
-    );
+    assert!(ui.has_label_contains("активен"), "статус authorized виден");
 }
 
 #[test]
@@ -203,10 +200,7 @@ fn register_failure_keeps_modal_and_input() {
         ui.has_label_contains("Зарегистрировать"),
         "модалка осталась открытой после отказа"
     );
-    assert!(
-        ui.has_value("Тестовый клиент"),
-        "введённое имя не потеряно"
-    );
+    assert!(ui.has_value("Тестовый клиент"), "введённое имя не потеряно");
     assert!(
         ui.has_value("https://example.com/callback"),
         "redirect URI — предмет отказа по политике — не потерян"

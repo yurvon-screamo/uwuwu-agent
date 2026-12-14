@@ -136,13 +136,8 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let can =
                             !self.comment_text.trim().is_empty() && !self.comment_attach.is_busy();
-                        if crate::widgets::primary_button_enabled(
-                            ui,
-                            "Отправить",
-                            can,
-                            None,
-                            false,
-                        ) {
+                        if crate::widgets::primary_button_enabled(ui, "Отправить", can, None, false)
+                        {
                             let text = self.comment_text.clone();
                             let mut payload = serde_json::json!({ "text": text });
                             // Канал формы (#2399 UC-3): канал цели ответа,

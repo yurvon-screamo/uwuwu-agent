@@ -72,9 +72,8 @@ pub use naming::{
     depth_from_carrier, depth_name, parse_agent, parse_channel, parse_channel_strict,
     parse_complexity, parse_complexity_strict, parse_depth, parse_depth_strict, parse_priority,
     parse_status, parse_task_type, parse_task_type_carrier, priority_name, schedule_label,
-    schedule_label_ru,
-    slot_key, status_name, status_names, task_type_name, task_type_native_name, F_AUTOMERGE,
-    F_COMPLEXITY, F_DEPTH, F_DIRECT, F_FACT_TRACK, F_PRIORITY, TASK_TYPES,
+    schedule_label_ru, slot_key, status_name, status_names, task_type_name, task_type_native_name,
+    F_AUTOMERGE, F_COMPLEXITY, F_DEPTH, F_DIRECT, F_FACT_TRACK, F_PRIORITY, TASK_TYPES,
 };
 pub use pipeline::env_gc;
 pub use pipeline::{

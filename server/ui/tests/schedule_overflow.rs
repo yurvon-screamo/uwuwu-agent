@@ -213,4 +213,3 @@ fn desktop_schedule_header_and_meta_row_stay_one_line() {
         "на десктопе мета-ряд крона обязан остаться одной строкой"
     );
 }
-

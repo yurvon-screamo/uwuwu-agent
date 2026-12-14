@@ -140,9 +140,7 @@ impl App {
                                         egui::vec2(280.0, body_h),
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
-                                            Self::wiki_card(ui, |ui| {
-                                                self.wiki_tree_pane(ui, ctx)
-                                            });
+                                            Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
                                         },
                                     );
                                     ui.add_space(16.0);
@@ -150,9 +148,7 @@ impl App {
                                         egui::vec2((w - 296.0).max(160.0), body_h),
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
-                                            Self::wiki_card(ui, |ui| {
-                                                self.wiki_main_pane(ui, ctx)
-                                            });
+                                            Self::wiki_card(ui, |ui| self.wiki_main_pane(ui, ctx));
                                         },
                                     );
                                 },
