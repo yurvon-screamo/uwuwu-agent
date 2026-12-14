@@ -784,9 +784,9 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 .size(12.0)
                 .color(theme::TEXT_DIM),
             );
-            if let Some(rel) =
-                p.last_activity_ms
-                    .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
+            if let Some(rel) = p
+                .last_activity_ms
+                .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
             {
                 ui.label(RichText::new(rel).size(12.0).color(theme::TEXT_DIM));
             }
@@ -816,12 +816,9 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
             if narrow {
                 ui.horizontal(|ui| {
                     header(ui);
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label(RichText::new("→").color(theme::TEXT_DIM));
-                        },
-                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new("→").color(theme::TEXT_DIM));
+                    });
                 });
                 if !p.description.is_empty() {
                     ui.add_space(4.0);
@@ -838,14 +835,11 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                             ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
                         }
                     });
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label(RichText::new("→").color(theme::TEXT_DIM));
-                            ui.add_space(16.0);
-                            metrics(ui, p);
-                        },
-                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new("→").color(theme::TEXT_DIM));
+                        ui.add_space(16.0);
+                        metrics(ui, p);
+                    });
                 });
             }
             false

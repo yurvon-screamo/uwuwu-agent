@@ -206,8 +206,8 @@ async fn login_submit(
             h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
             // retry_after в теле (#2531 S5): транспортный слой UI заголовок
             // Retry-After не пробрасывает, экран входа читает остаток из JSON.
-            let body = serde_json::json!({ "error": "rate limited", "retry_after": retry })
-                .to_string();
+            let body =
+                serde_json::json!({ "error": "rate limited", "retry_after": retry }).to_string();
             return (StatusCode::TOO_MANY_REQUESTS, h, body).into_response();
         }
         return (StatusCode::TOO_MANY_REQUESTS, h, "rate limited").into_response();

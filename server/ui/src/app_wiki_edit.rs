@@ -100,11 +100,8 @@ impl App {
                     .color(theme::MINT),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (edit_clicked, delete_clicked) = widgets::icon_actions(
-                    ui,
-                    "Редактировать документ",
-                    "Удалить документ",
-                );
+                let (edit_clicked, delete_clicked) =
+                    widgets::icon_actions(ui, "Редактировать документ", "Удалить документ");
                 if edit_clicked {
                     if let Some(e) = self.wiki_state_mut(ctx).editing.as_mut() {
                         e.viewing_new = false;
@@ -225,8 +222,7 @@ impl App {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let btn = egui::Button::new(
-                    RichText::new("    Прикрепить файл или картинку")
-                        .color(theme::TEXT_DIM),
+                    RichText::new("    Прикрепить файл или картинку").color(theme::TEXT_DIM),
                 )
                 .fill(egui::Color32::TRANSPARENT)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))

@@ -358,9 +358,7 @@ async fn patch_connection(
         Err(_) => return err_response(StatusCode::BAD_REQUEST, "Некорректное тело запроса."),
     };
     let name = match body.name.as_deref().map(str::trim) {
-        Some("") => {
-            return err_response(StatusCode::BAD_REQUEST, "Имя не может быть пустым.")
-        }
+        Some("") => return err_response(StatusCode::BAD_REQUEST, "Имя не может быть пустым."),
         Some(n) => Some(n.to_string()),
         None => None,
     };
@@ -372,10 +370,7 @@ async fn patch_connection(
                 .filter(|t| !t.is_empty())
                 .collect();
             if tokens.is_empty() {
-                return err_response(
-                    StatusCode::BAD_REQUEST,
-                    "Нужен хотя бы один скоуп.",
-                );
+                return err_response(StatusCode::BAD_REQUEST, "Нужен хотя бы один скоуп.");
             }
             match oauth_as::ScopeSet::from_tokens(tokens.iter()) {
                 Ok(s) => Some(s),

@@ -401,7 +401,7 @@ impl App {
                             .color(theme::MINT),
                         pr.clone(),
                     )
-                        .rect
+                    .rect
                 })
                 .inner
             }
@@ -541,29 +541,19 @@ impl App {
                                 .size(12.0)
                                 .color(color),
                         );
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                let btn = egui::Button::new(
-                                    RichText::new("Вложение")
-                                        .size(12.0)
-                                        .color(theme::TEXT_DIM),
-                                )
-                                .fill(egui::Color32::TRANSPARENT)
-                                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                                .corner_radius(egui::CornerRadius::same(3));
-                                if ui
-                                    .add(btn)
-                                    .accessible_name("Вложение")
-                                    .clicked()
-                                {
-                                    self.attach_focus =
-                                        Some(crate::attach::AttachTarget::Comment);
-                                    #[cfg(target_arch = "wasm32")]
-                                    crate::web_transport::open_file_picker(self.tx());
-                                }
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let btn = egui::Button::new(
+                                RichText::new("Вложение").size(12.0).color(theme::TEXT_DIM),
+                            )
+                            .fill(egui::Color32::TRANSPARENT)
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(3));
+                            if ui.add(btn).accessible_name("Вложение").clicked() {
+                                self.attach_focus = Some(crate::attach::AttachTarget::Comment);
+                                #[cfg(target_arch = "wasm32")]
+                                crate::web_transport::open_file_picker(self.tx());
+                            }
+                        });
                     });
                     ui.separator();
                 }

@@ -599,10 +599,7 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
                     .sense(Sense::click());
                 // Разрешение текстуры для футера (если загружена).
                 let resolution = img
-                    .load_for_size(
-                        ui.ctx(),
-                        egui::vec2(ui.available_width(), f32::INFINITY),
-                    )
+                    .load_for_size(ui.ctx(), egui::vec2(ui.available_width(), f32::INFINITY))
                     .ok()
                     .and_then(|poll| poll.size())
                     .map(|s| format!("{}×{}", s.x as u32, s.y as u32));
@@ -622,35 +619,28 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
                 // справа, кнопка × (открывает оригинал). Пин #2443
                 // «открывается по клику» переписан осознанно (S0).
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(&caption)
-                            .size(12.0)
-                            .color(theme::TEXT_DIM),
-                    );
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            if text_button_named(
-                                ui,
-                                RichText::new("×").color(theme::TEXT_DIM),
-                                &format!("Открыть изображение: {caption}"),
-                            ) {
-                                ui.ctx().open_url(egui::OpenUrl {
-                                    url: url.to_string(),
-                                    new_tab: true,
-                                });
-                            }
-                            if let Some(res) = &resolution {
-                                ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new(res)
-                                        .monospace()
-                                        .size(12.0)
-                                        .color(theme::TEXT_DIM),
-                                );
-                            }
-                        },
-                    );
+                    ui.label(RichText::new(&caption).size(12.0).color(theme::TEXT_DIM));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if text_button_named(
+                            ui,
+                            RichText::new("×").color(theme::TEXT_DIM),
+                            &format!("Открыть изображение: {caption}"),
+                        ) {
+                            ui.ctx().open_url(egui::OpenUrl {
+                                url: url.to_string(),
+                                new_tab: true,
+                            });
+                        }
+                        if let Some(res) = &resolution {
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(res)
+                                    .monospace()
+                                    .size(12.0)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                    });
                 });
             });
         });
@@ -923,19 +913,11 @@ pub fn icon_actions(ui: &mut egui::Ui, edit_name: &str, del_name: &str) -> (bool
 /// Geist SemiBold; мятная/голубая копии со сдвигом и clip-полосами
 /// по кейфреймам CSS видны только во всплеск-окнах и при hover
 /// (фаза — чистая `theme::glitch_phase`, пин в тестах).
-pub fn glitch_title(
-    ui: &mut egui::Ui,
-    text: &str,
-    size: f32,
-    color: Color32,
-) -> egui::Response {
+pub fn glitch_title(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> egui::Response {
     let resp = ui.label(theme::heading(text, size, color));
     let t = ui.ctx().input(|i| i.time) as f32;
     let phase = theme::glitch_phase(t, resp.hovered());
-    let font = egui::FontId::new(
-        size,
-        egui::FontFamily::Name(theme::HEADING_FAMILY.into()),
-    );
+    let font = egui::FontId::new(size, egui::FontFamily::Name(theme::HEADING_FAMILY.into()));
     let r = resp.rect;
     for (copy, tint) in [(phase.mint, theme::MINT), (phase.sky, theme::SKY)] {
         let Some(c) = copy else { continue };
@@ -1074,19 +1056,11 @@ fn primary_button_enabled_sized(
         let (fill, fg) = if enabled {
             (theme::MINT, theme::ON_MINT)
         } else {
-            (
-                theme::alpha(theme::SURFACE_HIGHEST, 200),
-                theme::TEXT_DIM,
-            )
+            (theme::alpha(theme::SURFACE_HIGHEST, 200), theme::TEXT_DIM)
         };
-        let (rect, resp) =
-            ui.allocate_exact_size(egui::vec2(min_w, 34.0), egui::Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(min_w, 34.0), egui::Sense::click());
         let resp = resp.accessible_name(name.unwrap_or(text));
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(4),
-            fill,
-        );
+        ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
         let font_id = egui::TextStyle::Button.resolve(ui.style());
         ui.painter().text(
             rect.center(),

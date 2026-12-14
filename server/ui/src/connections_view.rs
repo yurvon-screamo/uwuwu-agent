@@ -41,27 +41,24 @@ fn secret_field(ui: &mut egui::Ui, label: &str, value: &str, value_color: egui::
                         );
                     },
                 );
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        let btn = egui::Button::new(
-                            egui::RichText::new("Копировать")
-                                .monospace()
-                                .size(11.0)
-                                .color(crate::theme::TEXT_DIM),
-                        )
-                        .fill(egui::Color32::TRANSPARENT)
-                        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(3));
-                        if ui
-                            .add(btn)
-                            .accessible_name(&format!("Копировать {label}"))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(value.to_string());
-                        }
-                    },
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let btn = egui::Button::new(
+                        egui::RichText::new("Копировать")
+                            .monospace()
+                            .size(11.0)
+                            .color(crate::theme::TEXT_DIM),
+                    )
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(3));
+                    if ui
+                        .add(btn)
+                        .accessible_name(format!("Копировать {label}"))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(value.to_string());
+                    }
+                });
             });
         });
 }
@@ -290,7 +287,8 @@ impl App {
                             .color(theme::TEXT_DIM),
                     );
                     ui.add_space(16.0);
-                    if widgets::primary_button_named(ui, "+ Новый клиент", "＋ OAuth клиент") {
+                    if widgets::primary_button_named(ui, "+ Новый клиент", "＋ OAuth клиент")
+                    {
                         self.connection_modal = ConnectionModal {
                             open: true,
                             editing_id: None,
@@ -339,55 +337,46 @@ impl App {
                         theme::heading(&widgets::soft_breaks(&name), 15.0, theme::TEXT),
                     );
                     ui.label(RichText::new("•").size(11.0).color(color));
-                    ui.label(
-                        RichText::new(label)
-                            .monospace()
-                            .size(11.0)
-                            .color(color),
-                    );
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            // Порядок ряда: время, пауза, правка, |, корзина
-                            // (визуально слева направо — в RTL добавляем
-                            // от правого края: корзина последней).
-                            if crate::icons::icon_button(
-                                ui,
-                                true,
-                                &format!("Удалить OAuth клиент: {name}"),
-                            ) {
-                                action = ConnAction::Delete;
-                            }
-                            widgets::icon_separator(ui);
-                            if crate::icons::icon_button(
-                                ui,
-                                false,
-                                &format!("Редактировать OAuth клиент: {name}"),
-                            ) {
-                                action = ConnAction::Edit;
-                            }
-                            let pause_name = if c.paused {
-                                format!("Возобновить OAuth клиент: {name}")
-                            } else {
-                                format!("Приостановить OAuth клиент: {name}")
-                            };
-                            if crate::icons::pause_button(ui, c.paused, &pause_name) {
-                                action = ConnAction::TogglePause;
-                            }
-                            ui.add_space(10.0);
-                            if let Some(rel) = crate::api::relative_ru(
-                                c.updated_ms as i64,
-                                crate::api::now_ms(),
-                            ) {
-                                ui.label(
-                                    RichText::new(rel)
-                                        .monospace()
-                                        .size(12.0)
-                                        .color(theme::TEXT_DIM),
-                                );
-                            }
-                        },
-                    );
+                    ui.label(RichText::new(label).monospace().size(11.0).color(color));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Порядок ряда: время, пауза, правка, |, корзина
+                        // (визуально слева направо — в RTL добавляем
+                        // от правого края: корзина последней).
+                        if crate::icons::icon_button(
+                            ui,
+                            true,
+                            &format!("Удалить OAuth клиент: {name}"),
+                        ) {
+                            action = ConnAction::Delete;
+                        }
+                        widgets::icon_separator(ui);
+                        if crate::icons::icon_button(
+                            ui,
+                            false,
+                            &format!("Редактировать OAuth клиент: {name}"),
+                        ) {
+                            action = ConnAction::Edit;
+                        }
+                        let pause_name = if c.paused {
+                            format!("Возобновить OAuth клиент: {name}")
+                        } else {
+                            format!("Приостановить OAuth клиент: {name}")
+                        };
+                        if crate::icons::pause_button(ui, c.paused, &pause_name) {
+                            action = ConnAction::TogglePause;
+                        }
+                        ui.add_space(10.0);
+                        if let Some(rel) =
+                            crate::api::relative_ru(c.updated_ms as i64, crate::api::now_ms())
+                        {
+                            ui.label(
+                                RichText::new(rel)
+                                    .monospace()
+                                    .size(12.0)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                    });
                 });
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
@@ -440,8 +429,8 @@ impl App {
         // не имеет; живой DCR требует хоть один URI — уходит
         // loopback по умолчанию (агенты регистрируются своим DCR
         // со своим callback; отклонение — в отчёте S8).
-        let can_register = !self.connection_modal.name.trim().is_empty()
-            && self.save_pending.is_none();
+        let can_register =
+            !self.connection_modal.name.trim().is_empty() && self.save_pending.is_none();
         let title = if editing {
             "Редактировать OAuth клиент"
         } else {
@@ -593,12 +582,7 @@ impl App {
                 ui.add_space(12.0);
                 secret_field(ui, "CLIENT ID", &client_id, crate::theme::TEXT);
                 ui.add_space(8.0);
-                secret_field(
-                    ui,
-                    "CLIENT SECRET",
-                    &client_secret,
-                    crate::theme::MINT,
-                );
+                secret_field(ui, "CLIENT SECRET", &client_secret, crate::theme::MINT);
                 ui.add_space(12.0);
                 widgets::checkbox_row(
                     ui,
@@ -611,22 +595,19 @@ impl App {
                 // «Готово» приглушённо-мятная (S8): своя кнопка вместо
                 // ярко-мятной primary эталона регистрации.
                 ui.separator();
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        let alpha = if acked { 150u8 } else { 95u8 };
-                        let btn = egui::Button::new(
-                            egui::RichText::new("Готово").color(crate::theme::ON_MINT),
-                        )
-                        .fill(crate::theme::alpha(crate::theme::MINT, alpha))
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .min_size(egui::vec2(0.0, 34.0));
-                        if ui.add(btn).clicked() && acked {
-                            done_clicked = true;
-                        }
-                    },
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let alpha = if acked { 150u8 } else { 95u8 };
+                    let btn = egui::Button::new(
+                        egui::RichText::new("Готово").color(crate::theme::ON_MINT),
+                    )
+                    .fill(crate::theme::alpha(crate::theme::MINT, alpha))
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .min_size(egui::vec2(0.0, 34.0));
+                    if ui.add(btn).clicked() && acked {
+                        done_clicked = true;
+                    }
+                });
             },
         );
         let _ = outcome;
@@ -708,9 +689,7 @@ impl App {
                 );
                 push("tool:write", crate::theme::SKY);
                 push(".", crate::theme::TEXT_DIM);
-                ui.add(
-                    egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap),
-                );
+                ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap));
             },
             |ui, out| {
                 widgets::modal_footer(

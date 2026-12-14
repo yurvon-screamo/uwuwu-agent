@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{goal_row, seed_for_screen, UiTest};
+use common::{seed_for_screen, UiTest};
 use egui_kittest::kittest::Queryable;
 
 /// Прямоугольник ПЕРВОГО узла по подстроке метки (списки дают
@@ -62,10 +62,17 @@ fn glitch_phase_matches_etalon_keyframes() {
     let at = |frac: f32| uwuwu_ui::theme::glitch_phase(5.5 * frac, false);
     let m92 = at(0.92).mint.expect("92%: мятная копия видна");
     assert!((m92.opacity - 0.8).abs() < 0.01, "opacity {m92:?}");
-    let near = |copy: &uwuwu_ui::theme::GlitchCopy, dx: f32, dy: f32, top: f32, bottom: f32, what: &str| {
+    let near = |copy: &uwuwu_ui::theme::GlitchCopy,
+                dx: f32,
+                dy: f32,
+                top: f32,
+                bottom: f32,
+                what: &str| {
         assert!(
-            (copy.dx - dx).abs() < 0.01 && (copy.dy - dy).abs() < 0.01
-                && (copy.clip_top - top).abs() < 0.05 && (copy.clip_bottom - bottom).abs() < 0.05,
+            (copy.dx - dx).abs() < 0.01
+                && (copy.dy - dy).abs() < 0.01
+                && (copy.clip_top - top).abs() < 0.05
+                && (copy.clip_bottom - bottom).abs() < 0.05,
             "{what}: {copy:?}"
         );
     };
@@ -174,7 +181,10 @@ fn card_sections_caps_with_attach_button() {
     ui.seed(|app| seed_for_screen(app, "card"));
     ui.settle();
     assert!(ui.has_label_contains("ИТОГ"), "секция ИТОГ капсом");
-    assert!(ui.has_label_contains("ПОСТАНОВКА"), "секция ПОСТАНОВКА капсом");
+    assert!(
+        ui.has_label_contains("ПОСТАНОВКА"),
+        "секция ПОСТАНОВКА капсом"
+    );
     assert!(
         ui.has_label_contains("Вложение"),
         "кнопка «Вложение» в шапке блока (×2)"
@@ -221,7 +231,10 @@ fn goal_status_icon_and_etalon_label() {
         !ui.has_label_contains("Активна"),
         "прежняя подпись «Активна» эталоном карточки не подтверждена"
     );
-    assert!(ui.has_label_contains("В работе"), "подпись open по эталону карточки");
+    assert!(
+        ui.has_label_contains("В работе"),
+        "подпись open по эталону карточки"
+    );
     assert!(ui.has_label_contains("Достигнута"), "подпись closed");
 }
 
@@ -234,10 +247,7 @@ fn docs_mobile_icon_order_edit_before_delete() {
     ui.settle();
     let edit = ui.rect_label("Редактировать документ").center().x;
     let del = ui.rect_label("Удалить документ").center().x;
-    assert!(
-        edit < del,
-        "✎ левее 🗑: edit@{edit} delete@{del}"
-    );
+    assert!(edit < del, "✎ левее 🗑: edit@{edit} delete@{del}");
 }
 
 /// S8 devices-mobile: иконки — редактирование левее отключения.
@@ -248,10 +258,7 @@ fn devices_mobile_icon_order_edit_before_disconnect() {
     ui.settle();
     let edit = first_rect(&ui, "Редактировать устройство:").center().x;
     let del = first_rect(&ui, "Отключить устройство:").center().x;
-    assert!(
-        edit < del,
-        "✎ левее 🗑 на мобильном: edit@{edit} del@{del}"
-    );
+    assert!(edit < del, "✎ левее 🗑 на мобильном: edit@{edit} del@{del}");
 }
 
 /// S2: порядок кнопок строк списков (цели/расписание) — ✎ левее 🗑
@@ -265,6 +272,3 @@ fn row_icons_edit_left_of_delete_on_desktop() {
     let del = first_rect(&ui, "Удалить расписание:").center().x;
     assert!(edit < del, "✎ левее 🗑: edit@{edit} del@{del}");
 }
-
-
-

@@ -42,8 +42,7 @@ impl App {
             let style = ui.style_mut();
             // Открытый попап: у триггера активная мятная рамка (S3).
             if self.project_selector_open {
-                style.visuals.widgets.inactive.bg_stroke =
-                    egui::Stroke::new(1.0, theme::MINT);
+                style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::MINT);
             }
             style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::FIELD_BG, 235);
             style.visuals.widgets.inactive.weak_bg_fill = theme::alpha(theme::FIELD_BG, 235);
@@ -192,9 +191,11 @@ impl App {
                     egui::vec2(cell, 0.0),
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| {
-                        let text = RichText::new(name)
-                            .size(12.5)
-                            .color(if active { theme::TEXT } else { theme::TEXT_DIM });
+                        let text = RichText::new(name).size(12.5).color(if active {
+                            theme::TEXT
+                        } else {
+                            theme::TEXT_DIM
+                        });
                         let btn = egui::Button::new(text)
                             .fill(if active {
                                 theme::SURFACE_HIGH
@@ -317,22 +318,17 @@ impl App {
                     if compact {
                         let st = ui.style_mut();
                         st.spacing.button_padding = egui::vec2(6.0, 5.0);
-                        st.text_styles.insert(
-                            egui::TextStyle::Button,
-                            egui::FontId::proportional(13.0),
-                        );
+                        st.text_styles
+                            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
                     }
                     ui.horizontal(|ui| {
                         self.projects_button(ui);
                         self.project_combo(ui);
                         ui.separator();
                         ui.horizontal_wrapped(|ui| self.tabs_row(ui));
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                self.new_task_button(ui);
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            self.new_task_button(ui);
+                        });
                     });
                 });
             });
@@ -361,11 +357,7 @@ fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<Str
                 ui.horizontal(|ui| {
                     let item = egui::RichText::new(format!("◈ {p}"))
                         .monospace()
-                        .color(if is_current {
-                            theme::MINT
-                        } else {
-                            theme::TEXT
-                        });
+                        .color(if is_current { theme::MINT } else { theme::TEXT });
                     label_clicked = ui.selectable_label(false, item).clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if is_current {

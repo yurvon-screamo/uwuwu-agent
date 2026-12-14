@@ -147,31 +147,21 @@ impl App {
                                     crate::icons::clip_icon(ui, 16.0, theme::SKY);
                                 }
                             });
-                        let name_color = if att.image {
-                            theme::MINT
-                        } else {
-                            theme::TEXT
-                        };
+                        let name_color = if att.image { theme::MINT } else { theme::TEXT };
                         widgets::wrap_label(
                             ui,
                             RichText::new(widgets::soft_breaks(&att.name)).color(name_color),
                         );
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                let url = crate::attach::absolute_url(&att.url);
-                                if widgets::text_button_named(
-                                    ui,
-                                    RichText::new("↓ Скачать").color(theme::MINT),
-                                    &format!("Скачать вложение {}", att.name),
-                                ) {
-                                    ui.ctx().open_url(egui::OpenUrl {
-                                        url,
-                                        new_tab: true,
-                                    });
-                                }
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let url = crate::attach::absolute_url(&att.url);
+                            if widgets::text_button_named(
+                                ui,
+                                RichText::new("↓ Скачать").color(theme::MINT),
+                                &format!("Скачать вложение {}", att.name),
+                            ) {
+                                ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
+                            }
+                        });
                     });
                 });
             ui.add_space(8.0);

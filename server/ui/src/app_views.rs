@@ -289,11 +289,7 @@ impl App {
                     |ui| {
                         widgets::wrap_label(
                             ui,
-                            theme::heading(
-                                &widgets::soft_breaks(&c.title),
-                                15.0,
-                                theme::TEXT,
-                            ),
+                            theme::heading(&widgets::soft_breaks(&c.title), 15.0, theme::TEXT),
                         );
                     },
                 );
@@ -334,16 +330,13 @@ impl App {
                             .color(theme::TEXT_DIM),
                     );
                 }
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        if c.active {
-                            ui.label(RichText::new("активно").color(theme::MINT));
-                        } else {
-                            ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
-                        }
-                    },
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if c.active {
+                        ui.label(RichText::new("активно").color(theme::MINT));
+                    } else {
+                        ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
+                    }
+                });
             });
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {

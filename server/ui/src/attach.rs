@@ -437,32 +437,29 @@ pub(crate) fn attach_field_widget(
                     .color(theme::TEXT_DIM),
             );
             if attach_button {
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        let btn = egui::Button::new(
-                            egui::RichText::new("    Прикрепить файл или картинку")
-                                .color(theme::TEXT_DIM),
-                        )
-                        .fill(egui::Color32::TRANSPARENT)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .min_size(egui::vec2(0.0, 30.0));
-                        let resp = ui.add(btn);
-                        crate::icons::clip_icon_at(
-                            ui.painter(),
-                            egui::Rect::from_min_size(resp.rect.min, egui::vec2(16.0, 16.0))
-                                .translate(egui::vec2(6.0, 7.0)),
-                            16.0,
-                            theme::TEXT_DIM,
-                        );
-                        if resp.clicked() {
-                            *focus = Some(target);
-                            #[cfg(target_arch = "wasm32")]
-                            crate::web_transport::open_file_picker(ctx.tx.clone());
-                        }
-                    },
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let btn = egui::Button::new(
+                        egui::RichText::new("    Прикрепить файл или картинку")
+                            .color(theme::TEXT_DIM),
+                    )
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .min_size(egui::vec2(0.0, 30.0));
+                    let resp = ui.add(btn);
+                    crate::icons::clip_icon_at(
+                        ui.painter(),
+                        egui::Rect::from_min_size(resp.rect.min, egui::vec2(16.0, 16.0))
+                            .translate(egui::vec2(6.0, 7.0)),
+                        16.0,
+                        theme::TEXT_DIM,
+                    );
+                    if resp.clicked() {
+                        *focus = Some(target);
+                        #[cfg(target_arch = "wasm32")]
+                        crate::web_transport::open_file_picker(ctx.tx.clone());
+                    }
+                });
             }
         });
     }

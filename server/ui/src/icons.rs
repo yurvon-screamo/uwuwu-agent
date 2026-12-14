@@ -351,8 +351,14 @@ pub fn spark_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
     p.line_segment([Pos2::new(c.x, c.y - r), Pos2::new(c.x, c.y + r)], stroke);
     p.line_segment([Pos2::new(c.x - r, c.y), Pos2::new(c.x + r, c.y)], stroke);
     let d = r * 0.55;
-    p.line_segment([Pos2::new(c.x - d, c.y - d), Pos2::new(c.x + d, c.y + d)], stroke);
-    p.line_segment([Pos2::new(c.x + d, c.y - d), Pos2::new(c.x - d, c.y + d)], stroke);
+    p.line_segment(
+        [Pos2::new(c.x - d, c.y - d), Pos2::new(c.x + d, c.y + d)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(c.x + d, c.y - d), Pos2::new(c.x - d, c.y + d)],
+        stroke,
+    );
 }
 
 /// Контурный ромб статуса закрытой цели (#2531 S6): ◈ пейтером.
@@ -391,12 +397,17 @@ pub fn actor_icon(ui: &mut egui::Ui, kind: &str, size: f32, tint: Color32) {
             // Плечи дугой из сегментов.
             for i in 0..7 {
                 let a0 = std::f32::consts::PI + (i as f32 / 7.0) * std::f32::consts::PI;
-                let a1 =
-                    std::f32::consts::PI + ((i + 1) as f32 / 7.0) * std::f32::consts::PI;
+                let a1 = std::f32::consts::PI + ((i + 1) as f32 / 7.0) * std::f32::consts::PI;
                 p.line_segment(
                     [
-                        Pos2::new(12.0 * unit + rect.left() + 6.2 * unit * a0.cos(), 16.5 * unit + rect.top() + 5.2 * unit * a0.sin()),
-                        Pos2::new(12.0 * unit + rect.left() + 6.2 * unit * a1.cos(), 16.5 * unit + rect.top() + 5.2 * unit * a1.sin()),
+                        Pos2::new(
+                            12.0 * unit + rect.left() + 6.2 * unit * a0.cos(),
+                            16.5 * unit + rect.top() + 5.2 * unit * a0.sin(),
+                        ),
+                        Pos2::new(
+                            12.0 * unit + rect.left() + 6.2 * unit * a1.cos(),
+                            16.5 * unit + rect.top() + 5.2 * unit * a1.sin(),
+                        ),
                     ],
                     stroke,
                 );
@@ -437,7 +448,12 @@ pub fn clip_icon_at(p: &egui::Painter, rect: egui::Rect, size: f32, color: Color
     for i in 0..8 {
         let a0 = (i as f32 / 8.0) * std::f32::consts::TAU;
         let a1 = ((i + 1) as f32 / 8.0) * std::f32::consts::TAU;
-        let pt = |a: f32| Pos2::new(rect.left() + 8.0 * unit + 5.0 * unit * a.cos(), rect.top() + 14.0 * unit + 5.0 * unit * a.sin());
+        let pt = |a: f32| {
+            Pos2::new(
+                rect.left() + 8.0 * unit + 5.0 * unit * a.cos(),
+                rect.top() + 14.0 * unit + 5.0 * unit * a.sin(),
+            )
+        };
         p.line_segment([pt(a0), pt(a1)], stroke);
     }
     p.line_segment([at(13.0, 14.0), at(13.0, 6.0)], stroke);
@@ -581,13 +597,7 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
         Stroke::new(1.0, border_c),
         egui::StrokeKind::Inside,
     );
-    p.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        font_id,
-        fg,
-    );
+    p.text(rect.center(), Align2::CENTER_CENTER, text, font_id, fg);
     let clicked = enabled && resp.clicked();
     // Disabled не выглядит кликабельной (#2443 ревью L4).
     resp.on_hover_cursor(if enabled {

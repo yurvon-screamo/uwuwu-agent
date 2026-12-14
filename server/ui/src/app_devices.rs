@@ -97,11 +97,8 @@ impl App {
                 if narrow {
                     ui.horizontal(|ui| title(ui));
                     ui.add_space(8.0);
-                    connect = widgets::primary_button_named(
-                        ui,
-                        "+ Подключить",
-                        "Подключить устройство",
-                    );
+                    connect =
+                        widgets::primary_button_named(ui, "+ Подключить", "Подключить устройство");
                 } else {
                     ui.horizontal(|ui| {
                         title(ui);
@@ -366,12 +363,7 @@ impl App {
         }
     }
 
-    fn device_icons(
-        &self,
-        ui: &mut egui::Ui,
-        d: &DeviceRow,
-        action: &mut DeviceAction,
-    ) {
+    fn device_icons(&self, ui: &mut egui::Ui, d: &DeviceRow, action: &mut DeviceAction) {
         // Единый хелпер порядка (#2531 S2): ✎ слева, |, 🗑 справа —
         // вызывающий держит ряд в RTL-прижатии к правому краю.
         let (edit, disconnect) = widgets::icon_actions(

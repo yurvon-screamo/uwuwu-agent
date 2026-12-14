@@ -345,7 +345,10 @@ async fn attempts_left_decrements_and_resets_on_success() {
     let text = body_text(res).await;
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["error"], "rate limited", "{v}");
-    assert!(v["retry_after"].as_u64().unwrap_or(0) > 0, "retry_after: {v}");
+    assert!(
+        v["retry_after"].as_u64().unwrap_or(0) > 0,
+        "retry_after: {v}"
+    );
 }
 
 /// #2416: JSON-логин без настройки на сервере — честный 503.

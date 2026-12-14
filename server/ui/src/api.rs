@@ -696,7 +696,8 @@ pub fn login_error_text(err: &str) -> String {
             let text = json_error.unwrap_or_else(|| "Неверный логин или пароль".into());
             match http_error_num(err, "attempts_left") {
                 Some(left) => {
-                    let plural = crate::widgets::plural(left as usize, "попытка", "попытки", "попыток");
+                    let plural =
+                        crate::widgets::plural(left as usize, "попытка", "попытки", "попыток");
                     format!("{text}. Осталось {plural}.")
                 }
                 None => text,

@@ -577,8 +577,7 @@ impl App {
             // ⌄ пейтером ВНУТРИ рамки справа (штатный Button текст
             // центрировал, а шеврон стоял снаружи — оба дефекта аудита).
             let w = (ui.available_width() - 24.0).max(80.0);
-            let (rect, resp) =
-                ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
             let resp = resp.labelled_by(lab);
             {
                 let p = ui.painter();

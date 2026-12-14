@@ -267,30 +267,24 @@ impl App {
                     // линии-разделителя в макете нет (пин S0).
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Приоритет").small().color(theme::TEXT_DIM));
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                ui.label(
-                                    RichText::new(lower_first(plabel))
-                                        .small()
-                                        .color(theme::TEXT),
-                                );
-                                ui.label(RichText::new("•").small().color(ppill.fg));
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(lower_first(plabel))
+                                    .small()
+                                    .color(theme::TEXT),
+                            );
+                            ui.label(RichText::new("•").small().color(ppill.fg));
+                        });
                     });
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Сложность").small().color(theme::TEXT_DIM));
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                ui.label(
-                                    RichText::new(lower_first(clabel))
-                                        .small()
-                                        .color(theme::TEXT),
-                                );
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(lower_first(clabel))
+                                    .small()
+                                    .color(theme::TEXT),
+                            );
+                        });
                     });
                 });
             })
@@ -361,47 +355,41 @@ impl App {
                 col.scope(|col| {
                     col.set_width(title_w);
                     col.horizontal(|col| {
-                    if danger {
-                        let (rect, _) = col.allocate_exact_size(
-                            egui::vec2(6.0, 14.0),
-                            egui::Sense::hover(),
-                        );
-                        col.painter()
-                            .circle_filled(rect.center(), 3.0, theme::ERROR);
-                    }
-                    let title_color = if danger {
-                        theme::ERROR
-                    } else {
-                        theme::TEXT
-                    };
-                    let wrap = if danger {
-                        egui::TextWrapMode::Truncate
-                    } else {
-                        egui::TextWrapMode::Wrap
-                    };
-                    col.add(
-                        egui::Label::new(theme::heading(name, 14.0, title_color))
-                            .wrap_mode(wrap),
-                    );
-                    if work_toggle {
-                        let (label, accessible) = if detail {
-                            ("Свернуть ×".to_string(), "Свернуть этапы")
-                        } else {
-                            (format!("{count} ⇕"), "Развернуть этапы")
-                        };
-                        let btn = egui::Button::new(
-                            RichText::new(label)
-                                .monospace()
-                                .size(11.0)
-                                .color(theme::TEXT_DIM),
-                        )
-                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(3));
-                        if col.add(btn).accessible_name(accessible).clicked() {
-                            toggled = true;
+                        if danger {
+                            let (rect, _) = col
+                                .allocate_exact_size(egui::vec2(6.0, 14.0), egui::Sense::hover());
+                            col.painter()
+                                .circle_filled(rect.center(), 3.0, theme::ERROR);
                         }
-                    }
+                        let title_color = if danger { theme::ERROR } else { theme::TEXT };
+                        let wrap = if danger {
+                            egui::TextWrapMode::Truncate
+                        } else {
+                            egui::TextWrapMode::Wrap
+                        };
+                        col.add(
+                            egui::Label::new(theme::heading(name, 14.0, title_color))
+                                .wrap_mode(wrap),
+                        );
+                        if work_toggle {
+                            let (label, accessible) = if detail {
+                                ("Свернуть ×".to_string(), "Свернуть этапы")
+                            } else {
+                                (format!("{count} ⇕"), "Развернуть этапы")
+                            };
+                            let btn = egui::Button::new(
+                                RichText::new(label)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(theme::TEXT_DIM),
+                            )
+                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(3));
+                            if col.add(btn).accessible_name(accessible).clicked() {
+                                toggled = true;
+                            }
+                        }
                     });
                 });
                 col.label(RichText::new(count.to_string()).color(if danger {

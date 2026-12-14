@@ -26,12 +26,19 @@ impl Storage for FileClientStore {
         // виден — authorize и выдача/обновление токенов библиотеки
         // идут через get_client. Уже выданные токены живут в
         // get_token и паузой не трогаются (отзыв — delete_client).
-        let paused = {
-            let file = read_clients(&self.path).map_err(logged)?;
-            file.clients
+        let paused = match read_clients(&self.path) {
+            Ok(file) => file
+                .clients
                 .get(client_id.as_str())
                 .map(|row| row.paused)
-                .unwrap_or(false)
+                .unwrap_or(false),
+            // Битый файл на живом чтении — громко в журнал, но клиент
+            // из памяти не прячем (контракт стора: чтение с уликой,
+            // отказ — только запись).
+            Err(e) => {
+                let _ = logged(e);
+                false
+            }
         };
         if paused {
             return Ok(None);
