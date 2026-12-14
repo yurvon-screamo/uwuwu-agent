@@ -12,3 +12,11 @@
 # railway up кладёт его в билд-контекст, dash падает «set: Illegal option -»
 # (инцидент релея 16.11, задача #1202).
 *.sh text eol=lf
+
+# Снимок size_limits (uwuwu#2465): кастомный merge-драйвер делает 3-way merge
+# по ключам снимка — вливание master в ветку PR не даёт текстового конфликта
+# снимка за чужие прямые пуши. Конфиг драйвера (merge.size-limits.driver)
+# ставится clone-локально: server/ops/install-size-limits-driver.sh один раз
+# на клон (task-env ставит сам при спавне row). Без конфига на машине git
+# откатывается к прежнему текстовому конфликту — безопасный fallback.
+server/crates/server/tests/size_limits_baseline.toml merge=size-limits
