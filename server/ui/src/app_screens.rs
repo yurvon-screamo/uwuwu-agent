@@ -175,6 +175,10 @@ impl App {
                 self.device_modal.error = Some(crate::api::device_mutation_error_text(&e));
                 return None;
             }
+            Some(SaveKind::SpawnSettings) => {
+                self.spawn_settings_modal.error = Some(crate::api::device_mutation_error_text(&e));
+                return None;
+            }
             Some(SaveKind::DeviceDisconnect) => {
                 self.device_disconnect.error = Some(crate::api::device_mutation_error_text(&e));
                 return None;
@@ -234,6 +238,10 @@ impl App {
             Some(SaveKind::Device) => {
                 self.device_modal.open = false;
                 self.device_modal.error = None;
+            }
+            Some(SaveKind::SpawnSettings) => {
+                self.spawn_settings_modal.open = false;
+                self.spawn_settings_modal.error = None;
             }
             Some(SaveKind::DeviceDisconnect) => {
                 self.device_disconnect.open = false;
@@ -502,7 +510,22 @@ impl App {
                         .show(ui, |ui| {
                             ui.set_width(cell_w - 32.0);
                             ui.set_min_height(20.0);
-                            ui.selectable_label(false, label).clicked()
+                            let clicked = ui.selectable_label(false, label).clicked();
+                            // Плашка ноды проекта (#2475): устройство из
+                            // реестра, на котором спавнится проект.
+                            // Вложенная вертикаль: иначе пилюля в ряду
+                            // грида тянется по высоте подписи.
+                            if let Some(device) = &p.device {
+                                ui.vertical(|ui| {
+                                    ui.add_space(2.0);
+                                    widgets::pill(
+                                        ui,
+                                        device,
+                                        &crate::theme::pill(crate::theme::SKY),
+                                    );
+                                });
+                            }
+                            clicked
                         });
                     let frame_clicked = inner.response.interact(egui::Sense::click()).clicked();
                     if inner.inner || frame_clicked {

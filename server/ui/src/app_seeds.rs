@@ -5,7 +5,9 @@ use super::app::{
     App, ConnectionModal, ConnectionsLoad, CronModal, DeviceDisconnect, DeviceModal, DevicesLoad,
     GoalModal, ProjectsLoad, ReasonModal, Screen, Tab,
 };
-use crate::api::{ConnectionRow, CronRow, DeviceRow, GoalRow, ProjectRow, TaskCard, TaskRow};
+use crate::api::{
+    ConnectionRow, CronRow, DeviceRow, GoalRow, ProjectRow, SpawnSettings, TaskCard, TaskRow,
+};
 
 impl App {
     /// База workspace-сидов (#2416): один проект uwuwu, экран Workspace,
@@ -216,6 +218,10 @@ impl App {
             id: None,
             name: String::new(),
             spec: String::new(),
+            url: String::new(),
+            is_default: false,
+            enabled: true,
+            projects: Vec::new(),
             error: None,
         };
     }
@@ -225,10 +231,20 @@ impl App {
         self.device_modal = DeviceModal {
             open: true,
             id: Some(row.id),
-            name: row.name,
-            spec: row.spec,
+            name: row.name.clone(),
+            spec: row.spec.clone(),
+            url: row.url.clone(),
+            is_default: row.is_default,
+            enabled: row.enabled,
+            projects: row.projects.clone(),
             error: None,
         };
+    }
+
+    /// Открыть редактор карт моделей с готовыми данными (#2475 снимок).
+    pub fn debug_open_spawn_settings(&mut self, data: SpawnSettings) {
+        self.spawn_settings_modal.open = true;
+        self.on_spawn_settings_list(data);
     }
 
     /// Открыть подтверждение отключения устройства (#2415).

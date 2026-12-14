@@ -95,7 +95,7 @@ impl ModelAliases {
         }
     }
 
-    /// `[executor.model_aliases]` → три алиаса. Неполный или лишний раздел
+    /// `[spawn_settings.aliases]` → три алиаса. Неполный или лишний раздел
     /// отклоняется: тихой подмены одной из моделей быть не должно.
     pub fn from_map(raw: &HashMap<String, String>) -> Result<Self, String> {
         let mut unknown: Vec<&str> = raw
@@ -106,7 +106,7 @@ impl ModelAliases {
         unknown.sort_unstable();
         if let Some(key) = unknown.first() {
             return Err(format!(
-                "[executor.model_aliases]: неизвестный алиас '{key}' (flash/common/smart)"
+                "[spawn_settings.aliases]: неизвестный алиас '{key}' (flash/common/smart)"
             ));
         }
         let missing: Vec<&str> = ModelAlias::ALL
@@ -116,16 +116,16 @@ impl ModelAliases {
             .collect();
         if !missing.is_empty() {
             return Err(format!(
-                "[executor.model_aliases]: нет алиаса '{}'",
+                "[spawn_settings.aliases]: нет алиаса '{}'",
                 missing.join("', '")
             ));
         }
         let value_of = |alias: ModelAlias| -> Result<SpawnModel, String> {
             let value = raw.get(alias.as_str()).ok_or_else(|| {
-                format!("[executor.model_aliases]: нет алиаса {}", alias.as_str())
+                format!("[spawn_settings.aliases]: нет алиаса {}", alias.as_str())
             })?;
             SpawnModel::parse(value)
-                .map_err(|error| format!("[executor.model_aliases].{}: {error}", alias.as_str()))
+                .map_err(|error| format!("[spawn_settings.aliases].{}: {error}", alias.as_str()))
         };
         Ok(Self::new(
             value_of(ModelAlias::Flash)?,

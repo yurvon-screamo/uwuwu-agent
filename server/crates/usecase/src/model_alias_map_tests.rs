@@ -155,7 +155,10 @@ fn unknown_alias_in_assignment_is_loud() {
     let mut assignments = fixture_assignment_raws();
     assignments.insert("tester".into(), "turbo".into());
     let error = from_parts(None, Some(&assignments)).expect_err("алиас unknown");
-    assert!(error.contains("[executor.models].tester"), "{error}");
+    assert!(
+        error.contains("[spawn_settings.assignments].tester"),
+        "{error}"
+    );
     assert!(error.contains("turbo"), "{error}");
 }
 
@@ -165,7 +168,7 @@ fn incomplete_alias_section_names_missing_key() {
     let error = from_parts(Some(&aliases), None).expect_err("нет smart");
     // Имя ключа в кавычках: счётчик «получено ключей 2» и безымённый
     // «нет алиаса smart» этот пин не проходят.
-    assert_eq!(error, "[executor.model_aliases]: нет алиаса 'smart'");
+    assert_eq!(error, "[spawn_settings.aliases]: нет алиаса 'smart'");
 }
 
 #[test]
@@ -189,7 +192,7 @@ fn bad_raw_in_alias_section_names_alias() {
     let mut aliases = fixture_alias_raws();
     aliases.insert("smart".into(), "без-слэша".into());
     let error = from_parts(Some(&aliases), None).expect_err("кривой raw");
-    assert!(error.contains("[executor.model_aliases].smart"), "{error}");
+    assert!(error.contains("[spawn_settings.aliases].smart"), "{error}");
 }
 
 #[test]
@@ -300,5 +303,18 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
     assert_eq!(
         peak_policy_for_model(policy, &common_under_peak, provider),
         policy
+    );
+}
+
+/// Лишний ключ назначений отклоняется с именем ключа (#2475 ревью Low):
+/// такую карту PATCH /api/spawn-settings в spawn_settings не пишет.
+#[test]
+fn unknown_assignment_key_is_rejected_by_name() {
+    let mut assignments = fixture_assignment_raws();
+    assignments.insert("uwuwu-probe-agent".into(), "flash".into());
+    let error = from_parts(None, Some(&assignments)).expect_err("лишний ключ отклоняется");
+    assert!(
+        error.contains("[spawn_settings.assignments].uwuwu-probe-agent"),
+        "{error}"
     );
 }

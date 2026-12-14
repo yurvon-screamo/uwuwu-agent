@@ -75,7 +75,7 @@ impl TickUseCase {
             .await?;
         // любой сбой после создания bootstrap гасит его (нет утечки сессий)
         let result = self
-            .spawn_stage_inner(sessions, &bootstrap, &env_repo, board, task, slot)
+            .spawn_stage_inner(&sessions, &bootstrap, &env_repo, board, task, slot)
             .await;
         let _ = sessions.delete_session(&bootstrap).await;
         result

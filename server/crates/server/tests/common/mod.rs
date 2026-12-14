@@ -11,24 +11,8 @@ pub mod stand;
 
 /// Обязательные секции конфига для стендов (uwuwu#1726): один тестовый
 /// носитель вместо копий продовых значений по каждому харнесу.
-/// Карты моделей по умолчанию: только если харнес не задал свои.
-pub const DEFAULT_MODELS: &str = r#"
-[executor.model_aliases]
-flash = "opencode-go/hy4-flash-free#high"
-common = "opencode-go/hy4-flash-free#high"
-smart = "zai-coding-plan/glm-5.4#high"
-[executor.models]
-default = "flash"
-developer = "flash"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "flash"
-analyst-reviewer = "smart"
-dreamer = "common"
-"#;
-
+/// Карты моделей стендам больше не нужны: memory-источник сервера
+/// питает спавны стендовой фикстурой (#2475).
 pub const RUNTIME_CFG: &str = r#"
 [search]
 semantic_sync_budget = 512

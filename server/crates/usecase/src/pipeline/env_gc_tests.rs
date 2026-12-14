@@ -475,7 +475,7 @@ async fn run_pass_on_board_with(
         checkout: "/checkout",
         env_root: ENV_ROOT,
         tasks: pass.tasks,
-        sessions,
+        sessions: &sessions,
         models: &models_fixture(),
         board: pass.board.as_ref(),
         task_dreams: dreams,

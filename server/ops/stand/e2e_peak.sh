@@ -16,8 +16,9 @@
 #     временем тика), medium выезжает на первом тике, потерь и эскалаций нет;
 #   фаза 4 (#2113): дример в пике не спавнит носителя, после рестарта с
 #     peak off — спавнит. Wakeup пинится юнитом (в стенде нет живого линка).
-# Сценарий держит явную GLM-карту [executor.models]: прод-карта после #1919
-#   уводит developer на opencode-go, которого peak не откладывает.
+# Сценарий держит явную GLM-карту через UWUWU_MEMORY_MODELS_JSON (#2475):
+#   прод-карта spawn_settings уводит developer на opencode-go, которого
+#   peak не откладывает.
 #
 # Запуск: server/ops/stand/e2e_peak.sh   (из каталога server; cargo build сам)
 # Порты — подбор свободных (stand_ports.sh), оверрайды PORT_MOCK/PORT_SRV
@@ -62,6 +63,11 @@ SEED_P=2063      # medium In Progress с ячейкой: живой GLM-ход �
 CONFIG="$RUN_DIR/config.peak.toml"
 PEAK_PROVIDER_STAND="zai-coding-plan"
 FLASH_MODEL_STAND="$PEAK_PROVIDER_STAND/glm-peak-stand#high"
+# #2475: адрес мока и карты моделей — env memory-источника, не конфиг.
+# developer — на flash целевого провайдера (пик-сценарий #1310/#1824:
+# прод-карта держит developer на flash/opencode-go — пик его не держит).
+export UWUWU_EXECUTOR_URL="http://127.0.0.1:$PORT_MOCK"
+export UWUWU_MEMORY_MODELS_JSON="{\"aliases\":{\"flash\":\"$FLASH_MODEL_STAND\",\"common\":\"opencode-go/hy4-flash-free\",\"smart\":\"zai-coding-plan/glm-5.4\"},\"assignments\":{\"default\":\"common\",\"developer\":\"flash\",\"plan-reviewer\":\"smart\",\"code-quality-reviewer\":\"smart\",\"tester\":\"flash\",\"test-reviewer\":\"smart\",\"analyst\":\"common\",\"analyst-reviewer\":\"common\",\"dreamer\":\"smart\"}}"
 CONFIG_OFF="$RUN_DIR/config.nopeak.toml"
 MOCK_PID=""; SRV_PID=""
 
@@ -102,36 +108,12 @@ mode = "live"
 poll_sec = 10
 port = $PORT_SRV
 
-[hub]
-repo = "yurvon-screamo/uwuwu-hub"
-driver = "memory"
-
-[executor]
-name = "local-mock"
-url = "http://127.0.0.1:$PORT_MOCK"
-
-# Пик-сценарий (#1310/#1824): явная GLM-карта. После #1919 прод-карта
-# держит developer на flash/opencode-go — пик его не откладывает, и
-# medium-кандидат уходил в спавн, ломая фазу 1. Хелпер среза не допишет
-# свою [executor.models], секция уже здесь.
-[executor.models]
-default = "common"
-developer = "smart"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "common"
-analyst-reviewer = "common"
-dreamer = "smart"
-
 [policy]
 cup = 7
 peak = { enabled = true, start_min = $START, end_min = $END }
 
 [[project]]
 name = "uwuwu"
-board = "Задачи uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/operator/uwuwu-agent"
 env_root = "/home/operator/agents-env"
@@ -144,8 +126,7 @@ stand_append_oauth_section "$CONFIG" "$PORT_SRV"
 # medium-кандидат (developer → flash) обязан быть целевого провайдера,
 # иначе peak_applies его не держит и стенд зелёный по чужой причине.
 sed -i "s/^peak_provider = .*/peak_provider = \"$PEAK_PROVIDER_STAND\"/" "$CONFIG"
-sed -i "s|^flash = .*|flash = \"$FLASH_MODEL_STAND\"|" "$CONFIG"
-sed -i "s/^developer = .*/developer = \"flash\"/" "$CONFIG"
+# flash/developer больше не в конфиге: env UWUWU_MEMORY_MODELS_JSON выше.
 # Конец окна: peak off (V3/V4 — гейт оценивается временем тика после рестарта)
 sed 's/peak = { enabled = true.*}/peak = { enabled = false, start_min = 0, end_min = 0 }/' \
   "$CONFIG" > "$CONFIG_OFF"
