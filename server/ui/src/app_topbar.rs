@@ -112,6 +112,32 @@ impl App {
         }
     }
 
+    /// Одна вкладка топбара: кнопка + активация с перечитыванием
+    /// экрана (общая точка обычной и равномерной строк, #2531).
+    fn tab_btn(&mut self, ui: &mut egui::Ui, tab: Tab, name: &str, size: f32) {
+        let active = self.tab == tab;
+        let text = RichText::new(name)
+            .size(size)
+            .color(if active { theme::TEXT } else { theme::TEXT_DIM });
+        let btn = egui::Button::new(text)
+            .fill(if active {
+                theme::SURFACE_HIGH
+            } else {
+                egui::Color32::TRANSPARENT
+            })
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(egui::CornerRadius::same(4));
+        if ui.add(btn).clicked() {
+            self.tab = tab;
+            match tab {
+                Tab::Board => self.refresh_board(),
+                Tab::Goals => self.refresh_goals(),
+                Tab::Schedule => self.refresh_crons(),
+                Tab::Docs => {}
+            }
+        }
+    }
+
     fn tabs_row(&mut self, ui: &mut egui::Ui) {
         for (tab, name) in [
             (Tab::Board, "Доска"),
@@ -119,26 +145,7 @@ impl App {
             (Tab::Schedule, "Расписание"),
             (Tab::Docs, "Документация"),
         ] {
-            let active = self.tab == tab;
-            let text =
-                RichText::new(name).color(if active { theme::TEXT } else { theme::TEXT_DIM });
-            let btn = egui::Button::new(text)
-                .fill(if active {
-                    theme::SURFACE_HIGH
-                } else {
-                    egui::Color32::TRANSPARENT
-                })
-                .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::same(4));
-            if ui.add(btn).clicked() {
-                self.tab = tab;
-                match tab {
-                    Tab::Board => self.refresh_board(),
-                    Tab::Goals => self.refresh_goals(),
-                    Tab::Schedule => self.refresh_crons(),
-                    Tab::Docs => {}
-                }
-            }
+            self.tab_btn(ui, tab, name, 14.0);
         }
     }
 
@@ -186,34 +193,13 @@ impl App {
                 (Tab::Schedule, "Расписание"),
                 (Tab::Docs, "Документация"),
             ] {
-                let active = self.tab == tab;
+                // Кегль по ячейке: на 300px «Расписание»/
+                // «Документация» в 75px иначе переносятся.
+                let size = if cell < 85.0 { 11.0 } else { 12.5 };
                 ui.allocate_ui_with_layout(
                     egui::vec2(cell, 0.0),
                     egui::Layout::top_down(egui::Align::Center),
-                    |ui| {
-                        // Кегль по ячейке: на 300px «Расписание»/
-                        // «Документация» в 75px иначе переносятся.
-                        let text = RichText::new(name)
-                            .size(if cell < 85.0 { 11.0 } else { 12.5 })
-                            .color(if active { theme::TEXT } else { theme::TEXT_DIM });
-                        let btn = egui::Button::new(text)
-                            .fill(if active {
-                                theme::SURFACE_HIGH
-                            } else {
-                                egui::Color32::TRANSPARENT
-                            })
-                            .stroke(egui::Stroke::NONE)
-                            .corner_radius(egui::CornerRadius::same(4));
-                        if ui.add(btn).clicked() {
-                            self.tab = tab;
-                            match tab {
-                                Tab::Board => self.refresh_board(),
-                                Tab::Goals => self.refresh_goals(),
-                                Tab::Schedule => self.refresh_crons(),
-                                Tab::Docs => {}
-                            }
-                        }
-                    },
+                    |ui| self.tab_btn(ui, tab, name, size),
                 );
             }
         });

@@ -331,58 +331,9 @@ async fn patch_connection(
     if let Some(r) = gate(&state, &headers) {
         return r;
     }
-    let raw: serde_json::Value = match serde_json::from_slice(&body_bytes) {
-        Ok(v) => v,
-        Err(_) => return err_response(StatusCode::BAD_REQUEST, "Некорректное тело запроса."),
-    };
-    let Some(obj) = raw.as_object() else {
-        return err_response(StatusCode::BAD_REQUEST, "Некорректное тело запроса.");
-    };
-    if obj
-        .keys()
-        .any(|k| !matches!(k.as_str(), "paused" | "name" | "scopes"))
-    {
-        return err_response(
-            StatusCode::BAD_REQUEST,
-            "Править можно только паузу, имя и доступы.",
-        );
-    }
-    if obj.is_empty() {
-        return err_response(
-            StatusCode::BAD_REQUEST,
-            "Нечего менять: укажите паузу, имя или доступы.",
-        );
-    }
-    let body: PatchBody = match serde_json::from_value(raw) {
-        Ok(b) => b,
-        Err(_) => return err_response(StatusCode::BAD_REQUEST, "Некорректное тело запроса."),
-    };
-    let name = match body.name.as_deref().map(str::trim) {
-        Some("") => return err_response(StatusCode::BAD_REQUEST, "Имя не может быть пустым."),
-        Some(n) => Some(n.to_string()),
-        None => None,
-    };
-    let scopes = match &body.scopes {
-        Some(tokens) => {
-            let tokens: Vec<String> = tokens
-                .iter()
-                .map(|t| t.trim().to_string())
-                .filter(|t| !t.is_empty())
-                .collect();
-            if tokens.is_empty() {
-                return err_response(StatusCode::BAD_REQUEST, "Нужен хотя бы один скоуп.");
-            }
-            match oauth_as::ScopeSet::from_tokens(tokens.iter()) {
-                Ok(s) => Some(s),
-                Err(_) => {
-                    return err_response(
-                        StatusCode::BAD_REQUEST,
-                        "Недопустимые скоупы. Проверьте доступы.",
-                    )
-                }
-            }
-        }
-        None => None,
+    let (paused, name, scopes) = match parse_patch_body(&body_bytes) {
+        Ok(parts) => parts,
+        Err(r) => return r,
     };
     let server = match oauth_server(&state) {
         Ok(s) => s,
@@ -390,7 +341,7 @@ async fn patch_connection(
     };
     match server
         .store()
-        .patch_client(&client_id, body.paused, name, scopes)
+        .patch_client(&client_id, paused, name, scopes)
         .await
     {
         Ok(Some(row)) => (StatusCode::OK, Json(serde_json::json!(to_dto(&row)))).into_response(),
@@ -403,6 +354,53 @@ async fn patch_connection(
             )
         }
     }
+}
+
+/// Разбор тела PATCH (#2531 S5): только paused/name/scopes; чужие
+/// ключи (client_id/секрет/endpoints) и пустое тело — 400.
+fn parse_patch_body(
+    body_bytes: &[u8],
+) -> Result<(Option<bool>, Option<String>, Option<oauth_as::ScopeSet>), Response> {
+    let bad = |text: &str| err_response(StatusCode::BAD_REQUEST, text);
+    let raw: serde_json::Value =
+        serde_json::from_slice(body_bytes).map_err(|_| bad("Некорректное тело запроса."))?;
+    let obj = raw
+        .as_object()
+        .ok_or_else(|| bad("Некорректное тело запроса."))?;
+    if obj
+        .keys()
+        .any(|k| !matches!(k.as_str(), "paused" | "name" | "scopes"))
+    {
+        return Err(bad("Править можно только паузу, имя и доступы."));
+    }
+    if obj.is_empty() {
+        return Err(bad("Нечего менять: укажите паузу, имя или доступы."));
+    }
+    let body: PatchBody =
+        serde_json::from_value(raw).map_err(|_| bad("Некорректное тело запроса."))?;
+    let name = match body.name.as_deref().map(str::trim) {
+        Some("") => return Err(bad("Имя не может быть пустым.")),
+        Some(n) => Some(n.to_string()),
+        None => None,
+    };
+    let scopes = match &body.scopes {
+        Some(tokens) => {
+            let tokens: Vec<String> = tokens
+                .iter()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+            if tokens.is_empty() {
+                return Err(bad("Нужен хотя бы один скоуп."));
+            }
+            Some(
+                oauth_as::ScopeSet::from_tokens(tokens.iter())
+                    .map_err(|_| bad("Недопустимые скоупы. Проверьте доступы."))?,
+            )
+        }
+        None => None,
+    };
+    Ok((body.paused, name, scopes))
 }
 
 pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
