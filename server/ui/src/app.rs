@@ -117,6 +117,9 @@ pub(crate) enum ConnectionsLoad {
 /// Модалка регистрации подключения (#2375): redirect URI построчно.
 pub(crate) struct ConnectionModal {
     pub(crate) open: bool,
+    /// Редактирование существующего клиента (#2531 S5): Some(id) —
+    /// та же модалка, сохранение уходит PATCH, не POST.
+    pub(crate) editing_id: Option<String>,
     pub(crate) name: String,
     pub(crate) redirect_uris: String,
     pub(crate) scopes: String,
@@ -242,6 +245,8 @@ pub(crate) enum SaveKind {
     SpawnSettings,
     Connection,
     ConnectionDelete,
+    /// PATCH паузы/имени/scope (#2531 S5): перечитывает список.
+    ConnectionPatch,
 }
 
 pub struct App {
@@ -377,6 +382,7 @@ impl App {
             connections_load: ConnectionsLoad::Loading,
             connection_modal: ConnectionModal {
                 open: false,
+                editing_id: None,
                 name: String::new(),
                 redirect_uris: String::new(),
                 scopes: String::new(),

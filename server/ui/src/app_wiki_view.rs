@@ -90,12 +90,7 @@ impl App {
             ui.horizontal(|ui| self.wiki_header_actions(ui, ctx));
         }
         ui.add_space(10.0);
-        ui.label(
-            RichText::new(&doc.title)
-                .size(24.0)
-                .strong()
-                .color(theme::TEXT),
-        );
+        ui.label(theme::heading(&doc.title, 24.0, theme::TEXT));
         ui.add_space(12.0);
         if doc.body.trim().is_empty() {
             // Пустой документ — карточка пустого состояния (S9 #2508).

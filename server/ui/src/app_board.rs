@@ -505,7 +505,10 @@ impl App {
         ui.scope(|ui| {
             let st = ui.style_mut();
             st.spacing.scroll.floating = false;
-            st.spacing.scroll.bar_width = 10.0;
+            // Скроллбар макета (#2531 S1): 6px, тёмная ручка по токену.
+            st.spacing.scroll.bar_width = 6.0;
+            st.visuals.widgets.inactive.bg_fill = theme::SURFACE_HIGHEST;
+            st.visuals.widgets.hovered.bg_fill = theme::SURFACE_HIGHEST;
             ScrollArea::horizontal()
                 .id_salt("board-detail-h")
                 .scroll_bar_visibility(

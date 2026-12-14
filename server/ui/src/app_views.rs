@@ -33,11 +33,23 @@ pub(crate) fn page_scroll(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut e
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let w = content_width(ui.available_width());
-            let side = ((ui.available_width() - w) / 2.0).max(0.0);
+            // Боковые поля макета (#2531 S2): мобильные px-4 (16),
+            // планшетные margin-tablet (24) — заголовки не липнут
+            // к краям (было px-0 на projects/goals/schedule/docs).
+            let avail = ui.available_width();
+            let pad: f32 = if avail < 620.0 {
+                16.0
+            } else if avail < 1024.0 {
+                24.0
+            } else {
+                0.0
+            };
+            let inner_w = (w - 2.0 * pad).max(120.0);
+            let side = (((avail - w) / 2.0).max(0.0) + pad).max(0.0);
             ui.horizontal_top(|ui| {
                 ui.add_space(side);
                 ui.vertical(|ui| {
-                    ui.set_width(w);
+                    ui.set_width(inner_w);
                     // Зазор между карточками списков макета — 12px (S2 #2508).
                     ui.spacing_mut().item_spacing.y = 12.0;
                     add(ui);
@@ -53,10 +65,20 @@ struct PageHead<'a> {
     count_text: String,
     button_text: &'a str,
     button_name: &'a str,
+    /// Eyebrow мобильной шапки макета (глиф, текст); None — без него.
+    eyebrow: Option<(&'a str, &'a str)>,
 }
 
 fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
     let mut clicked = false;
+    // Мобильный eyebrow эталона (goals/schedule, #2531 S6): только
+    // на узкой ширине, десктопные эталоны его не имеют.
+    if ui.available_width() < 620.0 {
+        if let Some((glyph, text)) = h.eyebrow {
+            widgets::eyebrow(ui, glyph, text);
+            ui.add_space(6.0);
+        }
+    }
     // Переносимый ряд (#2420, приём #2393): RTL-блок сам не
     // переносится — когда остаток строки уже кнопки, она наползает
     // на счётчик. Ширина кнопки меряется видимым button_text тем же
@@ -66,7 +88,7 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
     // card.rs (card_header), здесь сверху добавлен item_spacing.x,
     // потому что кнопку здесь отделяет от счётчика именно он.
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(h.title).size(26.0).strong());
+        widgets::glitch_title(ui, h.title, 26.0, theme::TEXT);
         ui.label(RichText::new(&h.count_text).color(theme::TEXT_DIM));
         let font = egui::TextStyle::Button.resolve(ui.style());
         let text_w = ui.ctx().fonts_mut(|f| {
@@ -96,13 +118,15 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
 /// (карандаш/корзина пейтером, F1 #2421); доступные имена уникальны
 /// по строке (#2371) — тесты кликают по именам, не по глифам.
 fn row_icons(ui: &mut egui::Ui, edit_name: &str, del_name: &str) -> RowAction {
+    // Единый хелпер порядка (#2531 S2): ✎ слева, |, 🗑 справа;
+    // RTL-обёртка только прижимает ряд к правому краю.
     let mut action = RowAction::None;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if crate::icons::icon_button(ui, true, del_name) {
-            action = RowAction::Delete;
-        }
-        if crate::icons::icon_button(ui, false, edit_name) {
+        let (edit, delete) = widgets::icon_actions(ui, edit_name, del_name);
+        if edit {
             action = RowAction::Edit;
+        } else if delete {
+            action = RowAction::Delete;
         }
     });
     action
@@ -130,6 +154,7 @@ impl App {
                             count_text,
                             button_text: "+  Новая цель",
                             button_name: "＋ Цель",
+                            eyebrow: Some(("◈", "OBJECTIVES // ВЕКТОРЫ РАЗВИТИЯ")),
                         },
                     ) {
                         self.goal_modal = GoalModal {
@@ -190,16 +215,17 @@ impl App {
     }
 
     fn goal_row(&mut self, ui: &mut egui::Ui, g: &GoalRow) -> RowAction {
-        // B3 #2425 (ревью плана, раунд 1): бинарный словарь носителя —
-        // open=«Активна» (слово владельца дословно про open), closed=
-        // «Достигнута». Избыток макета («В работе», «На паузе» —
-        // отдельные статусы макета при бинарном домене) вынесен списком
-        // для Stitch, домен не расширяем.
-        // Статус plain-текстом с цветной точкой (S8 #2508), без пилюли.
-        let (label, dot_color) = if g.status == "closed" {
-            ("Достигнута", theme::SUCCESS)
+        // Подписи карточки — эталон goals (#2531 S6, сверено с HTML
+        // в S0): open=«В работе» (и доменный комментарий usecase),
+        // closed=«Достигнута». Статусов «Запланирована»/«На паузе»
+        // эталона в бинарном домене нет — поименованное отклонение
+        // матрицы S0 (прежняя подпись «Активна» — слово B3 #2425 —
+        // эталоном карточки не подтверждена).
+        // Иконка ✦/◈ перед статусом — как в эталоне, не точка.
+        let (label, glyph, glyph_color) = if g.status == "closed" {
+            ("Достигнута", "◈", theme::SUCCESS)
         } else {
-            ("Активна", theme::MINT)
+            ("В работе", "✦", theme::MINT)
         };
         let mut action = RowAction::None;
         panel_frame(
@@ -208,20 +234,18 @@ impl App {
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("•").color(dot_color));
-                ui.label(RichText::new(label).color(dot_color));
+                ui.label(RichText::new(glyph).color(glyph_color));
+                ui.label(RichText::new(label).color(glyph_color));
                 action = row_icons(
                     ui,
                     &format!("Редактировать цель: {}", g.title),
                     &format!("Удалить цель: {}", g.title),
                 );
             });
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             widgets::wrap_label(
                 ui,
-                RichText::new(widgets::soft_breaks(&g.title))
-                    .size(17.0)
-                    .strong(),
+                theme::heading(&widgets::soft_breaks(&g.title), 17.0, theme::TEXT),
             );
             if !g.body.is_empty() {
                 ui.add_space(4.0);
@@ -236,80 +260,77 @@ impl App {
     }
 
     fn cron_row(&mut self, ui: &mut egui::Ui, c: &CronRow) -> RowAction {
+        // Карточка эталона schedule (#2531 S6, сверено с HTML):
+        // заголовок с ◈ и иконками одной группой (мобильный баг
+        // «ромб в одиночестве» снят), затем чип сырого cron +
+        // человеческая подпись + «активо» справа, ниже прошлый/
+        // следующий. Строки «Агент:» в эталоне нет.
         let mut action = RowAction::None;
         panel_frame(
             theme::alpha(theme::SURFACE_LOW, 175),
             egui::Stroke::new(1.0, theme::BORDER),
         )
         .show(ui, |ui| {
-            // Заголовок и иконки (#2443): на узкой ширине иконки — своей
-            // строкой справа над заголовком (гарантированно видны и
-            // кликабельны); ограничение ширины через scope в horizontal
-            // растягивало карточку на весь вьюпорт (доказано снимком).
-            if ui.available_width() < 420.0 {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("◈").monospace().color(theme::MINT));
-                    action = row_icons(
-                        ui,
-                        &format!("Редактировать расписание: {}", c.title),
-                        &format!("Удалить расписание: {}", c.title),
-                    );
-                });
-                ui.add_space(4.0);
-                widgets::wrap_label(ui, RichText::new(widgets::soft_breaks(&c.title)).strong());
-            } else {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("◈").monospace().color(theme::MINT));
-                    widgets::wrap_label(ui, RichText::new(widgets::soft_breaks(&c.title)).strong());
-                    action = row_icons(
-                        ui,
-                        &format!("Редактировать расписание: {}", c.title),
-                        &format!("Удалить расписание: {}", c.title),
-                    );
-                });
-            }
-            ui.add_space(8.0);
-            // Агент и активность (S8 #2508): строка «Проект:» удалена
-            // (прямой запрет DESIGN.md); активность — из DTO сервера.
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Агент:").color(theme::TEXT_DIM));
-                ui.label(
-                    RichText::new(crate::app::actor_label(
-                        c.agent.as_deref().unwrap_or("developer"),
-                    ))
-                    .color(theme::TEXT),
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new("◈").monospace().color(theme::MINT));
+                let title_w = (ui.available_width() - 72.0).max(90.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(title_w, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        widgets::wrap_label(
+                            ui,
+                            theme::heading(
+                                &widgets::soft_breaks(&c.title),
+                                15.0,
+                                theme::TEXT,
+                            ),
+                        );
+                    },
                 );
-                ui.add_space(10.0);
-                if c.active {
-                    ui.label(RichText::new("•").color(theme::MINT));
-                    ui.label(RichText::new("активно").color(theme::MINT));
-                } else {
-                    ui.label(RichText::new("•").color(theme::TEXT_DIM));
-                    ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
-                }
+                action = row_icons(
+                    ui,
+                    &format!("Редактировать расписание: {}", c.title),
+                    &format!("Удалить расписание: {}", c.title),
+                );
             });
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
                 egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_HIGHEST, 140))
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::symmetric(8, 2))
                     .show(ui, |ui| {
-                        // Русская подпись сервера, фолбэк — сырая строка.
-                        let text = if c.schedule_ru.is_empty() {
-                            c.schedule.as_str()
-                        } else {
-                            c.schedule_ru.as_str()
-                        };
+                        // Чип — сырое cron-выражение эталона; русская
+                        // подпись сервера — соседним текстом, не чипом.
                         ui.label(
-                            RichText::new(text)
+                            RichText::new(&c.schedule)
                                 .monospace()
                                 .size(12.0)
                                 .color(theme::MINT),
                         );
                     });
-                ui.add_space(6.0);
+                if !c.schedule_ru.is_empty() {
+                    ui.label(
+                        RichText::new(format!("({})", c.schedule_ru))
+                            .size(12.0)
+                            .color(theme::TEXT_DIM),
+                    );
+                }
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if c.active {
+                            ui.label(RichText::new("активно").color(theme::MINT));
+                        } else {
+                            ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
+                        }
+                    },
+                );
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Прошлый:").color(theme::TEXT_DIM));
                 ui.label(
                     RichText::new(widgets::fmt_dt_short(c.last_fire_ms))
@@ -343,6 +364,7 @@ impl App {
                             count_text,
                             button_text: "+  Новое расписание",
                             button_name: "＋ Расписание",
+                            eyebrow: Some(("⌘", "CRON // ПЛАНИРОВЩИК ЗАДАЧ")),
                         },
                     ) {
                         self.cron_modal = CronModal {

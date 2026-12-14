@@ -424,6 +424,8 @@ pub struct ConnectionRow {
     #[serde(default)]
     pub authorized: bool,
     #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
     pub updated_ms: u64,
 }
 
@@ -669,14 +671,37 @@ fn http_error_parts(err: &str) -> (u32, Option<String>) {
     (status, json_error)
 }
 
-/// Человеческий текст ошибки входа (#2416): экран входа показывает
-/// поле `error` JSON-тела сервера, для известных статусов — свою
-/// формулировку, иначе сырую строку.
+/// JSON-поле числового тела транспортной строки (`HTTP N: {…}`):
+/// попытки/ретрай контракта S5 (#2531) живут в теле, потому что
+/// транспортный слой заголовки ответа не пробрасывает.
+fn http_error_num(err: &str, field: &str) -> Option<u32> {
+    let body = err.split_once(": ").map(|x| x.1).unwrap_or("");
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v[field].as_u64().map(|n| n as u32))
+}
+
+/// Человеческий текст ошибки входа (#2416, форма #2531 S5): экран
+/// входа показывает поле `error` JSON-тела сервера; 401 дополняется
+/// остатком попыток («Осталось N попыток» с плюрализацией), 429 —
+/// паузой из retry_after тела.
 pub fn login_error_text(err: &str) -> String {
     let (status, json_error) = http_error_parts(err);
     match status {
-        429 => "Слишком много попыток входа. Повторите позже.".into(),
-        401 => json_error.unwrap_or_else(|| "Неверный пароль".into()),
+        429 => match http_error_num(err, "retry_after") {
+            Some(secs) => format!("Слишком много попыток. Повторите через {secs} сек."),
+            None => "Слишком много попыток. Повторите позже.".into(),
+        },
+        401 => {
+            let text = json_error.unwrap_or_else(|| "Неверный логин или пароль".into());
+            match http_error_num(err, "attempts_left") {
+                Some(left) => {
+                    let plural = crate::widgets::plural(left as usize, "попытка", "попытки", "попыток");
+                    format!("{text}. Осталось {plural}.")
+                }
+                None => text,
+            }
+        }
         503 => json_error.unwrap_or_else(|| "Логин на этом сервере не настроен.".into()),
         0 => err.to_string(),
         _ => json_error.unwrap_or_else(|| format!("Ошибка входа (HTTP {status})")),
@@ -871,8 +896,19 @@ mod tests {
     #[test]
     fn human_error_texts_by_status() {
         assert_eq!(
-            login_error_text("HTTP 401: {\"error\":\"Неверный пароль\"}"),
-            "Неверный пароль"
+            login_error_text("HTTP 401: {\"error\":\"Неверный логин или пароль\"}"),
+            "Неверный логин или пароль"
+        );
+        // #2531 S5: остаток попыток из attempts_left, пауза из retry_after.
+        assert_eq!(
+            login_error_text(
+                "HTTP 401: {\"error\":\"Неверный логин или пароль\",\"attempts_left\":1}"
+            ),
+            "Неверный логин или пароль. Осталось 1 попытка."
+        );
+        assert_eq!(
+            login_error_text("HTTP 429: {\"error\":\"rate limited\",\"retry_after\":900}"),
+            "Слишком много попыток. Повторите через 900 сек."
         );
         assert!(login_error_text("HTTP 429: {\"error\":\"rate limited\"}")
             .contains("Слишком много попыток"));

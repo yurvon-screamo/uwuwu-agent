@@ -12,6 +12,7 @@ pub fn connection_row(client_id: &str, name: &str, authorized: bool) -> Connecti
         default_scopes: vec!["mcp:tools".into()],
         grant_types: vec!["authorization_code".into(), "refresh_token".into()],
         authorized,
+        paused: false,
         updated_ms: 1_700_000_000_000,
     }
 }

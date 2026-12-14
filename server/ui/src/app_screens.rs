@@ -82,7 +82,7 @@ impl App {
                 ui.add_space(side);
                 ui.vertical(|ui| {
                     ui.set_width(w);
-                    ui.label(RichText::new("Вход").size(28.0).strong().color(theme::TEXT));
+                    widgets::glitch_title(ui, "Вход", 28.0, theme::TEXT);
                     ui.add_space(16.0);
                     self.login_form(ui);
                 });
@@ -279,7 +279,8 @@ impl App {
         if matches!(
             self.save_pending,
             Some(SaveKind::Connection) | Some(SaveKind::ConnectionDelete)
-        ) {
+        ) || (self.save_pending == Some(SaveKind::ConnectionPatch) && self.connection_modal.open)
+        {
             self.save_pending = None;
             self.connection_error = Some(crate::api::connection_error_text(&e));
             return None;
@@ -373,6 +374,14 @@ impl App {
                 self.connection_error = None;
                 self.refresh_connections();
             }
+            // PATCH паузы/имени (#2531 S5): модалка правки закрывается,
+            // список перечитывается (пауза видна сразу).
+            Some(SaveKind::ConnectionPatch) => {
+                self.connection_modal.open = false;
+                self.connection_modal.editing_id = None;
+                self.connection_error = None;
+                self.refresh_connections();
+            }
             None => {}
         }
         self.refresh_board();
@@ -451,7 +460,7 @@ impl App {
                 .color(theme::MINT),
         );
         ui.label(
-            RichText::new("UWUWU")
+            RichText::new("uwuwu")
                 .monospace()
                 .size(15.0)
                 .strong()
@@ -464,7 +473,7 @@ impl App {
     fn top_bar_nav(&mut self, ui: &mut egui::Ui, current: Screen) {
         let nav = |ui: &mut egui::Ui, text: &str, active: bool| {
             let (fill, fg) = if active {
-                (theme::SURFACE_HIGHEST, theme::TEXT)
+                (theme::SURFACE_HIGH, theme::TEXT)
             } else {
                 (egui::Color32::TRANSPARENT, theme::TEXT_DIM)
             };
@@ -670,12 +679,7 @@ impl App {
                 let n = self.projects.len();
                 // Заголовок макета: название + серый счётчик plain-текстом.
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Проекты")
-                            .size(22.0)
-                            .strong()
-                            .color(theme::TEXT),
-                    );
+                    widgets::glitch_title(ui, "Проекты", 22.0, theme::TEXT);
                     ui.label(
                         RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
                             .color(theme::TEXT_DIM),

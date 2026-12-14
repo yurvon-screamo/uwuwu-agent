@@ -27,7 +27,7 @@ fn project_label(name: &str) -> egui::text::LayoutJob {
     // Имя проекта — как есть, без капса (S2 #2508).
     push(&mut job, name, theme::MINT);
     // Кастомный попап (#2416) рисует шеврон сам — ComboBox больше нет.
-    push(&mut job, " ▾", theme::TEXT_DIM);
+    push(&mut job, " ⌄", theme::TEXT_DIM);
     job
 }
 
@@ -120,7 +120,7 @@ impl App {
                 RichText::new(name).color(if active { theme::TEXT } else { theme::TEXT_DIM });
             let btn = egui::Button::new(text)
                 .fill(if active {
-                    theme::SURFACE_HIGHEST
+                    theme::SURFACE_HIGH
                 } else {
                     egui::Color32::TRANSPARENT
                 })

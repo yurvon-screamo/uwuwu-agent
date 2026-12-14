@@ -584,9 +584,7 @@ impl App {
             ui.add_space(10.0);
             crate::widgets::wrap_label(
                 ui,
-                RichText::new(crate::widgets::soft_breaks(&card.title))
-                    .size(26.0)
-                    .strong(),
+                theme::heading(&crate::widgets::soft_breaks(&card.title), 26.0, theme::TEXT),
             );
             ui.add_space(14.0);
             let result_md = if card.result.trim().is_empty() {

@@ -105,12 +105,7 @@ impl App {
                     ui.add_space(side);
                     ui.vertical(|ui| {
                         ui.set_max_width(w);
-                        ui.label(
-                            egui::RichText::new(title)
-                                .size(22.0)
-                                .strong()
-                                .color(crate::theme::TEXT),
-                        );
+                        crate::widgets::glitch_title(ui, title, 22.0, crate::theme::TEXT);
                         ui.add_space(12.0);
                         if avail_w < 620.0 {
                             let tree_h = ((avail_h - 80.0) * 0.35).max(120.0);

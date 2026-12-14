@@ -283,6 +283,7 @@ impl App {
         self.card = None;
         self.connection_modal = ConnectionModal {
             open: true,
+            editing_id: None,
             name: "Тестовый клиент".into(),
             redirect_uris: "https://example.com/callback".into(),
             scopes: String::new(),

@@ -192,12 +192,16 @@ pub fn chevron_button(ui: &mut egui::Ui, expanded: bool, name: &str) -> bool {
 }
 
 /// Иконка ключа OAuth-клиента (S11 #2508): кольцо и стержень с
-/// бородкой тонкими штрихами.
+/// бородкой тонкими штрихами; неактивный клиент — серая (S8 #2531).
 pub fn key_icon(ui: &mut egui::Ui, size: f32) {
+    key_icon_colored(ui, size, theme::MINT);
+}
+
+pub fn key_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
     let unit = size / 24.0;
     let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
-    let stroke = Stroke::new(1.5 * unit.max(0.6), theme::MINT);
+    let stroke = Stroke::new(1.5 * unit.max(0.6), color);
     let p = ui.painter();
     p.circle_stroke(at(7.5, 7.5), 4.2 * unit, stroke);
     p.line_segment([at(10.5, 10.5), at(20.0, 20.0)], stroke);
@@ -289,8 +293,12 @@ pub fn monitor_icon(ui: &mut egui::Ui, size: f32) {
 /// штрихами (аналог dns в макете); размер — вызывающий (строка/пустое
 /// состояние). Пейтер, а не шрифтовая пиктограмма (гарантии глифа нет).
 pub fn device_icon(ui: &mut egui::Ui, size: f32) {
+    device_icon_colored(ui, size, theme::TEXT_DIM);
+}
+
+/// Онлайн-устройство красится мятным (#2531 S8, эталон devices).
+pub fn device_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
-    let color = theme::TEXT_DIM;
     let stroke = Stroke::new(1.2, color);
     let p = ui.painter();
     let unit = size / 24.0;
@@ -312,10 +320,14 @@ pub fn device_icon(ui: &mut egui::Ui, size: f32) {
 /// `devices_disconnect_confirm`): треугольник с восклицательным
 /// знаком токеном error. Пейтер, а не шрифтовый глиф (гарантии нет).
 pub fn warning_icon(ui: &mut egui::Ui, size: f32) {
+    warning_icon_colored(ui, size, theme::ERROR);
+}
+
+pub fn warning_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
     let unit = size / 24.0;
     let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
-    let stroke = Stroke::new(1.4 * unit.max(0.6), theme::ERROR);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), color);
     let p = ui.painter();
     let top = at(12.0, 3.0);
     let left = at(3.0, 20.0);
@@ -323,9 +335,153 @@ pub fn warning_icon(ui: &mut egui::Ui, size: f32) {
     p.line_segment([top, left], stroke);
     p.line_segment([left, right], stroke);
     p.line_segment([right, top], stroke);
-    let bang = Stroke::new(1.6 * unit.max(0.6), theme::ERROR);
+    let bang = Stroke::new(1.6 * unit.max(0.6), color);
     p.line_segment([at(12.0, 10.0), at(12.0, 15.5)], bang);
-    p.circle_filled(at(12.0, 18.0), 0.9 * unit.max(0.6), theme::ERROR);
+    p.circle_filled(at(12.0, 18.0), 0.9 * unit.max(0.6), color);
+}
+
+/// Аватар актора комментария (#2531 S4): линейные иконки по ролям
+/// вместо шрифтовых глифов (`◆`/`☒`-тофу и примитивов). Владелец —
+/// человек (голова+плечи), боты — квадратная голова с глазами-чертой,
+/// система — восклицательный знак.
+pub fn actor_icon(ui: &mut egui::Ui, kind: &str, size: f32, tint: Color32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.5 * unit.max(0.6), tint);
+    let p = ui.painter();
+    match kind {
+        "owner" => {
+            p.circle_stroke(at(12.0, 8.0), 3.4 * unit, stroke);
+            // Плечи дугой из сегментов.
+            for i in 0..7 {
+                let a0 = std::f32::consts::PI + (i as f32 / 7.0) * std::f32::consts::PI;
+                let a1 =
+                    std::f32::consts::PI + ((i + 1) as f32 / 7.0) * std::f32::consts::PI;
+                p.line_segment(
+                    [
+                        Pos2::new(12.0 * unit + rect.left() + 6.2 * unit * a0.cos(), 16.5 * unit + rect.top() + 5.2 * unit * a0.sin()),
+                        Pos2::new(12.0 * unit + rect.left() + 6.2 * unit * a1.cos(), 16.5 * unit + rect.top() + 5.2 * unit * a1.sin()),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        "system" => {
+            p.line_segment([at(12.0, 5.0), at(12.0, 14.0)], stroke);
+            p.line_segment([at(12.0, 17.5), at(12.0, 19.0)], stroke);
+        }
+        _ => {
+            p.rect_stroke(
+                egui::Rect::from_min_max(at(4.0, 6.0), at(20.0, 20.0)),
+                CornerRadius::same(3),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            // Антенна и глаза-черты/рот (без субпиксельных точек).
+            p.line_segment([at(12.0, 6.0), at(12.0, 3.0)], stroke);
+            p.line_segment([at(9.0, 3.0), at(15.0, 3.0)], stroke);
+            p.line_segment([at(8.5, 12.0), at(10.5, 12.0)], stroke);
+            p.line_segment([at(13.5, 12.0), at(15.5, 12.0)], stroke);
+            p.line_segment([at(9.5, 16.5), at(14.5, 16.5)], stroke);
+        }
+    }
+}
+
+/// Скрепка вложений (#2531 S4/S7): кнопка прикрепления эталона.
+pub fn clip_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.6 * unit.max(0.6), color);
+    let p = ui.painter();
+    for i in 0..8 {
+        let a0 = (i as f32 / 8.0) * std::f32::consts::TAU;
+        let a1 = ((i + 1) as f32 / 8.0) * std::f32::consts::TAU;
+        let pt = |a: f32| Pos2::new(rect.left() + 8.0 * unit + 5.0 * unit * a.cos(), rect.top() + 14.0 * unit + 5.0 * unit * a.sin());
+        p.line_segment([pt(a0), pt(a1)], stroke);
+    }
+    p.line_segment([at(13.0, 14.0), at(13.0, 6.0)], stroke);
+    p.line_segment([at(13.0, 6.0), at(16.0, 6.0)], stroke);
+}
+
+/// Щит с галочкой модалки секрета (#2531 S8, эталон oauth_client_secret).
+pub fn shield_check_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.5 * unit.max(0.6), color);
+    let p = ui.painter();
+    let outline = [
+        at(12.0, 3.0),
+        at(19.0, 5.5),
+        at(19.0, 11.0),
+        at(17.0, 17.0),
+        at(12.0, 21.0),
+        at(7.0, 17.0),
+        at(5.0, 11.0),
+        at(5.0, 5.5),
+    ];
+    for w in outline.windows(2) {
+        p.line_segment([w[0], w[1]], stroke);
+    }
+    p.line_segment([outline[7], outline[0]], stroke);
+    p.line_segment([at(8.5, 12.0), at(11.0, 15.0)], stroke);
+    p.line_segment([at(11.0, 15.0), at(16.0, 8.5)], stroke);
+}
+
+/// Кнопка паузы/возобновления OAuth-клиента (#2531 S8): две черты
+/// или треугольник, доступное имя — вызывающего.
+pub fn pause_button(ui: &mut egui::Ui, paused: bool, name: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), Sense::click());
+    let resp = resp.accessible_name(name);
+    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if resp.hovered() {
+        theme::MINT
+    } else {
+        theme::TEXT_DIM
+    };
+    let stroke = Stroke::new(1.3, color);
+    let p = ui.painter();
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x, rect.top() + y);
+    // Круглая рамка эталона: pause-circle / play-circle.
+    p.circle_stroke(rect.center(), 7.5, stroke);
+    // Иконка — действие: активный клиент показывает паузу, пауза — ▶.
+    if !paused {
+        p.line_segment([at(9.5, 6.5), at(9.5, 13.5)], stroke);
+        p.line_segment([at(14.5, 6.5), at(14.5, 13.5)], stroke);
+    } else {
+        p.line_segment([at(10.0, 6.5), at(10.0, 13.5)], stroke);
+        p.line_segment([at(10.0, 6.5), at(15.5, 10.0)], stroke);
+        p.line_segment([at(15.5, 10.0), at(10.0, 13.5)], stroke);
+    }
+    resp.clicked()
+}
+
+/// Иконка копирования чипа client_id (#2531 S8): два перекрывающихся
+/// прямоугольника пейтером, клик — в буфер (вызывающий).
+pub fn copy_icon_button(ui: &mut egui::Ui, name: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::click());
+    let resp = resp.accessible_name(name);
+    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if resp.hovered() {
+        theme::MINT
+    } else {
+        theme::TEXT_DIM
+    };
+    let stroke = Stroke::new(1.2, color);
+    let p = ui.painter();
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x, rect.top() + y);
+    p.rect_stroke(
+        egui::Rect::from_min_max(at(5.0, 5.0), at(14.0, 14.0)),
+        CornerRadius::same(1),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    p.line_segment([at(5.0, 9.0), at(3.0, 9.0)], stroke);
+    p.line_segment([at(3.0, 3.0), at(11.0, 3.0)], stroke);
+    p.line_segment([at(11.0, 3.0), at(11.0, 9.0)], stroke);
+    resp.clicked()
 }
 
 /// Опасная кнопка футера модалки («Удалить…») видна только когда есть
@@ -334,28 +490,22 @@ pub fn danger_delete_button(ui: &mut egui::Ui, visible: bool, label: &str) -> bo
     visible && crate::widgets::danger_button(ui, label, None)
 }
 
-/// Красная первичная кнопка удаления (E4 #2425): иконка корзины тонкими
-/// штрихами слева от текста, как в эталоне task_delete_confirm; пейтер,
-/// а не шрифтовая пиктограмма (гарантии глифа в egui нет, в этом же модуле).
+/// Красная первичная кнопка подтверждения (#2531 S1/S8): сплошная
+/// заливка bg-error с тёмным текстом без иконок — как деструктивные
+/// подтверждения эталонов (Отозвать/Отключить/Удалить задачу).
 pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
-    // Кастомный виджет, а не Button с наложенной иконкой: центрированный
-    // текст стандартной кнопки не оставляет места иконке слева.
     let font_id = egui::TextStyle::Button.resolve(ui.style());
     let galley = ui
         .ctx()
         .fonts_mut(|f| f.layout_no_wrap(text.to_string(), font_id.clone(), Color32::WHITE));
-    let (icon_w, gap, pad) = (14.0, 8.0, 12.0);
-    let size = egui::vec2(pad + icon_w + gap + galley.size().x + pad, 34.0);
+    let pad = 12.0;
+    let size = egui::vec2(pad + galley.size().x + pad, 34.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let resp = resp.accessible_name(name);
     // Disabled (#2443): приглушённая палитра вместо красного — иначе
     // неактивная опасная кнопка выглядит доступной.
     let (fg, fill, border_c) = if enabled {
-        (
-            theme::ERROR,
-            theme::alpha(theme::ERROR, 24),
-            theme::alpha(theme::ERROR, 180),
-        )
+        (theme::ON_ERROR, theme::ERROR, theme::ERROR)
     } else {
         (
             theme::TEXT_DIM,
@@ -372,22 +522,12 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
         egui::StrokeKind::Inside,
     );
     p.text(
-        Pos2::new(rect.left() + pad + icon_w + gap, rect.center().y),
-        Align2::LEFT_CENTER,
+        rect.center(),
+        Align2::CENTER_CENTER,
         text,
         font_id,
         fg,
     );
-    let (left, top) = (rect.left() + pad, rect.center().y - 7.0);
-    let at = |x: f32, y: f32| Pos2::new(left + x, top + y);
-    let stroke = Stroke::new(1.2, fg);
-    p.line_segment([at(4.0, 0.0), at(10.0, 0.0)], stroke);
-    p.line_segment([at(0.0, 3.0), at(14.0, 3.0)], stroke);
-    p.line_segment([at(2.0, 3.0), at(3.0, 14.0)], stroke);
-    p.line_segment([at(12.0, 3.0), at(11.0, 14.0)], stroke);
-    p.line_segment([at(3.0, 14.0), at(11.0, 14.0)], stroke);
-    p.line_segment([at(5.5, 6.0), at(6.0, 11.0)], stroke);
-    p.line_segment([at(8.5, 6.0), at(8.0, 11.0)], stroke);
     let clicked = enabled && resp.clicked();
     // Disabled не выглядит кликабельной (#2443 ревью L4).
     resp.on_hover_cursor(if enabled {

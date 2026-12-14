@@ -10,7 +10,7 @@ impl App {
     pub(crate) fn card_comments(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Ответы владельцу").size(18.0).strong());
+            ui.label(theme::heading("Ответы владельцу", 18.0, theme::TEXT));
             crate::widgets::count_chip(ui, &card.comments.len().to_string(), theme::TEXT);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(6.0);
