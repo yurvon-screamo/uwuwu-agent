@@ -240,16 +240,16 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
           cd /tmp
-          curl -sL -o kisak-packages.gz https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
+          curl -fsSL -o kisak-packages.gz https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
           for pkg in mesa-vulkan-drivers mesa-libgallium; do
             fn=$(zcat kisak-packages.gz | grep "^Filename:.*${pkg}_" | head -1 | cut -d' ' -f2)
-            test -n "$fn" && curl -sL -O "https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/$fn" || echo "kisak $pkg не найден в индексе"
+            if [ -z "$fn" ]; then echo "kisak $pkg не найден в индексе PPA — падаем громко, не молча на стоковой mesa"; exit 1; fi
+            sha=$(zcat kisak-packages.gz | grep -A5 "^Filename: $fn\$" | grep "^SHA256:" | head -1 | awk '{print $2}')
+            if [ -z "$sha" ]; then echo "SHA256 для $fn не найден в индексе PPA"; exit 1; fi
+            curl -fsSL -O "https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/$fn"
+            echo "$sha  $(basename "$fn")" | sha256sum -c -
           done
-          if ls mesa-vulkan-drivers_*_amd64.deb mesa-libgallium_*_amd64.deb >/dev/null 2>&1; then
-            sudo dpkg -i mesa-vulkan-drivers_*_amd64.deb mesa-libgallium_*_amd64.deb || sudo apt-get install -y -fqq
-          else
-            echo "kisak-дебы не скачались — остаёмся на стоковой mesa"
-          fi
+          sudo dpkg -i mesa-vulkan-drivers_*_amd64.deb mesa-libgallium_*_amd64.deb || sudo apt-get install -y -fqq
           dpkg -l mesa-vulkan-drivers | tail -1
           vulkaninfo --summary | head -40
       # RUST_TEST_THREADS=1 (#2441): параллельные wgpu-устройства
