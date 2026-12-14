@@ -2,7 +2,7 @@
 //! встроенного текста; заголовки внутри ограждённых блоков не режут.
 
 use super::public_docs_assets::ASSETS;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Article {
     pub(crate) slug: String,
@@ -145,7 +145,7 @@ pub(crate) fn split_guide(text: &str) -> Guide {
     let mut bodies: Vec<Vec<String>> = Vec::new();
     let mut group = String::new();
     let mut group_seg = String::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
     let mut preamble: Vec<String> = Vec::new();
     let mut in_fence = false;
     let mut current: Option<usize> = None;
@@ -166,13 +166,12 @@ pub(crate) fn split_guide(text: &str) -> Guide {
                 Head::H2(t) => {
                     group = t.to_string();
                     group_seg = group_segment(&group);
-                    seen.clear();
                     preamble.clear();
                     current = None;
                     continue;
                 }
                 Head::H3(t) => {
-                    let seg = unique_segment(&mut seen, t);
+                    let seg = unique_segment(seen.entry(group_seg.clone()).or_default(), t);
                     guide.articles.push(Article {
                         slug: format!("{group_seg}/{seg}"),
                         title: t.to_string(),
