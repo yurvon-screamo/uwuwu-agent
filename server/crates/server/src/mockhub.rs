@@ -115,6 +115,36 @@ fn now_iso_ms() -> String {
     iso_utc_ms(ms)
 }
 
+/// Строка журнала сессий для store-пути (#2496): ключ слота семьи + id.
+fn journal_row(slot: Slot, s: &uwuwu_domain::SessionRef) -> (String, String) {
+    (
+        uwuwu_usecase::slot_key(family_cell(slot)).to_string(),
+        s.as_str().to_string(),
+    )
+}
+
+/// Применение журнала store-пути (#2496) после цикла: прежняя активная
+/// строка того же слота — cleared, новая — клейм (зеркало set_session_tx).
+fn apply_session_journal(state: &mut HubState, number: u64, journal: Vec<(String, String)>) {
+    for (key, session_id) in journal {
+        let now = now_iso_ms();
+        for owner in state
+            .session_owners
+            .iter_mut()
+            .filter(|o| o.number == number && o.slot == key && o.cleared_at.is_none())
+        {
+            owner.cleared_at = Some(now.clone());
+        }
+        state.session_owners.push(SessionOwner {
+            number,
+            slot: key,
+            session_id,
+            claimed_at: now,
+            cleared_at: None,
+        });
+    }
+}
+
 /// Seed-строка стенда: доска (опционально), номер, стартовый статус,
 /// приоритет (опционально — дефолт Empty; носитель приоритета для
 /// преемпшена CUP #1259, чьё решение живёт в строке доски), дни со
@@ -1322,9 +1352,7 @@ impl IssueFieldStore for MemoryHub {
                 task.set_priority(uwuwu_usecase::parse_priority(v));
             }
             let f = state.fields.entry(number).or_default();
-            // Журнал сессий (#2496): применить после цикла — `f` держит
-            // заимствование state.fields_entry, push в соседнюю коллекцию
-            // того же state внутри цикла не пройдёт по borrowck.
+            // Журнал сессий (#2496): применить после цикла (заимствование `f`).
             let mut journal: Vec<(String, String)> = Vec::new();
             for (name, value) in patch {
                 let legacy = LEGACY_REVIEW_SESSION;
@@ -1332,10 +1360,7 @@ impl IssueFieldStore for MemoryHub {
                     .or_else(|| (*name == legacy.field).then_some(legacy.slot));
                 if let (Some(slot), Some(v)) = (slot, value) {
                     if let Some(s) = uwuwu_domain::SessionRef::parse(v) {
-                        journal.push((
-                            uwuwu_usecase::slot_key(family_cell(slot)).to_string(),
-                            s.as_str().to_string(),
-                        ));
+                        journal.push(journal_row(slot, &s));
                         f.set_session(slot, s);
                     }
                     continue;
@@ -1405,23 +1430,7 @@ impl IssueFieldStore for MemoryHub {
                     _ => {}
                 }
             }
-            for (key, session_id) in journal {
-                let now = now_iso_ms();
-                for owner in state
-                    .session_owners
-                    .iter_mut()
-                    .filter(|o| o.number == number && o.slot == key && o.cleared_at.is_none())
-                {
-                    owner.cleared_at = Some(now.clone());
-                }
-                state.session_owners.push(SessionOwner {
-                    number,
-                    slot: key,
-                    session_id,
-                    claimed_at: now,
-                    cleared_at: None,
-                });
-            }
+            apply_session_journal(state, number, journal);
             Ok(())
         })
     }
