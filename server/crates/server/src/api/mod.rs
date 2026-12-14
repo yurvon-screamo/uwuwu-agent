@@ -47,6 +47,9 @@ mod questions_tests;
 mod secrets_tests;
 
 #[cfg(test)]
+mod ui_secrets_delete_tests;
+
+#[cfg(test)]
 mod ui_secrets_tests;
 
 #[cfg(test)]

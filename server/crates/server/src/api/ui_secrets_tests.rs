@@ -159,43 +159,6 @@ async fn reveal_headers_and_absent_cases() {
     assert_eq!(st, StatusCode::BAD_REQUEST, "двоеточие в ключе");
 }
 
-/// После DELETE значение больше не отдаётся reveal, а список пуст:
-/// регрессия «delete не снёс значение» светилась бы явным reveal.
-#[tokio::test]
-async fn reveal_after_delete_is_404_and_list_empty() {
-    let app = secrets_stand(secrets_usecase());
-    secrets_call_ok(
-        &app,
-        "PUT",
-        "/api/projects/uwuwu/secrets/api_token",
-        Some(json!({ "value": TRAP, "description": "Токен стенда" })),
-    )
-    .await;
-    let deleted = secrets_call_ok(
-        &app,
-        "DELETE",
-        "/api/projects/uwuwu/secrets/api_token",
-        None,
-    )
-    .await;
-    assert_eq!(deleted["deleted"], true);
-    let (st, _, _) = secrets_call(
-        &app,
-        "GET",
-        "/api/projects/uwuwu/secrets/api_token/reveal",
-        None,
-        true,
-    )
-    .await;
-    assert_eq!(st, StatusCode::NOT_FOUND, "reveal после удаления");
-    let list = secrets_call_ok(&app, "GET", "/api/projects/uwuwu/secrets", None).await;
-    assert_eq!(
-        list["secrets"].as_array().map(|a| a.len()),
-        Some(0),
-        "список пуст после удаления: {list}"
-    );
-}
-
 #[tokio::test]
 async fn missing_and_broken_backends_are_503() {
     for uc in [
