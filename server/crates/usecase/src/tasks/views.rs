@@ -2,9 +2,7 @@
 //! портов без мутаций. Презентация (MCP) зовёт только их.
 
 use crate::error::ViewError;
-use crate::ports::{
-    CommentChannel, IssueView, RowRef, SessionOwner, TaskBoardRepo, WikiRepo,
-};
+use crate::ports::{CommentChannel, IssueView, RowRef, SessionOwner, TaskBoardRepo, WikiRepo};
 use std::sync::Arc;
 use uwuwu_domain::Task;
 

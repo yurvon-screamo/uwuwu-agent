@@ -757,9 +757,14 @@ async fn mcp_2270_paths_over_the_wire() {
     assert_eq!(verdict["session"], gone_id);
     assert_eq!(verdict["requested"], gone_id);
     assert_eq!(verdict["task"], number, "строка-владелец из клейма");
-    assert!(verdict["snapshot"].is_null(), "снимка дампа нет: {verdict_text}");
     assert!(
-        !verdict["executors_404"].as_array().is_none_or(|a| a.is_empty()),
+        verdict["snapshot"].is_null(),
+        "снимка дампа нет: {verdict_text}"
+    );
+    assert!(
+        !verdict["executors_404"]
+            .as_array()
+            .is_none_or(|a| a.is_empty()),
         "исполнители-404 поименно: {verdict_text}"
     );
     let (err, prefix_verdict) = call(

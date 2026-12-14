@@ -2173,10 +2173,9 @@ async fn gone_hub_task(tools: &ToolHub, memory: &crate::mockhub::MemoryHub, sess
     )
     .await
     .expect("create строки пина");
-    let number =
-        serde_json::from_str::<Value>(&created).expect("квитанция create")["number"]
-            .as_u64()
-            .expect("number");
+    let number = serde_json::from_str::<Value>(&created).expect("квитанция create")["number"]
+        .as_u64()
+        .expect("number");
     memory
         .set_session("Задачи uwuwu", number, uwuwu_domain::Slot::Dev, session)
         .await
@@ -2205,7 +2204,9 @@ async fn session_export_gone_session_returns_verdict() {
     assert_eq!(verdict["requested"], "ses_goneaaaa1111");
     assert_eq!(verdict["task"], number);
     assert_eq!(verdict["slot"], "dev");
-    assert!(verdict["claimed_at"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(verdict["claimed_at"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
     assert!(verdict["cleared_at"].is_null(), "активный клейм не cleared");
     assert!(verdict["snapshot"].is_null(), "снимка дампа нет: {full}");
     assert_eq!(verdict["executors_404"], json!(["default"]));
@@ -2219,7 +2220,10 @@ async fn session_export_gone_session_returns_verdict() {
     .expect("префиксный вердикт");
     let verdict: Value = serde_json::from_str(&by_prefix).expect("JSON");
     assert_eq!(verdict["verdict"], "session_gone");
-    assert_eq!(verdict["session"], "ses_goneaaaa1111", "полный id из журнала");
+    assert_eq!(
+        verdict["session"], "ses_goneaaaa1111",
+        "полный id из журнала"
+    );
     assert_eq!(verdict["requested"], "ses_goneaaaa");
 
     let unknown = call(

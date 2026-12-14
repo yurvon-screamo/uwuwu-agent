@@ -1509,10 +1509,7 @@ impl ToolHub {
     /// префикс в журнале (громкий отказ со списком кандидатов, зеркало
     /// #2429). Точный матч или уникальный префиксный session_id →
     /// новейшая строка (порт отдаёт id DESC; Low-2 резюме плана).
-    async fn session_gone_verdict(
-        &self,
-        requested: &str,
-    ) -> Result<Option<String>, String> {
+    async fn session_gone_verdict(&self, requested: &str) -> Result<Option<String>, String> {
         let owners = match self.tasks.session_owner_by_id_or_prefix(requested).await {
             Ok(owners) => owners,
             Err(_) => return Ok(None),

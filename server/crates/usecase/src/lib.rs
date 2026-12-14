@@ -89,8 +89,7 @@ pub use ports::{
     IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment,
     PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
     SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore,
-    TickStateStore,
-    WikiRepo,
+    TickStateStore, WikiRepo,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};

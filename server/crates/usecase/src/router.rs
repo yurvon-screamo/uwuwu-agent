@@ -324,7 +324,11 @@ impl SessionRouter {
     /// Имена исполнителей снимка (#2496): вердикт session_gone называет
     /// всех, кто ответил not-found классом.
     pub fn executor_names(&self) -> Vec<String> {
-        self.snapshot().all.iter().map(|(name, _)| name.clone()).collect()
+        self.snapshot()
+            .all
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// Экспорт сессии с веером по исполнителям; префиксная ветка (#2429).

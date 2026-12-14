@@ -112,9 +112,9 @@ impl AgentSessionGateway for FakeGw {
                 MissKind::NotFound => {
                     crate::error::UsecaseError::SessionNotFound(format!("export {s}: HTTP 404"))
                 }
-                MissKind::Transport => crate::error::UsecaseError::ExecutorTransport(
-                    "соединение оборвано".into(),
-                ),
+                MissKind::Transport => {
+                    crate::error::UsecaseError::ExecutorTransport("соединение оборвано".into())
+                }
             }),
         }
     }
