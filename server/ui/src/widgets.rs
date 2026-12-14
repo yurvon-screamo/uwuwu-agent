@@ -1170,9 +1170,9 @@ pub fn modal_window(
             ui.painter().rect_filled(
                 rect,
                 CornerRadius::ZERO,
-                // Дим подложки (#2443): альфа 179 ≈ bg-black/70 из
-                // DESIGN.md (было 165 — заголовки просвечивали сквозь
-                // оверлей). backdrop-blur у egui нет, норма — спекой.
+                // Дим подложки (#2443/#2441): альфа 179 ≈ bg-black/70 из
+                // DESIGN.md. backdrop-blur у egui нет — подложка поверх
+                // светящегося фона даёт глубину, норма зафиксирована спекой.
                 Color32::from_rgba_unmultiplied(0, 0, 0, 179),
             );
             // Клик уходит в подложку, а не в приложение под модалкой.
@@ -1184,7 +1184,7 @@ pub fn modal_window(
         return outcome;
     }
     let frame = egui::Frame::new()
-        .fill(theme::alpha(theme::SURFACE, 252))
+        .fill(theme::alpha(theme::SURFACE, 242))
         .stroke(Stroke::new(1.0, theme::BORDER))
         .corner_radius(CornerRadius::ZERO)
         .inner_margin(Margin::ZERO)

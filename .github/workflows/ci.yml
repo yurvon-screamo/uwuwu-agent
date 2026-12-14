@@ -231,10 +231,26 @@ jobs:
       # Софтверный Vulkan (lavapipe): без адаптера снимковые тесты в CI
       # краснеют, а не скипаются (#2391, S1) — скип без адаптера был
       # ложной зеленью. Проба vulkaninfo в логе — доказательство адаптера.
+      # Mesa поднимаем из kisak PPA (#2441): стоковая 26.2.4 сегфолтилась
+      # в snapshot-бинарях на параллельных wgpu-устройствах. PPA для
+      # resolute отдаёт пустой amd64v3-индекс, apt выбирает стоковую —
+      # поэтому дебы качаем напрямую из пула PPA по Packages-индексу.
       - name: lavapipe (софтверный Vulkan)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
+          cd /tmp
+          curl -fsSL -o kisak-packages.gz https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
+          for pkg in mesa-vulkan-drivers mesa-libgallium; do
+            fn=$(zcat kisak-packages.gz | grep "^Filename:.*${pkg}_" | head -1 | cut -d' ' -f2 || true)
+            if [ -z "$fn" ]; then echo "kisak $pkg не найден в индексе PPA — падаем громко, не молча на стоковой mesa"; exit 1; fi
+            sha=$(zcat kisak-packages.gz | grep -A5 "^Filename: $fn\$" | grep "^SHA256:" | head -1 | awk '{print $2}' || true)
+            if [ -z "$sha" ]; then echo "SHA256 для $fn не найден в индексе PPA"; exit 1; fi
+            curl -fsSL -O "https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/$fn"
+            echo "$sha  $(basename "$fn")" | sha256sum -c -
+          done
+          sudo dpkg -i mesa-vulkan-drivers_*_amd64.deb mesa-libgallium_*_amd64.deb || sudo apt-get install -y -fqq
+          dpkg -l mesa-vulkan-drivers | tail -1
           vulkaninfo --summary | head -40
       # Основной контур без снимковых бинарей (#2470, S0а): проброс
       # `-- --skip snapshot` ломает cucumber-бинарь documentation
