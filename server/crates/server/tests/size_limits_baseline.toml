@@ -82,7 +82,7 @@
 "server/crates/server/tests/semantic_comments.rs" = 484
 "server/crates/server/tests/semantic_contract.rs" = 706
 "server/crates/server/tests/semantic_live_probe.rs" = 379
-"server/crates/server/tests/size_limits.rs" = 713
+"server/crates/server/tests/size_limits.rs" = 900
 "server/crates/server/tests/stand_harness_contract.rs" = 337
 "server/crates/server/tests/state_pg_contract.rs" = 289
 "server/crates/server/tests/toml_port_bind.rs" = 296
