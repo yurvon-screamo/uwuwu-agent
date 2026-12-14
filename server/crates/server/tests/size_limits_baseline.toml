@@ -73,7 +73,7 @@
 "server/crates/server/tests/dependency_pins.rs" = 322
 "server/crates/server/tests/executor_form_contract.rs" = 528
 "server/crates/server/tests/mcp_2270_stand_e2e.rs" = 1019
-"server/crates/server/tests/migrations_matrix.rs" = 481
+"server/crates/server/tests/migrations_matrix.rs" = 499
 "server/crates/server/tests/mock_route_coverage.rs" = 261
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
 "server/crates/server/tests/question_stand_e2e.rs" = 545
@@ -131,7 +131,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1816
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201
 "server/crates/usecase/src/pipeline/tick_tests/lost.rs" = 1011
-"server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 338
+"server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 487
 "server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 911
 "server/crates/usecase/src/pipeline/tick_tests/pass_compact.rs" = 324
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 862

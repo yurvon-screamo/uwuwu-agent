@@ -474,6 +474,24 @@ fn versions_equal_names_embed_without_file_delta() {
 }
 
 #[test]
+#[should_panic(expected = "вне формата")]
+fn migration_version_parser_rejects_empty_name_segment() {
+    let _ = parse_migration_version("V7__.sql");
+}
+
+#[test]
+#[should_panic(expected = "вне формата")]
+fn migration_version_parser_rejects_lowercase_prefix() {
+    let _ = parse_migration_version("v7__rename.sql");
+}
+
+#[test]
+#[should_panic(expected = "не парсится")]
+fn migration_version_parser_rejects_overflow_version() {
+    let _ = parse_migration_version("V99999999999999999999__huge.sql");
+}
+
+#[test]
 fn live_migration_set_is_contiguous_and_embedded() {
     let versions = expected_versions();
     assert!(!versions.is_empty(), "набор миграций пуст");

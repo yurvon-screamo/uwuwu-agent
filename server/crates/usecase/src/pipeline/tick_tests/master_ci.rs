@@ -8,7 +8,8 @@ use crate::ports::{
     MasterCiHead, MasterCiMark, MasterCiVerdict, MasterCiVerdictMark, TickStateStore,
 };
 use crate::tasks::write::TaskWriter;
-use std::sync::atomic::Ordering;
+use async_trait::async_trait;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use uwuwu_domain::TaskType;
 
@@ -335,4 +336,152 @@ async fn empty_repo_board_skips_probe_entirely() {
     u.run(&plan).await.expect("тик");
     assert_eq!(probe.head_calls.load(Ordering::SeqCst), 0);
     assert!(writer.created.lock().unwrap().is_empty());
+}
+
+/// Двигаемый вперёд клок для окон перепроба watcher (#2492, пины тестера):
+/// общий FixedClock — константа 2000, окно 300000 с ним недостижимо.
+struct AdvClock {
+    now: AtomicU64,
+}
+
+impl AdvClock {
+    fn new(now: u64) -> Self {
+        Self {
+            now: AtomicU64::new(now),
+        }
+    }
+    fn set(&self, now: u64) {
+        self.now.store(now, Ordering::SeqCst);
+    }
+}
+
+impl crate::ports::Clock for AdvClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 100,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+}
+
+/// Зонд с инъекцией отказов поверх FakeMasterCi (#2492): ветки
+/// probe_failed тика (ошибка головы / ошибка полного зонда).
+struct FlakyProbe {
+    inner: Arc<FakeMasterCi>,
+    head_err: AtomicBool,
+    verdict_err: AtomicBool,
+}
+
+#[async_trait]
+impl crate::ports::MasterCiProbe for FlakyProbe {
+    async fn head_sha(
+        &self,
+        repo: &str,
+        branch: &str,
+    ) -> crate::error::UsecaseResult<crate::ports::MasterCiHead> {
+        if self.head_err.load(Ordering::SeqCst) {
+            return Err(crate::error::UsecaseError::Pr("head boom".into()));
+        }
+        self.inner.head_sha(repo, branch).await
+    }
+
+    async fn master_ci(
+        &self,
+        repo: &str,
+        branch: &str,
+        sha: &str,
+    ) -> crate::error::UsecaseResult<crate::ports::MasterCiVerdict> {
+        if self.verdict_err.load(Ordering::SeqCst) {
+            return Err(crate::error::UsecaseError::Pr("probe boom".into()));
+        }
+        self.inner.master_ci(repo, branch, sha).await
+    }
+}
+
+#[tokio::test]
+async fn pending_same_sha_reprobes_after_window_and_creates_on_red() {
+    let (mut u, state, probe, writer, plan) = setup(
+        vec![],
+        MasterCiHead::Sha(SHA1.into()),
+        MasterCiVerdict::Pending,
+        true,
+    );
+    let clock = Arc::new(AdvClock::new(2000));
+    u.clock = clock.clone();
+    u.run(&plan).await.expect("первый тик");
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+    // В пределах окна тот же sha не перезондируется.
+    u.run(&plan).await.expect("тик в окне");
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+    // Ровно на границе окна — перепроба; вердикт стал Red — create.
+    clock.set(2000 + 300_000);
+    *probe.verdict.lock().unwrap() = Some(red());
+    let out = u.run(&plan).await.expect("тик после окна");
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(out.master_red_flagged, 1);
+    assert_eq!(writer.created.lock().unwrap().len(), 1);
+    assert_eq!(mark(&state).unwrap().task, Some(4242));
+}
+
+#[tokio::test]
+async fn generic_create_failure_retries_after_window_and_succeeds() {
+    let (mut u, state, probe, writer, plan) =
+        setup(vec![], MasterCiHead::Sha(SHA1.into()), red(), true);
+    let clock = Arc::new(AdvClock::new(2000));
+    u.clock = clock.clone();
+    *writer.create_error.lock().unwrap() = Some("board unavailable (мок)".into());
+    u.run(&plan).await.expect("первый тик");
+    u.run(&plan).await.expect("тик в окне");
+    assert_eq!(writer.attempts.load(Ordering::SeqCst), 1);
+    // После окна — повторный create по сохранённому вердикту, без
+    // повторного зонда чеков; успех ставит задачу в маркер.
+    clock.set(2000 + 300_000);
+    *writer.create_error.lock().unwrap() = None;
+    let out = u.run(&plan).await.expect("тик после окна");
+    assert_eq!(writer.attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(out.master_red_flagged, 1);
+    assert_eq!(writer.created.lock().unwrap().len(), 1);
+    assert_eq!(mark(&state).unwrap().task, Some(4242));
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn head_probe_error_writes_no_mark_and_next_tick_recovers() {
+    let (mut u, state, probe, writer, plan) =
+        setup(vec![], MasterCiHead::Sha(SHA1.into()), red(), true);
+    let flaky = Arc::new(FlakyProbe {
+        inner: probe.clone(),
+        head_err: AtomicBool::new(true),
+        verdict_err: AtomicBool::new(false),
+    });
+    u.master_ci = Some(flaky.clone() as Arc<dyn crate::ports::MasterCiProbe>);
+    u.run(&plan).await.expect("тик с ошибкой головы");
+    assert!(mark(&state).is_none(), "ошибка пробы вердикт не пишет");
+    assert!(writer.created.lock().unwrap().is_empty());
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 0);
+    flaky.head_err.store(false, Ordering::SeqCst);
+    u.run(&plan).await.expect("тик восстановления");
+    assert_eq!(writer.created.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn full_probe_error_leaves_no_mark_and_next_tick_recovers() {
+    let (mut u, state, probe, writer, plan) =
+        setup(vec![], MasterCiHead::Sha(SHA1.into()), red(), true);
+    let flaky = Arc::new(FlakyProbe {
+        inner: probe.clone(),
+        head_err: AtomicBool::new(false),
+        verdict_err: AtomicBool::new(true),
+    });
+    u.master_ci = Some(flaky.clone() as Arc<dyn crate::ports::MasterCiProbe>);
+    u.run(&plan).await.expect("тик с ошибкой зонда");
+    assert!(mark(&state).is_none(), "ошибка зонда вердикт не пишет");
+    assert!(writer.created.lock().unwrap().is_empty());
+    flaky.verdict_err.store(false, Ordering::SeqCst);
+    u.run(&plan).await.expect("тик восстановления");
+    assert_eq!(writer.created.lock().unwrap().len(), 1);
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
 }
