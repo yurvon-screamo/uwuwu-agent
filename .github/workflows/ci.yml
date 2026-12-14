@@ -67,6 +67,14 @@ jobs:
             ui=false
             while IFS= read -r f; do
               case "$f" in
+                # Контур конфига стендов (#2485): boundary-смоук среза в
+                # stand-shell джобе обязан ехать на PR, ломающих рецепты, —
+                # иначе дрейф валидации виден только на master-push. Точные
+                # пути — ВЫШЕ generic server/crates/*: case берёт первое
+                # совпадение. config.example.toml осознанно не включён
+                # (док-пример, не рецепт; остаток записан в теле #2485).
+                server/crates/server/src/config.rs) rust=true; stand=true ;;
+                server/config.toml|server/ops/config.memory.toml|server/ops/config.memory-multi.toml|server/ops/config.mock.toml) stand=true ;;
                 server/crates/*|server/Cargo.toml|server/Cargo.lock) rust=true ;;
                 # Пины prompt_carrier читают эти доки — без rust-области
                 # на docs-PR они в CI не бегают (#2314, хвост #1359).
