@@ -178,6 +178,7 @@ pub trait TaskBoardRepo: Send + Sync {
         number: u64,
         body: &str,
         _channel: CommentChannel,
+        _actor: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
         self.post_comment(number, body).await
     }
