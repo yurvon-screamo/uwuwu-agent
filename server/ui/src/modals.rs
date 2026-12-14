@@ -126,8 +126,10 @@ impl App {
                         if widgets::ghost_button(ui, "Прикрепить файл или картинку")
                         {
                             self.attach_focus = Some(crate::attach::AttachTarget::NewStatement);
+                            // tx из готового контекста: self.tx() внутри
+                            // замыкания модалки wasm-сборку не компилирует.
                             #[cfg(target_arch = "wasm32")]
-                            crate::web_transport::open_file_picker(self.tx());
+                            crate::web_transport::open_file_picker(attach_ctx.tx.clone());
                         }
                     });
                 });
