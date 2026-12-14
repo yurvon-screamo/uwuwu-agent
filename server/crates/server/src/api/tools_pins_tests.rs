@@ -2286,16 +2286,33 @@ async fn session_export_gone_verdict_names_newest_owner_row() {
 }
 
 /// #2496 (тестер): снятая (cleared) строка журнала — вердикт строится и
-/// по ней: cleared_at в вердикте — непустой RFC3339, задача/слот те же.
+/// по ней: cleared_at в вердикте равен значению журнала после снятия
+/// (не claimed_at и не формат-гадание), задача/слот те же.
 #[tokio::test]
 async fn session_export_gone_cleared_session_still_returns_verdict() {
     use uwuwu_usecase::TaskBoardRepo as _;
     let (tools, memory) = gone_hub();
     let number = gone_hub_task(&tools, &memory, "ses_goneclear7777").await;
+    // Журнал стенда пишет claimed/cleared с секундной точностью: без
+    // разрыва во времени подмена cleared_at на claimed_at неотличима.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     memory
         .clear_session("Задачи uwuwu", number, uwuwu_domain::Slot::Dev)
         .await
         .expect("снятие слота в журнале");
+    let journal = memory
+        .session_owner_by_id_or_prefix("ses_goneclear7777")
+        .await
+        .expect("lookup журнала после снятия");
+    assert_eq!(journal.len(), 1, "строка журнала одна: {journal:?}");
+    let journal_cleared_at = journal[0]
+        .cleared_at
+        .clone()
+        .expect("снятая строка журнала несёт cleared_at");
+    assert_ne!(
+        journal_cleared_at, journal[0].claimed_at,
+        "предусловие различаемости: cleared позже claimed"
+    );
 
     let out = call(
         &tools,
@@ -2308,12 +2325,10 @@ async fn session_export_gone_cleared_session_still_returns_verdict() {
     assert_eq!(verdict["verdict"], "session_gone", "{out}");
     assert_eq!(verdict["task"], number);
     assert_eq!(verdict["slot"], "dev");
-    let cleared_at = verdict["cleared_at"]
-        .as_str()
-        .expect("cleared_at снятой строки — строка, не null");
-    assert!(
-        cleared_at.contains('T') && cleared_at.ends_with('Z'),
-        "cleared_at — RFC3339: {cleared_at}"
+    assert_eq!(
+        verdict["cleared_at"].as_str(),
+        Some(journal_cleared_at.as_str()),
+        "cleared_at вердикта — значение журнала после снятия слота"
     );
 }
 
@@ -2399,7 +2414,7 @@ async fn session_export_gone_lookup_failure_keeps_loud_refusal() {
     .await
     .expect_err("lookup недоступен — прежний отказ, вердикт не выдумывается");
     assert!(err.contains("session not found"), "{err}");
-    assert!(err.contains("default"), "{err}");
+    assert!(err.contains("«default»"), "{err}");
     assert!(!err.contains("session_gone"), "{err}");
 }
 
