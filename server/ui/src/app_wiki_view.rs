@@ -171,6 +171,10 @@ impl App {
             .id_salt(format!("wiki_tree_{ctx:?}"))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // #2525: ширина контента = ширина вьюпорта скролла, иначе
+                // длинные заголовки без переноса распирают карточку дерева
+                // на весь контейнер и выталкивают документ за экран.
+                ui.set_width(ui.available_width());
                 let render = TreeRender {
                     active: active.as_deref(),
                     draft: draft.as_deref(),
