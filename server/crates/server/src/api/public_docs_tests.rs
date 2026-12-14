@@ -244,10 +244,15 @@ fn split_duplicate_group_slugs_unique() {
     let text = "# Гайд\n\n## Группа\n\n### Статья\n\nпервое\n\n## Группа\n\n### Статья\n\nвторое\n";
     let g = split_guide(text);
     let slugs: Vec<&str> = g.articles.iter().map(|a| a.slug.as_str()).collect();
-    let mut uniq = std::collections::HashSet::new();
+    assert_eq!(
+        slugs,
+        ["группа/статья", "группа/статья-2"],
+        "вторая статья повторной группы получает суффикс дубля: {slugs:?}"
+    );
     assert!(
-        slugs.iter().all(|s| uniq.insert(*s)),
-        "дубли слагов: {slugs:?}"
+        g.articles[1].body.contains("второе"),
+        "{}",
+        g.articles[1].body
     );
 }
 
