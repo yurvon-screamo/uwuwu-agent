@@ -48,29 +48,42 @@ def read_png(path):
         p += 1
         line = bytearray(raw[p : p + stride])
         p += stride
-        if filt == 1:
-            for i in range(channels, stride):
-                line[i] = (line[i] + line[i - channels]) & 0xFF
-        elif filt == 2:
-            for i in range(stride):
-                line[i] = (line[i] + prev[i]) & 0xFF
-        elif filt == 3:
-            for i in range(stride):
-                left = line[i - channels] if i >= channels else 0
-                line[i] = (line[i] + ((left + prev[i]) >> 1)) & 0xFF
-        elif filt == 4:
-            for i in range(stride):
-                a = line[i - channels] if i >= channels else 0
-                b = prev[i]
-                c = prev[i - channels] if i >= channels else 0
-                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                pred = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
-                line[i] = (line[i] + pred) & 0xFF
-        elif filt != 0:
-            raise ValueError(f"{path}: неизвестный фильтр строки {filt}")
+        _unfilter(line, prev, channels, filt, path)
         out[y * stride : (y + 1) * stride] = line
         prev = line
     return width, height, channels, palette, bytes(out)
+
+
+def _paeth(a, b, c):
+    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def _unfilter(line, prev, channels, filt, path):
+    """Разфильтровка одной строки PNG (фильтры 0..4) на месте."""
+    stride = len(line)
+    if filt == 1:
+        for i in range(channels, stride):
+            line[i] = (line[i] + line[i - channels]) & 0xFF
+    elif filt == 2:
+        for i in range(stride):
+            line[i] = (line[i] + prev[i]) & 0xFF
+    elif filt == 3:
+        for i in range(stride):
+            left = line[i - channels] if i >= channels else 0
+            line[i] = (line[i] + ((left + prev[i]) >> 1)) & 0xFF
+    elif filt == 4:
+        for i in range(stride):
+            a = line[i - channels] if i >= channels else 0
+            b = prev[i]
+            c = prev[i - channels] if i >= channels else 0
+            line[i] = (line[i] + _paeth(a, b, c)) & 0xFF
+    elif filt != 0:
+        raise ValueError(f"{path}: неизвестный фильтр строки {filt}")
 
 
 def to_rgba(width, height, channels, palette, px):
