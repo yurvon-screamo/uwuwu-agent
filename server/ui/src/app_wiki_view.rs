@@ -54,43 +54,45 @@ impl App {
             }
             return;
         };
-        // Шапка просмотра: короткий относительный путь + читаемая
-        // дата из DTO (DD.MM HH:MM, UTC+9 на сервере, S9 #2508);
-        // действия-иконки справа вверху на любой ширине.
-        let narrow = ui.available_width() < 620.0;
+        // Шапка просмотра: путь и дата слева, иконки справа на той же
+        // строке на любой ширине (#2531 S7, эталон docs_mobile);
+        // путь занимает всю ширину минус ряд иконок и переносится.
         let prefix = ctx.prefix(&self.project.clone());
         let rel_path = doc
             .slug
             .strip_prefix(&format!("{prefix}/"))
             .unwrap_or(&doc.slug)
             .to_string();
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(rel_path)
-                        .size(12.0)
-                        .monospace()
-                        .color(theme::MINT),
-                )
-                .wrap_mode(egui::TextWrapMode::Wrap),
+        let updated = doc.updated.clone();
+        ui.horizontal_top(|ui| {
+            let path_w = (ui.available_width() - 70.0).max(90.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(path_w, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(rel_path)
+                                    .size(12.0)
+                                    .monospace()
+                                    .color(theme::MINT),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Wrap),
+                        );
+                        if !updated.is_empty() {
+                            ui.label(
+                                RichText::new(format!("· обновлён {updated}"))
+                                    .size(12.0)
+                                    .monospace()
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                    });
+                },
             );
-            if !doc.updated.is_empty() {
-                ui.label(
-                    RichText::new(format!("· обновлён {}", doc.updated))
-                        .size(12.0)
-                        .monospace()
-                        .color(theme::TEXT_DIM),
-                );
-            }
-            if !narrow {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.wiki_header_actions(ui, ctx);
-                });
-            }
+            self.wiki_header_actions(ui, ctx);
         });
-        if narrow {
-            ui.horizontal(|ui| self.wiki_header_actions(ui, ctx));
-        }
         ui.add_space(10.0);
         ui.label(theme::heading(&doc.title, 24.0, theme::TEXT));
         ui.separator();

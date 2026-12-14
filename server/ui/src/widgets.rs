@@ -633,12 +633,7 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
                         }
                         if let Some(res) = &resolution {
                             ui.add_space(8.0);
-                            ui.label(
-                                RichText::new(res)
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
+                            ui.label(RichText::new(res).monospace().size(12.0).color(theme::MINT));
                         }
                     });
                 });

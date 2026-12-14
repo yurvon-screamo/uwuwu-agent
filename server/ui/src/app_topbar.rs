@@ -191,11 +191,11 @@ impl App {
                     egui::vec2(cell, 0.0),
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| {
-                        let text = RichText::new(name).size(12.5).color(if active {
-                            theme::TEXT
-                        } else {
-                            theme::TEXT_DIM
-                        });
+                        // Кегль по ячейке: на 300px «Расписание»/
+                        // «Документация» в 75px иначе переносятся.
+                        let text = RichText::new(name)
+                            .size(if cell < 85.0 { 11.0 } else { 12.5 })
+                            .color(if active { theme::TEXT } else { theme::TEXT_DIM });
                         let btn = egui::Button::new(text)
                             .fill(if active {
                                 theme::SURFACE_HIGH
