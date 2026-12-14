@@ -5,8 +5,8 @@
 
 pub mod migrations;
 
-use deadpool_postgres::{Pool, Runtime};
-use std::time::Duration;
+use deadpool_postgres::{Object, Pool, PoolError, Runtime};
+use std::time::{Duration, Instant};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 /// Ключ advisory lock миграций и импорта: один замок на обе фазы бута,
@@ -42,6 +42,95 @@ pub fn open_pool(database_url: &str) -> UsecaseResult<Pool> {
         .build()
         .map_err(map_err)?;
     Ok(pool)
+}
+
+/// Порог медленного checkout (#2491, UC-1): успех получения коннекта
+/// дольше этого пишем WARN, ошибку получения — ERROR всегда.
+pub const CHECKOUT_SLOW_THRESHOLD: Duration = Duration::from_millis(1_000);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckoutLevel {
+    Silent,
+    Slow,
+    Failed,
+}
+
+/// Чистое решение об уровне лога по (ожидание, исход) — юнит-пины без PG.
+fn checkout_level(wait: Duration, failed: bool) -> CheckoutLevel {
+    if failed {
+        CheckoutLevel::Failed
+    } else if wait > CHECKOUT_SLOW_THRESHOLD {
+        CheckoutLevel::Slow
+    } else {
+        CheckoutLevel::Silent
+    }
+}
+
+/// Вариант ошибки пула одним словом: в лог и в reason пробы уходит только
+/// вариант, не Debug с содержимым сервера и не DSN (#2491).
+pub fn pool_error_kind(e: &PoolError) -> &'static str {
+    match e {
+        PoolError::Timeout(_) => "timeout",
+        PoolError::Backend(_) => "backend",
+        PoolError::Closed => "closed",
+        PoolError::NoRuntimeSpecified => "no_runtime",
+        PoolError::PostCreateHook(_) => "post_create_hook",
+    }
+}
+
+/// Единственная точка взятия коннекта прод-кода (#2491, UC-1): замеряет
+/// ожидание `pool.get()`, медленный успех — WARN `db.pool_checkout_slow`,
+/// любая ошибка — ERROR `db.pool_checkout_failed`, сырая ошибка deadpool
+/// возвращается вызывающему (конвертация остаётся у точек вызова).
+///
+/// Момент снимка: `pool.status()` — ПОСЛЕ завершения `get()`. Поле
+/// `waiting` себя НЕ включает (на slow-success ожидающий стал держателем,
+/// на error-пути счётчик снят внутри `timeout_get` до возврата сюда), и
+/// в одиночном ожидании `waiting` == 0 в обеих ветках и равенство нулю
+/// очередь не отрицает; различители — `wait_ms`, вариант исхода,
+/// `size`/`max_size`, `available`. `ctx` — статический лейбл модуля.
+pub async fn checkout(
+    pool: &Pool,
+    ctx: &'static str,
+) -> Result<Object, PoolError> {
+    let started = Instant::now();
+    let result = pool.get().await;
+    let wait_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+    let wait = Duration::from_millis(wait_ms);
+    let status = pool.status();
+    match checkout_level(wait, result.is_err()) {
+        CheckoutLevel::Silent => {}
+        CheckoutLevel::Slow => {
+            tracing::warn!(
+                event = "db.pool_checkout_slow",
+                ctx = %ctx,
+                wait_ms,
+                size = status.size,
+                max_size = status.max_size,
+                available = status.available,
+                waiting = status.waiting,
+                "slow pool checkout"
+            );
+        }
+        CheckoutLevel::Failed => {
+            let error = match &result {
+                Err(e) => pool_error_kind(e),
+                Ok(_) => "unknown",
+            };
+            tracing::error!(
+                event = "db.pool_checkout_failed",
+                ctx = %ctx,
+                wait_ms,
+                size = status.size,
+                max_size = status.max_size,
+                available = status.available,
+                waiting = status.waiting,
+                error,
+                "pool checkout failed"
+            );
+        }
+    }
+    result
 }
 
 /// Локальные таймауты транзакции из [db]: statement на время транзакции,
@@ -123,4 +212,23 @@ pub async fn insert_revision(
     .await
     .map_err(map_err)?;
     Ok(rev)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2491 UC-1: уровень лога по (wait, исход) — чистые пины решения;
+    /// живую эмиссию пинит PG-тест tests/db_pool_checkout.rs.
+    #[test]
+    fn checkout_level_by_wait_and_outcome() {
+        let fast = Duration::from_millis(5);
+        let at_threshold = CHECKOUT_SLOW_THRESHOLD;
+        let slow = CHECKOUT_SLOW_THRESHOLD + Duration::from_millis(1);
+        assert_eq!(checkout_level(fast, false), CheckoutLevel::Silent);
+        assert_eq!(checkout_level(at_threshold, false), CheckoutLevel::Silent);
+        assert_eq!(checkout_level(slow, false), CheckoutLevel::Slow);
+        assert_eq!(checkout_level(fast, true), CheckoutLevel::Failed);
+        assert_eq!(checkout_level(slow, true), CheckoutLevel::Failed);
+    }
 }
