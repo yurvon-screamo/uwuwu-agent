@@ -712,7 +712,7 @@ async fn channel_window_on_pg_counts_offset_within_channel() {
         ("dev3", CommentChannel::Dev),
     ] {
         board
-            .post_comment_in_channel(n, body, channel)
+            .post_comment_in_channel(n, body, channel, None)
             .await
             .expect("коммент в канал");
     }
@@ -779,7 +779,7 @@ async fn owner_comment_channel_resolution_on_pg() {
         .await
         .expect("create");
     let dev = board
-        .post_comment_in_channel(n, "цель dev", CommentChannel::Dev)
+        .post_comment_in_channel(n, "цель dev", CommentChannel::Dev, None)
         .await
         .expect("dev-цель");
     let dev_id = dev.database_id.expect("id dev-цели") as i64;
