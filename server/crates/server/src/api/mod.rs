@@ -17,6 +17,12 @@ pub(crate) mod ui_crons;
 pub(crate) mod ui_devices;
 pub(crate) mod ui_goals;
 pub(crate) mod ui_repair;
+pub(crate) mod ui_wiki;
+pub(crate) mod ui_wiki_fm;
+pub(crate) mod ui_wiki_save;
+#[cfg(test)]
+pub(crate) mod ui_wiki_testwiki_tests;
+pub(crate) mod ui_wiki_write;
 pub(crate) mod ui_write;
 pub(crate) mod web_ui;
 

@@ -14,6 +14,7 @@ pub mod cron_journal;
 mod crons;
 pub mod docs_delete;
 pub mod docs_grep;
+pub mod docs_write;
 mod error;
 pub mod fm_guard;
 mod fm_lite;
@@ -62,6 +63,7 @@ pub use docs_grep::{
     format_report, prefix_matches, BulkDoc, DocsGrepUseCase, GrepError, GrepHit, GrepReport,
     GrepRequest, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,
 };
+pub use docs_write::{DocsWriteError, DocsWriteUseCase, ExpectedSha, WriteOutcome, WriteRequest};
 pub use error::{humanize_retry_secs, UsecaseError, UsecaseResult, ViewError};
 pub use goals::{gist_of, Goal, GoalsRepo, GoalsView};
 pub use model_aliases::{ModelAlias, ModelAliases};

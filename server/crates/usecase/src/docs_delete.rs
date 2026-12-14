@@ -65,6 +65,10 @@ pub struct DeleteRequest {
     pub project: String,
     pub message: String,
     pub twins: Vec<String>,
+    /// Ожидаемый blob sha открытого документа (#2414): None — прежняя
+    /// семантика MCP (удаление по только что прочитанному снимку);
+    /// Some — расхождение с живым снимком отказывает до бэкапа.
+    pub expected_sha: Option<String>,
 }
 
 pub struct DocsDeleteUseCase {
@@ -90,6 +94,14 @@ impl DocsDeleteUseCase {
             return Err(UsecaseError::DocReadFailed(
                 "live blob sha is missing".to_string(),
             ));
+        }
+        if let Some(expected) = &request.expected_sha {
+            if *expected != snapshot.blob_sha {
+                return Err(UsecaseError::DocConflict(format!(
+                    "doc «{}» changed since it was opened (expected sha {expected}, live {})",
+                    request.slug, snapshot.blob_sha
+                )));
+            }
         }
         let backup = self
             .blobs

@@ -17,6 +17,10 @@ pub(crate) enum AttachTarget {
     GoalBody,
     CronBody,
     Reason,
+    /// Тело открытой формы вики (#2414 ревью Common-2): цель несёт
+    /// контекст источника — оба черновика могут жить одновременно.
+    WikiDocsBody,
+    WikiExpBody,
 }
 
 impl AttachTarget {
@@ -28,6 +32,8 @@ impl AttachTarget {
             Self::GoalBody => "goal_body",
             Self::CronBody => "cron_body",
             Self::Reason => "reason",
+            Self::WikiDocsBody => "wiki_docs_body",
+            Self::WikiExpBody => "wiki_exp_body",
         }
     }
     pub(crate) fn from_key(key: &str) -> Option<Self> {
@@ -38,6 +44,8 @@ impl AttachTarget {
             "goal_body" => Self::GoalBody,
             "cron_body" => Self::CronBody,
             "reason" => Self::Reason,
+            "wiki_docs_body" => Self::WikiDocsBody,
+            "wiki_exp_body" => Self::WikiExpBody,
             _ => return None,
         })
     }
@@ -146,6 +154,24 @@ impl App {
             AttachTarget::GoalBody => (&mut self.goal_modal.body, &mut self.goal_modal.attach),
             AttachTarget::CronBody => (&mut self.cron_modal.body, &mut self.cron_modal.attach),
             AttachTarget::Reason => (&mut self.reason_modal.reason, &mut self.reason_modal.attach),
+            // Контекст цели решает всё (#2414 ревью Common-2): пара —
+            // только форма своего контекста. Без открытой формы сюда
+            // доходят лишь служебные вызовы: on_attach_done такой исход
+            // отбрасывает до пары (сниппет в комментарий не падает).
+            AttachTarget::WikiDocsBody => {
+                if let Some(edit) = &mut self.wiki_docs.editing {
+                    edit.pair()
+                } else {
+                    (&mut self.comment_text, &mut self.comment_attach)
+                }
+            }
+            AttachTarget::WikiExpBody => {
+                if let Some(edit) = &mut self.wiki_exp.editing {
+                    edit.pair()
+                } else {
+                    (&mut self.comment_text, &mut self.comment_attach)
+                }
+            }
         }
     }
 
@@ -168,6 +194,9 @@ impl App {
                 };
                 (None, p)
             }
+            // Вики (#2414): сегмент контекста жёстко по цели.
+            AttachTarget::WikiDocsBody => (None, self.project.clone()),
+            AttachTarget::WikiExpBody => (None, "Experience".to_string()),
             _ => (None, self.project.clone()),
         }
     }
@@ -203,22 +232,50 @@ impl App {
     /// скрытую форму комментария за модалкой. Без модалки — в
     /// сфокусированное поле, иначе в форму комментария (главный UC-3).
     pub(crate) fn on_attach_file(&mut self, name: String, bytes: Vec<u8>) {
-        let target = if self.reason_modal.open {
-            AttachTarget::Reason
-        } else if self.new_task.open {
-            // Двухпольная модалка (ревью раунда 2 Common-1): сфокусированное
-            // из её полей побеждает дефолт; фокус вне модалки — дефолт.
-            match self.attach_focus {
-                Some(t @ (AttachTarget::NewStatement | AttachTarget::NewResult)) => t,
-                _ => AttachTarget::NewStatement,
-            }
-        } else if self.goal_modal.open {
-            AttachTarget::GoalBody
-        } else if self.cron_modal.open {
-            AttachTarget::CronBody
-        } else {
-            self.attach_focus.unwrap_or(AttachTarget::Comment)
-        };
+        // Видимый контекст решает (#2414 ревью Common-2): форма
+        // другого контекста может быть открыта одновременно, но
+        // paste уходит в форму на экране.
+        let target =
+            if self.screen == crate::app::Screen::Experience && self.wiki_exp.editing.is_some() {
+                AttachTarget::WikiExpBody
+            } else if self.screen == crate::app::Screen::Workspace
+                && self.tab == crate::app::Tab::Docs
+                && self.wiki_docs.editing.is_some()
+            {
+                AttachTarget::WikiDocsBody
+            } else if self.reason_modal.open {
+                AttachTarget::Reason
+            } else if self.new_task.open {
+                // Двухпольная модалка (ревью раунда 2 Common-1): сфокусированное
+                // из её полей побеждает дефолт; фокус вне модалки — дефолт.
+                match self.attach_focus {
+                    Some(t @ (AttachTarget::NewStatement | AttachTarget::NewResult)) => t,
+                    _ => AttachTarget::NewStatement,
+                }
+            } else if self.goal_modal.open {
+                AttachTarget::GoalBody
+            } else if self.cron_modal.open {
+                AttachTarget::CronBody
+            } else {
+                // Фокус вики-цели валиден только при открытой видимой форме
+                // своего контекста; иначе — прежний дефолт комментария.
+                match self.attach_focus {
+                    Some(t @ AttachTarget::WikiExpBody)
+                        if self.screen == crate::app::Screen::Experience
+                            && self.wiki_exp.editing.is_some() =>
+                    {
+                        t
+                    }
+                    Some(t @ AttachTarget::WikiDocsBody)
+                        if self.screen == crate::app::Screen::Workspace
+                            && self.tab == crate::app::Tab::Docs
+                            && self.wiki_docs.editing.is_some() =>
+                    {
+                        t
+                    }
+                    other => other.unwrap_or(AttachTarget::Comment),
+                }
+            };
         self.start_attach_upload(target, name, bytes);
     }
 
@@ -234,6 +291,13 @@ impl App {
         let Some(target) = AttachTarget::from_key(field) else {
             return;
         };
+        // Форма контекста цели закрыта пока грузился файл — исходу
+        // некуда деть сниппет; в чужой контекст он не падает (Common-2).
+        match target {
+            AttachTarget::WikiDocsBody if self.wiki_docs.editing.is_none() => return,
+            AttachTarget::WikiExpBody if self.wiki_exp.editing.is_none() => return,
+            _ => {}
+        }
         let (text, state) = self.attach_pair(target);
         // По токену (Low-1); token 0 — ошибка чтения файла до загрузки:
         // записи в очереди нет, имя из самого AttachDone.
@@ -261,7 +325,7 @@ impl App {
 
 /// Абсолютный URL для сниппета: относительный путь сервера дополняется
 /// origin окна (натив в тестах даёт пустой origin — путь как есть).
-fn absolute_url(url: &str) -> String {
+pub(crate) fn absolute_url(url: &str) -> String {
     if url.starts_with("http://") || url.starts_with("https://") {
         return url.to_string();
     }
@@ -352,6 +416,7 @@ pub(crate) fn attach_field_widget(
         AttachTarget::GoalBody => "Описание",
         AttachTarget::CronBody => "Инструкция",
         AttachTarget::Reason => "Причина",
+        AttachTarget::WikiDocsBody | AttachTarget::WikiExpBody => "Содержимое",
     });
     if resp.has_focus() {
         *focus = Some(target);

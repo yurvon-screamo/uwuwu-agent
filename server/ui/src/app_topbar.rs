@@ -112,6 +112,7 @@ impl App {
             (Tab::Board, "Доска"),
             (Tab::Goals, "Цели"),
             (Tab::Schedule, "Расписание"),
+            (Tab::Docs, "Документация"),
         ] {
             let active = self.tab == tab;
             let text =
@@ -130,6 +131,7 @@ impl App {
                     Tab::Board => self.refresh_board(),
                     Tab::Goals => self.refresh_goals(),
                     Tab::Schedule => self.refresh_crons(),
+                    Tab::Docs => {}
                 }
             }
         }
@@ -211,7 +213,9 @@ impl App {
                             self.projects_button(ui);
                             self.project_combo(ui);
                         });
-                        ui.horizontal(|ui| {
+                        // Вкладки оборачиваются (#2414): «Документация»
+                        // не выталкивает кнопку действия за экран.
+                        ui.horizontal_wrapped(|ui| {
                             self.tabs_row(ui);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -227,7 +231,7 @@ impl App {
                     self.projects_button(ui);
                     self.project_combo(ui);
                     ui.separator();
-                    self.tabs_row(ui);
+                    ui.horizontal_wrapped(|ui| self.tabs_row(ui));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.new_task_button(ui);
                     });
