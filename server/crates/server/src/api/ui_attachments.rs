@@ -100,7 +100,7 @@ pub(crate) async fn serve_attachment(
         return err(StatusCode::NOT_FOUND, "attachment is not confirmed yet");
     }
     // Потоковая отдача (#2484): тело — стрим носителя, файл не
-    // материализуется в память. Content-Length — из меты ready.
+    // материализуется в память. Content-Length — из declared стрима.
     match att.open_ready(&id).await {
         Ok((meta, declared, stream)) => {
             let mut headers = serve_headers(&meta.content_type, &meta.filename);
