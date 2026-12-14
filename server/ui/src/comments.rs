@@ -31,11 +31,14 @@ impl App {
         self.comments_list(ui, card);
     }
 
-    /// Вкладки ленты по каналам (#2399; чипа «Все» нет с #2524):
-    /// присутствующие каналы в каноническом порядке; повторный клик
-    /// по активной вкладке сбрасывает фильтр (показать все).
+    /// Вкладки ленты по каналам (#2399; режима «все» нет с #2530):
+    /// фильтр — всегда ровно один присутствующий канал; открытие
+    /// карточки (или пустой/протухший фильтр) = первый таб.
     fn comments_tabs(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         let tabs = comment_tab_kinds(card);
+        if !tabs.contains(&self.comment_filter) {
+            self.comment_filter = tabs.first().cloned().unwrap_or_default();
+        }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             for f in tabs {
@@ -63,8 +66,7 @@ impl App {
                         .stroke(egui::Stroke::NONE)
                         .corner_radius(egui::CornerRadius::same(4));
                     if ui.add(btn).clicked() {
-                        // Повторный клик по активной вкладке — сброс в «все».
-                        self.comment_filter = if active { String::new() } else { f.clone() };
+                        self.comment_filter = f.clone();
                     }
                     crate::widgets::count_chip(ui, &n.to_string(), theme::TEXT_DIM);
                 });

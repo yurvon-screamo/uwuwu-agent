@@ -30,7 +30,7 @@ pub use cron::{
 pub use guard::{sighting_is_live, sighting_known, spawn_guard, SessionSighting, SpawnGuard};
 pub use project::{Goal, Persona, Project, ProjectName};
 pub use question::{AnswerBy, QuestionRole, QuestionState, TransitionError, UnansweredReason};
-pub use secret::{secret_ref, SecretKey, SecretValue, SECRET_KEY_MAX_CHARS};
+pub use secret::{secret_ref, SecretEntry, SecretKey, SecretValue, SECRET_KEY_MAX_CHARS};
 pub use task::{
     compose_body, split_body, BranchName, PrUrl, SessionRef, Slot, Status, Task, TaskFields, Vcs,
 };

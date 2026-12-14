@@ -311,6 +311,7 @@ fn upload_app() -> axum::Router {
         crons,
         attachments: att.clone(),
         blobs: crate::api::test_support::blob_usecase(),
+        secrets: crate::api::test_support::secrets_usecase(),
         boards: vec![("uwuwu".to_string(), "board".to_string())],
     });
     let state = StdArc::new(AppState {

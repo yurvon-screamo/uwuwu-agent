@@ -52,6 +52,7 @@ pub(crate) fn stand(wiki: Arc<MemoryWiki>) -> axum::Router {
         crons,
         attachments: att.clone(),
         blobs: blob_usecase(),
+        secrets: crate::api::test_support::secrets_usecase(),
         boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
     });
     let state = Arc::new(crate::api::http::AppState {

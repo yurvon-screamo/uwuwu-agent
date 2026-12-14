@@ -7,8 +7,10 @@ tailwind.config.js, DESIGN.md, ...). Mirroring everything matters: screens
 reference ../../tailwind.config.js, and without the design tokens their
 renders come out unstyled (white inputs, missing pill fills). DESIGN_V2
 screens have no stored screenshot file (the canvas renders their HTML live),
-so after downloading this script renders every canvas screen (screens/*.html
-files that have a canvas node; non-canvas VFS leftovers are ignored)
+so after downloading this script renders every canvas screen (any canvas
+node whose sourceUri ends in .html, whatever prefix the generator used —
+screens/, html/, ...; non-canvas .html files under screens/ or html/ are
+ignored)
 sequentially in ONE
 headless Chromium process (CDP over --remote-debugging-pipe; its HTTP cache
 serves the CDN/fonts across screens) and caches the PNG next to the HTML.
@@ -44,7 +46,7 @@ from pathlib import Path, PurePosixPath
 
 MCP_V2_URL = "https://stitch.googleapis.com/mcp/v2"
 DEFAULT_PROJECT_ID = "3911757777371676503"  # uwuwu.agent
-SCREENS_PREFIX = "screens/"
+SCREEN_PREFIXES = ("screens/", "html/")
 HTML_SUFFIX = ".html"
 
 
@@ -432,7 +434,6 @@ def collect_plan(mcp: Mcp, project_id: str, only: str):
     canvas_by_uri = {
         n["sourceUri"]: n for n in nodes
         if isinstance(n, dict)
-        and str(n.get("sourceUri", "")).startswith(SCREENS_PREFIX)
         and str(n.get("sourceUri", "")).endswith(HTML_SUFFIX)
     }
     print(f"project {project_id}: {len(nodes)} canvas nodes, "
@@ -440,15 +441,15 @@ def collect_plan(mcp: Mcp, project_id: str, only: str):
     all_files = walk_files(mcp, project_id)
     html_count = sum(1 for p in all_files if p.endswith(HTML_SUFFIX))
     print(f"VFS files: {len(all_files)} ({html_count} html)")
-    # Only screens placed on the canvas are synced. screens/*.html files that
-    # exist in the VFS but have no canvas node (old variants carried over by
+    # Only .html placed on the canvas are rendered, whatever the prefix.
+    # Non-canvas .html under SCREEN_PREFIXES (old variants carried over by
     # project remix/migration, invisible in the Stitch UI) are ignored:
-    # not downloaded, not rendered, not in manifest/INDEX.
+    # not downloaded, not rendered, not in manifest/INDEX. Non-canvas .html
+    # elsewhere (components/) keeps being mirrored, just not rendered.
     screen_files = [p for p in all_files
-                    if p.startswith(SCREENS_PREFIX) and p.endswith(HTML_SUFFIX)
-                    and p in canvas_by_uri]
+                    if p.endswith(HTML_SUFFIX) and p in canvas_by_uri]
     ignored = [p for p in all_files
-               if p.startswith(SCREENS_PREFIX) and p.endswith(HTML_SUFFIX)
+               if p.startswith(SCREEN_PREFIXES) and p.endswith(HTML_SUFFIX)
                and p not in canvas_by_uri]
     screens = []
     for uri in screen_files:
@@ -483,8 +484,7 @@ def prune_manifest(old_manifest: dict, canvas_uris: set[str]) -> dict:
     """Entries for screens outside this run survive (--only), orphans do not."""
     return {
         uri: entry for uri, entry in old_manifest.items()
-        if not (uri.startswith(SCREENS_PREFIX) and uri.endswith(HTML_SUFFIX)
-                and uri not in canvas_uris)
+        if not (uri.endswith(HTML_SUFFIX) and uri not in canvas_uris)
     }
 
 

@@ -245,7 +245,7 @@ fn ui_job_triggers_and_commands_are_pinned() {
     // Агрегатор CI принимает job ui в needs (required-контекст).
     let ci = job_block(&yaml, "CI");
     assert!(
-        ci.contains("needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty, migration-number-gate]"),
+        ci.contains("needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate]"),
         "ui выпал из needs агрегатора CI"
     );
 }

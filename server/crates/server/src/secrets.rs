@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use redb::{Builder, Database, ReadableDatabase, ReadableTable, TableDefinition};
 use std::path::Path;
 use std::sync::Arc;
-use uwuwu_domain::{SecretKey, SecretValue};
+use uwuwu_domain::{SecretEntry, SecretKey, SecretValue};
 use uwuwu_usecase::{SecretStore, UsecaseError, UsecaseResult};
 
 fn io(message: String) -> UsecaseError {
@@ -27,6 +27,20 @@ fn table_name(project: &str) -> String {
     let name = format!("secrets_{project}");
     debug_assert!(!name.is_empty());
     name
+}
+
+/// Meta-таблица описаний (#2507): префикс вне `secrets_*`-пространства
+/// имён значений — иначе таблица значений проекта `meta_<p>` коллидирует
+/// с meta-таблицей проекта `<p>` (ревью #2507, Common).
+/// Legacy-таблицы первой редакции (`secrets_meta_<p>`, существовали
+/// только на незамерженных ветках — фича в прод не попадала) не
+/// мигрируются и не сносятся: отличить описания `<p>` от значений
+/// `meta_<p>` в такой таблице по конфигу нельзя, а перенос по
+/// эвристике при смене конфига превратил бы чужие значения в описания
+/// (ревью раунда 2, Low). Явное решение: описания из legacy-таблиц
+/// брошены на дев-стендах, сами таблицы не трогаются.
+fn meta_table_name(project: &str) -> String {
+    format!("desc_secrets_{project}")
 }
 
 pub struct RedbSecretStore {
@@ -60,11 +74,12 @@ impl RedbSecretStore {
             .begin_write()
             .map_err(|e| format!("redb begin_write: {e}"))?;
         for project in &self.projects {
-            let name = table_name(project);
-            let def = TableDefinition::<&str, &str>::new(name.as_str());
-            // open_table в write-транзакции создаёт таблицу при отсутствии.
-            txn.open_table(def)
-                .map_err(|e| format!("redb create table {project}: {e}"))?;
+            for name in [table_name(project), meta_table_name(project)] {
+                let def = TableDefinition::<&str, &str>::new(name.as_str());
+                // open_table в write-транзакции создаёт таблицу при отсутствии.
+                txn.open_table(def)
+                    .map_err(|e| format!("redb create table {project}: {e}"))?;
+            }
         }
         txn.commit().map_err(|e| format!("redb commit: {e}"))?;
         Ok(())
@@ -99,6 +114,114 @@ fn put_sync(
     Ok(existed)
 }
 
+/// Частичная запись (#2507): обе таблицы в одной write-транзакции;
+/// `value=None` значение не трогает, описание после trim пустое —
+/// meta-строка удаляется.
+fn put_entry_sync(
+    db: &Database,
+    project: &str,
+    key: &SecretKey,
+    value: Option<&SecretValue>,
+    description: Option<&str>,
+) -> UsecaseResult<(bool, Option<String>)> {
+    let name = table_name(project);
+    let meta_name = meta_table_name(project);
+    let vdef = TableDefinition::<&str, &str>::new(name.as_str());
+    let mdef = TableDefinition::<&str, &str>::new(meta_name.as_str());
+    let txn = db
+        .begin_write()
+        .map_err(|e| io(format!("begin_write: {e}")))?;
+    let (existed, description_after) = {
+        let mut table = txn
+            .open_table(vdef)
+            .map_err(|e| io(format!("open_table {project}: {e}")))?;
+        let existed = table
+            .get(key.as_str())
+            .map_err(|e| io(format!("get {project}: {e}")))?
+            .is_some();
+        // Отсутствие при value=None — в той же транзакции, что запись
+        // meta: конкурентный delete не оставит описание-призрак (ревью).
+        if value.is_none() && !existed {
+            return Err(UsecaseError::SecretAbsent(format!(
+                "{project}:{}",
+                key.as_str()
+            )));
+        }
+        if let Some(v) = value {
+            table
+                .insert(key.as_str(), v.as_str())
+                .map_err(|e| io(format!("insert {project}: {e}")))?;
+        }
+        let mut meta = txn
+            .open_table(mdef)
+            .map_err(|e| io(format!("open_table meta {project}: {e}")))?;
+        let description_after = match description {
+            Some(desc) => {
+                let trimmed = desc.trim();
+                if trimmed.is_empty() {
+                    meta.remove(key.as_str())
+                        .map_err(|e| io(format!("remove meta {project}: {e}")))?;
+                    None
+                } else {
+                    meta.insert(key.as_str(), trimmed)
+                        .map_err(|e| io(format!("insert meta {project}: {e}")))?;
+                    Some(trimmed.to_string())
+                }
+            }
+            None => meta
+                .get(key.as_str())
+                .map_err(|e| io(format!("get meta {project}: {e}")))?
+                .map(|g| g.value().to_string()),
+        };
+        (existed, description_after)
+    };
+    txn.commit().map_err(|e| io(format!("commit: {e}")))?;
+    Ok((existed, description_after))
+}
+
+fn list_entries_sync(db: &Database, project: &str) -> UsecaseResult<Vec<SecretEntry>> {
+    let name = table_name(project);
+    let meta_name = meta_table_name(project);
+    let vdef = TableDefinition::<&str, &str>::new(name.as_str());
+    let mdef = TableDefinition::<&str, &str>::new(meta_name.as_str());
+    let txn = db
+        .begin_read()
+        .map_err(|e| io(format!("begin_read: {e}")))?;
+    let descriptions: std::collections::HashMap<String, String> = {
+        let meta = txn
+            .open_table(mdef)
+            .map_err(|e| io(format!("open_table meta {project}: {e}")))?;
+        let range = meta
+            .iter()
+            .map_err(|e| io(format!("iter meta {project}: {e}")))?;
+        let mut map = std::collections::HashMap::new();
+        for entry in range {
+            let (k, v) = entry.map_err(|e| io(format!("iter meta {project}: {e}")))?;
+            map.insert(k.value().to_string(), v.value().to_string());
+        }
+        map
+    };
+    let table = txn
+        .open_table(vdef)
+        .map_err(|e| io(format!("open_table {project}: {e}")))?;
+    let range = table
+        .iter()
+        .map_err(|e| io(format!("iter {project}: {e}")))?;
+    let mut out = Vec::new();
+    for entry in range {
+        let (k, _v) = entry.map_err(|e| io(format!("iter {project}: {e}")))?;
+        if let Some(parsed) = SecretKey::parse(k.value()) {
+            let description = descriptions.get(k.value()).cloned();
+            out.push(SecretEntry {
+                key: parsed,
+                description,
+            });
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 fn get_sync(db: &Database, project: &str, key: &SecretKey) -> UsecaseResult<Option<SecretValue>> {
     let name = table_name(project);
     let def = TableDefinition::<&str, &str>::new(name.as_str());
@@ -128,6 +251,14 @@ fn delete_sync(db: &Database, project: &str, key: &SecretKey) -> UsecaseResult<b
             .remove(key.as_str())
             .map_err(|e| io(format!("remove {project}: {e}")))?
             .is_some();
+        // Описание сносится вместе со значением (#2507), той же транзакцией.
+        let meta_name = meta_table_name(project);
+        let mdef = TableDefinition::<&str, &str>::new(meta_name.as_str());
+        let mut meta = txn
+            .open_table(mdef)
+            .map_err(|e| io(format!("open_table meta {project}: {e}")))?;
+        meta.remove(key.as_str())
+            .map_err(|e| io(format!("remove meta {project}: {e}")))?;
         removed
     };
     txn.commit().map_err(|e| io(format!("commit: {e}")))?;
@@ -223,6 +354,33 @@ impl SecretStore for RedbSecretStore {
             .map_err(|e| io(format!("join list_keys: {e}")))?
     }
 
+    async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<SecretEntry>> {
+        let db = self.db.clone();
+        let project = project.to_string();
+        tokio::task::spawn_blocking(move || list_entries_sync(&db, &project))
+            .await
+            .map_err(|e| io(format!("join list_entries: {e}")))?
+    }
+
+    async fn put_entry(
+        &self,
+        project: &str,
+        key: &SecretKey,
+        value: Option<&SecretValue>,
+        description: Option<&str>,
+    ) -> UsecaseResult<(bool, Option<String>)> {
+        let db = self.db.clone();
+        let project = project.to_string();
+        let key = key.clone();
+        let value = value.cloned();
+        let description = description.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            put_entry_sync(&db, &project, &key, value.as_ref(), description.as_deref())
+        })
+        .await
+        .map_err(|e| io(format!("join put_entry: {e}")))?
+    }
+
     async fn values_snapshot(&self) -> UsecaseResult<Vec<SecretValue>> {
         let db = self.db.clone();
         let projects = self.projects.clone();
@@ -290,6 +448,198 @@ mod tests {
                 "значение-b"
             );
         }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2507 срез 1: meta переживает переоткрытие, snapshot её не видит,
+    /// файл старого формата (только таблица значений) открывается.
+    #[tokio::test]
+    async fn meta_persists_and_old_format_opens() {
+        let path = temp_path("meta");
+        let key = SecretKey::parse("api_token").unwrap();
+        {
+            let store = RedbSecretStore::open(&path, 16 * 1024 * 1024, projects()).unwrap();
+            let v = SecretValue::new("значение-ловушка".into());
+            store
+                .put_entry("alpha", &key, Some(&v), Some(" токен стенда "))
+                .await
+                .unwrap();
+            let snap = store.values_snapshot().await.unwrap();
+            assert_eq!(snap.len(), 1, "snapshot видит только значения: {snap:?}");
+            assert!(!snap.iter().any(|x| x.as_str().contains("токен стенда")));
+        }
+        {
+            let store = RedbSecretStore::open(&path, 16 * 1024 * 1024, projects()).unwrap();
+            let entries = store.list_entries("alpha").await.unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].description.as_deref(), Some("токен стенда"));
+            assert_eq!(store.list_entries("beta").await.unwrap().len(), 0);
+            // Очистка описания пустой строкой после trim.
+            store
+                .put_entry("alpha", &key, None, Some("   "))
+                .await
+                .unwrap();
+            assert_eq!(
+                store.list_entries("alpha").await.unwrap()[0].description,
+                None
+            );
+            store.delete("alpha", &key).await.unwrap();
+            assert_eq!(store.list_entries("alpha").await.unwrap().len(), 0);
+        }
+        let _ = std::fs::remove_file(&path);
+
+        // Старый формат: файл создан сырым redb только с таблицей значений.
+        let old_path = temp_path("oldfmt");
+        {
+            let db = redb::Builder::new().create(&old_path).unwrap();
+            let txn = db.begin_write().unwrap();
+            let def = TableDefinition::<&str, &str>::new("secrets_alpha");
+            {
+                let mut t = txn.open_table(def).unwrap();
+                t.insert("legacy_key", "старое-значение").unwrap();
+            }
+            txn.commit().unwrap();
+            drop(db);
+        }
+        let store = RedbSecretStore::open(&old_path, 16 * 1024 * 1024, projects()).unwrap();
+        let lk = SecretKey::parse("legacy_key").unwrap();
+        assert_eq!(
+            store.get("alpha", &lk).await.unwrap().unwrap().as_str(),
+            "старое-значение"
+        );
+        let entries = store.list_entries("alpha").await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].description, None);
+        let _ = std::fs::remove_file(&old_path);
+    }
+
+    /// #2507 ревью (Common): проекты `x` и `meta_x` не делят таблицы —
+    /// значение meta_x не протекает описанием в список проекта x.
+    #[tokio::test]
+    async fn meta_prefix_collision_projects_are_isolated() {
+        let path = temp_path("collision");
+        let key = SecretKey::parse("api_token").unwrap();
+        let store = RedbSecretStore::open(
+            &path,
+            16 * 1024 * 1024,
+            vec!["x".to_string(), "meta_x".to_string()],
+        )
+        .unwrap();
+        store
+            .put("meta_x", &key, &SecretValue::new("значение-meta-x".into()))
+            .await
+            .unwrap();
+        let v = SecretValue::new("значение-x".into());
+        let (existed, desc) = store
+            .put_entry("x", &key, Some(&v), Some("описание-x"))
+            .await
+            .unwrap();
+        assert!(!existed);
+        assert_eq!(desc.as_deref(), Some("описание-x"));
+        let entries_x = store.list_entries("x").await.unwrap();
+        assert_eq!(entries_x[0].description.as_deref(), Some("описание-x"));
+        let entries_mx = store.list_entries("meta_x").await.unwrap();
+        assert_eq!(entries_mx.len(), 1);
+        assert_eq!(
+            entries_mx[0].description, None,
+            "значение meta_x не описание"
+        );
+        assert_eq!(
+            store.get("meta_x", &key).await.unwrap().unwrap().as_str(),
+            "значение-meta-x"
+        );
+        let snap = store.values_snapshot().await.unwrap();
+        assert_eq!(
+            snap.len(),
+            2,
+            "snapshot: оба значения, без описаний: {snap:?}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2507 ревью раунда 2 (Low): legacy-таблица `secrets_meta_alpha`
+    /// первой редакции не мигрируется и не сносится при открытии —
+    /// описания из неё брошены явным решением (фича не мержилась,
+    /// отличить описания от значений meta_<p> по конфигу нельзя),
+    /// значения в ней и рядом целы.
+    #[tokio::test]
+    async fn legacy_meta_table_left_untouched() {
+        let path = temp_path("legacy-meta");
+        {
+            let db = redb::Builder::new().create(&path).unwrap();
+            let txn = db.begin_write().unwrap();
+            {
+                let def = TableDefinition::<&str, &str>::new("secrets_alpha");
+                let mut t = txn.open_table(def).unwrap();
+                t.insert("api_token", "значение-a").unwrap();
+            }
+            {
+                let def = TableDefinition::<&str, &str>::new("secrets_meta_alpha");
+                let mut t = txn.open_table(def).unwrap();
+                t.insert("api_token", "старое описание").unwrap();
+            }
+            txn.commit().unwrap();
+            drop(db);
+        }
+        let store = RedbSecretStore::open(&path, 16 * 1024 * 1024, projects()).unwrap();
+        let entries = store.list_entries("alpha").await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].description, None,
+            "legacy-описание не мигрировано"
+        );
+        assert_eq!(
+            store
+                .get("alpha", &SecretKey::parse("api_token").unwrap())
+                .await
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            "значение-a"
+        );
+        drop(store);
+        {
+            use redb::TableHandle;
+            let db = redb::Database::open(&path).unwrap();
+            let txn = db.begin_read().unwrap();
+            let names: Vec<String> = txn
+                .list_tables()
+                .unwrap()
+                .map(|h| h.name().to_string())
+                .collect();
+            assert!(
+                names.iter().any(|n| n == "secrets_meta_alpha"),
+                "legacy-таблица нетронута: {names:?}"
+            );
+            assert!(names.iter().any(|n| n == "desc_secrets_alpha"), "{names:?}");
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// #2507 ревью (Low): конкурентный delete между проверкой и записью
+    /// не воскрешает описание-призрак при пересоздании ключа.
+    #[tokio::test]
+    async fn absent_put_entry_leaves_no_ghost_description() {
+        let path = temp_path("ghost");
+        let store = RedbSecretStore::open(&path, 16 * 1024 * 1024, projects()).unwrap();
+        let key = SecretKey::parse("api_token").unwrap();
+        let v = SecretValue::new("значение-a".into());
+        store
+            .put_entry("alpha", &key, Some(&v), Some("описание"))
+            .await
+            .unwrap();
+        store.delete("alpha", &key).await.unwrap();
+        let err = store.put_entry("alpha", &key, None, Some("призрак")).await;
+        assert!(
+            matches!(err, Err(UsecaseError::SecretAbsent(_))),
+            "absent: {err:?}"
+        );
+        store.put("alpha", &key, &v).await.unwrap();
+        assert_eq!(
+            store.list_entries("alpha").await.unwrap()[0].description,
+            None,
+            "призрак не воскрес"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
