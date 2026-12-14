@@ -1,8 +1,8 @@
 //! Модалки (#2370): единым chrome `modal_window`, поля — `labelled_by`.
 
 use super::app::{
-    App, ComboCfg, SaveKind, TaskMode, COMPLEXITY_OPTIONS, DEPTH_OPTIONS,
-    KIND_OPTIONS, PRIORITY_OPTIONS,
+    App, ComboCfg, SaveKind, TaskMode, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS,
+    PRIORITY_OPTIONS,
 };
 use crate::fields::{enum_field, field, text_combo, text_field, EnumFieldCfg, TextFieldCfg};
 use crate::theme;

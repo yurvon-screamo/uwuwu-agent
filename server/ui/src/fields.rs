@@ -106,4 +106,3 @@ pub(crate) fn enum_field(ui: &mut egui::Ui, cfg: EnumFieldCfg, value: &mut Strin
         });
     });
 }
-
