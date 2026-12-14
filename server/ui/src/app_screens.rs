@@ -283,73 +283,102 @@ impl App {
                     egui::CornerRadius::ZERO,
                     theme::alpha(theme::SURFACE_LOW, 175),
                 );
+                // Узкая ширина (#2414, пин wiki_header_overflow): четыре
+                // пункта навигации не влезают в один ряд с логотипом и
+                // «Выйти» — шапка уходит в две строки, пункты оборачиваются.
+                if ui.available_width() < 620.0 {
+                    ui.horizontal_wrapped(|ui| {
+                        self.top_bar_logo(ui);
+                        self.top_bar_status(ui);
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        self.top_bar_nav(ui, current);
+                        self.top_bar_exit(ui);
+                    });
+                    return;
+                }
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("◈ ")
-                            .monospace()
-                            .size(15.0)
-                            .color(theme::MINT),
-                    );
-                    ui.label(
-                        RichText::new("UWUWU")
-                            .monospace()
-                            .size(15.0)
-                            .strong()
-                            .color(theme::MINT),
-                    );
+                    self.top_bar_logo(ui);
                     ui.separator();
-                    let nav = |ui: &mut egui::Ui, text: &str, active: bool| {
-                        let (fill, fg) = if active {
-                            (theme::SURFACE_HIGHEST, theme::TEXT)
-                        } else {
-                            (egui::Color32::TRANSPARENT, theme::TEXT_DIM)
-                        };
-                        let btn = egui::Button::new(RichText::new(text).color(fg))
-                            .fill(fill)
-                            .stroke(egui::Stroke::NONE)
-                            .corner_radius(egui::CornerRadius::ZERO);
-                        ui.add(btn).clicked()
-                    };
-                    // Глобальная навигация: Проекты, Устройства,
-                    // Подключения и Опыт — экраны вне workspace.
-                    let on_projects = current == Screen::Projects;
-                    let on_devices = current == Screen::Devices;
-                    let on_connections = current == Screen::Connections;
-                    let on_experience = current == Screen::Experience;
-                    if nav(ui, "Проекты", on_projects) && !on_projects {
-                        self.screen = Screen::Projects;
-                        self.projects_load = ProjectsLoad::Loading;
-                        self.refresh_projects();
-                    }
-                    if nav(ui, "Устройства", on_devices) && !on_devices {
-                        self.open_devices();
-                    }
-                    if nav(ui, "Подключения", on_connections) && !on_connections {
-                        self.open_connections();
-                    }
-                    if nav(ui, "Опыт", on_experience) && !on_experience {
-                        self.screen = Screen::Experience;
-                    }
-                    // Статус-строка на глобальных экранах (#2414 ревью High-1):
-                    // предупреждения вики не должны молчать вне workspace.
-                    if !self.status_line.is_empty() {
-                        let color = if self.status_line.starts_with("Ошибка") {
-                            theme::ERROR
-                        } else {
-                            theme::TEXT_DIM
-                        };
-                        ui.label(RichText::new(&self.status_line).color(color));
-                    }
+                    self.top_bar_nav(ui, current);
+                    self.top_bar_status(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let out = egui::Button::new(RichText::new("Выйти").color(theme::TEXT_DIM))
-                            .fill(egui::Color32::TRANSPARENT)
-                            .stroke(egui::Stroke::NONE);
-                        if ui.add(out).clicked() {
-                            self.api.spawn_logout(self.tx());
-                        }
+                        self.top_bar_exit(ui);
                     });
                 });
             });
+    }
+
+    fn top_bar_logo(&self, ui: &mut egui::Ui) {
+        ui.label(
+            RichText::new("◈ ")
+                .monospace()
+                .size(15.0)
+                .color(theme::MINT),
+        );
+        ui.label(
+            RichText::new("UWUWU")
+                .monospace()
+                .size(15.0)
+                .strong()
+                .color(theme::MINT),
+        );
+    }
+
+    /// Глобальная навигация: Проекты, Устройства, Подключения и Опыт —
+    /// экраны вне workspace; клик активного пункта ничего не делает.
+    fn top_bar_nav(&mut self, ui: &mut egui::Ui, current: Screen) {
+        let nav = |ui: &mut egui::Ui, text: &str, active: bool| {
+            let (fill, fg) = if active {
+                (theme::SURFACE_HIGHEST, theme::TEXT)
+            } else {
+                (egui::Color32::TRANSPARENT, theme::TEXT_DIM)
+            };
+            let btn = egui::Button::new(RichText::new(text).color(fg))
+                .fill(fill)
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(egui::CornerRadius::ZERO);
+            ui.add(btn).clicked()
+        };
+        if nav(ui, "Проекты", current == Screen::Projects) && current != Screen::Projects {
+            self.screen = Screen::Projects;
+            self.projects_load = ProjectsLoad::Loading;
+            self.refresh_projects();
+        }
+        if nav(ui, "Устройства", current == Screen::Devices) && current != Screen::Devices
+        {
+            self.open_devices();
+        }
+        if nav(ui, "Подключения", current == Screen::Connections) && current != Screen::Connections
+        {
+            self.open_connections();
+        }
+        if nav(ui, "Опыт", current == Screen::Experience) && current != Screen::Experience {
+            self.screen = Screen::Experience;
+        }
+    }
+
+    /// Статус-строка на глобальных экранах (#2414 ревью High-1):
+    /// предупреждения вики не должны молчать вне workspace.
+    fn top_bar_status(&self, ui: &mut egui::Ui) {
+        if self.status_line.is_empty() {
+            return;
+        }
+        let color = if self.status_line.starts_with("Ошибка") {
+            theme::ERROR
+        } else {
+            theme::TEXT_DIM
+        };
+        ui.label(RichText::new(&self.status_line).color(color));
+    }
+
+    fn top_bar_exit(&mut self, ui: &mut egui::Ui) {
+        let out = egui::Button::new(RichText::new("Выйти").color(theme::TEXT_DIM))
+            .fill(egui::Color32::TRANSPARENT)
+            .stroke(egui::Stroke::NONE);
+        if ui.add(out).clicked() {
+            self.api.spawn_logout(self.tx());
+        }
     }
 
     /// Общий список проектов (#2416): заголовок со счётчиком, сетка

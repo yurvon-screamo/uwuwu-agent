@@ -60,19 +60,27 @@ impl App {
         };
         // Шапка просмотра по моку: путь · обновлён <дата из DTO> (Low-2);
         // на узкой ширине действия — отдельной строкой, без наезда.
-        let head = if doc.updated.is_empty() {
-            doc.slug.clone()
-        } else {
-            format!("{} · обновлён {}", doc.slug, doc.updated)
-        };
         let narrow = ui.available_width() < 620.0;
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(head)
-                    .size(12.0)
-                    .monospace()
-                    .color(theme::TEXT_DIM),
+        // Путь и дата — отдельными подписями в оборачивающемся ряду:
+        // на 390pt длинный слаг переносится, дата остаётся видимой.
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&doc.slug)
+                        .size(12.0)
+                        .monospace()
+                        .color(theme::TEXT_DIM),
+                )
+                .wrap_mode(egui::TextWrapMode::Wrap),
             );
+            if !doc.updated.is_empty() {
+                ui.label(
+                    RichText::new(format!("· обновлён {}", doc.updated))
+                        .size(12.0)
+                        .monospace()
+                        .color(theme::TEXT_DIM),
+                );
+            }
             if !narrow {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.wiki_header_actions(ui, ctx);
