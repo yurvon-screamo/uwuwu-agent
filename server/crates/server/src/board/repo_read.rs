@@ -82,9 +82,6 @@ impl PostgresBoard {
         let mut client = self.pool.get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
-        // Предохранитель Review (#2482): портовая точка записи статуса
-        // судит тот же предикат, что пути выше; цели не-Review не читаются.
-        self.guard_review_entry(&tx, number, status).await?;
         let name = uwuwu_usecase::status_name(status);
         let project = self.project_of(board);
         let updated = match &project {

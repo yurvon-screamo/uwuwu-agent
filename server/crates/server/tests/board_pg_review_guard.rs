@@ -1,7 +1,10 @@
 #![allow(dead_code)]
 //! Пины предохранителя Review на прямых записях PG-адаптера (#2482):
-//! override_status, restore_row_repair и портовая w_set_status судят
-//! тот же предикат, что usecase-гард #2352/#2422 на пути task_edit.
+//! override_status и restore_row_repair судят тот же предикат, что
+//! usecase-гард #2352/#2422 на пути task_edit. Портовая w_set_status
+//! умышленно не судится: составной вызов task_edit (статус + PR/
+//! automerge одним вызовом) проходит usecase-гард по effective-
+//! значениям, а адаптер видит только носитель до полевой фазы.
 //! Модули зеркалятся по #[path] — крейт бинарный, как у board_pg_contract.
 
 mod board;
@@ -58,7 +61,9 @@ async fn review_guard_covers_override_restore_and_port_write() {
             .expect("override с PR проходит"),
         board::inner::Repair::Done
     );
-    // Портовая запись: та же строка вне Review, ячейка пуста снова.
+    // Портовая запись не судится адаптером (#2482 раунд 2): её единственный
+    // Review-вызывающий — usecase edit под гардом с effective-значениями
+    // составного патча; здесь пин именно отсутствия адаптер-гарда.
     client
         .execute(
             "UPDATE tasks SET status = 'Testing', pr_url = NULL WHERE number = $1",
@@ -66,15 +71,21 @@ async fn review_guard_covers_override_restore_and_port_write() {
         )
         .await
         .expect("arrange testing/no-pr");
-    let err = board
+    board
         .set_status("Задачи uwuwu", n, Status::UserReview)
         .await
-        .expect_err("портовая запись в Review без PR отказывается");
-    assert!(err.to_string().contains("#2482"), "рецепт назван: {err}");
+        .expect("портовая запись адаптером не судится — гард живёт в usecase");
     assert_eq!(
         board.row_status("Задачи uwuwu", n).await.expect("status"),
-        Some(Status::Testing)
+        Some(Status::UserReview)
     );
+    client
+        .execute(
+            "UPDATE tasks SET status = 'Testing' WHERE number = $1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("arrange testing снова");
     // automerge off — прежний путь: override в Review проходит.
     client
         .execute(
@@ -109,13 +120,33 @@ async fn review_guard_covers_override_restore_and_port_write() {
         Some(Status::Deleted),
         "отказ до UPDATE — строка осталась удалённой"
     );
+    // Restore с заполненной ячейкой (wiki-URL) при automerge on проходит.
     client
         .execute(
-            "UPDATE tasks SET automerge = false WHERE number = $1",
+            "UPDATE tasks SET pr_url = $2 WHERE number = $1",
+            &[&(n as i64), &WIKI],
+        )
+        .await
+        .expect("arrange wiki pr");
+    assert_eq!(
+        board
+            .restore_row_repair(n, "owner")
+            .await
+            .expect("restore с заполненной ячейкой проходит"),
+        board::inner::Repair::Done
+    );
+    assert_eq!(
+        board.row_status("Задачи uwuwu", n).await.expect("status"),
+        Some(Status::UserReview)
+    );
+    // И restore с automerge off при пустой ячейке — прежний путь.
+    client
+        .execute(
+            "UPDATE tasks SET status = 'Deleted', prev_status = 'Review', automerge = false, pr_url = NULL WHERE number = $1",
             &[&(n as i64)],
         )
         .await
-        .expect("arrange automerge off");
+        .expect("arrange deleted/review automerge off");
     assert_eq!(
         board
             .restore_row_repair(n, "owner")
