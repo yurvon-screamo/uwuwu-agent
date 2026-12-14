@@ -503,6 +503,33 @@ fn task_env_refresh_skips_classic_checkout() {
     cleanup(fx);
 }
 
+fn copy_script(src: &Path, dst: &Path) {
+    let text =
+        std::fs::read_to_string(src).unwrap_or_else(|e| panic!("{} читается: {e}", src.display()));
+    std::fs::write(dst, text).unwrap_or_else(|e| panic!("{} записан: {e}", dst.display()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dst, std::fs::Permissions::from_mode(0o755))
+            .expect("исполняемость выставлена");
+    }
+}
+
+fn run_installer(installer: &Path, target: &Path) -> String {
+    let out = Command::new("bash")
+        .arg(installer)
+        .arg(target)
+        .output()
+        .expect("установщик вызывается");
+    assert!(
+        out.status.success(),
+        "установщик зелёный: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (cmd, _) = git_out(target, &["config", "merge.size-limits.driver"]);
+    cmd.trim().to_owned()
+}
+
 #[test]
 fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     // uwuwu#2465: task-env зовёт установщик драйвера снимка, когда носитель
@@ -515,16 +542,7 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
         "install-size-limits-driver.sh",
         "size-limits-merge-driver.sh",
     ] {
-        let text = std::fs::read_to_string(ops_src.join(name))
-            .unwrap_or_else(|e| panic!("{name} читается: {e}"));
-        let dst = ops_dst.join(name);
-        std::fs::write(&dst, text).expect("скрипт драйвера записан в носитель");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))
-                .expect("исполняемость выставлена");
-        }
+        copy_script(&ops_src.join(name), &ops_dst.join(name));
     }
     git_out(&fx.carrier, &["add", "server/ops"]);
     git_out(
@@ -534,10 +552,10 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     git_out(&fx.carrier, &["push", "-q", "origin", "master"]);
     git_out(&fx.carrier, &["fetch", "-q", "origin"]);
 
-    // env_root с пробелом: путь драйвера в конфиг обязан быть закавычен,
-    // иначе best-effort вызов task-env молча не поставит драйвер (Low
-    // ревью раунда 3: регрессия квотинга тестами не ловилась).
-    let env_root = fx.root.join("env with space");
+    // uwuwu#2518: установщик из носителя обязан писать стабильный путь —
+    // драйвер в носителе, не в эфемерном env, иначе после сноса env путь
+    // в общем конфиге висячий.
+    let env_root = fx.root.join("env");
     let out = run_task_env(&env_root, &fx.carrier, "2465fx");
     assert!(
         out.status.success(),
@@ -546,21 +564,23 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     );
     let repo = env_root.join("2465fx").join("repo");
     let (driver_cmd, _) = git_out(&repo, &["config", "merge.size-limits.driver"]);
-    let driver_cmd = driver_cmd.trim();
+    let driver_cmd = driver_cmd.trim().to_owned();
+    let carrier_driver = fx.carrier.join("server/ops/size-limits-merge-driver.sh");
     assert!(
-        driver_cmd.contains("size-limits-merge-driver.sh") && driver_cmd.contains("%O %A %B %L %P"),
-        "конфиг драйвера установлен: {driver_cmd}"
+        driver_cmd.contains(carrier_driver.to_str().expect("utf8"))
+            && driver_cmd.contains("%O %A %B %L %P"),
+        "путь драйвера — в носителе: {driver_cmd}"
     );
     assert!(
-        driver_cmd.starts_with('"'),
-        "путь с пробелом в конфиге закавычен: {driver_cmd}"
+        !driver_cmd.contains(env_root.to_str().expect("utf8")),
+        "путь драйвера не внутри эфемерного env: {driver_cmd}"
     );
-    let quoted_path = driver_cmd
-        .trim_start_matches('"')
-        .split('"')
-        .next()
-        .expect("первый токен команды");
-    let driver_path = Path::new(quoted_path);
+    let first_token = match driver_cmd.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().expect("закавыченный путь"),
+        None => driver_cmd.split_whitespace().next().expect("первый токен"),
+    };
+    let driver_path = Path::new(first_token);
+    std::fs::remove_dir_all(&env_root).expect("env-ворктри снесён");
     assert!(
         driver_path.is_file(),
         "путь из конфига указывает на файл: {}",
@@ -581,26 +601,68 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
         );
     }
 
-    // Fallback установщика: целевой репозиторий без драйвера — путь берётся
-    // из места самого установщика, конфиг ставится в целевой репозиторий.
-    let plain = fx.root.join("plain repo");
+    // Цель без драйвера: путь берётся из места самого установщика,
+    // конфиг ставится в целевой репозиторий.
+    let plain = fx.root.join("plain");
     std::fs::create_dir_all(&plain).expect("целевой каталог создан");
     git_out(&plain, &["init", "-q", "-b", "master", "."]);
-    let installer = ops_src.join("install-size-limits-driver.sh");
-    let out = Command::new("bash")
-        .arg(&installer)
-        .arg(&plain)
-        .output()
-        .expect("установщик вызывается");
-    assert!(
-        out.status.success(),
-        "установщик на репозиторий без драйвера зелёный: stderr={}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let (fallback_cmd, _) = git_out(&plain, &["config", "merge.size-limits.driver"]);
+    let fallback_cmd = run_installer(&ops_src.join("install-size-limits-driver.sh"), &plain);
     assert!(
         fallback_cmd.contains("size-limits-merge-driver.sh"),
-        "fallback-конфиг установлен в целевой репозиторий: {fallback_cmd}"
+        "конфиг установлен в целевой репозиторий: {fallback_cmd}"
+    );
+
+    // Идемпотентность: тот же установщик носителя на другой целевой
+    // репозиторий даёт ту же строку команды, что спавн выше.
+    let plain2 = fx.root.join("plain2");
+    std::fs::create_dir_all(&plain2).expect("целевой каталог создан");
+    git_out(&plain2, &["init", "-q", "-b", "master", "."]);
+    let again_cmd = run_installer(&ops_dst.join("install-size-limits-driver.sh"), &plain2);
+    assert_eq!(again_cmd, driver_cmd, "повторная установка — тот же путь");
+
+    // Квотинг пинится на стабильном пути с пробелом (не на пути env):
+    // установщик и драйвер в каталоге с пробелом — путь в конфиге закавычен.
+    let stable = fx.root.join("stable with space");
+    std::fs::create_dir_all(&stable).expect("стабильный каталог создан");
+    for name in [
+        "install-size-limits-driver.sh",
+        "size-limits-merge-driver.sh",
+    ] {
+        copy_script(&ops_src.join(name), &stable.join(name));
+    }
+    let plain3 = fx.root.join("plain3");
+    std::fs::create_dir_all(&plain3).expect("целевой каталог создан");
+    git_out(&plain3, &["init", "-q", "-b", "master", "."]);
+    let quoted_cmd = run_installer(&stable.join("install-size-limits-driver.sh"), &plain3);
+    assert!(
+        quoted_cmd.starts_with('"') && quoted_cmd.contains("stable with space"),
+        "путь с пробелом в конфиге закавычен: {quoted_cmd}"
+    );
+
+    // Fallback: установщик без драйвера рядом берёт драйвер целевого дерева.
+    let lonely = fx.root.join("lonely");
+    std::fs::create_dir_all(&lonely).expect("каталог установщика создан");
+    copy_script(
+        &ops_src.join("install-size-limits-driver.sh"),
+        &lonely.join("install-size-limits-driver.sh"),
+    );
+    let target = fx.root.join("target");
+    let target_ops = target.join("server/ops");
+    std::fs::create_dir_all(&target_ops).expect("каталог драйвера цели создан");
+    git_out(&target, &["init", "-q", "-b", "master", "."]);
+    copy_script(
+        &ops_src.join("size-limits-merge-driver.sh"),
+        &target_ops.join("size-limits-merge-driver.sh"),
+    );
+    let lonely_cmd = run_installer(&lonely.join("install-size-limits-driver.sh"), &target);
+    assert!(
+        lonely_cmd.contains(
+            target_ops
+                .join("size-limits-merge-driver.sh")
+                .to_str()
+                .expect("utf8")
+        ),
+        "fallback — драйвер целевого дерева: {lonely_cmd}"
     );
     cleanup(fx);
 }
