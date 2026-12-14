@@ -6,9 +6,10 @@
 
 use crate::api::{
     login_error_text, parse_board, parse_card, parse_connections, parse_crons, parse_devices,
-    parse_goals, parse_projects, parse_secret_reveal, parse_secrets, parse_wiki_doc,
-    parse_wiki_list, parse_wiki_saved, secrets_list_path, secrets_reveal_path, wiki_doc_path,
-    wiki_list_path, Api, AttachReceipt, Msg,
+    parse_goals, parse_projects, parse_public_doc, parse_public_list, parse_secret_reveal,
+    parse_secrets, parse_wiki_doc, parse_wiki_list, parse_wiki_saved, public_doc_path,
+    public_list_path, secrets_list_path, secrets_reveal_path, wiki_doc_path, wiki_list_path, Api,
+    AttachReceipt, Msg,
 };
 use serde_json::Value;
 use std::future::Future;
@@ -317,6 +318,27 @@ impl Api {
             match request(&api, "PUT", &path, Some(body)).await {
                 Ok(v) => Msg::WikiSaved(ctx, prefix.clone(), Ok(parse_wiki_saved(&v))),
                 Err(e) => Msg::WikiSaved(ctx, prefix.clone(), Err(e)),
+            }
+        });
+    }
+
+    /// Публичный список гайда (#2446): без гейта, ошибка — своим каналом.
+    pub fn spawn_public_list(&self, tx: Sender<Msg>) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", &public_list_path(), None).await {
+                Ok(v) => Msg::PublicList(Ok(parse_public_list(&v))),
+                Err(e) => Msg::PublicList(Err(e)),
+            }
+        });
+    }
+
+    pub fn spawn_public_doc(&self, tx: Sender<Msg>, slug: String) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", &public_doc_path(&slug), None).await {
+                Ok(v) => Msg::PublicDoc(slug.clone(), parse_public_doc(&v)),
+                Err(e) => Msg::PublicDoc(slug.clone(), Err(e)),
             }
         });
     }

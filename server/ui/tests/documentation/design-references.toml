@@ -363,6 +363,30 @@ references = ["screens/experience_edit/index.png"]
 id = "experience-new"
 references = ["screens/experience_new_empty/index.png"]
 
+[[state]]
+id = "public-list"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-read"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-image"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-search"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-error"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-mobile"
+references = ["screens/public_docs/index.png"]
+
 
 [[state]]
 id = "secrets-desktop"
@@ -404,6 +428,3 @@ references = ["screens/secrets_delete_confirm/index.png"]
 id = "secrets-volume"
 reason = "объёмный seeded-список на презентационном объёме: отдельного эталона в макетах нет, те же строки, что screens/secrets"
 
-[[design_only]]
-png = "screens/public_docs/index.png"
-reason = "состояния контура нет: публичный вид доков не реализован в UI (учтён синком #2504)"

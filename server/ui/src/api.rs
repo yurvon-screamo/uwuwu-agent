@@ -112,6 +112,11 @@ pub enum Msg {
     ),
     /// Исход удаления вики (#2414): тег контекста и префикса.
     WikiDeleted(crate::wiki::WikiCtx, String, Result<String, String>),
+    /// Публичный список гайда (#2446): отдельный канал — ошибка
+    /// гостевого экрана не уходит в центральный 401-контур.
+    PublicList(Result<PublicListData, String>),
+    /// Публичный документ (#2446): тег слага запроса.
+    PublicDoc(String, Result<crate::public::PublicDoc, String>),
     /// Выход выполнен (#2416): экран логина, поля очищены.
     LoggedOut,
     /// Список секретов проекта (#2507): только ключи и описания.
@@ -170,6 +175,25 @@ pub fn wiki_doc_path(slug: &str) -> String {
     // не обрежут путь в wasm-транспорте; разделители-слэши сохранены.
     let encoded: Vec<String> = slug.split('/').map(percent_encode).collect();
     format!("/api/wiki/docs/{}", encoded.join("/"))
+}
+
+/// Список публичного гайда из DTO сервера (#2446).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublicListData {
+    pub guide_title: String,
+    pub docs: Vec<crate::public::PublicEntry>,
+}
+
+/// Путь публичного списка (#2446): без гейта, без состояния.
+pub fn public_list_path() -> String {
+    "/api/public/docs".to_string()
+}
+
+/// Путь публичного документа (#2446): сегменты percent-encoded,
+/// как у вики-вызовов.
+pub fn public_doc_path(slug: &str) -> String {
+    let encoded: Vec<String> = slug.split('/').map(percent_encode).collect();
+    format!("/api/public/docs/{}", encoded.join("/"))
 }
 
 /// Квитанция загрузки вложения для сниппета в тексте поля (#2374).
@@ -666,6 +690,20 @@ impl Api {
         }
     }
 
+    /// Публичные спавны (#2446): мок записывает метод/путь дословно,
+    /// ответы тест инжектит каналами Public*.
+    pub fn spawn_public_list(&self, tx: Sender<Msg>) {
+        if !self.record("GET", public_list_path(), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    pub fn spawn_public_doc(&self, tx: Sender<Msg>, slug: String) {
+        if !self.record("GET", public_doc_path(&slug), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
     /// Список секретов (#2507): мок записывает GET, ответ — каналом.
     pub fn spawn_secrets(&self, tx: Sender<Msg>, project: String) {
         if !self.record("GET", secrets_list_path(&project), Value::Null) {
@@ -774,6 +812,40 @@ pub fn parse_wiki_doc(v: &Value) -> Result<crate::wiki::WikiDoc, String> {
         updated: v["updated"].as_str().unwrap_or_default().to_string(),
         body: v["body"].as_str().unwrap_or_default().to_string(),
         blob_sha: v["blob_sha"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+/// Список публичного гайда (#2446): заголовок справочника и строки
+/// без слага отбрасываются, как у соседних разборов.
+pub fn parse_public_list(v: &Value) -> PublicListData {
+    let docs = v["docs"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| {
+                    let slug = d["slug"].as_str()?;
+                    Some(crate::public::PublicEntry {
+                        slug: slug.to_string(),
+                        title: d["title"].as_str().unwrap_or_default().to_string(),
+                        group: d["group"].as_str().unwrap_or_default().to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    PublicListData {
+        guide_title: v["guide_title"].as_str().unwrap_or_default().to_string(),
+        docs,
+    }
+}
+
+/// Публичный документ (#2446): слаг обязателен, текст — как есть.
+pub fn parse_public_doc(v: &Value) -> Result<crate::public::PublicDoc, String> {
+    let slug = v["slug"].as_str().ok_or("public doc: нет slug")?;
+    Ok(crate::public::PublicDoc {
+        slug: slug.to_string(),
+        title: v["title"].as_str().unwrap_or_default().to_string(),
+        body: v["body"].as_str().unwrap_or_default().to_string(),
     })
 }
 
