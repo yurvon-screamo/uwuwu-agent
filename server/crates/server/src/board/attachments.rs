@@ -159,6 +159,49 @@ impl AttachmentRepo for PostgresBoard {
         Ok(())
     }
 
+    async fn list_gc_candidates(
+        &self,
+        cutoff_ms: i64,
+        limit: usize,
+    ) -> UsecaseResult<Vec<AttachmentMeta>> {
+        let client = self.pool().get().await.map_err(db::map_err)?;
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT {COLS} FROM attachments \
+                     WHERE created_at < to_timestamp($1::bigint / 1000) \
+                     AND ((task_number IS NULL AND comment_id IS NULL) OR state = 'pending') \
+                     ORDER BY created_at, id LIMIT $2"
+                ),
+                &[&cutoff_ms, &(limit as i64)],
+            )
+            .await
+            .map_err(db::map_err)?;
+        rows.iter().map(row_meta).collect()
+    }
+
+    async fn claim_gc_candidate(
+        &self,
+        id: &AttachmentId,
+        cutoff_ms: i64,
+    ) -> UsecaseResult<Option<AttachmentMeta>> {
+        let client = self.pool().get().await.map_err(db::map_err)?;
+        let row = client
+            .query_opt(
+                &format!(
+                    "DELETE FROM attachments \
+                     WHERE id = $1::text::uuid \
+                     AND created_at < to_timestamp($2::bigint / 1000) \
+                     AND ((task_number IS NULL AND comment_id IS NULL) OR state = 'pending') \
+                     RETURNING {COLS}"
+                ),
+                &[&id.as_str().to_string(), &cutoff_ms],
+            )
+            .await
+            .map_err(db::map_err)?;
+        row.as_ref().map(row_meta).transpose()
+    }
+
     async fn list_for_task(&self, task: i64) -> UsecaseResult<Vec<AttachmentMeta>> {
         let client = crate::db::checkout(self.pool(), "board.attachments")
             .await

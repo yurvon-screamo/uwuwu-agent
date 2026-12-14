@@ -65,6 +65,52 @@ async fn eternal_get_without_cookie_serves_same_bytes() {
     assert_eq!(bytes.as_ref(), b"\x89PNG-2374");
 }
 
+/// Пин ревью тестов (#2484, Low): роут обязан брать Content-Length
+/// из declared живого стрима, а не из меты. Сидовка напрямую в
+/// `MemAttachmentRepo`: мета говорит 999, объект по ключу — 5 байт.
+#[tokio::test]
+async fn serve_content_length_uses_declared_over_meta_size() {
+    use crate::api::test_support::{blob_limits, MemAttachmentRepo};
+    use uwuwu_usecase::AttachmentRepo as _;
+    let repo = Arc::new(MemAttachmentRepo::default());
+    let store: Arc<dyn uwuwu_usecase::BlobStore> = Arc::new(crate::s3::MemoryBlobStore::default());
+    let att = Arc::new(AttachmentUseCase::ready(
+        store.clone(),
+        repo.clone(),
+        blob_limits(),
+        "https://example.test".into(),
+    ));
+    let id =
+        uwuwu_domain::AttachmentId::parse("3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a79").expect("uuid");
+    let meta = uwuwu_usecase::AttachmentMeta {
+        id: id.clone(),
+        blob_key: format!("blobs/uwuwu/misc/{}-x.png", id.as_str()),
+        project: "uwuwu".into(),
+        task_number: None,
+        comment_id: None,
+        filename: "x.png".into(),
+        content_type: "image/png".into(),
+        size: Some(999),
+        sha256: None,
+        state: AttachmentState::Ready,
+        created_by: "test".into(),
+        created_ms: Some(1),
+    };
+    repo.insert(&meta).await.expect("insert");
+    let key = uwuwu_domain::BlobKey::parse_read(&meta.blob_key).expect("key");
+    store.put(&key, "image/png", b"12345").await.expect("put");
+    let app = app_with(att);
+    let res = get(&app, &format!("/attachments/{}", id.as_str())).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()[header::CONTENT_LENGTH],
+        "5",
+        "Content-Length роута — declared стрима, не meta.size"
+    );
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(bytes.as_ref(), b"12345");
+}
+
 #[tokio::test]
 async fn unknown_and_pending_ids_answer_404() {
     let store: Arc<dyn uwuwu_usecase::BlobStore> = Arc::new(crate::s3::MemoryBlobStore::default());

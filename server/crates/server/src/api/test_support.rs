@@ -27,6 +27,7 @@ pub(crate) fn blob_limits() -> uwuwu_usecase::BlobLimits {
         presign_ttl_secs: PRESIGN_TTL_SECS,
         presign_put_ttl_secs: 5 * 60,
         attachment_max_bytes: 100 * 1024 * 1024,
+        attachment_gc_ttl_secs: 604_800,
     }
 }
 
@@ -411,6 +412,32 @@ impl uwuwu_usecase::AttachmentRepo for MemAttachmentRepo {
             .filter(|m| m.task_number == Some(task))
             .cloned()
             .collect())
+    }
+    async fn list_gc_candidates(
+        &self,
+        cutoff_ms: i64,
+        limit: usize,
+    ) -> UsecaseResult<Vec<uwuwu_usecase::AttachmentMeta>> {
+        Ok(self
+            .rows
+            .lock()
+            .expect("lock")
+            .values()
+            .filter(|m| m.is_gc_candidate(cutoff_ms))
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+    async fn claim_gc_candidate(
+        &self,
+        id: &uwuwu_domain::AttachmentId,
+        cutoff_ms: i64,
+    ) -> UsecaseResult<Option<uwuwu_usecase::AttachmentMeta>> {
+        let mut rows = self.rows.lock().expect("lock");
+        match rows.get(id.as_str()) {
+            Some(m) if m.is_gc_candidate(cutoff_ms) => Ok(rows.remove(id.as_str())),
+            _ => Ok(None),
+        }
     }
 }
 
