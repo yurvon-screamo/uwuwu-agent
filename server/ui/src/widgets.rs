@@ -1263,6 +1263,104 @@ mod tests {
     }
 
     #[test]
+    fn soft_breaks_markdown_edge_contract_outputs() {
+        // Пины граней контракта #2453, не накрытых таблицей среза 0:
+        // ожидания сняты с кода до распиловки (база ebac3fcd). a16z —
+        // 16 символов и ZWSP: ритм soft_breaks для сегментов длиннее
+        // капов, где литерал нечитаем.
+        let a16z = format!("{}\u{200b}", "a".repeat(16));
+        let cases: &[(&str, &str)] = &[
+            // Пункт 6: word НЕ сбрасывается — ZWSP после 10-го `b`, а не 15-го.
+            (
+                "aaaaa[https://example.com/abc]bbbbbbbbbbbbbbbbbbbb",
+                "aaaaa[https://\u{200b}example.\u{200b}com/abc]bbbbbbbbbb\u{200b}bbbbbbbbbb",
+            ),
+            // Пункт 4: автолинк внутри текста ссылки подавлен (in_link_text).
+            (
+                "[текст <https://example.com/very_long_path>](https://example.com/x)",
+                "[текст <https:/\u{200b}/example.\u{200b}com/very_\u{200b}long_path>](https://example.com/x)",
+            ),
+            // Пункт 7: path-like со схемой — href как есть, не фрагмент.
+            (
+                "токен ftp://example.com/some/very_long_path_here конец",
+                "токен [ftp://example.\u{200b}com/some/\u{200b}very_long_\u{200b}path_here](<ftp://example.com/some/very_long_path_here>) конец",
+            ),
+            // Пункт 5: несбалансированная `)` хвоста печатается дважды.
+            (
+                "см https://example.com/a_very_long_path) конец",
+                "см [https://\u{200b}example.\u{200b}com/a_very_\u{200b}long_path](<https://example.com/a_very_long_path>))) конец",
+            ),
+            // Пункт 6: видимый текст с www.-префиксом тоже URL-форма.
+            (
+                "[www.example.com/a_very_long_path](https://example.com/x)",
+                "[www.example.\u{200b}com/a_very_\u{200b}long_path](https://example.com/x)",
+            ),
+            // Пункт 5: bare-URL в самом начале входа (начальное at_token_start).
+            (
+                "https://example.com/a_very_long_path_here",
+                "[https://\u{200b}example.\u{200b}com/a_very_\u{200b}long_path_\u{200b}here](<https://example.com/a_very_long_path_here>)",
+            ),
+            // Пункт 3: после закрывающего backtick конверсии снова работают.
+            (
+                "`код` https://example.com/very_long_path_here",
+                "`код` [https://\u{200b}example.\u{200b}com/very_\u{200b}long_path_\u{200b}here](<https://example.com/very_long_path_here>)",
+            ),
+            // Пункт 5, граница: ровно 8 символов после обрезки — конвертируется.
+            ("см http://a конец", "см [http://a](<http://a>) конец"),
+            // Пункт 7, граница: ровно 32 символа и две `/` — конвертируется.
+            (
+                "токен aaaaaaaaaa/bbbbbbbbbb/cccccccccc конец",
+                "токен [aaaaaaaaaa/\u{200b}bbbbbbbbbb/\u{200b}cccccccccc](<#aaaaaaaaaa/bbbbbbbbbb/cccccccccc>) конец",
+            ),
+            // Пункт 7, граница: 31 символ — не конвертируется.
+            (
+                "токен aaaaaaaaaa/bbbbbbbbbb/ccccccccc конец",
+                "токен aaaaaaaaaa/\u{200b}bbbbbbbbbb/\u{200b}ccccccccc конец",
+            ),
+            // Пункт 1: перевод строки внутри destination копируется дословно.
+            (
+                "[t](https://example.com/a\nb) хвост",
+                "[t](https://example.com/a\nb) хвост",
+            ),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(soft_breaks_markdown(input), *expected, "вход: {input:?}");
+        }
+
+        // Пункт 4, кап 220: ahead урезается до 220 символов («https://» +
+        // 212 букв), следующий символ глотается как закрывающий `>`,
+        // остаток токена идёт дефолтной веткой.
+        let cap220 = format!(
+            "текст [https://\u{200b}{}{}](<https://{}>){}a> конец",
+            a16z.repeat(13),
+            "a".repeat(4),
+            "a".repeat(212),
+            a16z,
+        );
+        assert_eq!(
+            soft_breaks_markdown(&format!("текст <https://{}> конец", "a".repeat(230))),
+            cap220,
+            "автолинк за капом 220"
+        );
+
+        // Пункт 5, кап 500: токен режется до 501 символа («https://» + 493
+        // буквы), хвост сверх капа остаётся в итераторе.
+        let cap500 = format!(
+            "см [https://\u{200b}{}{}](<https://{}>){}{} конец",
+            a16z.repeat(30),
+            "a".repeat(13),
+            "a".repeat(493),
+            a16z,
+            "a".repeat(11),
+        );
+        assert_eq!(
+            soft_breaks_markdown(&format!("см https://{} конец", "a".repeat(520))),
+            cap500,
+            "bare-URL за капом 500"
+        );
+    }
+
+    #[test]
     fn soft_breaks_markdown_spares_link_destinations() {
         let md = "текст [ссылка](https://example.com/a_very_long_path/with_segments) и board/repo_write2w_patch_cells далее";
         let out = soft_breaks_markdown(md);
