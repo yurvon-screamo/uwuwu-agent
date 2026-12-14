@@ -1,6 +1,6 @@
 use super::factories::{
     attachment_row, board_rows, comment_row, connection_row, cron_row, device_long_rows,
-    device_row, device_rows, goal_row, task_card, task_row,
+    device_row, device_rows, goal_row, spawn_settings, task_card, task_row,
 };
 use uwuwu_ui::api::ProjectRow;
 use uwuwu_ui::app::App;
@@ -175,6 +175,7 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             ProjectRow {
                 name: "foilcap".into(),
                 description: "Второй контур фабрики".into(),
+                device: Some("redmi".into()),
             },
         ]),
         "projects-empty" => app.debug_open_projects(vec![]),
@@ -229,17 +230,19 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
         }
         "device-edit" => {
             app.debug_seed_devices(device_rows());
-            app.debug_open_device(device_row(
-                1,
-                "mac-studio-01",
-                "macOS 15.2 · Apple M2 Ultra · 64 GB",
-                true,
-                12,
-            ));
+            app.debug_seed_projects(vec![
+                ProjectRow::new("uwuwu"),
+                ProjectRow::new("foilcap"),
+            ]);
+            app.debug_open_device(device_rows()[0].clone());
         }
         "device-disconnect" => {
             app.debug_seed_devices(device_rows());
             app.debug_open_device_disconnect(device_rows()[2].clone());
+        }
+        "spawn-settings" => {
+            app.debug_seed_devices(device_rows());
+            app.debug_open_spawn_settings(spawn_settings());
         }
         "project-selector" => {
             app.debug_seed_board(board_rows());

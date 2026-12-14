@@ -84,14 +84,15 @@ pub use pipeline::{
 };
 pub use ports::{
     AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentChannel,
-    CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DocDeleteCommit,
-    DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest, IssueDigest, IssueFieldStore,
-    IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment, PrGateway, PrProbe, PrState,
-    QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery,
-    TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
+    CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
+    DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
+    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment,
+    PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
+    SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore,
+    WikiRepo,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
-pub use router::SessionRouter;
+pub use router::{Gateway, GatewayFactory, SessionRouter};
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use secrets::{redact_values, SecretStore, SecretsUseCase};
 pub use spawn_models::SpawnModels;

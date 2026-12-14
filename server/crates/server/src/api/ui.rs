@@ -92,11 +92,17 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route(
             "/api/devices/{id}",
-            patch(super::ui_devices::edit_device).delete(super::ui_devices::delete_device),
+            patch(super::ui_devices_edit::edit_device)
+                .delete(super::ui_devices_edit::delete_device),
         )
         .route(
             "/api/devices/{id}/heartbeat",
-            post(super::ui_devices::heartbeat_device),
+            post(super::ui_devices_edit::heartbeat_device),
+        )
+        .route(
+            "/api/spawn-settings",
+            get(super::ui_spawn_settings::get_spawn_settings)
+                .patch(super::ui_spawn_settings::patch_spawn_settings),
         )
 }
 
@@ -130,15 +136,26 @@ pub(crate) struct BoardQuery {
     closed: Option<String>,
 }
 
-/// Форма {name, description} общего списка (#2416): у конфиг-проектов
-/// описание пустое (реестр наполняет #2424); несколько досок одного
+/// Форма {name, description, device} общего списка (#2416, #2475):
+/// у конфиг-проектов описание пустое (реестр наполняет #2424);
+/// `device` — имя ноды проекта из реестра устройств: явная привязка
+/// или устройство по умолчанию, иначе null. Несколько досок одного
 /// проекта не плодят дублей в списке.
-fn project_rows(boards: &[(String, String)]) -> Vec<Value> {
+fn project_rows(
+    boards: &[(String, String)],
+    device_of: &std::collections::HashMap<String, String>,
+) -> Vec<Value> {
     let mut seen = std::collections::BTreeSet::new();
     boards
         .iter()
         .filter(|(p, _)| seen.insert(p.clone()))
-        .map(|(p, _)| json!({ "name": p, "description": "" }))
+        .map(|(p, _)| {
+            json!({
+                "name": p,
+                "description": "",
+                "device": device_of.get(p),
+            })
+        })
         .collect()
 }
 
@@ -152,7 +169,34 @@ async fn list_projects(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    ok(json!({ "projects": project_rows(&ui.boards) }))
+    let mut device_of: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    match ui.pg.list_device_routes().await {
+        Ok(routes) => {
+            let default_name = routes
+                .iter()
+                .find(|r| r.is_default && r.enabled)
+                .map(|r| r.name.clone());
+            for route in &routes {
+                for project in &route.projects {
+                    device_of.insert(project.clone(), route.name.clone());
+                }
+            }
+            for (project, _) in &ui.boards {
+                device_of
+                    .entry(project.clone())
+                    .or_insert_with(|| default_name.clone().unwrap_or_default());
+            }
+            device_of.retain(|_, v| !v.is_empty());
+        }
+        Err(e) => {
+            tracing::warn!(
+                event = "projects.device_resolve_failed",
+                error = %e,
+                "нода проекта не разрешилась из реестра устройств"
+            );
+        }
+    }
+    ok(json!({ "projects": project_rows(&ui.boards, &device_of) }))
 }
 
 async fn board_view(
@@ -316,11 +360,15 @@ mod tests {
             ("foilcap".to_string(), "Задачи foilcap".to_string()),
             ("uwuwu".to_string(), "Вторая доска".to_string()),
         ];
-        let rows = project_rows(&boards);
+        let mut device_of = std::collections::HashMap::new();
+        device_of.insert("foilcap".to_string(), "redmi".to_string());
+        let rows = project_rows(&boards, &device_of);
         assert_eq!(rows.len(), 2, "дубль проекта схлопнут: {rows:?}");
         assert_eq!(rows[0]["name"], "uwuwu");
         assert_eq!(rows[0]["description"], "", "у конфиг-проекта пустое");
+        assert_eq!(rows[0]["device"], serde_json::Value::Null);
         assert_eq!(rows[1]["name"], "foilcap");
         assert_eq!(rows[1]["description"], "");
+        assert_eq!(rows[1]["device"], "redmi", "плашка ноды проекта (#2475)");
     }
 }

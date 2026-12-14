@@ -168,6 +168,12 @@ fn devices_disconnect_snapshot() {
     run_snapshot_by_id("devices-disconnect");
 }
 
+#[test]
+fn spawn_settings_modal_snapshot() {
+    run_snapshot_by_id("spawn-settings-modal");
+}
+
+// Вкладка «Подключения» и её модалки (#2375).
 // Вики-экраны (#2414) по инвентарю #2389.
 #[test]
 fn docs_read_snapshot() {

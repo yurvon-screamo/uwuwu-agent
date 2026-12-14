@@ -133,7 +133,7 @@ fn memory_stand_header_forces_observe_without_mock() {
     );
     assert!(
         head.contains("UWUWU_EXECUTOR_URL"),
-        "шапка обязана упомянуть, что UWUWU_EXECUTOR_URL перекрывает URL конфига"
+        "шапка обязана упомянуть UWUWU_EXECUTOR_URL как адрес memory-источника (#2475)"
     );
 }
 
@@ -207,6 +207,7 @@ async fn observe_stand_from_real_config_is_read_only_and_quiet() {
         .env_remove("UWUWU_EXECUTOR_URL")
         .env("RUST_LOG", "info")
         .env("UWUWU_SERVER_CONFIG", &cfg_path)
+        .env("UWUWU_HUB_DRIVER", "memory")
         .env("UWUWU_SERVER_MODE", "observe")
         .env("UWUWU_OAUTH_LOGIN_PASSWORD", "e2e-pass")
         .env("GH_TOKEN", "dummy-e2e-token")
@@ -393,14 +394,15 @@ async fn observe_gate_holds_with_reachable_mock() {
         fs::read_to_string(&mock_log).unwrap_or_default()
     );
 
-    // UWUWU_EXECUTOR_URL перекрывает 8099 из конфига — исполнитель доступен,
-    // слепой скан снимается, гейт observe получает шанс сработать.
+    // UWUWU_EXECUTOR_URL задаёт адрес memory-источника — исполнитель
+    // доступен, слепой скан снимается, гейт observe получает шанс сработать.
     let log = fs::File::create(&server_log).expect("лог сервера открыт");
     let child = Command::new(env!("CARGO_BIN_EXE_uwuwu-server"))
         .current_dir(server_dir())
         .env_remove("UWUWU_OPENCODE_PASSWORD")
         .env("RUST_LOG", "info")
         .env("UWUWU_SERVER_CONFIG", "ops/config.memory.toml")
+        .env("UWUWU_HUB_DRIVER", "memory")
         .env("UWUWU_SERVER_MODE", "observe")
         .env("GH_TOKEN", "dummy-e2e-token")
         .env("UWUWU_SERVER_STATE", &state_path)

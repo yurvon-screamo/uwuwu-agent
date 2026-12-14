@@ -3,8 +3,7 @@
 //! снимать другой экран под чужим именем (контракт foilcap).
 
 use crate::common::{
-    board_rows, comment_row, cron_row, device_rows, goal_row, seed_for_screen, task_card, task_row,
-    UiTest,
+    board_rows, comment_row, cron_row, goal_row, seed_for_screen, task_card, task_row, UiTest,
 };
 pub const LONG_TITLE: &str = "env-gc: окружения закрытых строк с untracked-грязью молча копятся \
 до ENOSPC хоста (инстанс #2355) — эскалация DIRTY/FOREIGN-остатков и страж диска";
@@ -117,11 +116,9 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "devices-empty" => ui.seed(|app| seed_for_screen(app, "devices-empty")),
         "devices-error" => ui.seed(|app| seed_for_screen(app, "devices-error")),
         "device-new" => ui.seed(|app| seed_for_screen(app, "device-new")),
-        "device-edit" => ui.seed(|app| {
-            app.debug_seed_devices(device_rows());
-            app.debug_open_device(device_rows()[0].clone());
-        }),
+        "device-edit" => ui.seed(|app| seed_for_screen(app, "device-edit")),
         "device-disconnect" => ui.seed(|app| seed_for_screen(app, "device-disconnect")),
+        "spawn-settings" => ui.seed(|app| seed_for_screen(app, "spawn-settings")),
         "new-task" => ui.seed(|app| app.debug_open_new_task("Название новой задачи")),
         "new-task-empty" => ui.seed(|app| app.debug_open_new_task("")),
         "goals" => ui.seed(|app| seed_for_screen(app, "goals")),

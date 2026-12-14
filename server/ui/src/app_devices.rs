@@ -89,7 +89,11 @@ impl App {
                 let n = self.devices.len();
                 let count = widgets::plural(n, "устройство", "устройства", "устройств");
                 let mut connect = false;
-                ui.horizontal(|ui| {
+                let mut open_settings = false;
+                // Узкая ширина: кнопки второй строкой под заголовком —
+                // в один ряд с названием и счётчиком не влезают (#2475 тест-фикс).
+                let narrow = ui.available_width() < 560.0;
+                let title = |ui: &mut egui::Ui| {
                     // Глифа ⟐ макета в шрифте UI нет (тофу, урок попапа
                     // #2416): заголовок без него, как у целей.
                     ui.label(
@@ -99,14 +103,31 @@ impl App {
                             .color(theme::TEXT),
                     );
                     widgets::count_chip(ui, &count, theme::SKY);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                };
+                if narrow {
+                    ui.horizontal(|ui| title(ui));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        open_settings = widgets::ghost_button(ui, "Модели спавна");
                         connect = widgets::primary_button_named(
                             ui,
                             "Подключить",
                             "Подключить устройство",
                         );
                     });
-                });
+                } else {
+                    ui.horizontal(|ui| {
+                        title(ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            connect = widgets::primary_button_named(
+                                ui,
+                                "Подключить",
+                                "Подключить устройство",
+                            );
+                            open_settings = widgets::ghost_button(ui, "Модели спавна");
+                        });
+                    });
+                }
                 ui.add_space(10.0);
                 ui.separator();
                 ui.add_space(12.0);
@@ -118,6 +139,12 @@ impl App {
                 if connect {
                     self.open_new_device();
                 }
+                if open_settings {
+                    self.spawn_settings_modal.open = true;
+                    self.spawn_settings_modal.loaded = false;
+                    self.spawn_settings_modal.error = None;
+                    self.api.spawn_spawn_settings(self.tx());
+                }
             }
         }
     }
@@ -128,6 +155,10 @@ impl App {
             id: None,
             name: String::new(),
             spec: String::new(),
+            url: String::new(),
+            is_default: false,
+            enabled: true,
+            projects: Vec::new(),
             error: None,
         };
     }
@@ -176,8 +207,12 @@ impl App {
             self.device_modal = DeviceModal {
                 open: true,
                 id: Some(d.id),
-                name: d.name,
-                spec: d.spec,
+                name: d.name.clone(),
+                spec: d.spec.clone(),
+                url: d.url.clone(),
+                is_default: d.is_default,
+                enabled: d.enabled,
+                projects: d.projects.clone(),
                 error: None,
             };
         }
@@ -237,6 +272,14 @@ impl App {
             ui.label(RichText::new("·").color(theme::TEXT_DIM));
             ui.label(RichText::new(relative_seen(d.last_seen_ms, now_ms)).color(theme::TEXT_DIM));
         });
+        if !d.url.is_empty() {
+            widgets::wrap_label(
+                ui,
+                RichText::new(widgets::soft_breaks(&d.url))
+                    .monospace()
+                    .color(theme::TEXT_DIM),
+            );
+        }
     }
 
     fn device_row_narrow(
@@ -256,6 +299,14 @@ impl App {
             ui,
             RichText::new(widgets::soft_breaks(&d.spec)).color(theme::TEXT_DIM),
         );
+        if !d.url.is_empty() {
+            widgets::wrap_label(
+                ui,
+                RichText::new(widgets::soft_breaks(&d.url))
+                    .monospace()
+                    .color(theme::TEXT_DIM),
+            );
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(relative_seen(d.last_seen_ms, now_ms)).color(theme::TEXT_DIM));
@@ -278,6 +329,12 @@ impl App {
             ("не в сети", theme::pill_dim())
         };
         widgets::pill(ui, label, &pill);
+        if d.is_default {
+            widgets::pill(ui, "дефолт", &theme::pill(theme::SKY));
+        }
+        if !d.enabled {
+            widgets::pill(ui, "выключено", &theme::pill_dim());
+        }
     }
 
     fn device_icons(
@@ -338,10 +395,14 @@ impl App {
             "Подключить устройство",
             "Редактировать устройство",
         );
+        let url = self.device_modal.url.trim();
+        let url_ok = url.is_empty() || url.starts_with("http://") || url.starts_with("https://");
         let can = !self.device_modal.name.trim().is_empty()
             && !self.device_modal.spec.trim().is_empty()
+            && url_ok
             && self.save_pending.is_none();
         let error = self.device_modal.error.clone();
+        let project_names: Vec<String> = self.projects.iter().map(|p| p.name.clone()).collect();
         let outcome = widgets::modal_window(
             ctx,
             title,
@@ -364,6 +425,32 @@ impl App {
                     )
                     .labelled_by(lab);
                 });
+                field(ui, "Адрес исполнителя", |ui, lab| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.device_modal.url)
+                            .hint_text("https://opencode.example.net")
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(lab);
+                });
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.device_modal.is_default, "Устройство по умолчанию");
+                    ui.checkbox(&mut self.device_modal.enabled, "Включено");
+                });
+                if self.device_modal.id.is_some() && !project_names.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Проекты на этом устройстве").color(crate::theme::TEXT));
+                    for name in &project_names {
+                        let mut checked = self.device_modal.projects.contains(name);
+                        if ui.checkbox(&mut checked, name).changed() {
+                            if checked {
+                                self.device_modal.projects.push(name.clone());
+                            } else {
+                                self.device_modal.projects.retain(|p| p != name);
+                            }
+                        }
+                    }
+                }
                 if let Some(err) = &error {
                     ui.label(egui::RichText::new(err).color(crate::theme::ERROR));
                     ui.add_space(8.0);
@@ -389,10 +476,17 @@ impl App {
         );
         if outcome.primary && can {
             self.save_pending = Some(SaveKind::Device);
-            let body = serde_json::json!({
+            let editing = self.device_modal.id.is_some();
+            let mut body = serde_json::json!({
                 "name": self.device_modal.name.trim(),
                 "spec": self.device_modal.spec.trim(),
+                "url": self.device_modal.url.trim(),
+                "is_default": self.device_modal.is_default,
             });
+            if editing {
+                body["enabled"] = serde_json::json!(self.device_modal.enabled);
+                body["projects"] = serde_json::json!(self.device_modal.projects);
+            }
             match self.device_modal.id {
                 Some(id) => self.api.spawn_send(
                     self.tx(),
@@ -462,6 +556,109 @@ impl App {
                 "DELETE".into(),
                 format!("/api/devices/{id}"),
                 serde_json::json!({}),
+            );
+        }
+    }
+
+    /// Редактор карт моделей спавна (#2475): три алиаса текстом и
+    /// назначения агентов выпадающими списками; применяется со
+    /// следующего старта сервера (карты читаются на буте).
+    pub(crate) fn spawn_settings_modal(&mut self, ctx: &egui::Context) {
+        if !self.spawn_settings_modal.open {
+            return;
+        }
+        let loaded = self.spawn_settings_modal.loaded;
+        let can = loaded
+            && !self.spawn_settings_modal.flash.trim().is_empty()
+            && !self.spawn_settings_modal.common.trim().is_empty()
+            && !self.spawn_settings_modal.smart.trim().is_empty()
+            && self.save_pending.is_none();
+        let error = self.spawn_settings_modal.error.clone();
+        let outcome = widgets::modal_window(
+            ctx,
+            "Модели спавна",
+            &mut self.spawn_settings_modal.open,
+            560.0,
+            |ui, _out| {
+                if !loaded {
+                    ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
+                    return;
+                }
+                for (label, value) in [
+                    ("Алиас flash", &mut self.spawn_settings_modal.flash),
+                    ("Алиас common", &mut self.spawn_settings_modal.common),
+                    ("Алиас smart", &mut self.spawn_settings_modal.smart),
+                ] {
+                    field(ui, label, |ui, lab| {
+                        ui.add(
+                            egui::TextEdit::singleline(value)
+                                .hint_text("provider/model#variant")
+                                .desired_width(f32::INFINITY),
+                        )
+                        .labelled_by(lab);
+                    });
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("Назначения агентов").color(theme::TEXT));
+                for (agent, alias) in self.spawn_settings_modal.assignments.iter_mut() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(agent.clone()).color(theme::TEXT_DIM));
+                        let resp = egui::ComboBox::from_id_salt(format!("spawn-asn-{agent}"))
+                            .selected_text(alias.clone())
+                            .show_ui(ui, |ui| {
+                                for option in ["flash", "common", "smart"] {
+                                    ui.selectable_value(alias, option.to_string(), option);
+                                }
+                            })
+                            .response;
+                        resp.accessible_name(format!("Назначение: {agent}"));
+                    });
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Применится после перезапуска сервера.").color(theme::TEXT_DIM),
+                );
+                if let Some(err) = &error {
+                    ui.label(egui::RichText::new(err).color(crate::theme::ERROR));
+                    ui.add_space(8.0);
+                }
+            },
+            |ui, out| {
+                widgets::modal_footer(
+                    ui,
+                    out,
+                    widgets::FooterCfg {
+                        primary_text: "Сохранить",
+                        primary_name: None,
+                        primary_enabled: can,
+                        danger_primary: false,
+                    },
+                    |_| {},
+                );
+            },
+        );
+        if outcome.primary && can {
+            self.save_pending = Some(SaveKind::SpawnSettings);
+            let aliases = serde_json::json!({
+                "flash": self.spawn_settings_modal.flash.trim(),
+                "common": self.spawn_settings_modal.common.trim(),
+                "smart": self.spawn_settings_modal.smart.trim(),
+            });
+            let assignments: serde_json::Map<String, serde_json::Value> = self
+                .spawn_settings_modal
+                .assignments
+                .iter()
+                .map(|(k, v)| (k.clone(), serde_json::json!(v)))
+                .collect();
+            let body = serde_json::json!({
+                "aliases": aliases,
+                "assignments": assignments,
+            });
+            self.api.spawn_send(
+                self.tx(),
+                "PATCH".into(),
+                "/api/spawn-settings".into(),
+                body,
             );
         }
     }

@@ -142,6 +142,19 @@ impl Api {
         });
     }
 
+    pub fn spawn_spawn_settings(&self, tx: Sender<Msg>) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", "/api/spawn-settings", None).await {
+                Ok(v) => match serde_json::from_value(v) {
+                    Ok(data) => Msg::SpawnSettings(data),
+                    Err(e) => Msg::SpawnSettingsFailed(format!("spawn-settings: {e}")),
+                },
+                Err(e) => Msg::SpawnSettingsFailed(e),
+            }
+        });
+    }
+
     pub fn spawn_connections(&self, tx: Sender<Msg>) {
         let api = self.clone();
         go(tx, async move {
