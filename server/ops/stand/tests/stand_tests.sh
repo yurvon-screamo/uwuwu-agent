@@ -36,7 +36,10 @@
 #      рецептами (срез живого config.toml хелпером stand_config.sh + копии
 #      committed memory/multi/mock) и отвечает /health за 30 с; бинарь —
 #      безусловная сборка, иначе смоук слеп к новому полю валидации.
-#      Плюс структурный трипваер oauth/driver по скриптам стендов.
+#      Плюс структурный трипваер oauth/driver по скриптам стендов и
+#      триггер-пин: shipped case-блок changes-джобы ci.yml исполняется
+#      как есть на путях конфига — доставка смоука на PR не разъезжается
+#      с ci.yml молча.
 #
 # Запуск: bash server/ops/stand/tests/stand_tests.sh   (cargo build мока и
 # сервера сам: мок — по отсутствию, сервер в разделе 8 — безусловно)
@@ -479,5 +482,39 @@ for f in "${SCRIPTS[@]}"; do
     bad "$f: трипваер — нет stand_append_oauth_section или UWUWU_HUB_DRIVER=memory"
   fi
 done
+
+# Триггер-пин доставки (фаза тестирования #2485): смоук выше едет на PR
+# только если changes-case в ci.yml ставит stand=true на путях конфига.
+# Пин исполняет shipped case-блок как есть (extract из ci.yml, не копию
+# логики в сьюте): порядок веток доказывается поведением — config.rs выше
+# generic server/crates/*, иначе stand остался бы false; снос stand=true,
+# расширение на main.rs/example или перенос блока краснят пробы.
+CI_YML="$SERVER_DIR/../.github/workflows/ci.yml"
+CASE_FILE="$OUT_DIR/ci-changes-case.sh"
+awk -v needle='case "$f" in' 'index($0, needle) { on = 1 } on { print } on && /esac/ { exit }' \
+  "$CI_YML" > "$CASE_FILE"
+if grep -q 'esac' "$CASE_FILE"; then
+  ok "триггер ci.yml: case-блок changes-джобы извлекается как есть"
+else
+  bad "триггер ci.yml: case-блок changes-джобы не найден (extract пуст)"
+fi
+trigger_probe() { # $1 — путь в диффе PR, $2 — ожидаемый rust, $3 — ожидаемый stand, $4 — метка
+  local probe_out got_rust got_stand
+  # shellcheck disable=SC1090,SC2034
+  probe_out="$(rust=false; stand=false; plugins=false; scripts=false; ui=false; f="$1"; source "$CASE_FILE" >/dev/null 2>&1; printf '%s %s' "$rust" "$stand")"
+  read -r got_rust got_stand <<<"$probe_out"
+  if [ "$got_rust" = "$2" ] && [ "$got_stand" = "$3" ]; then
+    ok "триггер ci.yml: $4 → rust=$2 stand=$3"
+  else
+    bad "триггер ci.yml: $4 → rust=$got_rust stand=$got_stand (ожидалось rust=$2 stand=$3)"
+  fi
+}
+trigger_probe "server/crates/server/src/config.rs" true true "config.rs (валидация)"
+trigger_probe "server/config.toml" false true "config.toml (источник среза)"
+trigger_probe "server/ops/config.memory.toml" false true "config.memory.toml (рецепт R2)"
+trigger_probe "server/ops/config.memory-multi.toml" false true "config.memory-multi.toml (рецепт R3)"
+trigger_probe "server/ops/config.mock.toml" false true "config.mock.toml (рецепт R4)"
+trigger_probe "server/config.example.toml" false false "config.example.toml (осознанное исключение)"
+trigger_probe "server/crates/server/src/main.rs" true false "main.rs (generic rust, без stand)"
 
 finish
