@@ -126,16 +126,28 @@ impl AttachmentUseCase {
         if size > cap {
             return Err(self.oversize_refusal(store, &key, id, cap, size).await?);
         }
-        // Поток под sha256 (#2484): инкрементный хэш и счётчик по
-        // чанкам — объект до капа не материализуется целиком. Все три
-        // точки oversize на потоковом пути (declared у носителя,
-        // терминальный BlobTooBig кап-обёртки посреди стрима, собственный
-        // счётчик) караются единообразно с head-oversize выше: объект
-        // удалён, строка pending (ревью #2484 Common-1).
-        let mut stream = match store.open_stream(&key, self.attachment_max_bytes()).await {
+        // Поток под sha256 — отдельным хелпером (размерный канон).
+        let (total, sha) = self.hash_streamed_object(store, &key, id, cap).await?;
+        repo.mark_ready(id, total, &sha).await?;
+        self.meta_inner(repo, id).await
+    }
+
+    /// Инкрементный sha256 потоком (#2484): объект до капа не
+    /// материализуется целиком. Все три точки oversize на потоковом
+    /// пути (declared у носителя, терминальный BlobTooBig кап-обёртки
+    /// посреди стрима, собственный счётчик) караются единообразно с
+    /// head-oversize: объект удалён, строка pending (ревью Common-1).
+    async fn hash_streamed_object(
+        &self,
+        store: &Arc<dyn crate::blobs::BlobStore>,
+        key: &BlobKey,
+        id: &AttachmentId,
+        cap: u64,
+    ) -> UsecaseResult<(u64, String)> {
+        let mut stream = match store.open_stream(key, self.attachment_max_bytes()).await {
             Ok((_declared, s)) => s,
             Err(UsecaseError::BlobTooBig(_)) => {
-                return Err(self.oversize_refusal(store, &key, id, cap, cap + 1).await?);
+                return Err(self.oversize_refusal(store, key, id, cap, cap + 1).await?);
             }
             Err(e) => return Err(e),
         };
@@ -147,14 +159,14 @@ impl AttachmentUseCase {
                 Ok(c) => c,
                 Err(UsecaseError::BlobTooBig(_)) => {
                     return Err(self
-                        .oversize_refusal(store, &key, id, cap, total + 1)
+                        .oversize_refusal(store, key, id, cap, total + 1)
                         .await?);
                 }
                 Err(e) => return Err(e),
             };
             total += chunk.len() as u64;
             if total > cap {
-                return Err(self.oversize_refusal(store, &key, id, cap, total).await?);
+                return Err(self.oversize_refusal(store, key, id, cap, total).await?);
             }
             hasher.update(&chunk);
         }
@@ -163,8 +175,7 @@ impl AttachmentUseCase {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        repo.mark_ready(id, total, &sha).await?;
-        self.meta_inner(repo, id).await
+        Ok((total, sha))
     }
 
     /// Единый отказ oversize на confirm (#2484): объект удаляется,
