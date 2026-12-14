@@ -203,6 +203,54 @@ async fn public_read_and_media_without_cookie() {
     assert_eq!(v["error"], "doc not found", "{v}");
 }
 
+/// #2446 (tester): закрытый слаг вики-стора публичным маршрутом не
+/// отличается от отсутствующего документа; traversal и вложенные
+/// пути ассетов — тот же 404, а не файловая система и не соседний роут.
+#[tokio::test]
+async fn public_closed_and_traversal_are_404() {
+    for uri in [
+        "/api/public/docs/Experience/Note",
+        "/api/public/docs/Projects/uwuwu/README",
+        "/api/public/docs/assets/..%2Fconfig.toml",
+        "/api/public/docs/assets/sub/board-empty.png",
+        "/api/public/docs/assets",
+        "/api/public/docs/%2e%2e%2Fconfig",
+    ] {
+        let (status, _, bytes) = get(&app(), uri).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"], "doc not found", "{uri}: {v}");
+    }
+}
+
+/// #2446 (tester): неизвестная картинка с пустым alt после нарезки
+/// исчезает целиком — ни markdown-ссылки, ни пустой рамки-подписи.
+#[test]
+fn split_unknown_image_empty_alt_removed() {
+    let text = "# Гайд\n\n## Группа\n\n### Статья\n\nтекст ![](../snapshots/nope.png) конец\n";
+    let g = split_guide(text);
+    assert_eq!(g.articles.len(), 1);
+    let body = &g.articles[0].body;
+    assert!(!body.contains("nope.png"), "{body}");
+    assert!(!body.contains("!["), "{body}");
+    assert_eq!(body, "текст  конец", "{body}");
+}
+
+/// #2446 (tester): повторный заголовок группы не должен давать
+/// дублирующиеся слаги статей — слаг это ключ чтения, дубль делает
+/// вторую статью недостижимой (find возвращает первую).
+#[test]
+fn split_duplicate_group_slugs_unique() {
+    let text = "# Гайд\n\n## Группа\n\n### Статья\n\nпервое\n\n## Группа\n\n### Статья\n\nвторое\n";
+    let g = split_guide(text);
+    let slugs: Vec<&str> = g.articles.iter().map(|a| a.slug.as_str()).collect();
+    let mut uniq = std::collections::HashSet::new();
+    assert!(
+        slugs.iter().all(|s| uniq.insert(*s)),
+        "дубли слагов: {slugs:?}"
+    );
+}
+
 /// #2446: ассет известного имени — 200 image/png, неизвестного — 404.
 #[tokio::test]
 async fn public_asset_without_cookie() {
