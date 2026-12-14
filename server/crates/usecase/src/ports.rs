@@ -108,6 +108,21 @@ pub trait TaskBoardRepo: Send + Sync {
         session: &str,
     ) -> UsecaseResult<()>;
 
+    /// Владельцы сессии по id или префиксу (#2496): строки task_sessions,
+    /// чей session_id равен аргументу или начинается с него, включая
+    /// cleared; порядок — новейшая строка первой (id DESC). Источник
+    /// различения «сессия снесена / сессии не было» для вердикта
+    /// session_export. Дефолт — громкий отказ: адаптер без журнала
+    /// сессий не отвечает молча пустым списком (пусто = «неизвестна»).
+    async fn session_owner_by_id_or_prefix(
+        &self,
+        _session: &str,
+    ) -> UsecaseResult<Vec<SessionOwner>> {
+        Err(UsecaseError::Board(format!(
+            "session owners for {_session}: carrier does not keep a session journal"
+        )))
+    }
+
     /// Заявка ветки задачи (фабрика при спавне: task-env создал env,
     /// ветка `work/task-<row>` существует — ячейка правдива; ADR-041).
     async fn set_branch(&self, board: &str, number: u64, branch: &BranchName) -> UsecaseResult<()>;
@@ -336,6 +351,20 @@ impl RowRef {
             repo
         )
     }
+}
+
+/// Строка журнала сессий задачи (#2496): факт клейма сессии слотом.
+/// `slot` — ключ слота носителя (slot_key); `claimed_at`/`cleared_at` —
+/// RFC3339; cleared_at — факт снятия слота, НЕ время сноса сессии
+/// исполнителем. Одна сессия может иметь несколько строк (повторный
+/// клейм, cleared-история) — потребитель берёт новейшую.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionOwner {
+    pub number: u64,
+    pub slot: String,
+    pub session_id: String,
+    pub claimed_at: String,
+    pub cleared_at: Option<String>,
 }
 
 /// Задача целиком: для карточки task_get (агентские чтения).

@@ -88,7 +88,8 @@ pub use ports::{
     DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
     IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment,
     PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
-    SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore,
+    SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore,
+    TickStateStore,
     WikiRepo,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
