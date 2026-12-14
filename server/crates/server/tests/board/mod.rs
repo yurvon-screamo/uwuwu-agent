@@ -4,6 +4,8 @@
 #[path = "../../src/board/mod.rs"]
 pub mod inner;
 
+pub mod tick_state_stub;
+
 // PG-хелперы доски: своя БД на тест (паттерн wiki_pg_contract).
 use crate::db;
 pub use inner::PostgresBoard;
