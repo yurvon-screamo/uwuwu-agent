@@ -782,7 +782,9 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                       value: &TaskMode,
                       title: &str,
                       subtitle: &str,
-                      accessible: &str| {
+                      accessible: &str,
+                      row_h: f32|
+     -> f32 {
         let selected = *mode == *value;
         let stroke_c = if selected { theme::MINT } else { theme::BORDER };
         let _ = subtitle;
@@ -797,6 +799,9 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                 // без set_width фрейм сжимался по контенту и трети
                 // выходили разной ширины.
                 ui.set_width(ui.available_width());
+                // Равная высота ряда эталона (Low ревью раунда 3):
+                // min_height фрейма по высоте прошлого кадра.
+                ui.set_min_height((row_h - 14.0).max(0.0));
                 ui.horizontal(|ui| {
                     let dot = if selected { "●" } else { "○" };
                     let dot_c = if selected {
@@ -820,25 +825,40 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         if frame.response.interact(egui::Sense::click()).clicked() {
             *mode = *value;
         }
+        frame.response.rect.height()
     };
     if narrow {
         for (value, title, subtitle, accessible) in &cards {
-            render(ui, value, title, subtitle, accessible);
+            render(ui, value, title, subtitle, accessible, 0.0);
             ui.add_space(6.0);
         }
     } else {
         // Ряд с зазорами эталона (#2531 Low 2): ui.columns(3) без
         // межколоночного интервала слипал рамки в одну плашку.
-        // horizontal_top: обычный horizontal центрирует аллокации
+        // horizontal_top: обычный horizontal центрировал аллокации
         // высоты 0 по высоте ряда — карточки вставали лесенкой
-        // (баг тестера раунда 1).
+        // (баг тестера раунда 1). Общая высота ряда — аналитически
+        // по числу строк подписей (замер шрифтом, как в page_header):
+        // детерминированно в любом харнессе, без temp-проходки.
         ui.horizontal_top(|ui| {
             let cell = (ui.available_width() - 16.0) / 3.0;
+            let inner_w = (cell - 42.0).max(40.0);
+            let font = egui::FontId::proportional(12.5);
+            let lines = |t: &str| {
+                let w = ui.ctx().fonts_mut(|f| {
+                    f.layout_no_wrap(t.to_string(), font.clone(), egui::Color32::WHITE)
+                        .size()
+                        .x
+                });
+                (w / inner_w).ceil().max(1.0)
+            };
+            let max_lines = cards.iter().map(|c| lines(c.1)).fold(1.0f32, f32::max);
+            let row_h = 14.0 + max_lines * 17.0;
             for (value, title, subtitle, accessible) in &cards {
                 ui.allocate_ui_with_layout(
                     egui::vec2(cell, 0.0),
                     egui::Layout::top_down(egui::Align::Min),
-                    |ui| render(ui, value, title, subtitle, accessible),
+                    |ui| render(ui, value, title, subtitle, accessible, row_h),
                 );
                 ui.add_space(8.0);
             }

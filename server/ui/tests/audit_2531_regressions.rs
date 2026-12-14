@@ -343,8 +343,10 @@ fn mobile_topbar_documentation_full_width_at_300() {
     ui.seed(|app| seed_for_screen(app, "board"));
     ui.settle();
     let rect = first_rect(&ui, "Документация");
+    // Единый кегль ряда на 300px — 10 (Low раунда 3): полная подпись
+    // ≈70px; усечённая эллипсисом была 56.1 (проба тестера на до-фиксе).
     assert!(
-        rect.width() >= 80.0,
+        rect.width() >= 63.0,
         "полная подпись на 300px: ширина {:?}",
         rect.width()
     );

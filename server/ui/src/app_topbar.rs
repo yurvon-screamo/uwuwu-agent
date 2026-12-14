@@ -215,9 +215,10 @@ impl App {
                     (Tab::Secrets, "Секреты", 7.0),
                 ] {
                     let cell = total * weight / 37.0;
-                    // Кегль по ячейке: на 300px длинные подписи в
-                    // пропорциональной ячейке держат 10px без переноса.
-                    let size = if cell < 70.0 { 10.0 } else { 12.5 };
+                    // Единый кегль ряда по ОБЩЕЙ ширине (Low ревью раунда 3):
+                    // смешанный размер по ячейкам давал «Доска»/«Цели»
+                    // мельче длинных подписей в одном ряду.
+                    let size = if total < 340.0 { 10.0 } else { 12.5 };
                     ui.allocate_ui_with_layout(
                         egui::vec2(cell, 0.0),
                         egui::Layout::top_down(egui::Align::Center),
