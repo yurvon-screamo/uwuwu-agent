@@ -496,7 +496,18 @@ impl App {
                     ui.separator();
                 }
                 crate::widgets::markdown(ui, &mut self.commonmark, md);
-                let linked = crate::attach::attachments_linked_to(&card.attachments, md);
+                // Дубли между блоками исключены: вложение, уже
+                // показанное в «Итоге», в «Постановке» не повторяется.
+                let other_md: &str = if title.eq_ignore_ascii_case("Постановка") {
+                    &card.result
+                } else {
+                    ""
+                };
+                let linked: Vec<&crate::api::AttachmentRow> =
+                    crate::attach::attachments_linked_to(&card.attachments, md)
+                        .into_iter()
+                        .filter(|a| !other_md.contains(&format!("/attachments/{}", a.id)))
+                        .collect();
                 if !linked.is_empty() {
                     ui.add_space(10.0);
                     ui.separator();

@@ -205,6 +205,23 @@ pub fn key_icon(ui: &mut egui::Ui, size: f32) {
     p.line_segment([at(18.5, 18.5), at(21.0, 16.0)], stroke);
 }
 
+/// Шеврон пейтером без клика (L4 раунда 2): декоративная стрелка
+/// рядом с кнопкой; глифы шевронов в пропорциональном шрифте — тофу.
+pub fn chevron_icon(ui: &mut egui::Ui, size: f32, up: bool) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.6 * unit.max(0.6), theme::TEXT_DIM);
+    let p = ui.painter();
+    if up {
+        p.line_segment([at(5.0, 14.0), at(12.0, 8.0)], stroke);
+        p.line_segment([at(12.0, 8.0), at(19.0, 14.0)], stroke);
+    } else {
+        p.line_segment([at(5.0, 10.0), at(12.0, 16.0)], stroke);
+        p.line_segment([at(12.0, 16.0), at(19.0, 10.0)], stroke);
+    }
+}
+
 /// Иконка папки дерева вики (S9 #2508): корпус с язычком сверху
 /// тонкими штрихами, как остальные пейтер-иконки макета.
 pub fn folder_icon(ui: &mut egui::Ui, size: f32) {

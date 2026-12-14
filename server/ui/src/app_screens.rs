@@ -597,7 +597,10 @@ impl App {
             self.error_banner_dismissed = text.clone();
         }
         if retry {
-            self.error_banner_dismissed = text.clone();
+            // Повтор сбрасывает отклонение (C1 раунд 2): повторное
+            // падение тем же текстом обязано снова показать баннер,
+            // иначе экран остаётся пустым без ошибки и без повтора.
+            self.error_banner_dismissed = String::new();
             self.retry_current();
         }
     }

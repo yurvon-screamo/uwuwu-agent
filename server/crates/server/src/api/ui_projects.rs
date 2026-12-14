@@ -18,10 +18,11 @@ pub(crate) struct ProjectMetrics {
 }
 
 /// Агрегат по всем проектам одним SQL. Ошибка пула/запроса —
-/// warn и пустая карта (UI покажет нули, не падает).
+/// Err вызывающему: список проектов отвечает ошибкой (баннер UI
+/// покажет причину), а не успехом с нулевыми метриками (Low раунда 2).
 pub(crate) async fn project_metrics(
     pg: &crate::board::PostgresBoard,
-) -> HashMap<String, ProjectMetrics> {
+) -> Result<HashMap<String, ProjectMetrics>, String> {
     let mut metrics: HashMap<String, ProjectMetrics> = HashMap::new();
     let client = match pg.pool().get().await {
         Ok(c) => c,
@@ -29,9 +30,9 @@ pub(crate) async fn project_metrics(
             tracing::warn!(
                 event = "projects.metrics_pool_failed",
                 error = %e,
-                "пул недоступен при расчёте метрик проектов; UI покажет нули"
+                "пул недоступен при расчёте метрик проектов"
             );
-            return metrics;
+            return Err(e.to_string());
         }
     };
     let rows = client
@@ -64,9 +65,10 @@ pub(crate) async fn project_metrics(
             tracing::warn!(
                 event = "projects.metrics_failed",
                 error = %e,
-                "метрики карточек проектов не посчитались; UI покажет нули"
+                "метрики карточек проектов не посчитались"
             );
+            return Err(e.to_string());
         }
     }
-    metrics
+    Ok(metrics)
 }

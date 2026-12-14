@@ -585,12 +585,19 @@ impl App {
             let mut open = ui
                 .ctx()
                 .data_mut(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+            // Шеврон пейтером справа от кнопки (L4 раунда 2) вместо глифа ▾.
             let btn = egui::Button::new(egui::RichText::new(selected))
                 .fill(crate::theme::alpha(crate::theme::FIELD_BG, 242))
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
                 .corner_radius(egui::CornerRadius::same(4))
-                .min_size(egui::vec2(ui.available_width(), 34.0));
-            let resp = ui.add(btn).labelled_by(lab);
+                .min_size(egui::vec2((ui.available_width() - 24.0).max(80.0), 34.0));
+            let resp = ui
+                .horizontal(|ui| {
+                    let resp = ui.add(btn).labelled_by(lab);
+                    crate::icons::chevron_icon(ui, 16.0, false);
+                    resp
+                })
+                .inner;
             if resp.clicked() {
                 open = !open;
                 ui.ctx().data_mut(|d| d.insert_temp(open_id, open));

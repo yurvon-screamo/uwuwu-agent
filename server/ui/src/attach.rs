@@ -486,22 +486,22 @@ pub(crate) fn attach_field_widget(
 
 /// Вложения, привязанные к markdown-тексту блока (C4 #2508):
 /// сниппет вложения живёт в тексте постановки/итога/комментария
-/// ссылкой `/attachments/<id>` — по ней и строится привязка.
+/// ссылкой `/attachments/<id>` — матчим саму ссылку, не голый id
+/// (Low раунда 2: код и комментарий выровнены на ссылку).
 pub(crate) fn attachments_linked_to<'a>(
     attachments: &'a [crate::api::AttachmentRow],
     md: &str,
 ) -> Vec<&'a crate::api::AttachmentRow> {
-    attachments.iter().filter(|a| md.contains(&a.id)).collect()
+    attachments
+        .iter()
+        .filter(|a| md.contains(&format!("/attachments/{}", a.id)))
+        .collect()
 }
 
 /// Карточка вложения с рамкой (S7 #2508): бокс типа файла слева,
 /// имя и мета, «↓ Скачать» справа. Крестика нет: DELETE-вложения
 /// на сервере нет, мёртвый контрол не вводим.
 pub(crate) fn attachment_card(ui: &mut egui::Ui, att: &crate::api::AttachmentRow) {
-    // Карточка вложения с рамкой (S7 #2508): бокс типа
-    // файла слева, имя и мета, «↓ Скачать» справа.
-    // Крестика нет: DELETE-вложения на сервере нет,
-    // мёртвый контрол не вводим.
     egui::Frame::new()
         .fill(theme::alpha(theme::SURFACE, 200))
         .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -565,14 +565,16 @@ impl App {
     /// к блокам «Итог»/«Постановка» и комментариям рендерятся в своих
     /// блоках; здесь остаются только не имеющие привязки. Пусто — ничего.
     pub(crate) fn attachments_strip(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        let linked_ids: std::collections::HashSet<&str> =
+            attachments_linked_to(&card.attachments, &card.statement)
+                .iter()
+                .chain(attachments_linked_to(&card.attachments, &card.result).iter())
+                .map(|a| a.id.as_str())
+                .collect();
         let rest: Vec<&crate::api::AttachmentRow> = card
             .attachments
             .iter()
-            .filter(|a| {
-                a.comment_id.is_none()
-                    && !card.statement.contains(&a.id)
-                    && !card.result.contains(&a.id)
-            })
+            .filter(|a| a.comment_id.is_none() && !linked_ids.contains(a.id.as_str()))
             .collect();
         if rest.is_empty() {
             return;
@@ -626,6 +628,35 @@ mod tests {
         let mut other = "привет".to_string();
         append_snippet(&mut other, "[b.pdf](v)");
         assert_eq!(other, "привет\n\n[b.pdf](v)\n");
+    }
+
+    /// Привязка к блоку — по ссылке `/attachments/<id>` (C2 раунда 2):
+    /// голый id текстом не привязывает, ссылка привязывает.
+    #[test]
+    fn attachments_linked_to_matches_link_not_bare_id() {
+        let atts = vec![
+            crate::api::AttachmentRow {
+                id: "aaa-111".into(),
+                filename: "a.png".into(),
+                content_type: "image/png".into(),
+                size: Some(1),
+                comment_id: None,
+                created_ms: 0,
+            },
+            crate::api::AttachmentRow {
+                id: "bbb-222".into(),
+                filename: "b.log".into(),
+                content_type: "text/plain".into(),
+                size: Some(2),
+                comment_id: Some(1),
+                created_ms: 0,
+            },
+        ];
+        let md = "текст ![a.png](/attachments/aaa-111) и просто упоминание bbb-222";
+        let linked = attachments_linked_to(&atts, md);
+        assert_eq!(linked.len(), 1, "привязан только по ссылке: {linked:?}");
+        assert_eq!(linked[0].id, "aaa-111");
+        assert!(attachments_linked_to(&atts, "пустой текст").is_empty());
     }
 
     #[test]

@@ -378,6 +378,11 @@ impl App {
                         } else {
                             ("↕", "Развернуть этапы")
                         };
+                        // Развёрнутое состояние — шеврон пейтером перед
+                        // текстом (L4 раунда 2): глиф ⤡ в шрифте — тофу.
+                        if detail {
+                            crate::icons::chevron_icon(col, 14.0, true);
+                        }
                         let btn =
                             egui::Button::new(RichText::new(label).color(theme::MINT).small())
                                 .fill(theme::alpha(theme::SURFACE_HIGH, 150))
