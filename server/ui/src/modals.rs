@@ -1,7 +1,7 @@
 //! Модалки (#2370): единым chrome `modal_window`, поля — `labelled_by`.
 
 use super::app::{
-    enum_combo_w, App, ComboCfg, SaveKind, TaskMode, COMPLEXITY_OPTIONS, DEPTH_OPTIONS,
+    App, ComboCfg, SaveKind, TaskMode, COMPLEXITY_OPTIONS, DEPTH_OPTIONS,
     KIND_OPTIONS, PRIORITY_OPTIONS,
 };
 use crate::fields::{enum_field, field, text_combo, text_field, EnumFieldCfg, TextFieldCfg};
@@ -565,7 +565,7 @@ impl App {
                 .find(|(v, _)| *v == target.as_str())
                 .map(|(_, l)| *l)
                 .unwrap_or("Выберите стадию");
-            let open_id = egui::Id::new("reason_picker_open");
+            let open_id = egui::Id::unique("reason_picker_open");
             let mut open = ui
                 .ctx()
                 .data_mut(|d| d.get_temp::<bool>(open_id).unwrap_or(false));

@@ -63,50 +63,80 @@ def _paeth(a, b, c):
     return c
 
 
+def _left(line, i, channels):
+    return line[i - channels] if i >= channels else 0
+
+
+def _filter_sub(line, channels):
+    for i in range(channels, len(line)):
+        line[i] = (line[i] + line[i - channels]) & 0xFF
+
+
+def _filter_up(line, prev):
+    for i in range(len(line)):
+        line[i] = (line[i] + prev[i]) & 0xFF
+
+
+def _filter_average(line, prev, channels):
+    for i in range(len(line)):
+        line[i] = (line[i] + ((_left(line, i, channels) + prev[i]) >> 1)) & 0xFF
+
+
+def _filter_paeth(line, prev, channels):
+    for i in range(len(line)):
+        a = _left(line, i, channels)
+        c = prev[i - channels] if i >= channels else 0
+        line[i] = (line[i] + _paeth(a, prev[i], c)) & 0xFF
+
+
 def _unfilter(line, prev, channels, filt, path):
     """Разфильтровка одной строки PNG (фильтры 0..4) на месте."""
-    stride = len(line)
+    if filt == 0:
+        return
     if filt == 1:
-        for i in range(channels, stride):
-            line[i] = (line[i] + line[i - channels]) & 0xFF
+        _filter_sub(line, channels)
     elif filt == 2:
-        for i in range(stride):
-            line[i] = (line[i] + prev[i]) & 0xFF
+        _filter_up(line, prev)
     elif filt == 3:
-        for i in range(stride):
-            left = line[i - channels] if i >= channels else 0
-            line[i] = (line[i] + ((left + prev[i]) >> 1)) & 0xFF
+        _filter_average(line, prev, channels)
     elif filt == 4:
-        for i in range(stride):
-            a = line[i - channels] if i >= channels else 0
-            b = prev[i]
-            c = prev[i - channels] if i >= channels else 0
-            line[i] = (line[i] + _paeth(a, b, c)) & 0xFF
-    elif filt != 0:
+        _filter_paeth(line, prev, channels)
+    else:
         raise ValueError(f"{path}: неизвестный фильтр строки {filt}")
 
 
+def _rgba_from_rgb(px, i):
+    return px[i * 3], px[i * 3 + 1], px[i * 3 + 2], 255
+
+
+def _rgba_from_gray(px, i):
+    v = px[i]
+    return v, v, v, 255
+
+
+def _rgba_from_palette(px, i, palette):
+    idx = px[i] * 3
+    return palette[idx], palette[idx + 1], palette[idx + 2], 255
+
+
+def _rgba_from_gray_alpha(px, i):
+    return px[i * 2], px[i * 2], px[i * 2], px[i * 2 + 1]
+
+
 def to_rgba(width, height, channels, palette, px):
-    if channels == 4:
-        return px
+    converters = {
+        4: lambda i: (px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]),
+        3: _rgba_from_rgb,
+        2: _rgba_from_gray_alpha,
+    }
+    if channels == 1 and palette is not None:
+        converters[1] = lambda i: _rgba_from_palette(px, i, palette)
+    elif channels == 1:
+        converters[1] = _rgba_from_gray
+    convert = converters[channels]
     out = bytearray(width * height * 4)
     for i in range(width * height):
-        dst = i * 4
-        if channels == 3:
-            out[dst : dst + 3] = px[i * 3 : i * 3 + 3]
-            out[dst + 3] = 255
-        elif channels == 1 and palette is None:
-            v = px[i]
-            out[dst] = out[dst + 1] = out[dst + 2] = v
-            out[dst + 3] = 255
-        elif channels == 1:
-            idx = px[i] * 3
-            out[dst : dst + 3] = palette[idx : idx + 3]
-            out[dst + 3] = 255
-        elif channels == 2:
-            v = px[i * 2]
-            out[dst] = out[dst + 1] = out[dst + 2] = v
-            out[dst + 3] = px[i * 2 + 1]
+        out[i * 4 : i * 4 + 4] = bytes(convert(i))
     return bytes(out)
 
 

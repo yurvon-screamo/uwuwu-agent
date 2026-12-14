@@ -128,7 +128,7 @@ async fn wiki_read_allowlist_and_dto() {
 /// граница полуночи пинится: 15:00Z = 00:00 следующих суток в UTC+9.
 #[test]
 fn format_updated_ru_pins_utc9_midnight() {
-    use super::format_updated_ru;
+    use crate::api::ui_dates::format_updated_ru;
     assert_eq!(format_updated_ru("2026-01-01T15:00:00Z"), "02.01 00:00");
     assert_eq!(
         format_updated_ru("2026-01-01T00:00:00+09:00"),

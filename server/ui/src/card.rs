@@ -521,7 +521,7 @@ impl App {
                     .color(theme::TEXT),
             );
         };
-        let mut tabs = |ui: &mut egui::Ui, this: &mut Self| {
+        let tabs = |ui: &mut egui::Ui, this: &mut Self| {
             for ch in &channels {
                 let n = card
                     .comments

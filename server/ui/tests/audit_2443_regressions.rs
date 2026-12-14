@@ -6,7 +6,6 @@
 mod common;
 
 use common::{seed_for_screen, UiTest};
-use egui_kittest::kittest::{NodeT, Queryable};
 
 /// Узкая колонка доски (S5 #2508): карточка показывает строку этапа
 /// и нижнюю таблицу «Приоритет/Сложность» сразу — узла «Ещё свойства»
