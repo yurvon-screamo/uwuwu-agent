@@ -175,7 +175,7 @@ pub(crate) async fn collect_ready(
     uc: &AttachmentUseCase,
     id: &AttachmentId,
 ) -> (AttachmentMeta, Vec<u8>) {
-    let (meta, mut stream) = uc.open_ready(id).await.expect("open_ready");
+    let (meta, _declared, mut stream) = uc.open_ready(id).await.expect("open_ready");
     let mut bytes = Vec::new();
     while let Some(chunk) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
         bytes.extend_from_slice(&chunk.expect("chunk"));
@@ -344,4 +344,102 @@ async fn confirm_hashes_streamed_chunks_incrementally() {
         done.sha256.as_deref(),
         Some(crate::blobs::sha256_hex(b"1234567").as_str())
     );
+}
+
+/// Стор с head в капе, но oversize именно потоком (#2484 ревью Common-1):
+/// обе точки входа BlobTooBig в confirm (declared на open_stream и
+/// терминальный чанк кап-обёртки) обязаны удалить объект и оставить
+/// строку pending с единым текстом отказа.
+struct StreamOversizeStore {
+    inner: FakeStore,
+    declared_refuse: bool,
+}
+
+#[async_trait]
+impl BlobStore for StreamOversizeStore {
+    async fn put(&self, key: &BlobKey, ct: &str, bytes: &[u8]) -> UsecaseResult<()> {
+        self.inner.put(key, ct, bytes).await
+    }
+    async fn get(&self, key: &BlobKey) -> UsecaseResult<Vec<u8>> {
+        self.inner.get(key).await
+    }
+    async fn head(&self, key: &BlobKey) -> UsecaseResult<Option<u64>> {
+        self.inner.head(key).await
+    }
+    async fn delete(&self, key: &BlobKey) -> UsecaseResult<()> {
+        self.inner.delete(key).await
+    }
+    async fn open_stream(
+        &self,
+        _key: &BlobKey,
+        _max: usize,
+    ) -> UsecaseResult<(Option<u64>, crate::blobs::BlobStream)> {
+        if self.declared_refuse {
+            return Err(UsecaseError::BlobTooBig(
+                "declared length over the 1024 limit".into(),
+            ));
+        }
+        Ok((
+            Some(4),
+            crate::blobs::ChunksStream::from_chunks(vec![
+                Ok(bytes::Bytes::from(vec![1u8, 2])),
+                Err(UsecaseError::BlobTooBig(
+                    "object over the 1024 limit".into(),
+                )),
+            ]),
+        ))
+    }
+    fn presign_get_url(&self, key: &BlobKey) -> String {
+        self.inner.presign_get_url(key)
+    }
+    fn presign_put_url(&self, key: &BlobKey, ct: &str) -> String {
+        self.inner.presign_put_url(key, ct)
+    }
+}
+
+#[tokio::test]
+async fn confirm_streamed_oversize_deletes_object_and_stays_pending() {
+    for declared_refuse in [true, false] {
+        let store = Arc::new(StreamOversizeStore {
+            inner: FakeStore::default(),
+            declared_refuse,
+        });
+        let uc = AttachmentUseCase::ready(
+            store.clone(),
+            Arc::new(FakeRepo::default()),
+            limits(),
+            "https://example.test".into(),
+        );
+        let r = uc
+            .reserve("big.bin", "uwuwu", None, None, "agent")
+            .await
+            .expect("reserve ok");
+        let meta = uc.meta(&r.id).await.expect("meta");
+        let key = BlobKey::parse_read(&meta.blob_key).expect("key");
+        // head видит 4 байта (в капе) — oversize приходит только потоком.
+        store
+            .put(&key, "application/octet-stream", b"1234")
+            .await
+            .expect("put");
+        let err = uc
+            .confirm(&r.id)
+            .await
+            .expect_err("streamed oversize refused");
+        assert!(matches!(err, UsecaseError::BlobTooBig(_)), "{err}");
+        assert!(
+            format!("{err}").contains("oversize object was deleted"),
+            "единый текст отказа: {err}"
+        );
+        assert_eq!(
+            store.inner.object_count(),
+            0,
+            "объект удалён потоковой веткой"
+        );
+        let meta = uc.meta(&r.id).await.expect("meta after");
+        assert_eq!(
+            meta.state,
+            AttachmentState::Pending,
+            "строка остаётся pending"
+        );
+    }
 }

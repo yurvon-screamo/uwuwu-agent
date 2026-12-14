@@ -1293,14 +1293,26 @@ async fn attachment_gc_loop(
 ) {
     loop {
         match attachments.gc_sweep(clock.now_ms() as i64).await {
-            Ok(report) if report.removed > 0 => {
-                tracing::info!(
-                    event = "attachments.gc",
-                    removed = report.removed,
-                    bytes = report.bytes,
-                    failed = report.failed,
-                    "GC вложений: проход убрал висячие/pending"
-                );
+            Ok(report) if report.removed > 0 || report.failed > 0 => {
+                // failed без removed обязан быть виден операционке (#2484 ревью Low):
+                // устойчиво падающий элемент иначе молчит каждый проход.
+                if report.failed > 0 {
+                    tracing::warn!(
+                        event = "attachments.gc",
+                        removed = report.removed,
+                        bytes = report.bytes,
+                        failed = report.failed,
+                        "GC вложений: проход с failed-элементами"
+                    );
+                } else {
+                    tracing::info!(
+                        event = "attachments.gc",
+                        removed = report.removed,
+                        bytes = report.bytes,
+                        failed = report.failed,
+                        "GC вложений: проход убрал висячие/pending"
+                    );
+                }
             }
             Ok(_) => {}
             Err(e) => {

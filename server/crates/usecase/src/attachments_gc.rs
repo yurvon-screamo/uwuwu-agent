@@ -31,8 +31,15 @@ impl AttachmentUseCase {
             }
             let key = match Self::key_of(cand) {
                 Ok(k) => k,
-                Err(_) => {
+                Err(e) => {
                     report.failed += 1;
+                    tracing::warn!(
+                        event = "attachments.gc_candidate_failed",
+                        id = %cand.id.as_str(),
+                        key = %cand.blob_key,
+                        error = %e,
+                        "GC: ключ кандидата не прошёл гард — элемент пропущен"
+                    );
                     continue;
                 }
             };
@@ -44,8 +51,15 @@ impl AttachmentUseCase {
             };
             let claimed = match repo.claim_gc_candidate(&cand.id, cutoff_ms).await {
                 Ok(c) => c,
-                Err(_) => {
+                Err(e) => {
                     report.failed += 1;
+                    tracing::warn!(
+                        event = "attachments.gc_claim_failed",
+                        id = %cand.id.as_str(),
+                        key = %key.as_str(),
+                        error = %e,
+                        "GC: захват кандидата упал — элемент пропущен до следующего прохода"
+                    );
                     continue;
                 }
             };

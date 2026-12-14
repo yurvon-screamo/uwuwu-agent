@@ -18,7 +18,7 @@ impl AttachmentUseCase {
     pub async fn open_ready(
         &self,
         id: &AttachmentId,
-    ) -> UsecaseResult<(AttachmentMeta, BlobStream)> {
+    ) -> UsecaseResult<(AttachmentMeta, Option<u64>, BlobStream)> {
         let (store, repo) = self.parts()?;
         let meta = self.meta_inner(repo, id).await?;
         if meta.state != AttachmentState::Ready {
@@ -29,8 +29,11 @@ impl AttachmentUseCase {
             )));
         }
         let key = Self::key_of(&meta)?;
-        let (_declared, stream) = store.open_stream(&key, self.attachment_max_bytes()).await?;
-        Ok((meta, stream))
+        // Declared возвращается наружу (#2484 Low ревью): Content-Length
+        // отдачи обязан следовать за живым объектом, а не метой, которая
+        // могла разойтись при перезаписи объекта под тем же ключом.
+        let (declared, stream) = store.open_stream(&key, self.attachment_max_bytes()).await?;
+        Ok((meta, declared, stream))
     }
 
     /// Предварительная проверка перед мутацией носителя: каждый id

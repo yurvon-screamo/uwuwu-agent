@@ -102,9 +102,11 @@ pub(crate) async fn serve_attachment(
     // Потоковая отдача (#2484): тело — стрим носителя, файл не
     // материализуется в память. Content-Length — из меты ready.
     match att.open_ready(&id).await {
-        Ok((meta, stream)) => {
+        Ok((meta, declared, stream)) => {
             let mut headers = serve_headers(&meta.content_type, &meta.filename);
-            if let Some(size) = meta.size {
+            // Длина — из живого объекта (declared стрима), не из меты:
+            // мета могла разойтись с объектом при перезаписи по ключу.
+            if let Some(size) = declared.or(meta.size) {
                 if let Ok(v) = axum::http::HeaderValue::from_str(&size.to_string()) {
                     headers.insert(header::CONTENT_LENGTH, v);
                 }

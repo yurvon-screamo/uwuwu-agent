@@ -9,7 +9,7 @@ use crate::attachments::AttachmentRepo;
 use crate::blobs::{build_key, content_type_for, sha256_hex};
 use crate::error::{UsecaseError, UsecaseResult};
 use std::sync::Arc;
-use uwuwu_domain::AttachmentId;
+use uwuwu_domain::{AttachmentId, BlobKey};
 
 impl AttachmentUseCase {
     /// Data-режим: кап → ключ по AttachmentId (новый объект на загрузку,
@@ -124,35 +124,37 @@ impl AttachmentUseCase {
             )));
         };
         if size > cap {
-            store.delete(&key).await?;
-            return Err(UsecaseError::BlobTooBig(format!(
-                "attachment {} object is {size} bytes over the {cap} limit \
-                 ([blob] attachment_max_bytes): the oversize object was deleted, the \
-                 attachment stays pending and its URL answers 404; reserve again \
-                 with a file within the limit",
-                id.as_str()
-            )));
+            return Err(self.oversize_refusal(store, &key, id, cap, size).await?);
         }
         // Поток под sha256 (#2484): инкрементный хэш и счётчик по
-        // чанкам — объект до капа не материализуется целиком. Превышение
-        // капа в потоке (объект заменён между head и чтением) карается
-        // как head-oversize выше: объект удалён, строка pending.
-        let (_declared, mut stream) = store.open_stream(&key, self.attachment_max_bytes()).await?;
+        // чанкам — объект до капа не материализуется целиком. Все три
+        // точки oversize на потоковом пути (declared у носителя,
+        // терминальный BlobTooBig кап-обёртки посреди стрима, собственный
+        // счётчик) караются единообразно с head-oversize выше: объект
+        // удалён, строка pending (ревью #2484 Common-1).
+        let mut stream = match store.open_stream(&key, self.attachment_max_bytes()).await {
+            Ok((_declared, s)) => s,
+            Err(UsecaseError::BlobTooBig(_)) => {
+                return Err(self.oversize_refusal(store, &key, id, cap, cap + 1).await?);
+            }
+            Err(e) => return Err(e),
+        };
         use sha2::{Digest, Sha256};
         let mut hasher = Sha256::new();
         let mut total: u64 = 0;
         while let Some(chunk) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
-            let chunk = chunk?;
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(UsecaseError::BlobTooBig(_)) => {
+                    return Err(self
+                        .oversize_refusal(store, &key, id, cap, total + 1)
+                        .await?);
+                }
+                Err(e) => return Err(e),
+            };
             total += chunk.len() as u64;
             if total > cap {
-                store.delete(&key).await?;
-                return Err(UsecaseError::BlobTooBig(format!(
-                    "attachment {} object is {total} bytes over the {cap} limit \
-                     ([blob] attachment_max_bytes): the oversize object was deleted, the \
-                     attachment stays pending and its URL answers 404; reserve again \
-                     with a file within the limit",
-                    id.as_str()
-                )));
+                return Err(self.oversize_refusal(store, &key, id, cap, total).await?);
             }
             hasher.update(&chunk);
         }
@@ -163,6 +165,33 @@ impl AttachmentUseCase {
             .collect::<String>();
         repo.mark_ready(id, total, &sha).await?;
         self.meta_inner(repo, id).await
+    }
+
+    /// Единый отказ oversize на confirm (#2484): объект удаляется,
+    /// строка остаётся `pending`. Размер для текста — живой `head`
+    /// (потоковые ветки точный размер не знают), фолбэк — оценка пути.
+    async fn oversize_refusal(
+        &self,
+        store: &Arc<dyn crate::blobs::BlobStore>,
+        key: &BlobKey,
+        id: &AttachmentId,
+        cap: u64,
+        fallback_size: u64,
+    ) -> UsecaseResult<UsecaseError> {
+        let size = store
+            .head(key)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(fallback_size);
+        store.delete(key).await?;
+        Ok(UsecaseError::BlobTooBig(format!(
+            "attachment {} object is {size} bytes over the {cap} limit \
+             ([blob] attachment_max_bytes): the oversize object was deleted, the \
+             attachment stays pending and its URL answers 404; reserve again \
+             with a file within the limit",
+            id.as_str()
+        )))
     }
 
     pub(crate) async fn meta_inner(
