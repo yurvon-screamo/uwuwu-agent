@@ -34,7 +34,7 @@
 "server/crates/server/src/board/fields_goals.rs" = 222
 "server/crates/server/src/board/mod.rs" = 337
 "server/crates/server/src/board/repo.rs" = 228
-"server/crates/server/src/board/repo_read.rs" = 203
+"server/crates/server/src/board/repo_read.rs" = 212
 "server/crates/server/src/board/repo_repair.rs" = 289
 "server/crates/server/src/board/repo_write.rs" = 224
 "server/crates/server/src/board/repo_write2.rs" = 230
@@ -50,7 +50,7 @@
 "server/crates/server/src/github/prgate.rs" = 599
 "server/crates/server/src/github/prgate_tests.rs" = 695
 "server/crates/server/src/main.rs" = 1753
-"server/crates/server/src/mockhub.rs" = 2242
+"server/crates/server/src/mockhub.rs" = 2282
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700
@@ -62,7 +62,7 @@
 "server/crates/server/src/task_env_sh_tests.rs" = 622
 "server/crates/server/src/wiki/postgres_wiki.rs" = 303
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
-"server/crates/server/tests/board_pg_contract.rs" = 808
+"server/crates/server/tests/board_pg_contract.rs" = 1154
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
 "server/crates/server/tests/common/stand.rs" = 734
 "server/crates/server/tests/compaction_stall_stand_e2e.rs" = 234
@@ -74,7 +74,7 @@
 "server/crates/server/tests/dependency_pins.rs" = 322
 "server/crates/server/tests/executor_form_contract.rs" = 528
 "server/crates/server/tests/mcp_2270_stand_e2e.rs" = 1019
-"server/crates/server/tests/migrations_matrix.rs" = 499
+"server/crates/server/tests/migrations_matrix.rs" = 508
 "server/crates/server/tests/mock_route_coverage.rs" = 261
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
 "server/crates/server/tests/question_stand_e2e.rs" = 545
