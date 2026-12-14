@@ -96,10 +96,26 @@ class DeltaDecodeTest(unittest.TestCase):
     def test_each_filter_roundtrips_rgb_rows(self):
         rows = sample_rows(5, 4, 3)
         for filt in range(5):
-            path = self.write(f"f{filt}.png", encode_png(5, 4, 3, rows, filt))
-            w, h, ch, _pal, px = snapshot_delta.read_png(path)
-            self.assertEqual((w, h, ch), (5, 4, 3), f"filter {filt}")
-            self.assertEqual(px, b"".join(rows), f"filter {filt}")
+            with self.subTest(filter=filt):
+                path = self.write(f"f{filt}.png", encode_png(5, 4, 3, rows, filt))
+                w, h, ch, _pal, px = snapshot_delta.read_png(path)
+                self.assertEqual((w, h, ch), (5, 4, 3))
+                self.assertEqual(px, b"".join(rows))
+
+    def test_rgb_expands_to_rgba_exactly(self):
+        # Точный порядок каналов: перестановка в _rgba_from_rgb ловится
+        # только прямым сравнением, симметричная дельта её не видит.
+        rows = [bytes([10, 20, 30, 40, 50, 60])]
+        path = self.write("rgb.png", encode_png(2, 1, 3, rows, 0))
+        w, h, ch, pal, px = snapshot_delta.read_png(path)
+        rgba = snapshot_delta.to_rgba(w, h, ch, pal, px)
+        self.assertEqual(rgba, bytes([10, 20, 30, 255, 40, 50, 60, 255]))
+
+    def test_rgba_identity_exactly(self):
+        rows = [bytes([1, 2, 3, 4, 250, 128, 0, 99])]
+        path = self.write("rgba_exact.png", encode_png(2, 1, 4, rows, 0))
+        w, h, ch, pal, px = snapshot_delta.read_png(path)
+        self.assertEqual(snapshot_delta.to_rgba(w, h, ch, pal, px), rows[0])
 
     def test_paeth_roundtrips_rgba_rows(self):
         rows = sample_rows(4, 3, 4)

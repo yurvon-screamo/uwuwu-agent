@@ -564,14 +564,18 @@ mod tests {
         assert_eq!(cron, "30 8 * * *");
     }
 
-    /// S8 #2508 (К5), граница и ветка Once: «Каждую минуту» на единице,
-    /// «Однажды DD.MM HH:MM» с ведущими нулями дня, месяца и времени.
+    /// S8 #2508 (К5), граница единицы: «Каждую минуту» на интервале 1.
     #[test]
-    fn schedule_label_ru_once_and_singular_minute() {
+    fn schedule_label_ru_singular_minute() {
         let each_minute = schedule_label_ru(&Schedule::new(ScheduleKind::Interval(
             IntervalMinutes::new(1).expect("valid interval"),
         )));
         assert_eq!(each_minute, "Каждую минуту");
+    }
+
+    /// S8 #2508 (К5), ветка Once: «Однажды DD.MM HH:MM» с ведущими нулями.
+    #[test]
+    fn schedule_label_ru_once() {
         let once = schedule_label_ru(&Schedule::new(ScheduleKind::Once {
             at: JstTime::new(9, 5).expect("valid time"),
             on: JstDate::new(7, 3).expect("valid date"),

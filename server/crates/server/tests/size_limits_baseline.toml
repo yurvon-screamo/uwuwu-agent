@@ -101,7 +101,7 @@
 "server/crates/usecase/src/error.rs" = 230
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 320
-"server/crates/usecase/src/naming.rs" = 680
+"server/crates/usecase/src/naming.rs" = 699
 "server/crates/usecase/src/pipeline/actions.rs" = 1500
 "server/crates/usecase/src/pipeline/analyst.rs" = 422
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 337
