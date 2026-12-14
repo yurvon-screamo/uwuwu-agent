@@ -550,6 +550,8 @@ pub(crate) fn tool_hub_on_boards(
             7,
             crons_state,
         )),
+        prs: None,
+        project_repos: std::collections::HashMap::new(),
     });
     (tools, aux)
 }

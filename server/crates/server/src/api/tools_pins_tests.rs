@@ -2076,6 +2076,8 @@ async fn session_export_compact_drops_reasoning_and_marks_truncation() {
         goals: base.goals.clone(),
         questions: base.questions.clone(),
         grep: base.grep.clone(),
+        prs: base.prs.clone(),
+        project_repos: base.project_repos.clone(),
     });
     let full = call(&tools, "session_export", json!({ "session": "ses_x" }))
         .await
@@ -3463,6 +3465,7 @@ fn return_form_every_descriptor_declares_form() {
         ("secret_get", "Returns a string:"),
         ("secret_delete", "Returns a string:"),
         ("secret_list", "Returns a string:"),
+        ("pr_status", "Returns a string:"),
     ];
     let catalog = super::tools::tool_descriptors();
     let tools = catalog.as_array().expect("каталог — массив");
