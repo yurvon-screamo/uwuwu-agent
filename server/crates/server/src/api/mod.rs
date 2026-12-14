@@ -9,6 +9,7 @@ mod mcp;
 pub(crate) mod oauth;
 pub(crate) mod public_docs;
 pub(crate) mod public_docs_assets;
+pub(crate) mod public_docs_split;
 mod text_input;
 mod tools;
 pub mod ui;

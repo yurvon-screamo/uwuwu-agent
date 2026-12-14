@@ -11,73 +11,12 @@
 #[allow(dead_code)]
 #[path = "../src/db/mod.rs"]
 mod db;
-/// Заглушка зеркала ui-роутов (#1531): стенд пробу БД не трогает UI.
+/// Зеркала соседних модулей http.rs — общий файл PG-харнессов (#2446 Low).
 #[allow(dead_code)]
-mod ui {
-    pub struct UiState {}
-    pub fn router(
-        _state: std::sync::Arc<super::http_api::AppState>,
-    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
-        axum::Router::new()
-    }
-}
-/// Заглушка зеркала web_ui-роутов (#2362).
+#[path = "common/http_mirror.rs"]
+mod mirror;
 #[allow(dead_code)]
-mod web_ui {
-    pub fn router(
-        _state: std::sync::Arc<super::http_api::AppState>,
-    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
-        axum::Router::new()
-    }
-}
-/// Заглушка зеркала вложений (#2374).
-#[allow(dead_code)]
-mod ui_attachments {
-    pub async fn serve_attachment() -> axum::response::Response {
-        axum::http::StatusCode::NOT_FOUND.into_response()
-    }
-    use axum::response::IntoResponse as _;
-}
-/// Заглушка зеркала oauth (#2383): AppState держит IpLimiter.
-#[allow(dead_code)]
-mod oauth {
-    pub type FileClientStore = oauth_as::store::MemoryStorage;
-    pub fn admin_router(
-        _state: std::sync::Arc<super::http_api::AppState>,
-    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
-        axum::Router::new()
-    }
-    pub struct IpLimiter {}
-    impl IpLimiter {
-        pub fn new<T>(_limit: u32, _window_ms: u64, _clock: std::sync::Arc<T>) -> Self {
-            Self {}
-        }
-    }
-    pub mod support {
-        pub struct FakeClock {}
-        impl FakeClock {
-            pub fn new(_start_ms: u64) -> Self {
-                Self {}
-            }
-        }
-    }
-}
-/// Заглушка зеркала login-роутов (#2366).
-#[allow(dead_code)]
-mod login {
-    pub fn router(
-        _state: std::sync::Arc<super::http_api::AppState>,
-    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
-        axum::Router::new()
-    }
-}
-/// Заглушка зеркала публичных роутов (#2446): стенд их не трогает.
-#[allow(dead_code)]
-mod public_docs {
-    pub fn router() -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
-        axum::Router::new()
-    }
-}
+use mirror::{login, oauth, public_docs, ui, ui_attachments, web_ui};
 #[allow(dead_code)]
 #[path = "../src/api/http.rs"]
 mod http_api;

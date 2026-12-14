@@ -2,7 +2,7 @@
 //! и без состояния, медиа-маршрут ассетов.
 
 use super::super::http::{router, AppState};
-use super::{slug_segment, split_guide};
+use super::super::public_docs_split::{slug_segment, split_guide};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
@@ -40,6 +40,12 @@ const FIXTURE: &str = "\
 ### Статья два
 
 тело два
+
+## Assets
+
+### Вложенная статья
+
+тело ассет-группы
 ";
 
 /// #2446: сплиттер на фикстуре — fence не режет, преамбула в первой
@@ -48,7 +54,7 @@ const FIXTURE: &str = "\
 fn split_fixture_pins() {
     let g = split_guide(FIXTURE);
     assert_eq!(g.title, "Заголовок гайда");
-    assert_eq!(g.articles.len(), 3, "статей: {}", g.articles.len());
+    assert_eq!(g.articles.len(), 4, "статей: {}", g.articles.len());
     let first = &g.articles[0];
     assert_eq!(first.slug, "группа-один/как-войти-в-первый-раз");
     assert_eq!(first.group, "Группа Один");
@@ -74,6 +80,7 @@ fn split_fixture_pins() {
     assert!(!first.body.contains("nope.png"), "{}", first.body);
     assert_eq!(g.articles[1].slug, "группа-один/как-войти-в-первый-раз-2");
     assert_eq!(g.articles[2].slug, "группа-два/статья-два");
+    assert_eq!(g.articles[3].slug, "assets-2/вложенная-статья");
     assert!(
         !g.articles[1].body.contains("преамбула"),
         "{}",
