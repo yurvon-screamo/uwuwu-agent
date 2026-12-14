@@ -15,7 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// То, чем один стенд отличается от другого: секции конфига и env сервера.
 pub struct StandOptions<'a> {
     /// Томл перед первой секцией: верхнеуровневые ключи (например,
-    /// `sweep_days`, `env_gc_hours`) или секции (например, `[quota]`).
+    /// `env_gc_hours`) или секции (например, `[quota]`).
     /// Пустая строка — дополнительных ключей/секций нет. Верхнеуровневые
     /// ключи обязаны стоять до первой секции — иначе распарсились бы
     /// в чужую таблицу. Маркер `{port}` заменяется на
@@ -304,8 +304,8 @@ pub async fn spawn_stand_tweaked(
     };
     let server_port = free_port();
     let mock_port = free_port();
-    // config_extra — до первой секции: верхнеуровневые ключи (sweep_days,
-    // env_gc_hours) и секции ([quota]) валидны только вне чужих таблиц.
+    // config_extra — до первой секции: верхнеуровневые ключи (env_gc_hours)
+    // и секции ([quota]) валидны только вне чужих таблиц.
     let executor_port = if opts.capture_sessions {
         capture_proxy(mock_port, dir.join("capture.jsonl")).await
     } else {

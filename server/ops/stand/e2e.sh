@@ -1122,7 +1122,6 @@ CONFIG_EGC="$RUN_DIR/config.egc.toml"
 cat > "$CONFIG_EGC" <<EOF
 mode = "live"
 poll_sec = 10
-sweep_days = 7
 env_gc_hours = 1
 env_gc_observe = false
 port = $PORT_SRV
