@@ -343,6 +343,59 @@ async fn task_close_missing_row_is_a_loud_error_without_mutations() {
 }
 
 #[tokio::test]
+async fn task_close_silent_done_of_empty_row_is_refused() {
+    // #2497 UC-1: pre-dev строка (пустые PR/Branch/результат) молча
+    // в Done не закрывается — громкий отказ с маркером и рецептом,
+    // доска не мутирована. Явное отклонение (причина) проводит.
+    let board = Arc::new(CloseBoard {
+        boards: vec![("B1".into(), vec![1]), ("B2".into(), vec![5])],
+        log: Mutex::default(),
+    });
+    let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: vec![
+            ("uwuwu".into(), "B1".into()),
+            ("demo-project".into(), "B2".into()),
+        ],
+        clock: Arc::new(FixedClock),
+        state: Arc::new(MemState(Mutex::default())),
+    };
+    use crate::tasks::write::TaskWriter;
+
+    let err = writer
+        .close(5, false)
+        .await
+        .expect_err("молчаливое Done пустой строки отказывается");
+    let err = err.to_string();
+    assert!(err.contains("#2497"), "отказ назван маркером: {err}");
+    assert!(err.contains("#5"), "отказ называет строку: {err}");
+    assert!(
+        err.contains("not_planned"),
+        "рецепт называет отклонение: {err}"
+    );
+    assert!(
+        board.log.lock().unwrap().is_empty(),
+        "отказ до мутаций — статус не тронут"
+    );
+
+    writer
+        .close_with_reason(5, false, Some("дубль волны"))
+        .await
+        .expect("явная причина проводит отклонение");
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == "status#5=Done"),
+        "строка закрыта с причиной"
+    );
+}
+
+#[tokio::test]
 async fn enrichment_failure_skips_row() {
     // отказ enrichment (#1163): строка пропущена тиком — решение по
     // невидимым ячейкам не принимается, дубль-спавн не случается

@@ -606,8 +606,22 @@ impl TaskBoardRepo for CloseBoard {
     async fn latest_comments(&self, _: u64) -> UsecaseResult<Vec<CommentRef>> {
         Ok(vec![])
     }
-    async fn read_issue(&self, _: &str, _: u64) -> UsecaseResult<crate::ports::IssueView> {
-        Err(crate::error::UsecaseError::Board("мок".into()))
+    async fn read_issue(&self, _: &str, n: u64) -> UsecaseResult<crate::ports::IssueView> {
+        // Гард молчаливого закрытия (#2497) читает строку одним
+        // read_issue: строка №1 несёт результат (легальный финиш),
+        // остальные — пустую тройку PR/Branch/результат.
+        Ok(crate::ports::IssueView {
+            task: Task::new(n, format!("строка {n}"), Status::Todo),
+            body: String::new(),
+            statement: String::new(),
+            result: if n == 1 {
+                "готово".to_string()
+            } else {
+                String::new()
+            },
+            comments: vec![],
+            comments_total: None,
+        })
     }
     async fn create_issue(
         &self,

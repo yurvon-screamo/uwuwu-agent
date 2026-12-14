@@ -2500,6 +2500,16 @@ async fn task_list_excludes_closed_unless_include_closed() {
     };
     let open_n = create("t: open row", true).await;
     let closed_n = create("t: closed row", true).await;
+    // Фикстура закрывает завершённую строку: результат (секция
+    // «Итог») обязателен — молчаливое Done пустой строки гард
+    // #2497 отказывает законно.
+    call(
+        &tools,
+        "task_body",
+        json!({ "project": "uwuwu", "number": closed_n, "body": "## Итог\n\nготово" }),
+    )
+    .await
+    .expect("result");
     call(
         &tools,
         "task_close",
