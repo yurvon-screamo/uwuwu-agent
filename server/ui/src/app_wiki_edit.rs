@@ -29,12 +29,14 @@ impl App {
         // Просмотр не должен показывать прежний документ под черновиком.
         st.doc = None;
         st.editing = Some(WikiEdit {
-            title: String::new(),
+            // Заголовок эталона нового документа (#2531 S7).
+            title: "Новый документ".into(),
             path: full,
             body: String::new(),
             expected_sha: None,
             move_from: None,
             is_new: true,
+            viewing_new: true,
             attach: Default::default(),
             error: None,
             saving: false,
@@ -51,6 +53,7 @@ impl App {
             expected_sha: Some(doc.blob_sha.clone()),
             move_from: Some(doc.slug.clone()),
             is_new: false,
+            viewing_new: false,
             attach: Default::default(),
             error: None,
             saving: false,
@@ -58,17 +61,68 @@ impl App {
     }
 
     pub(crate) fn wiki_main_pane(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
-        let editing = self.wiki_state(ctx).editing.is_some();
+        let editing = self.wiki_state(ctx).editing.as_ref().map(|e| e.viewing_new);
+        let viewing_new = editing.unwrap_or(false);
         egui::ScrollArea::vertical()
             .id_salt(format!("wiki_main_{ctx:?}"))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if editing {
+                if viewing_new {
+                    self.wiki_new_empty_view(ui, ctx);
+                } else if editing.is_some() {
                     self.wiki_edit_form(ui, ctx);
                 } else {
                     self.wiki_viewer(ui, ctx);
                 }
             });
+    }
+
+    /// Просмотр пустого нового документа эталона (#2531 S7):
+    /// относительный путь и заголовок, под ними курсивный
+    /// «Пустой документ»; карандаш открывает форму, корзина
+    /// отменяет черновик.
+    fn wiki_new_empty_view(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
+        let (path, title) = {
+            let st = self.wiki_state(ctx);
+            let Some(edit) = &st.editing else { return };
+            (edit.path.clone(), edit.title.clone())
+        };
+        let prefix = ctx.prefix(&self.project.clone());
+        let rel_path = path
+            .strip_prefix(&format!("{prefix}/"))
+            .unwrap_or(&path)
+            .to_string();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(rel_path)
+                    .size(12.0)
+                    .monospace()
+                    .color(theme::MINT),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (edit_clicked, delete_clicked) = widgets::icon_actions(
+                    ui,
+                    "Редактировать документ",
+                    "Удалить документ",
+                );
+                if edit_clicked {
+                    if let Some(e) = self.wiki_state_mut(ctx).editing.as_mut() {
+                        e.viewing_new = false;
+                    }
+                } else if delete_clicked {
+                    self.wiki_state_mut(ctx).editing = None;
+                }
+            });
+        });
+        ui.add_space(10.0);
+        ui.label(theme::heading(&title, 24.0, theme::TEXT));
+        ui.separator();
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new("Пустой документ")
+                .italics()
+                .color(theme::TEXT_DIM),
+        );
     }
 
     fn wiki_edit_form(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
@@ -78,6 +132,15 @@ impl App {
         };
         let can_save = !edit.title.trim().is_empty() && !edit.attach.is_busy() && !edit.saving;
         // Заголовок и путь — в две колонки, лишних подписей нет (S9 #2508).
+        // Поле «Путь» показывает относительный путь контекста
+        // (#2531 S7): внутренний префикс Projects/… сборке мока
+        // не принадлежит; сохранение возвращает полный слаг.
+        let prefix = ctx.prefix(&self.project.clone());
+        let mut rel_path = edit
+            .path
+            .strip_prefix(&format!("{prefix}/"))
+            .unwrap_or(&edit.path)
+            .to_string();
         ui.columns(2, |cols| {
             text_field(
                 &mut cols[0],
@@ -97,22 +160,25 @@ impl App {
                     enabled: true,
                     hint: "",
                 },
-                &mut edit.path,
+                &mut rel_path,
             );
         });
-        crate::fields::field(ui, "Содержимое", |ui, lab| {
-            let resp = ui.add(
-                egui::TextEdit::multiline(&mut edit.body)
-                    .desired_rows(12)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Содержимое документа..."),
-            );
-            let focused = resp.has_focus();
-            resp.labelled_by(lab);
-            if focused {
-                self.attach_focus = Some(ctx.attach_target());
-            }
-        });
+        if !rel_path.is_empty() {
+            edit.path = format!("{prefix}/{}", rel_path.trim_start_matches('/'));
+        }
+        // Лейбла «СОДЕРЖИМОЕ» у эталона нет (#2531 S7): доступное имя
+        // поля — только дереву доступности.
+        let resp = ui.add(
+            egui::TextEdit::multiline(&mut edit.body)
+                .desired_rows(12)
+                .desired_width(f32::INFINITY)
+                .hint_text("Содержимое документа..."),
+        );
+        let focused = resp.has_focus();
+        resp.accessible_name("Содержимое");
+        if focused {
+            self.attach_focus = Some(ctx.attach_target());
+        }
         self.wiki_edit_attachments(ui, ctx, &mut edit);
         if let Some(err) = &edit.error {
             ui.add_space(6.0);
@@ -148,12 +214,39 @@ impl App {
     fn wiki_edit_attachments(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, edit: &mut WikiEdit) {
         ui.add_space(10.0);
         ui.separator();
-        ui.label(
-            RichText::new("ВЛОЖЕНИЯ")
-                .monospace()
-                .size(12.0)
-                .color(theme::TEXT_DIM),
-        );
+        // Шапка вложений (#2531 S7): кнопка прикрепления — у правого
+        // края строки «ВЛОЖЕНИЯ» (скрепка + текст, как в эталоне).
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("ВЛОЖЕНИЯ")
+                    .monospace()
+                    .size(12.0)
+                    .color(theme::TEXT_DIM),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let btn = egui::Button::new(
+                    RichText::new("    Прикрепить файл или картинку")
+                        .color(theme::TEXT_DIM),
+                )
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .min_size(egui::vec2(0.0, 30.0));
+                let resp = ui.add(btn);
+                crate::icons::clip_icon_at(
+                    ui.painter(),
+                    egui::Rect::from_min_size(resp.rect.min, egui::vec2(16.0, 16.0))
+                        .translate(egui::vec2(6.0, 7.0)),
+                    16.0,
+                    theme::TEXT_DIM,
+                );
+                if resp.clicked() {
+                    self.attach_focus = Some(ctx.attach_target());
+                    #[cfg(target_arch = "wasm32")]
+                    crate::web_transport::open_file_picker(self.tx());
+                }
+            });
+        });
         ui.add_space(6.0);
         for (_, name, _) in &edit.attach.uploading {
             ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
@@ -178,13 +271,18 @@ impl App {
                             .corner_radius(egui::CornerRadius::same(4))
                             .inner_margin(egui::Margin::same(6))
                             .show(ui, |ui| {
-                                let glyph = if att.image { "IMG" } else { "FILE" };
-                                ui.label(
-                                    RichText::new(glyph)
-                                        .monospace()
-                                        .size(10.0)
-                                        .color(theme::MINT),
-                                );
+                                // Превью картинки/иконка файла (#2531 S7)
+                                // вместо текстовых «[IMG]»-строк.
+                                if att.image {
+                                    let url = crate::attach::absolute_url(&att.url);
+                                    ui.add(
+                                        egui::Image::from_uri(url)
+                                            .max_size(egui::vec2(44.0, 30.0))
+                                            .maintain_aspect_ratio(true),
+                                    );
+                                } else {
+                                    crate::icons::clip_icon(ui, 16.0, theme::SKY);
+                                }
                             });
                         ui.label(RichText::new(&att.name).color(theme::TEXT));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -203,11 +301,7 @@ impl App {
         if atts.is_empty() {
             ui.label(RichText::new("Ничего не прикреплено").color(theme::TEXT_DIM));
         }
-        if widgets::ghost_button(ui, "Прикрепить файл или картинку") {
-            self.attach_focus = Some(ctx.attach_target());
-            #[cfg(target_arch = "wasm32")]
-            crate::web_transport::open_file_picker(self.tx());
-        }
+        // Кнопка вложения живёт в шапке строки «ВЛОЖЕНИЯ» выше (S7).
         if let Some(snippet) = remove {
             edit.body = crate::wiki_links::strip_snippet(&edit.body, &snippet);
         }

@@ -34,19 +34,22 @@ impl App {
                                 self.login_panel(ui, true);
                             });
                         let edge = panel.response.rect.right();
-                        ui.painter().line_segment(
-                            [
-                                egui::pos2(edge, panel.response.rect.top()),
-                                egui::pos2(edge, panel.response.rect.bottom()),
-                            ],
-                            egui::Stroke::new(1.0, theme::BORDER),
-                        );
+                        let panel_rect = panel.response.rect;
                         let right_w = (total - left_w).max(0.0);
                         let (rect, _resp) =
                             ui.allocate_exact_size(egui::vec2(right_w, h), egui::Sense::hover());
                         // Орбы клипятся своей областью: на левую панель не лезут.
                         let painter = ui.painter().with_clip_rect(rect);
                         crate::backdrop::paint(&painter, rect);
+                        // Вертикальный 1px-разделитель панели — поверх
+                        // фона (#2531 S3): раньше фон перекрывал кромку.
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(edge, panel_rect.top()),
+                                egui::pos2(edge, panel_rect.bottom()),
+                            ],
+                            egui::Stroke::new(1.0, theme::BORDER),
+                        );
                     });
                 } else {
                     // Мобильная: форма сверху, квадрат орб ниже.
@@ -88,7 +91,7 @@ impl App {
                 });
             });
             if wide {
-                ui.add_space(((ui.available_height() - 24.0) / 2.0).clamp(12.0, 260.0));
+                ui.add_space((ui.available_height() - 24.0).max(12.0));
             } else {
                 ui.add_space(28.0);
             }
@@ -162,7 +165,7 @@ impl App {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("(!)").strong().color(theme::ERROR));
-                                ui.label(RichText::new(err.clone()).color(theme::TEXT));
+                                ui.label(RichText::new(err.clone()).color(theme::ERROR));
                             });
                         });
                 },
@@ -177,12 +180,13 @@ impl App {
         } else {
             ("Войти →", "Войти")
         };
-        // Полная ширина формы (min_size кнопки); доступное имя без
-        // стрелки — шаги кликают по «Войти».
+        // Полная ширина формы; доступное имя без стрелки — шаги
+        // кликают по «Войти». Кнопка всегда мятная эталона (#2531 S3):
+        // пустоту пароля гейтит клик, не серая заливка.
         let form_w = ui.available_width();
         let clicked =
-            widgets::primary_button_enabled_wide(ui, text, can, Some(name), false, form_w);
-        if clicked || (enter && can) {
+            widgets::primary_button_enabled_wide(ui, text, true, Some(name), false, form_w);
+        if (clicked && can) || (enter && can) {
             self.submit_login();
         }
     }
@@ -652,8 +656,14 @@ impl App {
                     .id_salt("projects_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Контейнер max-w-5xl эталона (S4 #2508).
-                        let w = ui.available_width().min(1024.0);
+                        // Контейнер max-w-5xl эталона; мобильные поля
+                        // px-4 (#2531 S2) — заголовок не липнет к краю.
+                        let avail = ui.available_width();
+                        let w = if avail < 620.0 {
+                            (avail - 32.0).max(160.0)
+                        } else {
+                            avail.min(1024.0)
+                        };
                         let side = ((ui.available_width() - w) / 2.0).max(0.0);
                         ui.horizontal_top(|ui| {
                             ui.add_space(side);
@@ -685,7 +695,9 @@ impl App {
                             .color(theme::TEXT_DIM),
                     );
                 });
-                ui.add_space(16.0);
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(14.0);
                 if n == 0 {
                     self.projects_empty(ui);
                 } else {
@@ -725,7 +737,50 @@ impl App {
 }
 
 /// Карточка проекта: клик по всей площади открывает проект.
+/// Метрики — одной горизонтальной строкой перед стрелкой
+/// (#2531 S3): «N требуют внимания» красным, «N в работе» и имя
+/// устройства голубым #7eb6f7, остальные приглушённо; на мобильном
+/// строка метрик — под описанием слева.
 fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
+    fn metrics(ui: &mut egui::Ui, p: &crate::api::ProjectRow) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            if p.needs_attention_count > 0 {
+                ui.label(
+                    RichText::new(widgets::plural(
+                        p.needs_attention_count.max(0) as usize,
+                        "требует внимания",
+                        "требуют внимания",
+                        "требуют внимания",
+                    ))
+                    .size(12.0)
+                    .color(theme::ERROR),
+                );
+            }
+            ui.label(
+                RichText::new(format!("{} в работе", p.in_work_count))
+                    .size(12.0)
+                    .color(theme::SKY),
+            );
+            ui.label(
+                RichText::new(widgets::plural(
+                    p.total_count.max(0) as usize,
+                    "задача",
+                    "задачи",
+                    "задач",
+                ))
+                .size(12.0)
+                .color(theme::TEXT_DIM),
+            );
+            if let Some(rel) =
+                p.last_activity_ms
+                    .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
+            {
+                ui.label(RichText::new(rel).size(12.0).color(theme::TEXT_DIM));
+            }
+        });
+    }
+    let narrow = ui.available_width() < 620.0;
     let inner = egui::Frame::new()
         .fill(theme::SURFACE)
         .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -733,73 +788,54 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
         .corner_radius(egui::CornerRadius::same(4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("◈").monospace().color(theme::MINT));
-                        ui.label(RichText::new(&p.name).strong().color(theme::TEXT));
-                        if let Some(device) = &p.device {
-                            crate::icons::monitor_icon(ui, 16.0);
-                            ui.label(
-                                RichText::new(device.clone())
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                        }
-                    });
-                    if !p.description.is_empty() {
-                        ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
-                    }
+            let header = |ui: &mut egui::Ui| {
+                ui.label(RichText::new("◈").monospace().color(theme::MINT));
+                ui.label(theme::heading(&p.name, 16.0, theme::TEXT));
+                if let Some(device) = &p.device {
+                    crate::icons::monitor_icon(ui, 16.0);
+                    ui.label(
+                        RichText::new(device.clone())
+                            .monospace()
+                            .size(12.0)
+                            .color(theme::SKY),
+                    );
+                }
+            };
+            if narrow {
+                ui.horizontal(|ui| {
+                    header(ui);
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            ui.label(RichText::new("→").color(theme::TEXT_DIM));
+                        },
+                    );
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("→").color(theme::TEXT_DIM));
-                    ui.add_space(12.0);
+                if !p.description.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
+                }
+                ui.add_space(8.0);
+                metrics(ui, p);
+            } else {
+                ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        let right = egui::Layout::right_to_left(egui::Align::Min);
-                        if p.needs_attention_count > 0 {
-                            ui.with_layout(right, |ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} требуют внимания",
-                                        p.needs_attention_count
-                                    ))
-                                    .size(12.0)
-                                    .color(theme::ERROR),
-                                );
-                            });
-                        }
-                        ui.with_layout(right, |ui| {
-                            ui.label(
-                                RichText::new(format!("{} в работе", p.in_work_count))
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                        });
-                        ui.with_layout(right, |ui| {
-                            // plural уже возвращает «N задач» целиком.
-                            ui.label(
-                                RichText::new(widgets::plural(
-                                    p.total_count.max(0) as usize,
-                                    "задача",
-                                    "задачи",
-                                    "задач",
-                                ))
-                                .size(12.0)
-                                .color(theme::TEXT_DIM),
-                            );
-                        });
-                        if let Some(rel) = p
-                            .last_activity_ms
-                            .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
-                        {
-                            ui.with_layout(right, |ui| {
-                                ui.label(RichText::new(rel).size(12.0).color(theme::TEXT_DIM));
-                            });
+                        ui.horizontal(|ui| header(ui));
+                        if !p.description.is_empty() {
+                            ui.add_space(2.0);
+                            ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
                         }
                     });
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            ui.label(RichText::new("→").color(theme::TEXT_DIM));
+                            ui.add_space(16.0);
+                            metrics(ui, p);
+                        },
+                    );
                 });
-            });
+            }
             false
         });
     inner.response.interact(egui::Sense::click()).clicked()

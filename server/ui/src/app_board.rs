@@ -152,7 +152,7 @@ impl App {
     }
 
     /// Карточка строки доски: рамка + мета; возвращает клик.
-    fn board_card(ui: &mut egui::Ui, t: &TaskRow) -> bool {
+    fn board_card(ui: &mut egui::Ui, t: &TaskRow, in_detail: bool) -> bool {
         // Ширина карточки = ширина колонки/стека минус рамка и поля (#2368):
         // без явного ограничения Frame растягивается по самому длинному
         // слову заголовка и уезжает за край на узком экране.
@@ -163,10 +163,11 @@ impl App {
         let danger = t.status == "Needs attention";
         let (fill, stroke_c) = if danger {
             (
-                // Оттенок колонки внимания — к эталонному (28,30,35):
-                // краснит рамкой, а не заливкой (A4 #2425).
-                egui::Color32::from_rgba_unmultiplied(34, 28, 30, 195),
-                theme::alpha(theme::ERROR, 170),
+                // Карточка «Требует внимания» эталона (#2531 S3):
+                // рамка border-error/40 + лёгкая красная тонировка
+                // фона вместо сплошной красной заливки/рамки.
+                theme::alpha(theme::ERROR, 24),
+                theme::alpha(theme::ERROR, 102),
             )
         } else {
             (theme::alpha(theme::SURFACE, 195), theme::BORDER)
@@ -233,18 +234,21 @@ impl App {
                             RichText::new(crate::widgets::soft_breaks(&t.title)),
                         );
                     }
-                    // Строка этапа синим под заголовком (S5 #2508).
-                    let stage = t
-                        .stage_slot
-                        .as_deref()
-                        .map(stage_label)
-                        .or_else(|| stage_slot_of(&t.status).map(stage_label));
+                    // Строка этапа синим под заголовком — только в
+                    // свёрнутой колонке (#2531 S3): в detail заголовок
+                    // подколонки и есть стадия, дубль убран.
+                    let stage = if in_detail {
+                        None
+                    } else {
+                        t.stage_slot
+                            .as_deref()
+                            .map(stage_label)
+                            .or_else(|| stage_slot_of(&t.status).map(stage_label))
+                    };
                     if let Some(stage) = stage {
                         ui.label(RichText::new(stage).small().color(theme::SKY));
+                        ui.add_space(2.0);
                     }
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.add_space(4.0);
                     // Нижняя таблица свойств (S5 #2508): без пилюль.
                     let prio_raw = if t.priority.is_empty() {
                         "medium"
@@ -258,21 +262,34 @@ impl App {
                         &t.complexity
                     };
                     let (clabel, _) = theme::complexity_pill(cx_raw);
+                    // justify-between эталона (#2531 S3): метка слева
+                    // серым, точка+значение справа; двоеточий и
+                    // линии-разделителя в макете нет (пин S0).
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Приоритет:").small().color(theme::TEXT_DIM));
-                        ui.label(RichText::new("•").small().color(ppill.fg));
-                        ui.label(
-                            RichText::new(lower_first(plabel))
-                                .small()
-                                .color(theme::TEXT),
+                        ui.label(RichText::new("Приоритет").small().color(theme::TEXT_DIM));
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    RichText::new(lower_first(plabel))
+                                        .small()
+                                        .color(theme::TEXT),
+                                );
+                                ui.label(RichText::new("•").small().color(ppill.fg));
+                            },
                         );
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Сложность:").small().color(theme::TEXT_DIM));
-                        ui.label(
-                            RichText::new(lower_first(clabel))
-                                .small()
-                                .color(theme::TEXT),
+                        ui.label(RichText::new("Сложность").small().color(theme::TEXT_DIM));
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    RichText::new(lower_first(clabel))
+                                        .small()
+                                        .color(theme::TEXT),
+                                );
+                            },
                         );
                     });
                 });
@@ -327,80 +344,71 @@ impl App {
         detail: bool,
         work_toggle: bool,
     ) -> bool {
+        // Шапка колонки (#2531 S3): имя + бейдж «N ⇕»/«Свернуть ×»
+        // инлайн (эталон board_expanded), счётчик plain справа.
+        // Красная точка опасности — 6px кружком пейтером, заголовок
+        // не переносится (Truncate) ни на узкой ширине.
         let danger = name == "Требует внимания";
-        let title = if danger {
-            format!("● {name}")
-        } else {
-            name.to_string()
-        };
-        // Резерв справа: plain-счётчик, а с переключателем — его подпись.
-        let right_w = if work_toggle && !detail {
-            44.0
-        } else if work_toggle {
-            86.0
-        } else {
-            10.0 + 8.0 * count.to_string().len() as f32
-        };
-        let title_w = (col.available_width() - right_w - 8.0).max(60.0);
         let mut toggled = false;
-        // Grid, а не horizontal со scope (#2443, доказано снимком
-        // board-detail): scope с set_max_width внутри horizontal_top
-        // растягивал счётчик на весь рост колонки. Ячейка Grid
-        // с set_width враппит заголовок честно.
-        egui::Grid::new(("column_header", name))
-            .num_columns(2)
-            .spacing([8.0, 0.0])
-            .show(col, |col| {
-                col.scope(|col| {
-                    col.set_width(title_w);
-                    let resp = col.add(
-                        egui::Label::new(RichText::new(title).strong().color(if danger {
-                            theme::ERROR
-                        } else {
-                            theme::TEXT
-                        }))
-                        .wrap_mode(egui::TextWrapMode::Wrap),
-                    );
-                    if danger {
-                        resp.on_hover_text(name);
-                    }
-                });
-                col.horizontal(|col| {
-                    if work_toggle {
-                        // Счётчик plain-текстом перед переключателем.
-                        col.label(RichText::new(count.to_string()).color(if danger {
-                            theme::ERROR
-                        } else {
-                            theme::TEXT_DIM
-                        }));
-                        let (label, accessible) = if detail {
-                            ("Свернуть", "Свернуть этапы")
-                        } else {
-                            ("↕", "Развернуть этапы")
-                        };
-                        // Развёрнутое состояние — шеврон пейтером перед
-                        // текстом (L4 раунда 2): глиф ⤡ в шрифте — тофу.
-                        if detail {
-                            crate::icons::chevron_icon(col, 14.0, true);
-                        }
-                        let btn =
-                            egui::Button::new(RichText::new(label).color(theme::MINT).small())
-                                .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                                .corner_radius(egui::CornerRadius::same(4));
-                        if col.add(btn).accessible_name(accessible).clicked() {
-                            toggled = true;
-                        }
+        col.horizontal_top(|col| {
+            if danger {
+                let (rect, _) =
+                    col.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                let c = egui::pos2(
+                    rect.left() + 3.0,
+                    col.cursor().min.y + 7.0,
+                );
+                col.painter().circle_filled(c, 3.0, theme::ERROR);
+                col.add_space(3.0);
+            }
+            let title_color = if danger { theme::ERROR } else { theme::TEXT };
+            let reserve = 26.0 + 8.0 * count.to_string().len() as f32;
+            let title_w = (col.available_width() - reserve - 70.0).max(56.0);
+            let resp = col.allocate_ui_with_layout(
+                egui::vec2(title_w, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |col| {
+                    let wrap = if danger {
+                        egui::TextWrapMode::Truncate
                     } else {
-                        col.label(RichText::new(count.to_string()).color(if danger {
-                            theme::ERROR
-                        } else {
-                            theme::TEXT_DIM
-                        }));
-                    }
-                });
-                col.end_row();
+                        egui::TextWrapMode::Wrap
+                    };
+                    col.add(
+                        egui::Label::new(theme::heading(name, 14.0, title_color))
+                            .wrap_mode(wrap),
+                    )
+                },
+            );
+            if danger {
+                resp.inner.on_hover_text(name);
+            }
+            if work_toggle {
+                let (label, accessible) = if detail {
+                    ("Свернуть ×".to_string(), "Свернуть этапы")
+                } else {
+                    (format!("{count} ⇕"), "Развернуть этапы")
+                };
+                let btn = egui::Button::new(
+                    RichText::new(label)
+                        .monospace()
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                )
+                .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(3));
+                if col.add(btn).accessible_name(accessible).clicked() {
+                    toggled = true;
+                }
+            }
+            col.with_layout(egui::Layout::right_to_left(egui::Align::Center), |col| {
+                col.label(RichText::new(count.to_string()).color(if danger {
+                    theme::ERROR
+                } else {
+                    theme::TEXT_DIM
+                }));
             });
+        });
         toggled
     }
 
@@ -442,7 +450,7 @@ impl App {
                     ),
                 );
                 ui.add_space(8.0);
-                clicked = Self::column_cards(ui, salt, rows, fill_height);
+                clicked = Self::column_cards(ui, salt, rows, fill_height, detail);
             });
         (clicked, toggled)
     }
@@ -454,6 +462,7 @@ impl App {
         salt: String,
         rows: &[TaskRow],
         fill_height: bool,
+        in_detail: bool,
     ) -> Option<i64> {
         let mut clicked: Option<i64> = None;
         ScrollArea::vertical()
@@ -478,7 +487,7 @@ impl App {
                     ui.add_space(16.0);
                 }
                 for t in rows {
-                    if Self::board_card(ui, t) {
+                    if Self::board_card(ui, t, in_detail) {
                         clicked = Some(t.number);
                     }
                     ui.add_space(8.0);
@@ -590,6 +599,11 @@ impl App {
         // Телефонная ширина (S5 #2508): горизонтальная карусель
         // колонок — следующая выглядывает из-под края. Планшетная зона
         // (C4 #2421, эталон board_tablet): две колонки сеткой стеком.
+        // Ультра-узкий экран board-300 (#2531 S3): вертикальный стек
+        // колонок на всю ширину; 340..560 — карусель board-mobile.
+        if ui.available_width() < 340.0 {
+            return self.board_stack(ui, columns_data, detail);
+        }
         if ui.available_width() < 560.0 {
             let col_w = (ui.available_width() * 0.85).clamp(140.0, 340.0);
             return self.board_detail_scroll(ui, columns_data, detail, col_w);

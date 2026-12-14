@@ -98,42 +98,25 @@ impl App {
                         },
                         &mut self.new_task.complexity,
                     );
-                    // Автомерж — чекбокс с текстом в строке сложности (S6 #2508,
-                    // Low #2508-ревью): текст у чекбокса, не отдельной подписью.
+                    // Автомерж — чекбокс в прямоугольном контейнере
+                    // эталона (#2531 S1/S6): рамка на всю ширину
+                    // колонки, мятная заливка при выборе.
                     cols[1].add_space(18.0);
-                    let resp = cols[1]
-                        .checkbox(
-                            &mut self.new_task.automerge,
-                            "Автомерж после прохождения гейтов",
-                        )
-                        .accessible_name("Автомерж");
-                    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    widgets::checkbox_row(
+                        &mut cols[1],
+                        &mut self.new_task.automerge,
+                        "Автомерж после прохождения гейтов",
+                        "Автомерж",
+                    );
                 });
                 // Режим постановки — взаимоисключающие радио-карточки (S6 #2508).
                 widgets::field_label(ui, "Режим постановки");
                 ui.add_space(4.0);
                 mode_cards(ui, &mut self.new_task.mode);
                 ui.add_space(12.0);
-                // Кнопка вложения — в шапке секции, не под полем (Low #2508-ревью).
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("ВЛОЖЕНИЯ К ПОСТАНОВКЕ")
-                            .monospace()
-                            .size(11.0)
-                            .color(theme::TEXT_DIM),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::ghost_button(ui, "Прикрепить файл или картинку")
-                        {
-                            self.attach_focus = Some(crate::attach::AttachTarget::NewStatement);
-                            // tx из готового контекста: self.tx() внутри
-                            // замыкания модалки wasm-сборку не компилирует.
-                            #[cfg(target_arch = "wasm32")]
-                            crate::web_transport::open_file_picker(attach_ctx.tx.clone());
-                        }
-                    });
-                });
-                ui.add_space(4.0);
+                // Порядок эталона (#2531 S6): ПОСТАНОВКА (моноширинно),
+                // под ней «ВЛОЖЕНИЯ К ПОСТАНОВКЕ» со скрепкой-пикером
+                // справа и чипами вложений — заголовок внутри виджета.
                 field(ui, "Постановка", |ui, _lab| {
                     crate::attach::attach_field_widget(
                         ui,
@@ -146,9 +129,9 @@ impl App {
                             hint: "Опишите задачу: контекст, цель, критерии готовности",
                             rows: 5,
                             height: Some(180.0),
-                            mono: false,
-                            // Кнопка — в шапке секции выше; здесь только поле и чипы.
-                            attach_button: false,
+                            mono: true,
+                            attach_button: true,
+                            header: Some("ВЛОЖЕНИЯ К ПОСТАНОВКЕ"),
                         },
                     );
                 });
@@ -206,7 +189,7 @@ impl App {
                     EnumFieldCfg {
                         label: "Статус",
                         id: "goal_status",
-                        opts: &[("open", "Активна"), ("closed", "Достигнута")],
+                        opts: &[("open", "В работе"), ("closed", "Достигнута")],
                         enabled: true,
                     },
                     &mut self.goal_modal.status,
@@ -235,6 +218,7 @@ impl App {
                             height: Some(120.0),
                             mono: false,
                             attach_button: false,
+                            header: None,
                         },
                     );
                 });
@@ -339,6 +323,7 @@ impl App {
                             height: Some(120.0),
                             mono: true,
                             attach_button: false,
+                            header: None,
                         },
                     );
                 });
@@ -504,7 +489,9 @@ impl App {
                     if delete {
                         "Причина удаления"
                     } else {
-                        "Укажите причину"
+                        // Лейбл эталона пикера (#2531 S4): «ПРИЧИНА»,
+                        // не «УКАЖИТЕ ПРИЧИНУ».
+                        "Причина"
                     },
                     |ui, _lab| {
                         crate::attach::attach_field_widget(
@@ -520,6 +507,7 @@ impl App {
                                 height: Some(110.0),
                                 mono: false,
                                 attach_button: false,
+                                header: None,
                             },
                         );
                     },
@@ -553,7 +541,7 @@ impl App {
     /// Заголовок модалки причины по действию: удаление — с номером (E4).
     fn reason_title(&self) -> String {
         match self.reason_modal.action.as_str() {
-            "delete" => format!("Удалить задачу №{}", self.reason_modal.number),
+            "delete" => format!("Удалить задачу #{}", self.reason_modal.number),
             a if a.starts_with("status:") => "Причина выхода из Требует внимания".to_string(),
             _ => "Вернуть в работу".to_string(),
         }
@@ -651,8 +639,8 @@ impl App {
     /// не должен выглядеть как редактируемый инпут.
     fn reason_delete_card(ui: &mut egui::Ui, number: i64, title: Option<&str>) {
         if let Some(title) = title {
-            crate::widgets::field_label(ui, "Удаляемая задача");
-            ui.add_space(4.0);
+            // Лейбла «УДАЛЯЕМАЯ ЗАДАЧА» нет (#2531 S6): плашка на
+            // всю ширину модалки (w-full эталона).
             // «#N» и название в рамке read-only (S7 #2508).
             egui::Frame::new()
                 .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
@@ -660,6 +648,7 @@ impl App {
                 .corner_radius(egui::CornerRadius::same(4))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     ui.label(
                         egui::RichText::new(format!("#{number}"))
                             .monospace()
@@ -730,6 +719,10 @@ impl App {
 /// мятная точка и рамка, доступные имена прежних чекбоксов
 /// сохранены для сценарных шагов модалки.
 fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
+    // Карточки эталона (#2531 S6): одна строка «радио + подпись»,
+    // подзаголовков нет (прежние моноширинные подписи раздували
+    // карточки и ломали выравнивание). Видимая подпись — эталонная;
+    // доступное имя прежнее для сценарных шагов.
     let cards: [(TaskMode, &str, &str, &str); 3] = [
         (
             TaskMode::Normal,
@@ -739,7 +732,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         ),
         (
             TaskMode::Direct,
-            "Прямая",
+            "Прямая (сразу в работу)",
             "сразу в работу",
             "Прямая задача (сразу в работе)",
         ),
@@ -759,11 +752,12 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                       accessible: &str| {
         let selected = *mode == *value;
         let stroke_c = if selected { theme::MINT } else { theme::BORDER };
+        let _ = subtitle;
         let frame = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, stroke_c))
             .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(10))
+            .inner_margin(egui::Margin::symmetric(10, 7))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let dot = if selected { "●" } else { "○" };
@@ -774,18 +768,12 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                     };
                     ui.label(RichText::new(dot).color(dot_c));
                     let resp = ui
-                        .selectable_label(false, RichText::new(title).strong().color(theme::TEXT))
+                        .selectable_label(false, RichText::new(title).color(theme::TEXT))
                         .accessible_name(accessible);
                     if resp.clicked() {
                         *mode = *value;
                     }
                 });
-                // Подзаголовок переносится по ширине карточки:
-                // иначе длинный текст растягивал окно за кламп (320pt).
-                crate::widgets::wrap_label(
-                    ui,
-                    RichText::new(subtitle).small().color(theme::TEXT_DIM),
-                );
             });
         if frame.response.interact(egui::Sense::click()).clicked() {
             *mode = *value;

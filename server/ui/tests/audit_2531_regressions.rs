@@ -7,6 +7,17 @@
 mod common;
 
 use common::{seed_for_screen, UiTest};
+use egui_kittest::kittest::Queryable;
+
+/// Прямоугольник ПЕРВОГО узла по подстроке метки (списки дают
+/// несколько одноимённых узлов — get_by_* паникует).
+fn first_rect(ui: &UiTest, needle: &str) -> egui::Rect {
+    ui.harness
+        .query_all_by_label_contains(needle)
+        .next()
+        .unwrap_or_else(|| panic!("узел «{needle}» не найден"))
+        .rect()
+}
 
 /// S5: текст ошибки логина — серверная форма контракта («Неверный
 /// логин или пароль») + остаток из attempts_left с плюрализацией;
@@ -96,8 +107,8 @@ fn board_card_property_table_has_no_colons_and_right_aligned_values() {
         !ui.has_label_contains("Сложность:"),
         "двоеточия в подписи таблицы эталон не имеет"
     );
-    let label = ui.rect_contains("Приоритет");
-    let value = ui.rect_contains("средний");
+    let label = first_rect(&ui, "Приоритет");
+    let value = first_rect(&ui, "средний");
     assert!(
         value.left() > label.left() + 40.0,
         "значение свойства — по правому краю: метка {label:?}, значение {value:?}"
@@ -181,9 +192,15 @@ fn schedule_chip_shows_raw_cron_expression() {
         ui.has_label_contains("daily 03:00"),
         "чип — сырое cron-выражение"
     );
+    // Человеческая подпись — соседним текстом в скобках, как в
+    // эталоне schedule_mobile («(Каждые 15 мин)» у чипа), не чипом.
     assert!(
-        !ui.has_label_contains("Каждый день 03:00"),
-        "русская подпись чипом не показывается"
+        ui.has_label_contains("(Каждый день 03:00)"),
+        "подпись в скобках рядом с чипом — как в эталоне"
+    );
+    assert!(
+        !ui.has_label("Каждый день 03:00"),
+        "чип не подменён русской подписью"
     );
     assert!(
         !ui.has_label_contains("Агент:"),
@@ -224,8 +241,8 @@ fn devices_mobile_icon_order_edit_before_disconnect() {
     let mut ui = UiTest::new(egui::vec2(390.0, 884.0));
     ui.seed(|app| seed_for_screen(app, "devices"));
     ui.settle();
-    let edit = ui.rect_contains("Редактировать устройство:").center().x;
-    let del = ui.rect_contains("Отключить устройство:").center().x;
+    let edit = first_rect(&ui, "Редактировать устройство:").center().x;
+    let del = first_rect(&ui, "Отключить устройство:").center().x;
     assert!(
         edit < del,
         "✎ левее 🗑 на мобильном: edit@{edit} del@{del}"
@@ -239,7 +256,7 @@ fn row_icons_edit_left_of_delete_on_desktop() {
     let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
     ui.seed(|app| seed_for_screen(app, "schedule"));
     ui.settle();
-    let edit = ui.rect_contains("Редактировать расписание:").center().x;
-    let del = ui.rect_contains("Удалить расписание:").center().x;
+    let edit = first_rect(&ui, "Редактировать расписание:").center().x;
+    let del = first_rect(&ui, "Удалить расписание:").center().x;
     assert!(edit < del, "✎ левее 🗑: edit@{edit} del@{del}");
 }

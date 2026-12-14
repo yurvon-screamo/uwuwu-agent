@@ -391,10 +391,14 @@ pub fn actor_icon(ui: &mut egui::Ui, kind: &str, size: f32, tint: Color32) {
 /// Скрепка вложений (#2531 S4/S7): кнопка прикрепления эталона.
 pub fn clip_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    clip_icon_at(ui.painter(), rect, size, color);
+}
+
+/// Скрепка пейтером в готовом прямоугольнике (иконка внутри кнопки).
+pub fn clip_icon_at(p: &egui::Painter, rect: egui::Rect, size: f32, color: Color32) {
     let unit = size / 24.0;
     let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
     let stroke = Stroke::new(1.6 * unit.max(0.6), color);
-    let p = ui.painter();
     for i in 0..8 {
         let a0 = (i as f32 / 8.0) * std::f32::consts::TAU;
         let a1 = ((i + 1) as f32 / 8.0) * std::f32::consts::TAU;
@@ -403,6 +407,27 @@ pub fn clip_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
     }
     p.line_segment([at(13.0, 14.0), at(13.0, 6.0)], stroke);
     p.line_segment([at(13.0, 6.0), at(16.0, 6.0)], stroke);
+}
+
+/// Иконка картинки вложений/дерева (#2531 S7): рамка, гора и солнце
+/// тонкими штрихами (мятная — картинка, как в эталоне).
+pub fn image_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), color);
+    let p = ui.painter();
+    p.rect_stroke(
+        egui::Rect::from_min_max(at(3.0, 4.0), at(21.0, 20.0)),
+        CornerRadius::same(2),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    p.line_segment([at(3.0, 16.0), at(9.0, 10.0)], stroke);
+    p.line_segment([at(9.0, 10.0), at(13.0, 14.0)], stroke);
+    p.line_segment([at(13.0, 14.0), at(16.0, 11.0)], stroke);
+    p.line_segment([at(16.0, 11.0), at(21.0, 17.0)], stroke);
+    p.line_segment([at(15.5, 7.5), at(17.5, 7.5)], stroke);
 }
 
 /// Щит с галочкой модалки секрета (#2531 S8, эталон oauth_client_secret).

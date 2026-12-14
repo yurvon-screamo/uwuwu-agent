@@ -69,10 +69,12 @@ pub fn pill_dim() -> Pill {
 /// KIND_OPTIONS/PRIORITY_OPTIONS/COMPLEXITY_OPTIONS (app.rs), пин —
 /// тест options_match_pill_labels в app.rs.
 pub fn priority_pill(priority: &str) -> (&'static str, Pill) {
+    // Точка среднего приоритета доски — голубая #7eb6f7 эталона
+    // (#2531 S3; прежний серый pill_dim расходился с макетом).
     match priority {
         "high" => ("Высокий", pill(ERROR)),
-        "low" => ("Низкий", pill(SKY)),
-        _ => ("Средний", pill_dim()),
+        "low" => ("Низкий", pill_dim()),
+        _ => ("Средний", pill(SKY)),
     }
 }
 

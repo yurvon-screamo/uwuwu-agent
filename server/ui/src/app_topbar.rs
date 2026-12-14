@@ -40,6 +40,11 @@ impl App {
         // рамка, поля кнопки меньше дефолтных (scoped-стиль, #2370).
         ui.scope(|ui| {
             let style = ui.style_mut();
+            // Открытый попап: у триггера активная мятная рамка (S3).
+            if self.project_selector_open {
+                style.visuals.widgets.inactive.bg_stroke =
+                    egui::Stroke::new(1.0, theme::MINT);
+            }
             style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::FIELD_BG, 235);
             style.visuals.widgets.inactive.weak_bg_fill = theme::alpha(theme::FIELD_BG, 235);
             style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER);
@@ -141,6 +146,22 @@ impl App {
     /// Кнопка возврата на общий список проектов (#2416): рамка и
     /// стрелка макета «← Проекты» (S2 #2508).
     fn projects_button(&mut self, ui: &mut egui::Ui) {
+        // Узкая ширина (#2531 S2): компактная квадратная «←» вместо
+        // полной текстовой — эталон мобильного топбара.
+        if ui.available_width() < 620.0 {
+            let btn = egui::Button::new(RichText::new("←").color(theme::TEXT))
+                .fill(theme::alpha(theme::FIELD_BG, 235))
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .min_size(egui::vec2(34.0, 34.0));
+            if ui.add(btn).accessible_name("Проекты").clicked() {
+                self.screen = Screen::Projects;
+                self.project_selector_open = false;
+                self.card = None;
+                self.refresh_projects();
+            }
+            return;
+        }
         let btn = egui::Button::new(RichText::new("← Проекты").color(theme::TEXT))
             .fill(theme::alpha(theme::FIELD_BG, 235))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -152,6 +173,48 @@ impl App {
             self.card = None;
             self.refresh_projects();
         }
+    }
+
+    /// Вкладки равномерной строкой на всю ширину (мобильный топбар).
+    fn tabs_row_spread(&mut self, ui: &mut egui::Ui) {
+        let total = ui.available_width();
+        let cell = total / 4.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (tab, name) in [
+                (Tab::Board, "Доска"),
+                (Tab::Goals, "Цели"),
+                (Tab::Schedule, "Расписание"),
+                (Tab::Docs, "Документация"),
+            ] {
+                let active = self.tab == tab;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(cell, 0.0),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        let text = RichText::new(name)
+                            .color(if active { theme::TEXT } else { theme::TEXT_DIM });
+                        let btn = egui::Button::new(text)
+                            .fill(if active {
+                                theme::SURFACE_HIGH
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(egui::CornerRadius::same(4));
+                        if ui.add(btn).clicked() {
+                            self.tab = tab;
+                            match tab {
+                                Tab::Board => self.refresh_board(),
+                                Tab::Goals => self.refresh_goals(),
+                                Tab::Schedule => self.refresh_crons(),
+                                Tab::Docs => {}
+                            }
+                        }
+                    },
+                );
+            }
+        });
     }
 
     fn new_task_button(&mut self, ui: &mut egui::Ui) {
@@ -238,21 +301,37 @@ impl App {
                                 },
                             );
                         });
-                        // Вторая строка — вкладки целиком (#2414): «Документация»
-                        // не выталкивает кнопку действия за экран.
-                        ui.horizontal_wrapped(|ui| {
-                            self.tabs_row(ui);
-                        });
+                        ui.separator();
+                        // Вторая строка — вкладки равномерно по ширине
+                        // (#2531 S2, эталон мобильного топбара).
+                        self.tabs_row_spread(ui);
                     });
                     return;
                 }
-                ui.horizontal(|ui| {
-                    self.projects_button(ui);
-                    self.project_combo(ui);
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| self.tabs_row(ui));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.new_task_button(ui);
+                // Планшетный диапазон (700px, #2531 S3): компактные
+                // вкладки в одну строку — «+ Новая задача» больше
+                // не наезжает на «Документацию».
+                let compact = ui.available_width() < 900.0;
+                ui.scope(|ui| {
+                    if compact {
+                        let st = ui.style_mut();
+                        st.spacing.button_padding = egui::vec2(6.0, 5.0);
+                        st.text_styles.insert(
+                            egui::TextStyle::Button,
+                            egui::FontId::proportional(13.0),
+                        );
+                    }
+                    ui.horizontal(|ui| {
+                        self.projects_button(ui);
+                        self.project_combo(ui);
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| self.tabs_row(ui));
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                self.new_task_button(ui);
+                            },
+                        );
                     });
                 });
             });
@@ -267,7 +346,7 @@ fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<Str
     for p in names {
         let is_current = p == current;
         let fill = if is_current {
-            theme::SURFACE_HIGHEST
+            theme::SURFACE_HIGH
         } else {
             egui::Color32::TRANSPARENT
         };
@@ -281,7 +360,11 @@ fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<Str
                 ui.horizontal(|ui| {
                     let item = egui::RichText::new(format!("◈ {p}"))
                         .monospace()
-                        .color(theme::TEXT);
+                        .color(if is_current {
+                            theme::MINT
+                        } else {
+                            theme::TEXT
+                        });
                     label_clicked = ui.selectable_label(false, item).clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if is_current {

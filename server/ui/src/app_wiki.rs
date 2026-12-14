@@ -95,7 +95,12 @@ impl App {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
                 let avail_w = ui.available_width();
                 let avail_h = ui.available_height();
-                let w = avail_w.min(1024.0);
+                // Мобильные поля px-4 (#2531 S2).
+                let w = if avail_w < 620.0 {
+                    (avail_w - 32.0).max(160.0)
+                } else {
+                    avail_w.min(1024.0)
+                };
                 let side = ((avail_w - w) / 2.0).max(0.0);
                 let title = match ctx {
                     WikiCtx::Docs => "Документация",
@@ -106,6 +111,9 @@ impl App {
                     ui.vertical(|ui| {
                         ui.set_max_width(w);
                         crate::widgets::glitch_title(ui, title, 22.0, crate::theme::TEXT);
+                        ui.add_space(8.0);
+                        // 1px-линия под заголовком страницы (#2531 S7).
+                        ui.separator();
                         ui.add_space(12.0);
                         if avail_w < 620.0 {
                             let tree_h = ((avail_h - 80.0) * 0.35).max(120.0);
@@ -131,8 +139,10 @@ impl App {
                                 egui::vec2(w, body_h),
                                 egui::Layout::left_to_right(egui::Align::Min),
                                 |ui| {
+                                    // Дерево — по высоте контента (#2531 S7),
+                                    // не на весь экран.
                                     ui.allocate_ui_with_layout(
-                                        egui::vec2(220.0, body_h),
+                                        egui::vec2(220.0, 0.0),
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
                                             Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));

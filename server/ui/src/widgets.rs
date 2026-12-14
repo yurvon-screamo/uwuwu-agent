@@ -591,13 +591,21 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                // Тот же вызов, что у egui_commonmark: from_uri +
-                // fit_to_original_size — иначе анимированные форматы
-                // (gif) на снимке оставались пустой рамкой.
+                // Картинка на всю ширину рамки эталона (#2531 S4):
+                // fit_to_width — прежний fit_to_original_size оставлял
+                // пустое чёрное поле справа от картинки меньшего размера.
                 let img = egui::Image::from_uri(url)
-                    .fit_to_original_size(1.0)
-                    .max_width(ui.available_width())
+                    .fit_to_fraction(egui::vec2(1.0, 1.0))
                     .sense(Sense::click());
+                // Разрешение текстуры для футера (если загружена).
+                let resolution = img
+                    .load_for_size(
+                        ui.ctx(),
+                        egui::vec2(ui.available_width(), f32::INFINITY),
+                    )
+                    .ok()
+                    .and_then(|poll| poll.size())
+                    .map(|s| format!("{}×{}", s.x as u32, s.y as u32));
                 let resp = ui.add(img);
                 resp.clone()
                     .accessible_name(format!("Изображение: {caption}"));
@@ -610,13 +618,40 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
                     });
                 }
                 ui.add_space(4.0);
-                // Статическая подсказка открытия (#2443 L2): на тач-устройствах
-                // hover нет, аффорданс должен читаться без курсора.
-                ui.label(
-                    RichText::new(format!("{caption} — открывается по клику"))
-                        .size(12.0)
-                        .color(theme::TEXT_DIM),
-                );
+                // Футер эталона (#2531 S4): имя файла слева, разрешение
+                // справа, кнопка × (открывает оригинал). Пин #2443
+                // «открывается по клику» переписан осознанно (S0).
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&caption)
+                            .size(12.0)
+                            .color(theme::TEXT_DIM),
+                    );
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if text_button_named(
+                                ui,
+                                RichText::new("×").color(theme::TEXT_DIM),
+                                &format!("Открыть изображение: {caption}"),
+                            ) {
+                                ui.ctx().open_url(egui::OpenUrl {
+                                    url: url.to_string(),
+                                    new_tab: true,
+                                });
+                            }
+                            if let Some(res) = &resolution {
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new(res)
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(theme::TEXT_DIM),
+                                );
+                            }
+                        },
+                    );
+                });
             });
         });
     ui.add_space(8.0);
@@ -1186,9 +1221,9 @@ pub fn checkbox_row(
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.checkbox(value, label)
+            ui.checkbox(value, label).accessible_name(name)
         });
-    frame.response.accessible_name(name)
+    frame.response
 }
 
 /// Русская плюрализация счётчика страницы («2 цели», «8 задач»).
