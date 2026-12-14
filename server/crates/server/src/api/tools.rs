@@ -1482,7 +1482,7 @@ impl ToolHub {
             // дримера по исполнителям), неизвестна = прежний отказ.
             Err(e) if matches!(e, UsecaseError::SessionNotFound(_)) => {
                 return self.session_gone_verdict(&session).await.map_or_else(
-                    |loud| Err(loud),
+                    Err,
                     |verdict| verdict.map_or_else(|| Err(e.to_string()), ok_text),
                 );
             }
