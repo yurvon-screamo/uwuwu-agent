@@ -3,7 +3,7 @@
 
 use super::app::{
     App, ConnectionModal, ConnectionsLoad, CronModal, DeviceDisconnect, DeviceModal, DevicesLoad,
-    GoalModal, ProjectsLoad, ReasonModal, Screen, Tab,
+    GoalModal, ProjectsLoad, ReasonModal, Screen, SecretsLoad, Tab,
 };
 use crate::api::{
     ConnectionRow, CronRow, DeviceRow, GoalRow, ProjectRow, SpawnSettings, TaskCard, TaskRow,
@@ -304,6 +304,64 @@ impl App {
         self.screen = Screen::Connections;
         self.card = None;
         self.delete_confirm = Some((client_id.to_string(), name.to_string()));
+    }
+
+    /// Сид вкладки «Секреты» (#2507): Loaded с заданными строками.
+    pub fn debug_seed_secrets(&mut self, rows: Vec<crate::api::SecretRow>) {
+        self.debug_workspace_seed();
+        self.secrets = rows;
+        self.secrets_load = SecretsLoad::Loaded;
+        self.secrets_in_flight = false;
+        self.tab = Tab::Secrets;
+        self.card = None;
+    }
+
+    /// Сид ошибки чтения списка секретов (#2507).
+    pub fn debug_open_secrets_error(&mut self, error: &str) {
+        self.debug_workspace_seed();
+        self.secrets = Vec::new();
+        self.secrets_load = SecretsLoad::Failed(error.to_string());
+        self.secrets_in_flight = false;
+        self.tab = Tab::Secrets;
+        self.card = None;
+    }
+
+    /// Сид загрузки вкладки секретов (#2507): Loading без списка.
+    pub fn debug_open_secrets_loading(&mut self) {
+        self.debug_workspace_seed();
+        self.secrets = Vec::new();
+        self.secrets_load = SecretsLoad::Loading;
+        self.tab = Tab::Secrets;
+        self.card = None;
+    }
+
+    /// Сид открытой модалки создания секрета (#2507).
+    pub fn debug_open_new_secret(&mut self) {
+        self.secret_modal = crate::app::SecretModal {
+            open: true,
+            editing: false,
+            name: String::new(),
+            description: String::new(),
+            value: String::new(),
+            show_value: false,
+            error: None,
+        };
+    }
+
+    /// Сид открытой модалки правки секрета (#2507).
+    pub fn debug_open_secret(&mut self, row: crate::api::SecretRow) {
+        self.open_edit_secret(&row);
+    }
+
+    /// Сид показанного значения секрета (#2507): снимок reveal-карты.
+    pub fn debug_reveal_secret(&mut self, key: &str, value: &str) {
+        self.revealed.insert(key.to_string(), value.to_string());
+    }
+
+    /// Сид подтверждения удаления секрета (#2507).
+    pub fn debug_open_secret_delete(&mut self, key: &str) {
+        self.secret_delete = Some(key.to_string());
+        self.secret_delete_error = None;
     }
 
     pub fn debug_open_reason_reopen(&mut self, number: i64) {

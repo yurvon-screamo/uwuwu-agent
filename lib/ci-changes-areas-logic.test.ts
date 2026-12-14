@@ -113,6 +113,7 @@ describe("ci.yml changes — логика областей исполняетс�
     expect(script).toContain('GITHUB_EVENT_NAME" = "push"')
     expect(script).not.toContain("server_deploy")
     expect(Object.keys(runOne("README.md", "changed\n", "pull_request")).sort()).toEqual([
+      "designsync",
       "plugins",
       "rust",
       "scripts",
@@ -123,7 +124,7 @@ describe("ci.yml changes — логика областей исполняетс�
 
   test("pull_request: правка server/crates/** → rust=true, остальное false", () => {
     const out = runOne("server/crates/demo/src/lib.rs", "changed\n", "pull_request")
-    expect(out).toEqual({ rust: "true", plugins: "false", stand: "false", scripts: "false", ui: "false" })
+    expect(out).toEqual({ rust: "true", plugins: "false", stand: "false", scripts: "false", ui: "false", designsync: "false" })
   })
 
   test("pull_request: доки-носители пинов prompt_carrier → rust=true", () => {
@@ -153,6 +154,7 @@ describe("ci.yml changes — логика областей исполняетс�
       stand: "false",
       scripts: "false",
       ui: "false",
+      designsync: "false",
     })
   })
 
@@ -164,14 +166,24 @@ describe("ci.yml changes — логика областей исполняетс�
     }
   })
 
+  test("pull_request: design/sync.py и design/tests/** → только designsync (#2459)", () => {
+    for (const path of ["design/sync.py", "design/tests/test_sync_collect_plan.py"]) {
+      const out = runOne(path, "changed\n", "pull_request")
+      expect(out.designsync).toBe("true")
+      expect(out.rust).toBe("false")
+      expect(out.ui).toBe("false")
+    }
+    expect(runOne("design/README.md", "changed\n", "pull_request").designsync).toBe("false")
+  })
+
   test("pull_request: правка самого ci.yml → run_all", () => {
     const out = runOne(".github/workflows/ci.yml", "changed\n", "pull_request")
-    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true", ui: "true" })
+    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true", ui: "true", designsync: "true" })
   })
 
   test("push: run_all независимо от диффа", () => {
     const out = runOne("README.md", "changed\n", "push")
-    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true", ui: "true" })
+    expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true", ui: "true", designsync: "true" })
   })
 })
 

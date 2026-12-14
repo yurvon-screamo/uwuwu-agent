@@ -6,6 +6,9 @@
 //! перегенерацией, не ручным слиянием). Длина функции — span элемента в syn.
 //! Тестовый контур не измеряется (`is_test_file`, cfg(test) в `Collector`);
 //! функции из макросов syn не видит — принятый остаток плана.
+//! Bash для driver-тестов (#2511): env `UWUWU_TEST_BASH`, иначе известные
+//! пути Git Bash на Windows, иначе bare `bash`; на Windows без пути —
+//! SKIP с причиной (видна при прогоне с `-- --nocapture`).
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -616,10 +619,166 @@ mod unit {
         }
     }
 
+    // Резолв bash для driver-тестов (#2511): на Windows нативный спавн по
+    // голому имени находит WSL-заглушку System32/bash.exe раньше Git Bash
+    // (порядок поиска CreateProcess). Приоритет: env UWUWU_TEST_BASH →
+    // известные пути Git Bash (только существующий файл) → bare `bash`.
+    // Чистый выбор без ОС-зависимостей: env-значение, кандидаты и предикат
+    // существования — входом; cfg(windows) строит только список кандидатов
+    // у вызывающего (resolve_bash), поэтому пины работают и на Linux.
+    #[derive(Debug, PartialEq)]
+    enum BashPick {
+        Cmd(String),
+        Skip(String),
+    }
+
+    fn pick_bash(
+        env_bash: Option<&str>,
+        candidates: &[String],
+        is_windows: bool,
+        exists: &dyn Fn(&str) -> bool,
+    ) -> BashPick {
+        if let Some(v) = env_bash.filter(|s| !s.is_empty()) {
+            return BashPick::Cmd(v.to_string());
+        }
+        for c in candidates {
+            if exists(c) {
+                return BashPick::Cmd(c.clone());
+            }
+        }
+        if is_windows {
+            BashPick::Skip(
+                "нет рабочего bash: UWUWU_TEST_BASH не задан, Git Bash по известным путям не найден (bare bash на Windows — WSL-заглушка System32)"
+                    .into(),
+            )
+        } else {
+            BashPick::Cmd("bash".into())
+        }
+    }
+
+    fn git_bash_candidates(
+        program_files: Option<String>,
+        program_files_x86: Option<String>,
+        local_appdata: Option<String>,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        for base in [program_files, program_files_x86] {
+            if let Some(b) = base.filter(|s| !s.is_empty()) {
+                out.push(format!("{b}\\Git\\bin\\bash.exe"));
+            }
+        }
+        if let Some(b) = local_appdata.filter(|s| !s.is_empty()) {
+            out.push(format!("{b}\\Programs\\Git\\bin\\bash.exe"));
+        }
+        out
+    }
+
+    fn resolve_bash() -> BashPick {
+        #[cfg(windows)]
+        let candidates = git_bash_candidates(
+            std::env::var("ProgramFiles").ok(),
+            std::env::var("ProgramFiles(x86)").ok(),
+            std::env::var("LOCALAPPDATA").ok(),
+        );
+        #[cfg(not(windows))]
+        let candidates: Vec<String> = Vec::new();
+        pick_bash(
+            std::env::var("UWUWU_TEST_BASH").ok().as_deref(),
+            &candidates,
+            cfg!(windows),
+            &|p| Path::new(p).is_file(),
+        )
+    }
+
+    #[test]
+    fn bash_pick_priority_pins() {
+        let cands = vec!["C:\\a\\bash.exe".to_string(), "C:\\b\\bash.exe".to_string()];
+        let only_a = |p: &str| p.contains("\\a\\");
+        // 1: заданный env выигрывает у существующего кандидата.
+        assert_eq!(
+            pick_bash(Some("/opt/mybash"), &cands, true, &only_a),
+            BashPick::Cmd("/opt/mybash".into())
+        );
+        // Пустой env = отсутствует: дальше по приоритету.
+        assert_eq!(
+            pick_bash(Some(""), &cands, true, &only_a),
+            BashPick::Cmd(cands[0].clone())
+        );
+        // 2: первый существующий кандидат; несуществующие пропускаются.
+        let only_b = |p: &str| p.contains("\\b\\");
+        assert_eq!(
+            pick_bash(None, &cands, true, &only_b),
+            BashPick::Cmd(cands[1].clone())
+        );
+        // Windows без env и без существующего кандидата — SKIP с причиной.
+        match pick_bash(None, &cands, true, &|_| false) {
+            BashPick::Skip(reason) => {
+                assert!(reason.contains("UWUWU_TEST_BASH"), "{reason}");
+                assert!(reason.contains("Git Bash"), "{reason}");
+            }
+            other => panic!("ожидался Skip, вышло {other:?}"),
+        }
+        // 3: не-Windows без env и кандидатов — прежний bare `bash`.
+        assert_eq!(
+            pick_bash(None, &cands, false, &|_| false),
+            BashPick::Cmd("bash".into())
+        );
+        // Края пустых входов: Windows с пустым списком кандидатов — SKIP,
+        // не bare bash; пустой env без кандидатов не-Windows — bare `bash`;
+        // заданный env выигрывает и без кандидатов на Windows.
+        assert!(matches!(
+            pick_bash(None, &[], true, &|_| false),
+            BashPick::Skip(_)
+        ));
+        assert_eq!(
+            pick_bash(Some(""), &[], false, &|_| true),
+            BashPick::Cmd("bash".into())
+        );
+        assert_eq!(
+            pick_bash(Some("/opt/mybash"), &[], true, &|_| false),
+            BashPick::Cmd("/opt/mybash".into())
+        );
+    }
+
+    #[test]
+    fn git_bash_candidates_shape() {
+        let got = git_bash_candidates(Some("C:\\PF".into()), None, Some("C:\\LA".into()));
+        assert_eq!(
+            got,
+            vec![
+                "C:\\PF\\Git\\bin\\bash.exe".to_string(),
+                "C:\\LA\\Programs\\Git\\bin\\bash.exe".to_string()
+            ]
+        );
+        assert!(git_bash_candidates(None, Some(String::new()), None).is_empty());
+        // Пустая база PF пропускается, PF(x86) на своём месте одна.
+        assert_eq!(
+            git_bash_candidates(Some(String::new()), Some("C:\\PF86".into()), None),
+            vec!["C:\\PF86\\Git\\bin\\bash.exe".to_string()]
+        );
+        // Порядок контракта: PF → PF(x86) → LOCALAPPDATA (все три заданы).
+        let all = git_bash_candidates(
+            Some("C:\\PF".into()),
+            Some("C:\\PF86".into()),
+            Some("C:\\LA".into()),
+        );
+        assert_eq!(
+            all,
+            vec![
+                "C:\\PF\\Git\\bin\\bash.exe".to_string(),
+                "C:\\PF86\\Git\\bin\\bash.exe".to_string(),
+                "C:\\LA\\Programs\\Git\\bin\\bash.exe".to_string()
+            ]
+        );
+    }
+
     // Merge-driver снимка (uwuwu#2465): матрица 3-way merge по ключам.
     // Драйвер дублирует формат рендера пина — identity на живом снимке
     // ловит рассинхрон формата; битая схема обязана давать конфликт.
-    fn run_driver(base: &str, ours: &str, theirs: &str) -> (bool, String) {
+    // None = driver-тест скипнут (нет рабочего bash на Windows, #2511):
+    // причина напечатана eprintln!, в дефолтном прогоне libtest её прячет —
+    // приёмный прогон со скипом идёт с `-- --nocapture` (Low-1 ревью плана).
+    fn run_driver(base: &str, ours: &str, theirs: &str) -> Option<(bool, String)> {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let script = manifest.join("../../ops/size-limits-merge-driver.sh");
         let nanos = std::time::SystemTime::now()
@@ -635,7 +794,14 @@ mod unit {
         std::fs::write(&po, base).expect("предок записан");
         std::fs::write(&pa, ours).expect("наша версия записана");
         std::fs::write(&pb, theirs).expect("их версия записана");
-        let out = std::process::Command::new("bash")
+        let bash = match resolve_bash() {
+            BashPick::Cmd(p) => p,
+            BashPick::Skip(reason) => {
+                eprintln!("SKIP driver-тест (#2511): {reason}");
+                return None;
+            }
+        };
+        let out = std::process::Command::new(&bash)
             .arg(&script)
             .arg(&po)
             .arg(&pa)
@@ -646,19 +812,37 @@ mod unit {
             .expect("драйвер вызывается");
         let merged = std::fs::read_to_string(&pa).expect("снятие %A после драйвера");
         let _ = std::fs::remove_dir_all(&dir);
-        (out.status.success(), merged)
+        Some((out.status.success(), merged))
+    }
+
+    // После пробы resolve_bash в начале теста run_driver скипнуть не может.
+    fn run_driver_expect(base: &str, ours: &str, theirs: &str) -> (bool, String) {
+        run_driver(base, ours, theirs).expect("bash резолвился пробой в начале теста")
+    }
+
+    fn skip_if_no_bash() -> bool {
+        match resolve_bash() {
+            BashPick::Cmd(_) => false,
+            BashPick::Skip(reason) => {
+                eprintln!("SKIP driver-тест (#2511): {reason}");
+                true
+            }
+        }
     }
 
     const DRIVER_BASE: &str = "[files]\n\"a.rs\" = 300\n\"b.rs\" = 400\n\n[[functions]]\nfile = \"a.rs\"\nname = \"f\"\nordinal = 1\nlines = 150\n";
 
     #[test]
     fn driver_disjoint_identity_and_delete() {
+        if skip_if_no_bash() {
+            return;
+        }
         // Непересекающиеся правки + удаление ключа одной стороной.
         let ours = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 301");
         let theirs = DRIVER_BASE
             .replace("\"b.rs\" = 400\n", "")
             .replace("lines = 150", "lines = 151");
-        let (ok, merged) = run_driver(DRIVER_BASE, &ours, &theirs);
+        let (ok, merged) = run_driver_expect(DRIVER_BASE, &ours, &theirs);
         assert!(ok, "disjoint-мерж чист: {merged}");
         assert!(merged.contains("\"a.rs\" = 301"), "{merged}");
         assert!(!merged.contains("b.rs"), "{merged}");
@@ -668,27 +852,30 @@ mod unit {
         let live_path =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/size_limits_baseline.toml");
         let live = std::fs::read_to_string(&live_path).expect("живой снимок читается");
-        let (ok, merged) = run_driver(&live, &live, &live);
+        let (ok, merged) = run_driver_expect(&live, &live, &live);
         assert!(ok, "identity-мерж живого снимка чист");
         assert_eq!(merged, live, "рендер драйвера равен формату пина");
     }
 
     #[test]
     fn driver_conflicts_and_broken_schema() {
+        if skip_if_no_bash() {
+            return;
+        }
         // Один ключ обеими сторонами по-разному — конфликт, %A не тронут.
         let ours = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 301");
         let theirs = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 302");
-        let (ok, merged) = run_driver(DRIVER_BASE, &ours, &theirs);
+        let (ok, merged) = run_driver_expect(DRIVER_BASE, &ours, &theirs);
         assert!(!ok, "same-key конфликт обязан отказать");
         assert_eq!(merged, ours, "%A при конфликте не переписан");
 
         // Удаление против изменения того же ключа — конфликт.
         let deleted = DRIVER_BASE.replace("\"a.rs\" = 300\n", "");
-        let (ok, _) = run_driver(DRIVER_BASE, &deleted, &ours);
+        let (ok, _) = run_driver_expect(DRIVER_BASE, &deleted, &ours);
         assert!(!ok, "delete-vs-modify обязан отказать");
 
         // Пустой предок: обе стороны добавили разное — чистый мерж.
-        let (ok, merged) = run_driver(
+        let (ok, merged) = run_driver_expect(
             "",
             &ours,
             &theirs.replace("\"a.rs\" = 302", "\"c.rs\" = 302"),
@@ -701,13 +888,13 @@ mod unit {
 
         // Битый TOML и невалидные типы полей (bool под int, строка вместо
         // числа) — конфликт, а не перерендер гадания.
-        let (ok, _) = run_driver(DRIVER_BASE, &ours, "это не томл ][");
+        let (ok, _) = run_driver_expect(DRIVER_BASE, &ours, "это не томл ][");
         assert!(!ok, "битый снимок обязан отказать");
         let bool_lines = DRIVER_BASE.replace("lines = 150", "lines = true");
-        let (ok, merged) = run_driver(DRIVER_BASE, &ours, &bool_lines);
+        let (ok, merged) = run_driver_expect(DRIVER_BASE, &ours, &bool_lines);
         assert!(!ok, "bool в lines обязан отказать: {merged}");
         let str_lines = DRIVER_BASE.replace("lines = 150", "lines = \"150\"");
-        let (ok, _) = run_driver(DRIVER_BASE, &ours, &str_lines);
+        let (ok, _) = run_driver_expect(DRIVER_BASE, &ours, &str_lines);
         assert!(!ok, "строка в lines обязана отказать");
     }
 }

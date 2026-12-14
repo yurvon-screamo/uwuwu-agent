@@ -1,6 +1,6 @@
 use super::factories::{
     attachment_row, board_rows, comment_row, connection_row, cron_row, device_long_rows,
-    device_row, device_rows, goal_row, spawn_settings, task_card, task_row,
+    device_row, device_rows, goal_row, secret_rows, spawn_settings, task_card, task_row,
 };
 use uwuwu_ui::api::ProjectRow;
 use uwuwu_ui::app::App;
@@ -326,6 +326,39 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             )]);
             app.debug_open_connection_delete("client-alpha", "Основной клиент");
         }
+        // Вкладка «Секреты» (#2507): список мока, пусто, загрузка,
+        // ошибка и диалоги поверх списка.
+        "secrets" => app.debug_seed_secrets(secret_rows()),
+        "secrets-empty" => app.debug_seed_secrets(vec![]),
+        "secrets-loading" => app.debug_open_secrets_loading(),
+        "secrets-error" => {
+            app.debug_open_secrets_error("HTTP 503: ui unavailable in memory mode")
+        }
+        "secrets-modal-create" => {
+            app.debug_seed_secrets(secret_rows());
+            app.debug_open_new_secret();
+        }
+        "secrets-modal-edit" => {
+            app.debug_seed_secrets(secret_rows());
+            app.debug_open_secret(secret_rows()[0].clone());
+        }
+        "secrets-delete" => {
+            app.debug_seed_secrets(secret_rows());
+            app.debug_open_secret_delete("SENTRY_AUTH_TOKEN");
+        }
+        "secrets-revealed" => {
+            app.debug_seed_secrets(secret_rows());
+            app.debug_reveal_secret("SENTRY_AUTH_TOKEN", "sentryvalue2507");
+        }
+        "secrets-mobile" => app.debug_seed_secrets(secret_rows()),
+        "secrets-volume" => app.debug_seed_secrets(
+            (0..60)
+                .map(|i| uwuwu_ui::api::SecretRow {
+                    key: format!("SECRET_{i:03}"),
+                    description: Some(format!("Описание секрета номер {}", i + 1)),
+                })
+                .collect(),
+        ),
         other => panic!("неизвестный экран инвентаря: {other}"),
     }
 }

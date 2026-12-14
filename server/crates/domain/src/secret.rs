@@ -56,6 +56,14 @@ impl std::fmt::Debug for SecretValue {
     }
 }
 
+/// Запись списка секретов (#2507): поля значения у типа нет по
+/// построению — список не может нести значение мимо явного reveal.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SecretEntry {
+    pub key: SecretKey,
+    pub description: Option<String>,
+}
+
 /// Канон ссылки на секрет в markdown-доках: `secret:<project>:<key>`.
 pub fn secret_ref(project: &str, key: &SecretKey) -> String {
     format!("secret:{project}:{}", key.as_str())

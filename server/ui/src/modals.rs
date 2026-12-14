@@ -21,6 +21,8 @@ impl App {
         self.spawn_settings_modal(ctx);
         self.connection_register_modal(ctx);
         self.connection_delete_modal(ctx);
+        self.secret_modal(ctx);
+        self.secret_delete_modal(ctx);
     }
 
     fn new_task_modal(&mut self, ctx: &egui::Context) {

@@ -96,8 +96,14 @@ impl App {
             self.project = p;
             self.card = None;
             self.project_selector_open = false;
+            // Показанные значения старого проекта не живут (#2507).
+            self.revealed.clear();
+            self.revealing.clear();
             self.refresh_board();
             self.refresh_goals();
+            if self.tab == Tab::Secrets {
+                self.load_secrets();
+            }
             return;
         }
         // Клик вне попапа и кнопки закрывает (#2416).
@@ -116,9 +122,11 @@ impl App {
     /// экрана (общая точка обычной и равномерной строк, #2531).
     fn tab_btn(&mut self, ui: &mut egui::Ui, tab: Tab, name: &str, size: f32) {
         let active = self.tab == tab;
-        let text = RichText::new(name)
-            .size(size)
-            .color(if active { theme::TEXT } else { theme::TEXT_DIM });
+        let text = RichText::new(name).size(size).color(if active {
+            theme::TEXT
+        } else {
+            theme::TEXT_DIM
+        });
         let btn = egui::Button::new(text)
             .fill(if active {
                 theme::SURFACE_HIGH
@@ -134,6 +142,7 @@ impl App {
                 Tab::Goals => self.refresh_goals(),
                 Tab::Schedule => self.refresh_crons(),
                 Tab::Docs => {}
+                Tab::Secrets => self.load_secrets(),
             }
         }
     }
@@ -144,6 +153,7 @@ impl App {
             (Tab::Goals, "Цели"),
             (Tab::Schedule, "Расписание"),
             (Tab::Docs, "Документация"),
+            (Tab::Secrets, "Секреты"),
         ] {
             self.tab_btn(ui, tab, name, 14.0);
         }
@@ -184,7 +194,7 @@ impl App {
     /// Вкладки равномерной строкой на всю ширину (мобильный топбар).
     fn tabs_row_spread(&mut self, ui: &mut egui::Ui) {
         let total = ui.available_width();
-        let cell = total / 4.0;
+        let cell = total / 5.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for (tab, name) in [
@@ -192,6 +202,7 @@ impl App {
                 (Tab::Goals, "Цели"),
                 (Tab::Schedule, "Расписание"),
                 (Tab::Docs, "Документация"),
+                (Tab::Secrets, "Секреты"),
             ] {
                 // Кегль по ячейке: на 300px «Расписание»/
                 // «Документация» в 75px иначе переносятся.

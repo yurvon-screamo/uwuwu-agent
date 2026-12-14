@@ -17,15 +17,15 @@
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 346
-"server/crates/server/src/api/test_support.rs" = 984
+"server/crates/server/src/api/test_support.rs" = 1039
 "server/crates/server/src/api/tools.rs" = 3424
 "server/crates/server/src/api/tools_pins_tests.rs" = 4517
 "server/crates/server/src/api/tools_tests.rs" = 6677
-"server/crates/server/src/api/ui.rs" = 389
-"server/crates/server/src/api/ui_attachments_tests.rs" = 365
+"server/crates/server/src/api/ui.rs" = 406
+"server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
 "server/crates/server/src/api/ui_repair.rs" = 326
-"server/crates/server/src/api/ui_repair_tests.rs" = 564
+"server/crates/server/src/api/ui_repair_tests.rs" = 567
 "server/crates/server/src/api/ui_write.rs" = 205
 "server/crates/server/src/api/web_ui.rs" = 232
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
@@ -48,14 +48,14 @@
 "server/crates/server/src/gitea_tests.rs" = 271
 "server/crates/server/src/github/prgate.rs" = 583
 "server/crates/server/src/github/prgate_tests.rs" = 695
-"server/crates/server/src/main.rs" = 1746
+"server/crates/server/src/main.rs" = 1747
 "server/crates/server/src/mockhub.rs" = 2242
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700
 "server/crates/server/src/search/pg_backend.rs" = 590
 "server/crates/server/src/search/semantic.rs" = 425
-"server/crates/server/src/secrets.rs" = 308
+"server/crates/server/src/secrets.rs" = 658
 "server/crates/server/src/state.rs" = 2650
 "server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 622
@@ -82,7 +82,7 @@
 "server/crates/server/tests/semantic_comments.rs" = 484
 "server/crates/server/tests/semantic_contract.rs" = 706
 "server/crates/server/tests/semantic_live_probe.rs" = 379
-"server/crates/server/tests/size_limits.rs" = 713
+"server/crates/server/tests/size_limits.rs" = 900
 "server/crates/server/tests/stand_harness_contract.rs" = 337
 "server/crates/server/tests/state_pg_contract.rs" = 289
 "server/crates/server/tests/toml_port_bind.rs" = 296
@@ -98,7 +98,7 @@
 "server/crates/usecase/src/crons.rs" = 2242
 "server/crates/usecase/src/docs_delete_tests.rs" = 287
 "server/crates/usecase/src/docs_grep.rs" = 573
-"server/crates/usecase/src/error.rs" = 230
+"server/crates/usecase/src/error.rs" = 240
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 320
 "server/crates/usecase/src/naming.rs" = 699
@@ -150,7 +150,7 @@
 "server/crates/usecase/src/router.rs" = 598
 "server/crates/usecase/src/router_tests.rs" = 765
 "server/crates/usecase/src/runtime_values_tests.rs" = 246
-"server/crates/usecase/src/secrets.rs" = 327
+"server/crates/usecase/src/secrets.rs" = 377
 "server/crates/usecase/src/spawn_model_tests.rs" = 593
 "server/crates/usecase/src/spawn_models.rs" = 238
 "server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 466
@@ -200,7 +200,7 @@ lines = 255
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 350
+lines = 351
 
 [[functions]]
 file = "server/crates/server/src/main.rs"

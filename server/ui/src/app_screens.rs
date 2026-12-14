@@ -299,17 +299,30 @@ impl App {
         match pending {
             Some(SaveKind::Device) => {
                 self.device_modal.error = Some(crate::api::device_mutation_error_text(&e));
-                return None;
             }
             Some(SaveKind::SpawnSettings) => {
                 self.spawn_settings_modal.error = Some(crate::api::device_mutation_error_text(&e));
-                return None;
             }
             Some(SaveKind::DeviceDisconnect) => {
                 self.device_disconnect.error = Some(crate::api::device_mutation_error_text(&e));
-                return None;
+            }
+            // Мутации секретов (#2507): ошибка — текстом внутри окна.
+            Some(SaveKind::Secret) | Some(SaveKind::SecretDelete) => {
+                if let Some(kind) = pending {
+                    self.on_secret_done_error(kind, &e);
+                }
             }
             _ => {}
+        }
+        if matches!(
+            pending,
+            Some(SaveKind::Device)
+                | Some(SaveKind::SpawnSettings)
+                | Some(SaveKind::DeviceDisconnect)
+                | Some(SaveKind::Secret)
+                | Some(SaveKind::SecretDelete)
+        ) {
+            return None;
         }
         if self.screen == Screen::Projects && self.projects_in_flight {
             self.projects_in_flight = false;
@@ -388,6 +401,24 @@ impl App {
                 self.connection_modal.editing_id = None;
                 self.connection_error = None;
                 self.refresh_connections();
+            }
+            // Сохранение секрета (#2507): окно закрывается, показ этого
+            // ключа сбрасывается — новое значение видно новым reveal.
+            Some(SaveKind::Secret) => {
+                let name = self.secret_modal.name.trim().to_string();
+                self.revealed.remove(&name);
+                self.secret_modal.open = false;
+                self.secret_modal.error = None;
+                self.secret_modal.value.clear();
+                self.secret_modal.show_value = false;
+                self.refresh_secrets();
+            }
+            Some(SaveKind::SecretDelete) => {
+                if let Some(k) = self.secret_delete.take() {
+                    self.revealed.remove(&k);
+                }
+                self.secret_delete_error = None;
+                self.refresh_secrets();
             }
             None => {}
         }
@@ -566,6 +597,13 @@ impl App {
             Screen::Workspace => {
                 if self.tab == Tab::Docs {
                     wiki_failed(WikiCtx::Docs)
+                } else if self.tab == Tab::Secrets {
+                    match &self.secrets_load {
+                        super::app::SecretsLoad::Failed(e) => {
+                            Some(crate::api::secrets_error_text(e))
+                        }
+                        _ => None,
+                    }
                 } else {
                     None
                 }
@@ -644,6 +682,7 @@ impl App {
                 Tab::Goals => self.refresh_goals(),
                 Tab::Schedule => self.refresh_crons(),
                 Tab::Docs => self.ensure_wiki_loaded(crate::wiki::WikiCtx::Docs, true),
+                Tab::Secrets => self.load_secrets(),
             },
         }
     }
