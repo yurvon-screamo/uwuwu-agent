@@ -285,11 +285,14 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(16, 10)),
             )
             .show(ui, |ui| {
-                crate::backdrop::paint(ui.painter(), ui.max_rect());
-                ui.painter().rect_filled(
-                    ui.max_rect(),
-                    egui::CornerRadius::ZERO,
-                    theme::alpha(theme::SURFACE_LOW, 175),
+                // Однородная заливка панели, как в workspace-топбаре (S1 #2508).
+                let bottom = ui.max_rect().bottom() - 0.5;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(ui.max_rect().left(), bottom),
+                        egui::pos2(ui.max_rect().right(), bottom),
+                    ],
+                    egui::Stroke::new(1.0, theme::BORDER),
                 );
                 // Узкая ширина (#2414, пин wiki_header_overflow): четыре
                 // пункта навигации не влезают в один ряд с логотипом и
@@ -345,7 +348,7 @@ impl App {
             let btn = egui::Button::new(RichText::new(text).color(fg))
                 .fill(fill)
                 .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::ZERO);
+                .corner_radius(egui::CornerRadius::same(4));
             ui.add(btn).clicked()
         };
         if nav(ui, "Проекты", current == Screen::Projects) && current != Screen::Projects {
@@ -506,7 +509,7 @@ impl App {
                         .fill(theme::SURFACE)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
                         .inner_margin(egui::Margin::same(16))
-                        .corner_radius(egui::CornerRadius::same(8))
+                        .corner_radius(egui::CornerRadius::same(4))
                         .show(ui, |ui| {
                             ui.set_width(cell_w - 32.0);
                             ui.set_min_height(20.0);

@@ -130,7 +130,7 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let p = ui.painter();
     p.rect(
         rect,
-        CornerRadius::same(6),
+        CornerRadius::same(4),
         fill,
         Stroke::new(1.0, border_c),
         egui::StrokeKind::Inside,

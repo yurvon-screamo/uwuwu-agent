@@ -570,7 +570,7 @@ impl App {
             egui::Frame::new()
                 .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                .corner_radius(egui::CornerRadius::ZERO)
+                .corner_radius(egui::CornerRadius::same(4))
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());

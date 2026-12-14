@@ -262,7 +262,7 @@ impl App {
                     w.bg_fill = bg;
                     w.weak_bg_fill = bg;
                     w.bg_stroke = egui::Stroke::new(1.0, border);
-                    w.corner_radius = egui::CornerRadius::same(12);
+                    w.corner_radius = egui::CornerRadius::same(4);
                 }
                 egui::ComboBox::from_id_salt(cfg.id)
                     .selected_text(RichText::new(selected).color(color))
@@ -355,7 +355,7 @@ impl App {
         let btn = egui::Button::new(RichText::new(text).color(pill.fg))
             .fill(pill.bg)
             .stroke(egui::Stroke::new(1.0, pill.border))
-            .corner_radius(egui::CornerRadius::same(12));
+            .corner_radius(egui::CornerRadius::same(4));
         // Высота слота строки Параметров (~26px, D1): кнопка дефолтной
         // высоты 34 налезала на соседей — тот же локальный стиль, что
         // у комбо-пилюль (interact 20, padding y=2).
@@ -422,7 +422,7 @@ impl App {
         let resp = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::ZERO)
+            .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 // Шаг строк макета ~26px (D1 #2425): вертикальный
@@ -513,7 +513,7 @@ impl App {
         let resp = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 175))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::ZERO)
+            .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 if !title.is_empty() {

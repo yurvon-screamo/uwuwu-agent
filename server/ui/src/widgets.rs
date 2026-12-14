@@ -587,7 +587,7 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
     egui::Frame::new()
         .fill(theme::alpha(theme::SURFACE_LOW, 175))
         .stroke(Stroke::new(1.0, theme::BORDER))
-        .corner_radius(CornerRadius::ZERO)
+        .corner_radius(CornerRadius::same(4))
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             ui.vertical(|ui| {
@@ -634,7 +634,7 @@ fn pill_sized(ui: &mut egui::Ui, text: &str, p: &Pill, compact: bool) -> egui::R
     egui::Frame::new()
         .fill(p.bg)
         .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(255))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_TAG))
         .inner_margin(Margin::symmetric(pad_x, 1))
         .show(ui, |ui| {
             // Extend: пилюля берёт естественную ширину текста, иначе в
@@ -819,7 +819,7 @@ fn pill_wrapped(ui: &mut egui::Ui, text: &str, p: &Pill, max_w: f32) {
     egui::Frame::new()
         .fill(p.bg)
         .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(255))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_TAG))
         .inner_margin(Margin::symmetric(8, 2))
         .show(ui, |ui| {
             ui.set_width((max_w - 18.0).max(40.0));
@@ -836,23 +836,38 @@ pub fn count_chip(ui: &mut egui::Ui, text: &str, fg: Color32) {
     egui::Frame::new()
         .fill(theme::alpha(theme::SURFACE_HIGH, 150))
         .stroke(Stroke::new(1.0, theme::BORDER))
-        .corner_radius(CornerRadius::ZERO)
+        .corner_radius(CornerRadius::same(theme::RADIUS_TAG))
         .inner_margin(Margin::symmetric(6, 1))
         .show(ui, |ui| {
             ui.label(RichText::new(text).monospace().size(12.0).color(fg));
         });
 }
 
-/// Первичная кнопка: сплошной mint, тёмный текст, острые углы.
+/// Hover-свечение primary-кнопки макета (мягкий мятный ореол):
+/// CSS box-shadow egui не умеет — кольцо толстым полупрозрачным
+/// штрихом вокруг кнопки приближает ореол.
+fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
+    if resp.hovered() {
+        ui.painter().rect_stroke(
+            resp.rect.expand(5.0),
+            CornerRadius::same(9),
+            Stroke::new(7.0, theme::alpha(theme::MINT, 55)),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// Первичная кнопка: сплошной mint, тёмный текст, радиус кнопки 4px.
 pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
-    ui.add(
+    let resp = ui.add(
         egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
             .fill(theme::MINT)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::ZERO)
+            .corner_radius(CornerRadius::same(4))
             .min_size(egui::vec2(0.0, 34.0)),
-    )
-    .clicked()
+    );
+    primary_hover_glow(ui, &resp);
+    resp.clicked()
 }
 
 /// Первичная кнопка с условием доступности (форма не заполнена и т.п.);
@@ -883,9 +898,12 @@ pub fn primary_button_enabled(
     let btn = egui::Button::new(RichText::new(text).strong().color(fg))
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(CornerRadius::ZERO)
+        .corner_radius(CornerRadius::same(4))
         .min_size(egui::vec2(0.0, 34.0));
     let resp = ui.add(btn);
+    if enabled {
+        primary_hover_glow(ui, &resp);
+    }
     let clicked = enabled && resp.clicked();
     // Disabled не выглядит кликабельной (#2443 ревью L4): виджет мы
     // добавляем включённым в egui-смысле, поэтому курсор-руку глушим явно.
@@ -902,10 +920,11 @@ pub fn primary_button_named(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
         egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
             .fill(theme::MINT)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::ZERO)
+            .corner_radius(CornerRadius::same(4))
             .min_size(egui::vec2(0.0, 34.0)),
     );
     let resp = resp.accessible_name(name);
+    primary_hover_glow(ui, &resp);
     resp.clicked()
 }
 
@@ -915,7 +934,7 @@ pub fn danger_button(ui: &mut egui::Ui, text: &str, name: Option<&str>) -> bool 
     let btn = egui::Button::new(RichText::new(text).strong().color(theme::ERROR))
         .fill(theme::alpha(theme::ERROR, 24))
         .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
-        .corner_radius(CornerRadius::ZERO)
+        .corner_radius(CornerRadius::same(4))
         .min_size(egui::vec2(0.0, 34.0));
     let resp = ui.add(btn);
     let resp = match name {
@@ -931,7 +950,7 @@ pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> bool {
         egui::Button::new(text)
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::new(1.0, theme::BORDER))
-            .corner_radius(CornerRadius::ZERO)
+            .corner_radius(CornerRadius::same(4))
             .min_size(egui::vec2(0.0, 34.0)),
     )
     .clicked()
@@ -1186,7 +1205,7 @@ pub fn modal_window(
     let frame = egui::Frame::new()
         .fill(theme::alpha(theme::SURFACE, 242))
         .stroke(Stroke::new(1.0, theme::BORDER))
-        .corner_radius(CornerRadius::ZERO)
+        .corner_radius(CornerRadius::same(theme::RADIUS_MODAL))
         .inner_margin(Margin::ZERO)
         .shadow(egui::epaint::Shadow {
             offset: [0, 10],

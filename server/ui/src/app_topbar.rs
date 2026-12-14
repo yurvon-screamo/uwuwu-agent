@@ -77,7 +77,7 @@ impl App {
                     .fill(theme::SURFACE_HIGH)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
                     .inner_margin(egui::Margin::same(6))
-                    .corner_radius(egui::CornerRadius::same(6))
+                    .corner_radius(egui::CornerRadius::same(4))
                     .show(ui, |ui| {
                         ui.set_width(220.0);
                         ui.vertical(|ui| {
@@ -124,7 +124,7 @@ impl App {
                     egui::Color32::TRANSPARENT
                 })
                 .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::ZERO);
+                .corner_radius(egui::CornerRadius::same(4));
             if ui.add(btn).clicked() {
                 self.tab = tab;
                 match tab {
@@ -142,7 +142,7 @@ impl App {
         let btn = egui::Button::new(RichText::new("Проекты").color(theme::TEXT_DIM))
             .fill(egui::Color32::TRANSPARENT)
             .stroke(egui::Stroke::NONE)
-            .corner_radius(egui::CornerRadius::ZERO);
+            .corner_radius(egui::CornerRadius::same(4));
         if ui.add(btn).clicked() {
             self.screen = Screen::Projects;
             self.project_selector_open = false;
@@ -177,14 +177,8 @@ impl App {
                     )),
             )
             .show(ui, |ui| {
-                // Полупрозрачная подложка поверх фоновой атмосферы:
-                // точки и свечения просвечивают сквозь панель (#2370).
-                crate::backdrop::paint(ui.painter(), ui.max_rect());
-                ui.painter().rect_filled(
-                    ui.max_rect(),
-                    egui::CornerRadius::ZERO,
-                    theme::alpha(theme::SURFACE_LOW, 175),
-                );
+                // Однородная заливка панели (surface-container-low):
+                // орбы сквозь топбар не просвечивают (S1 #2508).
                 let bottom = egui::pos2(ui.max_rect().right(), ui.max_rect().bottom() - 0.5);
                 ui.painter().line_segment(
                     [

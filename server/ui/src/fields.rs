@@ -113,7 +113,7 @@ pub(crate) fn panel_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) {
     egui::Frame::new()
         .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
         .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(6))
+        .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
             ui.scope(|ui| {

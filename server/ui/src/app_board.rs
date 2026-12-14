@@ -163,7 +163,7 @@ impl App {
                                 egui::Button::new(RichText::new(label).color(theme::MINT).small())
                                     .fill(theme::alpha(theme::SURFACE_HIGH, 150))
                                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                                    .corner_radius(egui::CornerRadius::ZERO);
+                                    .corner_radius(egui::CornerRadius::same(4));
                             if ui.add(btn).accessible_name(name).clicked() {
                                 toolbar_toggle = true;
                             }
@@ -268,7 +268,7 @@ impl App {
             let stroke = egui::Stroke::new(1.0, lerp_color(theme::BORDER, theme::MINT, hover_t));
             ui.painter().rect(
                 resp.rect,
-                egui::CornerRadius::ZERO,
+                egui::CornerRadius::same(4),
                 egui::Color32::from_rgba_unmultiplied(30, 35, 39, (28.0 * hover_t) as u8),
                 stroke,
                 egui::StrokeKind::Inside,
@@ -286,6 +286,7 @@ impl App {
                         egui::pos2(r.left() + 1.0, y0),
                         egui::pos2(r.left() + 4.0, y1),
                     ),
+                    // Hover-рельса карточки: полоса 3px, радиус не применим.
                     egui::CornerRadius::ZERO,
                     theme::alpha(c, (220.0 * hover_t) as u8),
                 );
@@ -377,7 +378,7 @@ impl App {
         egui::Frame::new()
             .fill(fill)
             .stroke(egui::Stroke::new(1.0, stroke))
-            .corner_radius(egui::CornerRadius::ZERO)
+            .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
                 toggled = Self::column_header(ui, name, rows.len(), detail);

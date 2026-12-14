@@ -113,7 +113,7 @@ fn panel_frame(fill: egui::Color32, stroke: egui::Stroke) -> egui::Frame {
     egui::Frame::new()
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(egui::CornerRadius::ZERO)
+        .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::same(16))
 }
 impl App {
@@ -288,7 +288,7 @@ impl App {
                 egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_HIGHEST, 140))
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::ZERO)
+                    .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::symmetric(8, 2))
                     .show(ui, |ui| {
                         ui.label(

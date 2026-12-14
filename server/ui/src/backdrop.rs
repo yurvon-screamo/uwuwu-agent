@@ -107,6 +107,21 @@ pub fn paint(painter: &Painter, rect: Rect) {
             (RING_STEP, SEGMENTS)
         };
         painter.add(orb_mesh(center, radius, &stops, step, segs));
+        if glass {
+            // Стеклянный ободок макета: CSS внутреннее свечение egui
+            // не рисует — приближаем тонким светлым кольцом по краю
+            // диска и второй, внутренней дугой блика.
+            painter.circle_stroke(
+                center,
+                radius * 0.985,
+                egui::Stroke::new(1.5, theme::alpha(theme::TEXT, 46)),
+            );
+            painter.circle_stroke(
+                center,
+                radius * 0.82,
+                egui::Stroke::new(1.0, theme::alpha(theme::TEXT, 18)),
+            );
+        }
     }
 }
 #[cfg(test)]

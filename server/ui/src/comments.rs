@@ -62,7 +62,7 @@ impl App {
                             egui::Color32::TRANSPARENT
                         })
                         .stroke(egui::Stroke::NONE)
-                        .corner_radius(egui::CornerRadius::ZERO);
+                        .corner_radius(egui::CornerRadius::same(4));
                     if ui.add(btn).clicked() {
                         self.comment_filter = f.clone();
                     }
@@ -94,7 +94,7 @@ impl App {
         egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::ZERO)
+            .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 if let Some(rid) = self.reply_to {
@@ -194,7 +194,7 @@ impl App {
         egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 175))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::ZERO)
+            .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 // Аватар слева, текст — колонкой у него (макет): тело

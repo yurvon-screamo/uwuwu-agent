@@ -147,7 +147,7 @@ impl App {
                     egui::Color32::TRANSPARENT
                 })
                 .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::ZERO);
+                .corner_radius(egui::CornerRadius::same(4));
             if ui.add(btn).clicked() && !is_active {
                 out.opened = Some(slug.to_string());
             }
