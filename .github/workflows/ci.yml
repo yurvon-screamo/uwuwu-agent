@@ -38,6 +38,7 @@ jobs:
       stand: ${{ steps.areas.outputs.stand }}
       scripts: ${{ steps.areas.outputs.scripts }}
       ui: ${{ steps.areas.outputs.ui }}
+      designsync: ${{ steps.areas.outputs.designsync }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +59,7 @@ jobs:
             echo "stand=true" >> "$GITHUB_OUTPUT"
             echo "scripts=true" >> "$GITHUB_OUTPUT"
             echo "ui=true" >> "$GITHUB_OUTPUT"
+            echo "designsync=true" >> "$GITHUB_OUTPUT"
           else
             files="$(git diff --name-only origin/master...HEAD)"
             rust=false
@@ -65,6 +67,7 @@ jobs:
             stand=false
             scripts=false
             ui=false
+            designsync=false
             while IFS= read -r f; do
               case "$f" in
                 # Контур конфига стендов (#2485): boundary-смоук среза в
@@ -84,6 +87,7 @@ jobs:
                 server/ops/stand/*) stand=true ;;
                 scripts/*|skills/*) scripts=true ;;
                 server/ui/*|server/Dockerfile) ui=true ;;
+                design/sync.py|design/tests/*) designsync=true ;;
               esac
             done <<< "$files"
             echo "rust=$rust" >> "$GITHUB_OUTPUT"
@@ -91,6 +95,7 @@ jobs:
             echo "stand=$stand" >> "$GITHUB_OUTPUT"
             echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
             echo "ui=$ui" >> "$GITHUB_OUTPUT"
+            echo "designsync=$designsync" >> "$GITHUB_OUTPUT"
           fi
 
   fmt:
@@ -209,6 +214,21 @@ jobs:
       - uses: actions/checkout@v7
       - name: skills frontmatter tests
         run: bash scripts/skills-frontmatter.test.sh
+
+  design-sync:
+    # design/sync.py (Stitch-синк): python3 на раннере есть всегда, тесты
+    # стучат только в FakeMcp-стаб (сеть и Chromium не нужны).
+    name: design sync tests
+    needs: changes
+    if: needs.changes.outputs.designsync == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: design sync unit tests (2459)
+        run: |
+          python3 -m py_compile design/sync.py
+          python3 -m unittest discover -s design/tests
 
   ui:
     # egui-крейт (server/ui, #2362): вне workspace сервера, свой lock.
@@ -396,7 +416,7 @@ jobs:
   # (path-фильтр: область не затронута), сам ничего не исполняет.
   CI:
     name: CI
-    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty, migration-number-gate]
+    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
@@ -412,10 +432,11 @@ jobs:
           STAND_E2E: ${{ needs.stand-e2e.result }}
           SCRIPTS_SHELL: ${{ needs.scripts-shell.result }}
           UI: ${{ needs.ui.result }}
+          DESIGN_SYNC: ${{ needs.design-sync.result }}
           QLTY: ${{ needs.qlty.result }}
           MIGRATION_NUMBER_GATE: ${{ needs.migration-number-gate.result }}
         run: |
-          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI QLTY MIGRATION_NUMBER_GATE; do
+          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI DESIGN_SYNC QLTY MIGRATION_NUMBER_GATE; do
             r="${!name}"
             case "$r" in
               success|skipped) ;;

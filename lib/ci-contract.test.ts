@@ -62,8 +62,8 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
     expect(src).not.toContain("RAILWAY_TOKEN")
   })
 
-  test("changes публикует ровно rust/plugins/stand/scripts/ui", () => {
-    for (const name of ["rust", "plugins", "stand", "scripts", "ui"]) {
+  test("changes публикует ровно rust/plugins/stand/scripts/ui/designsync", () => {
+    for (const name of ["rust", "plugins", "stand", "scripts", "ui", "designsync"]) {
       const expr = [name, ": ${{ steps.areas.outputs.", name, " }}"].join("")
       expect(changes).toContain(expr)
     }
@@ -79,7 +79,7 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
 
   test("агрегатор «CI» держит прежний needs — required-контекст ADR-063", () => {
     expect(lastMapping(aggregator, "needs")).toBe(
-      "[changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty, migration-number-gate]",
+      "[changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate]",
     )
   })
 })
