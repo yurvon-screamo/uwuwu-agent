@@ -67,6 +67,14 @@ jobs:
             ui=false
             while IFS= read -r f; do
               case "$f" in
+                # Контур конфига стендов (#2485): boundary-смоук среза в
+                # stand-shell джобе обязан ехать на PR, ломающих рецепты, —
+                # иначе дрейф валидации виден только на master-push. Точные
+                # пути — ВЫШЕ generic server/crates/*: case берёт первое
+                # совпадение. config.example.toml осознанно не включён
+                # (док-пример, не рецепт; остаток записан в теле #2485).
+                server/crates/server/src/config.rs) rust=true; stand=true ;;
+                server/config.toml|server/ops/config.memory.toml|server/ops/config.memory-multi.toml|server/ops/config.mock.toml) stand=true ;;
                 server/crates/*|server/Cargo.toml|server/Cargo.lock) rust=true ;;
                 # Пины prompt_carrier читают эти доки — без rust-области
                 # на docs-PR они в CI не бегают (#2314, хвост #1359).
@@ -355,12 +363,36 @@ jobs:
       - name: qlty check
         run: $HOME/.qlty/bin/qlty check --no-fix --no-progress --upstream origin/master
 
+  migration-number-gate:
+    # Гейт номера миграции (#2488): новый файл миграции обязан быть выше
+    # максимума базовой ветки — иначе refinery откажет на старте прода
+    # (#2444, crash-loop). Без джобы changes: проверка мгновенная, а PR с
+    # миграцией не должен зависеть от area-фильтров. На push в master и
+    # workflow_dispatch базы для сравнения нет по определению — проход
+    # с пометкой в логе; shell-тест скрипта бежит всегда.
+    name: migration number gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: migration number gate tests
+        run: bash server/ops/check-migration-numbers.test.sh
+      - name: migration number gate
+        if: github.event_name == 'pull_request'
+        run: bash server/ops/check-migration-numbers.sh "origin/${{ github.base_ref }}"
+      - name: migration number gate (no base)
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "событие ${{ github.event_name }} — базы для сравнения нет, гейт пройден как no-op (тест выше зелёный)"
+
   # Агрегатор: держит required-контекст «CI» (branch protection матчит
   # имя) — краснеет от любого упавшего входа, пропускает скипнутые
   # (path-фильтр: область не затронута), сам ничего не исполняет.
   CI:
     name: CI
-    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty]
+    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty, migration-number-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
@@ -377,8 +409,9 @@ jobs:
           SCRIPTS_SHELL: ${{ needs.scripts-shell.result }}
           UI: ${{ needs.ui.result }}
           QLTY: ${{ needs.qlty.result }}
+          MIGRATION_NUMBER_GATE: ${{ needs.migration-number-gate.result }}
         run: |
-          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI QLTY; do
+          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI QLTY MIGRATION_NUMBER_GATE; do
             r="${!name}"
             case "$r" in
               success|skipped) ;;

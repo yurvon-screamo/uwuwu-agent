@@ -20,7 +20,9 @@ impl PostgresBoard {
         } else {
             self.project_of(board).unwrap_or_else(|| board.to_string())
         };
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_write2")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let dup = tx
@@ -110,7 +112,9 @@ impl PostgresBoard {
         number: u64,
         _not_planned: bool,
     ) -> UsecaseResult<()> {
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_write2")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let n = tx
@@ -135,7 +139,9 @@ impl PostgresBoard {
     }
 
     pub(crate) async fn w_issues_with_title(&self, title: &str) -> UsecaseResult<Vec<u64>> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.repo_write2")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query(
                 "SELECT number FROM tasks WHERE title = $1 ORDER BY number",
@@ -150,7 +156,9 @@ impl PostgresBoard {
     }
 
     pub(crate) async fn w_replace_body(&self, number: u64, body_md: &str) -> UsecaseResult<()> {
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_write2")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let (statement, result) = uwuwu_domain::split_body(body_md);
@@ -181,7 +189,9 @@ impl PostgresBoard {
         after_ms: u64,
         limit: usize,
     ) -> UsecaseResult<BodyEdits> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.repo_write2")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
         .query(
             "SELECT (extract(epoch from created_at)*1000)::bigint AS created_at, editor, content FROM task_body_revisions \

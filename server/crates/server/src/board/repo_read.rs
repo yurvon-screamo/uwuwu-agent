@@ -10,7 +10,9 @@ const COLS: &str = "number, project, title, status, kind, priority, complexity, 
 
 impl PostgresBoard {
     pub(crate) async fn w_read_board(&self, board: &str) -> UsecaseResult<Vec<Task>> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.repo_read")
+            .await
+            .map_err(db::map_err)?;
         let project = self.project_of(board);
         let rows = match &project {
             Some(p) => client
@@ -44,7 +46,9 @@ impl PostgresBoard {
         number: u64,
     ) -> UsecaseResult<Vec<RowRef>> {
         let project = self.project_of(board);
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.repo_read")
+            .await
+            .map_err(db::map_err)?;
         let rows = match &project {
             Some(p) => client
                 .query(
@@ -79,7 +83,9 @@ impl PostgresBoard {
         number: u64,
         status: Status,
     ) -> UsecaseResult<StatusDelivery> {
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_read")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let name = uwuwu_usecase::status_name(status);
@@ -122,7 +128,9 @@ impl PostgresBoard {
         board: &str,
         number: u64,
     ) -> UsecaseResult<Option<Status>> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.repo_read")
+            .await
+            .map_err(db::map_err)?;
         let project = self.project_of(board);
         let row = match &project {
         Some(p) => client
@@ -163,7 +171,9 @@ impl PostgresBoard {
             .await?
             .ok_or_else(|| not_found(number))?;
         let mut task = row_to_task(&row);
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.repo_read")
+            .await
+            .map_err(db::map_err)?;
         task.apply_fields(fields_of(&client, number).await?);
         let statement: String = row.get("statement");
         let result: String = row.get("result");
@@ -181,7 +191,9 @@ impl PostgresBoard {
     }
 
     pub(crate) async fn w_issue_fields(&self, number: u64) -> UsecaseResult<TaskFields> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.repo_read")
+            .await
+            .map_err(db::map_err)?;
         fields_of(&client, number).await
     }
 

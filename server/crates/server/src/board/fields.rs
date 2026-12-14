@@ -48,7 +48,9 @@ impl IssueFieldStore for PostgresBoard {
             out.insert("PR".into(), p.as_str().to_string());
         }
         // строковые поля — из tasks (load контракта mockhub)
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.fields")
+            .await
+            .map_err(db::map_err)?;
         let row = client
             .query_opt(
                 "SELECT priority, automerge, direct, depth, complexity FROM tasks WHERE number = $1",

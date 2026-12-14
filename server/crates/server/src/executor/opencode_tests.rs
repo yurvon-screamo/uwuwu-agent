@@ -222,6 +222,36 @@ fn message_array_takes_both_response_shapes() {
     assert!(message_array(&serde_json::json!({})).is_none());
 }
 
+/// #2496 срез 1: экспортный GET классифицируется check_session —
+/// 404/400 ответа исполнителя = typed SessionNotFound (роутер отличает
+/// «сессии нет нигде» от транспортного отказа), прочие статусы —
+/// прежний Session.
+#[tokio::test]
+async fn export_classifies_404_and_400_as_session_not_found() {
+    for status in ["HTTP/1.1 404 Not Found", "HTTP/1.1 400 Bad Request"] {
+        let base = stub_server(status, "application/json", "{}");
+        let client = OpencodeClient::new(base, "pw".into(), None);
+        let err = client
+            .export_session("ses_gone12345678")
+            .await
+            .expect_err("экспорт отсутствующей сессии — отказ");
+        assert!(
+            matches!(err, UsecaseError::SessionNotFound(_)),
+            "{status}: expected SessionNotFound, got {err:?}"
+        );
+    }
+    let base = stub_server("HTTP/1.1 502 Bad Gateway", "application/json", "{}");
+    let client = OpencodeClient::new(base, "pw".into(), None);
+    let err = client
+        .export_session("ses_gone12345678")
+        .await
+        .expect_err("502 экспорта — отказ");
+    assert!(
+        matches!(err, UsecaseError::Session(_)),
+        "expected Session, got {err:?}"
+    );
+}
+
 #[test]
 fn unwrap_export_strips_data_envelope_in_both_shapes() {
     // #2270: единственная форма экспорта — {info, messages} без data.

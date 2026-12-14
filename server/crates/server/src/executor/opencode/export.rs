@@ -10,7 +10,10 @@ impl OpencodeClient {
                 None,
             )
             .await?;
-        Self::check(status, &format!("export {session}"))?;
+        // Классификация сессии (#2496, канон #1288): 404/400 экспорта —
+        // SessionNotFound, чтобы роутер мог отличить «сессии нет нигде»
+        // от транспортного отказа и API-слой построил вердикт session_gone.
+        Self::check_session(status, &format!("export {session}"))?;
         Ok(unwrap_export(&resp))
     }
 
