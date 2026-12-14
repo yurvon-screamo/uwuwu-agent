@@ -847,7 +847,11 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
             // подписи (2×button_padding.x) — без последних оценка
             // считала «Прямую» одностраничной (delta-fail тестера №2).
             let pad_x = ui.spacing().button_padding.x;
-            let inner_w = (cell - 38.0 - 2.0 * pad_x).max(40.0);
+            // Запас 16px: замер layout_no_wrap у грани wrap'а кнопки
+            // ошибался на единицы пикселей и занижал высоту
+            // (delta-fail тестера №2); temp-коррекция прошлого кадра
+            // расходилась между харнессами снимков — только аналитика.
+            let inner_w = (cell - 54.0 - 2.0 * pad_x).max(40.0);
             let font = egui::FontId::proportional(12.5);
             let lines = |t: &str| {
                 let w = ui.ctx().fonts_mut(|f| {
