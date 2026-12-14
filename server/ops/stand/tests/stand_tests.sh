@@ -32,8 +32,14 @@
 #   7. Запас тика фазы 5 (#2155): MOCK_STEP_MS блока фазы 5 минус poll_sec
 #      из ops/config.memory.toml не меньше 5 с. Якорь — границы блока
 #      (say «фаза 5:» … «фаза 5 ок»), не проза комментария.
+#   8. Boundary-смоук старта (#2485): сервер стартует в observe с четырьмя
+#      рецептами (срез живого config.toml хелпером stand_config.sh + копии
+#      committed memory/multi/mock) и отвечает /health за 30 с; бинарь —
+#      безусловная сборка, иначе смоук слеп к новому полю валидации.
+#      Плюс структурный трипваер oauth/driver по скриптам стендов.
 #
-# Запуск: bash server/ops/stand/tests/stand_tests.sh   (cargo build мока сам)
+# Запуск: bash server/ops/stand/tests/stand_tests.sh   (cargo build мока и
+# сервера сам: мок — по отсутствию, сервер в разделе 8 — безусловно)
 # Выход: 0 — все пробы зелёные; 1 — есть провалы (список в stdout).
 set -uo pipefail
 
@@ -346,5 +352,132 @@ if [[ "$step" =~ ^[0-9]+$ && "$poll" =~ ^[0-9]+$ ]] && [ $((step - poll * 1000))
 else
   bad "e2e.sh фаза 5: запас тика менее 5 с (step=[$step], poll=[$poll])"
 fi
+
+# ---- 8. boundary-смоук: исполняемый старт рецептов конфига (#2485) ---------
+# Статичный пин раздела 5 сверяется с allow-list внутри самого сьюта —
+# новое обязательное поле validate_runtime без правки среза его не красит
+# (класс болезни #2434). Смоук стартует настоящий сервер в observe с
+# рецептами стендов и пробует /health: процесс умер до бинда (ошибка
+# Config::load/validate_runtime) — красное с хвостом лога; 200 — зелёное.
+# Бинарь собирается БЕЗУСЛОВНО, как у четырёх стенд-скриптов: паттерн
+# build-if-missing раздела 3 (мок) сюда не переносится — предсуществующий
+# target/debug/uwuwu-server у локального запуска слепил бы смоук ровно в
+# главном сценарии (новое поле валидации в коде на старом бинаре зелёное).
+# Доставка на PR — триггер changes-case в ci.yml (срез 2 этой задачи).
+# Срез собирает хелперы stand_config.sh — исходник source'ят здесь же,
+# как в разделе 5; cd перед source у скриптов стендов смоук не ловит
+# (остаток класса — мастерный полный e2e, записан в теле #2485).
+unset UWUWU_MEMORY_ROUTES_JSON UWUWU_MEMORY_MODELS_JSON DATABASE_URL \
+      UWUWU_SERVER_CONFIG UWUWU_HUB_DRIVER UWUWU_EXECUTOR_URL
+
+SRV_BIN="$SERVER_DIR/target/debug/uwuwu-server"
+(cd "$SERVER_DIR" && cargo build -q --bin uwuwu-server) \
+  || { bad "boundary-смоук: безусловная сборка uwuwu-server упала"; finish; exit 1; }
+
+smoke_recipe() { # $1 — метка, $2 — конфиг, $3 — порт сервера, $4 — мёртвый порт исполнителя
+  local label="$1" cfg="$2" p_srv="$3" p_dead="$4"
+  local log="$OUT_DIR/smoke-$label.log" pid tNow deadline code=""
+  UWUWU_SERVER_CONFIG="$cfg" UWUWU_HUB_DRIVER=memory \
+  UWUWU_SERVER_STATE="$OUT_DIR/state-$label.json" PORT="$p_srv" \
+  UWUWU_SERVER_MODE=observe \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
+  GH_TOKEN=stand-smoke-dummy UWUWU_EXECUTOR_URL="http://127.0.0.1:$p_dead" \
+  RUST_LOG=info \
+    "$SRV_BIN" >"$log" 2>&1 &
+  pid=$!
+  deadline=$(( $(date +%s) + 30 ))
+  while :; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "smoke $label: процесс умер до /health; хвост лога сервера:" >&2
+      tail -n 15 "$log" >&2
+      return 1
+    fi
+    code="$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$p_srv/health" || true)"
+    if [ "$code" = "200" ]; then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 0
+    fi
+    tNow="$(date +%s)"
+    if [ "$tNow" -ge "$deadline" ]; then
+      echo "smoke $label: /health не ответил за 30 с (последний код: ${code:-нет ответа}); хвост лога:" >&2
+      tail -n 15 "$log" >&2
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+# R1 «срез»: минимальная шапка целиком + обязательные секции живого
+# config.toml хелпером стендов + loopback-[oauth] на фактический порт.
+# Порт подбирать ДО дописки oauth (issuer обязан совпасть со стартом) —
+# поэтому конфиг собирается здесь, а не внутри smoke_one.
+mkdir -p "$OUT_DIR/checkout" "$OUT_DIR/env-root"
+R1_PAIR="$(stand_pick_ports 2)" || { bad "смоук R1: подбор портов упал"; finish; exit 1; }
+read -r R1_PORT R1_DEAD <<<"$R1_PAIR"
+R1_CFG="$OUT_DIR/smoke-slice.toml"
+cat > "$R1_CFG" <<EOF
+mode = "live"
+poll_sec = 10
+port = $R1_PORT
+
+[policy]
+cup = 1
+peak = { enabled = false, start_min = 0, end_min = 0 }
+
+[[project]]
+name = "uwuwu"
+repo = "yurvon-screamo/uwuwu-agent"
+checkout = "$OUT_DIR/checkout"
+env_root = "$OUT_DIR/env-root"
+EOF
+# shellcheck disable=SC1091
+if source "$STAND_DIR/stand_config.sh" \
+   && stand_append_runtime_sections "$R1_CFG" \
+   && stand_append_oauth_section "$R1_CFG" "$R1_PORT"; then
+  if smoke_recipe R1 "$R1_CFG" "$R1_PORT" "$R1_DEAD"; then
+    ok "смоук R1 (срез живого config.toml): сервер поднялся, /health 200 (порт $R1_PORT)"
+  else
+    bad "смоук R1 (срез живого config.toml): старт/проба красные (хвост лога — в stderr выше)"
+  fi
+else
+  bad "смоук R1: сборка конфига среза упала"
+fi
+
+# R2/R3/R4: копии committed-рецептов + loopback-[oauth]. R3 — только
+# файловый уровень фазы 3: маршруты UWUWU_MEMORY_ROUTES_JSON и живые моки
+# проба не повторяет (маршрутный класс остаётся за мастерной фазой 3).
+for spec in "R2:config.memory.toml" "R3:config.memory-multi.toml" "R4:config.mock.toml"; do
+  label="${spec%%:*}"; src_file="${spec#*:}"
+  dst="$OUT_DIR/smoke-$label.toml"
+  cp "$SERVER_DIR/ops/$src_file" "$dst"
+  pair_r="$(stand_pick_ports 2)" || { bad "смоук $label: подбор портов упал"; continue; }
+  read -r p_r p_d_r <<<"$pair_r"
+  # shellcheck disable=SC1091
+  if source "$STAND_DIR/stand_config.sh" && stand_append_oauth_section "$dst" "$p_r"; then
+    if smoke_recipe "$label" "$dst" "$p_r" "$p_d_r"; then
+      ok "смоук $label ($src_file): сервер поднялся, /health 200 (порт $p_r)"
+    else
+      bad "смоук $label ($src_file): старт/проба красные (хвост лога — в stderr выше)"
+    fi
+  else
+    bad "смоук $label: дописка oauth упала"
+  fi
+done
+
+# Структурный трипваер скриптов (не доказательство): каждый скрипт стендов
+# обязан звать stand_append_oauth_section и ставить UWUWU_HUB_DRIVER=memory —
+# новый скрипт со своим стартом без этих строк красится здесь. Поведенчески
+# пропуск в конкретном скрипте ловит только его полный прогон (master e2e).
+for f in "${SCRIPTS[@]}"; do
+  if grep -qF 'stand_append_oauth_section' "$STAND_DIR/$f" \
+     && grep -qF 'UWUWU_HUB_DRIVER=memory' "$STAND_DIR/$f"; then
+    ok "$f: трипваер — oauth-подписка и memory-драйвер на месте"
+  else
+    bad "$f: трипваер — нет stand_append_oauth_section или UWUWU_HUB_DRIVER=memory"
+  fi
+done
 
 finish
