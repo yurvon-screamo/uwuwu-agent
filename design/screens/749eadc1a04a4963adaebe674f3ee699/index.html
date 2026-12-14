@@ -7,6 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
   <style>
+    :root { color-scheme: dark; }
     html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
     body { overscroll-behavior: none; }
     ::-webkit-scrollbar { display: none; }
@@ -116,35 +117,35 @@
   <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
     <div class="h-full w-full px-6 flex items-center justify-between">
       <div class="flex items-center gap-6">
-        <div class="relative" id="project-switcher-wrap">
-          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer" type="button">
+        <a href="../projects/index.html" aria-label="Все проекты" class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 text-on-surface-variant hover:text-on-surface font-body text-xs font-medium transition-colors rounded shrink-0">
+        <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+        <span class="hidden sm:inline">Проекты</span>
+      </a>
+      <div class="relative" id="project-switcher-wrap">
+          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded" type="button">
             <span class="font-label text-label-sm text-primary">◈</span>
             <span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span>
             <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
           </button>
-          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-52 bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl z-50 py-1" role="listbox" aria-label="Выбор проекта">
-            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer">
+          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-56 bg-surface-container border border-outline-variant shadow-2xl z-50 py-1 rounded" role="listbox" aria-label="Выбор проекта">
+            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer rounded">
               <span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span>
               <span class="material-symbols-outlined text-[15px]">check</span>
             </button>
-            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
               <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span>
             </button>
-            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
               <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
             </button>
-            <div class="my-1 border-t border-outline-variant"></div>
-            <a href="../projects/index.html" class="w-full px-3 py-2 flex items-center gap-2 text-left font-body text-body-sm text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors">
-              <span class="material-symbols-outlined text-[15px]">arrow_back</span>
-              <span>Все проекты</span>
-            </a>
           </div>
         </div>
         <nav class="flex items-center gap-1">
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
-          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../docs/index.html">Документация</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium rounded" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../docs/index.html">Документация</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../secrets/index.html">Секреты</a>
         </nav>
       </div>
     </div>
@@ -152,19 +153,14 @@
 
   <main class="w-full min-h-screen pt-12 relative z-10">
     <div class="w-full max-w-5xl mx-auto px-6 py-8">
-      <header class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+      <header class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
         <div class="flex flex-col gap-1">
-          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
-            <span class="text-primary">◈</span>
-            <span>OBJECTIVES // ВЕКТОРЫ РАЗВИТИЯ</span>
-            <span class="text-secondary">⟐</span>
-          </div>
           <div class="flex items-baseline gap-3">
-            <h1 class="glitch-title font-headline text-headline-lg text-on-surface font-semibold tracking-tight" data-text="Цели">Цели</h1>
-            <span id="goals-count" class="font-label text-label-md text-secondary px-2 py-0.5 bg-surface-container/80 border border-outline-variant">2 цели</span>
+            <h1 class="font-headline text-headline-lg text-on-surface font-semibold tracking-tight" data-text="Цели">Цели</h1>
+            <span id="goals-count" class="font-label text-label-md text-on-surface-variant">2 цели</span>
           </div>
         </div>
-        <button onclick="openGoalModal()" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+        <button onclick="openGoalModal()" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 rounded">
           <span class="material-symbols-outlined text-[18px]">add</span>
           <span>Новая цель</span>
         </button>
@@ -176,10 +172,10 @@
 
   <!-- Модальное окно создания / редактирования цели -->
   <div id="goal-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="goal-modal-heading">
-    <div class="w-full max-w-xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
-      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+    <div class="w-full max-w-xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h2 id="goal-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Новая цель</h2>
-        <button onclick="closeGoalModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <button onclick="closeGoalModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
           <span class="material-symbols-outlined text-[20px]">close</span>
         </button>
       </div>
@@ -187,9 +183,9 @@
       <form id="goal-form" onsubmit="submitGoal(event)" class="p-6 flex flex-col gap-4">
         <div class="flex flex-col gap-1.5">
           <label for="goal-status-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Статус</label>
-          <select id="goal-status-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+          <select id="goal-status-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
             <option value="В работе">В работе</option>
-            <option value="Активна">Активна</option>
+            <option value="Запланирована">Запланирована</option>
             <option value="На паузе">На паузе</option>
             <option value="Достигнута">Достигнута</option>
           </select>
@@ -197,24 +193,24 @@
 
         <div class="flex flex-col gap-1.5">
           <label for="goal-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
-          <input id="goal-title-input" type="text" required placeholder="Короткая формулировка цели..." class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+          <input id="goal-title-input" type="text" required placeholder="Короткая формулировка цели..." class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
         <div class="flex flex-col gap-1.5">
           <label for="goal-desc-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Описание</label>
-          <textarea id="goal-desc-input" rows="4" required placeholder="Зачем нужна эта цель и какой результат ожидается..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none"></textarea>
+          <textarea id="goal-desc-input" rows="4" required placeholder="Зачем нужна эта цель и какой результат ожидается..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none rounded"></textarea>
         </div>
 
-        <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5">
-          <button id="goal-delete-btn" onclick="deleteCurrentGoal()" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-2 bg-error/10 border border-error/40 text-body-sm text-error hover:bg-error/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5 rounded">
+          <button id="goal-delete-btn" onclick="deleteCurrentGoal()" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-2 bg-error/10 border border-error/40 text-body-sm text-error hover:bg-error/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
             <span class="material-symbols-outlined text-[16px]">delete</span>
             <span>Удалить цель</span>
           </button>
           <div class="flex items-center gap-2.5 ml-auto">
-            <button onclick="closeGoalModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <button onclick="closeGoalModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
               Отмена
             </button>
-            <button id="goal-submit-btn" type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <button id="goal-submit-btn" type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
               Создать цель
             </button>
           </div>
@@ -235,7 +231,7 @@
       {
         id: 2,
         glyph: '◈',
-        status: 'Активна',
+        status: 'Запланирована',
         title: 'Разработка PoC всей функциональности платформы',
         description: 'Полный PoC всего функционального контура платформы: платформа разрабатывает саму себя (dogfooding), чтобы убедиться, что конструкция работает целиком.'
       }
@@ -244,10 +240,10 @@
     let editingGoalId = null;
 
     function statusPillClass(status) {
-      if (status === 'В работе') return 'bg-primary/15 text-primary border-primary/40';
-      if (status === 'Активна') return 'bg-success/15 text-success border-success/40';
-      if (status === 'Достигнута') return 'bg-secondary/15 text-secondary border-secondary/40';
-      return 'bg-surface-container-highest/50 border-outline-variant text-on-surface-variant';
+      if (status === 'В работе') return 'text-primary';
+      if (status === 'Активна') return 'text-success';
+      if (status === 'Достигнута') return 'text-secondary';
+      return 'text-on-surface-variant';
     }
 
     function pluralizeGoals(n) {
@@ -263,18 +259,18 @@
       const countEl = document.getElementById('goals-count');
       if (countEl) countEl.textContent = pluralizeGoals(GOALS.length);
       list.innerHTML = GOALS.map((goal, idx) => `
-        <article style="animation-delay: ${idx * 45}ms" class="cyber-card group bg-surface-container/80 backdrop-blur-md border border-outline-variant p-5 transition-all duration-200 hover:border-primary/45 hover:bg-surface-container-high/85">
+        <article style="animation-delay: ${idx * 45}ms" class="cyber-card group bg-surface-container/80 backdrop-blur-md border border-outline-variant p-5 transition-all duration-200 hover:border-primary/45 hover:bg-surface-container-high/85 rounded">
           <div class="flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-3">
               <div class="flex items-center gap-2">
                 <span class="font-label text-label-md text-primary/80 group-hover:text-primary transition-colors">${goal.glyph}</span>
-                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border ${statusPillClass(goal.status)}">${goal.status}</span>
+                <span class="inline-flex items-center text-[11px] font-medium leading-tight ${statusPillClass(goal.status)}">${goal.status}</span>
               </div>
               <div class="flex items-center gap-1">
-                <button onclick="openGoalModal(${goal.id})" type="button" title="Редактировать" aria-label="Редактировать цель" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                <button onclick="openGoalModal(${goal.id})" type="button" title="Редактировать" aria-label="Редактировать цель" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
                   <span class="material-symbols-outlined text-[17px]">edit</span>
                 </button>
-                <button onclick="deleteGoal(${goal.id})" type="button" title="Удалить" aria-label="Удалить цель" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+                <button onclick="deleteGoal(${goal.id})" type="button" title="Удалить" aria-label="Удалить цель" class="ml-1.5 pl-2 border-l border-outline-variant p-1.5 text-outline hover:text-error hover:bg-error/10 hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
                   <span class="material-symbols-outlined text-[17px]">delete</span>
                 </button>
               </div>

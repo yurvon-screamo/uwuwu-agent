@@ -362,3 +362,35 @@ references = ["screens/experience_edit/index.png"]
 [[state]]
 id = "experience-new"
 references = ["screens/experience_new_empty/index.png"]
+
+[[design_only]]
+png = "screens/secrets/index.png"
+reason = "состояния контура нет: экран секретов в UI ещё не реализован (дизайн впереди кода; учтён синком #2504)"
+
+[[design_only]]
+png = "screens/secrets_empty/index.png"
+reason = "состояния контура нет: пустое состояние экрана секретов не реализовано в UI (учтён синком #2504)"
+
+[[design_only]]
+png = "screens/secrets_mobile/index.png"
+reason = "состояния контура нет: мобильная форма экрана секретов не реализована в UI (учтён синком #2504)"
+
+[[design_only]]
+png = "screens/secrets_modal_create/index.png"
+reason = "состояния контура нет: модалка создания секрета не реализована в UI (учтён синком #2504)"
+
+[[design_only]]
+png = "screens/secrets_modal_edit/index.png"
+reason = "состояния контура нет: модалка правки секрета не реализована в UI (учтён синком #2504)"
+
+[[design_only]]
+png = "screens/secrets_delete_confirm/index.png"
+reason = "состояния контура нет: подтверждение удаления секрета не реализовано в UI (учтён синком #2504)"
+
+[[design_only]]
+png = "screens/secrets_revealed/index.png"
+reason = "состояния контура нет: показ секрета не реализован в UI (учтён синком #2504)"
+
+[[design_only]]
+png = "screens/public_docs/index.png"
+reason = "состояния контура нет: публичный вид доков не реализован в UI (учтён синком #2504)"

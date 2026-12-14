@@ -36,11 +36,11 @@ globalThis.tailwind.config = {
         'on-success': '#052e16',
       },
       borderRadius: {
-        'sm': '4px',
-        'DEFAULT': '6px',
-        'md': '6px',
-        'lg': '8px',
-        'xl': '12px',
+        'sm': '3px',
+        'DEFAULT': '4px',
+        'md': '4px',
+        'lg': '4px',
+        'xl': '6px',
         'full': '9999px',
       },
       spacing: {
@@ -60,7 +60,7 @@ globalThis.tailwind.config = {
         'display': ['"Geist"', 'sans-serif'],
         'headline': ['"Geist"', 'sans-serif'],
         'body': ['"Geist"', 'sans-serif'],
-        'label': ['"JetBrains Mono"', 'sans-serif'],
+        'label': ['"JetBrains Mono"', 'monospace'],
       },
       fontSize: {
         'display-lg': ['36px', { lineHeight: '1.2', fontWeight: '600' }],

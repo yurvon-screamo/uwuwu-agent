@@ -7,6 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
   <style>
+    :root { color-scheme: dark; }
     html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
     body { overscroll-behavior: none; }
     .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
@@ -52,13 +53,13 @@
           <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
         </div>
         <nav class="flex items-center gap-1">
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../projects/index.html">Проекты</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../devices/index.html">Устройства</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../experience/index.html">Опыт</a>
-          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../oauth_clients/index.html">OAuth клиенты</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../projects/index.html">Проекты</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../devices/index.html">Устройства</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../experience/index.html">Опыт</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium rounded" href="../oauth_clients/index.html">OAuth клиенты</a>
         </nav>
       </div>
-      <a href="../login/index.html" class="inline-flex items-center gap-1.5 px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors">
+      <a href="../login/index.html" class="inline-flex items-center gap-1.5 px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded">
         <span class="material-symbols-outlined text-[16px]">logout</span>
         <span>Выйти</span>
       </a>
@@ -67,35 +68,30 @@
 
   <main class="w-full pt-12 min-h-screen relative z-10">
     <div class="w-full max-w-5xl mx-auto px-6 py-10">
-      <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+      <div class="flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
         <div class="flex flex-col gap-1">
-          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
-            <span class="text-primary">⌘</span>
-            <span>MCP // OAUTH КЛИЕНТЫ</span>
-            <span class="text-secondary">⟐</span>
-          </div>
           <div class="flex items-baseline gap-3">
             <h1 class="font-headline text-headline-lg text-on-surface tracking-tight font-semibold">OAuth клиенты</h1>
-            <span class="px-2.5 py-0.5 rounded-full bg-surface-container border border-outline-variant font-label text-label-md text-on-surface-variant">4 клиента</span>
+            <span class="px-2.5 py-0.5 rounded bg-surface-container border border-outline-variant font-label text-label-md text-on-surface-variant">4 клиента</span>
           </div>
         </div>
-        <button type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium shrink-0">
+        <button type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium shrink-0 rounded">
           <span class="material-symbols-outlined text-[18px]">add</span>
           <span>Новый клиент</span>
         </button>
       </div>
 
       <div class="flex flex-col gap-3 opacity-60">
-        <div class="bg-surface-container/80 border border-outline-variant px-5 py-4 flex items-center justify-between gap-4">
+        <div class="bg-surface-container/80 border border-outline-variant px-5 py-4 flex items-center justify-between gap-4 rounded">
           <div class="flex flex-col gap-1.5">
             <div class="flex items-center gap-2.5">
               <span class="material-symbols-outlined text-[18px] text-primary">key</span>
               <h2 class="font-headline text-headline-md text-on-surface font-medium">Claude Code</h2>
-              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-primary/40 bg-primary/10 font-label text-label-sm text-primary"><span class="w-1.5 h-1.5 rounded-full bg-primary"></span>активен</span>
+              <span class="inline-flex items-center gap-1.5 font-label text-label-sm text-primary"><span class="w-1.5 h-1.5 rounded-full bg-primary"></span>активен</span>
             </div>
             <div class="flex items-center gap-2 font-label text-label-sm">
-              <span class="px-2 py-0.5 bg-surface-container-low border border-outline-variant text-on-surface">uwu_claudeco_9a18f3</span>
-              <span class="px-2 py-0.5 rounded-full border border-secondary/40 bg-secondary/10 text-secondary">tool:write</span>
+              <span class="px-2 py-0.5 bg-surface-container-low border border-outline-variant text-on-surface rounded">uwu_claudeco_9a18f3</span>
+              <span class="text-secondary">tool:write</span>
             </div>
           </div>
         </div>
@@ -105,28 +101,28 @@
 
   <!-- Открытая модалка одноразового показа client_secret -->
   <div id="secret-modal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="secret-modal-heading">
-    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
-      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <div class="flex items-center gap-2">
           <span class="material-symbols-outlined text-[20px] text-primary">verified_user</span>
           <h2 id="secret-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">OAuth клиент создан</h2>
         </div>
-        <button type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+        <button id="secret-close-x" type="button" disabled aria-label="Подтвердите сохранение секрета перед закрытием" title="Сначала подтвердите сохранение секрета" class="p-1 text-outline opacity-40 cursor-not-allowed rounded">
           <span class="material-symbols-outlined text-[20px]">close</span>
         </button>
       </div>
 
       <div class="p-6 flex flex-col gap-4">
-        <div class="px-3.5 py-2.5 border border-primary/35 bg-primary/10 text-body-sm text-primary flex items-center gap-2">
-          <span class="material-symbols-outlined text-[18px] shrink-0">info</span>
-          <span>Секрет показывается один раз — сохраните его сейчас для настройки MCP-агента.</span>
+        <div class="px-3.5 py-2.5 border border-amber-500/40 bg-amber-500/10 text-body-sm text-amber-300 flex items-center gap-2 rounded">
+          <span class="material-symbols-outlined text-[18px] shrink-0 text-amber-400">warning</span>
+          <span>Секрет показывается один раз — скопируйте и сохраните его сейчас, восстановить его позже будет невозможно.</span>
         </div>
 
         <div class="flex flex-col gap-1.5">
           <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Client ID</span>
-          <div class="flex items-center justify-between gap-2 px-3 py-2 bg-surface-container-low border border-outline-variant">
+          <div class="flex items-center justify-between gap-2 px-3 py-2 bg-surface-container-low border border-outline-variant rounded">
             <span class="font-label text-label-md text-on-surface truncate">uwu_claudeco_9a18f3</span>
-            <button type="button" class="inline-flex items-center gap-1 px-2 py-0.5 bg-surface border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer shrink-0">
+            <button type="button" onclick="navigator.clipboard?.writeText('uwu_claudeco_9a18f3')" class="inline-flex items-center gap-1 px-2 py-0.5 bg-surface border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer shrink-0 rounded">
               <span>Копировать</span>
             </button>
           </div>
@@ -134,20 +130,42 @@
 
         <div class="flex flex-col gap-1.5">
           <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Client Secret</span>
-          <div class="flex items-center justify-between gap-2 px-3 py-2 bg-surface-container-low border border-outline-variant">
+          <div class="flex items-center justify-between gap-2 px-3 py-2 bg-surface-container-low border border-outline-variant rounded">
             <span class="font-label text-label-md text-primary truncate">uwu_sec_7k9m2p4x8v1q5z3n</span>
-            <button type="button" class="inline-flex items-center gap-1 px-2 py-0.5 bg-surface border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer shrink-0">
+            <button type="button" onclick="navigator.clipboard?.writeText('uwu_sec_7k9m2p4x8v1q5z3n'); document.getElementById('secret-saved-check').checked = true; toggleSecretDone(true)" class="inline-flex items-center gap-1 px-2 py-0.5 bg-surface border border-outline-variant hover:border-primary/50 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer shrink-0 rounded">
               <span>Копировать</span>
             </button>
           </div>
         </div>
 
-        <div class="pt-3 border-t border-outline-variant flex items-center justify-end">
-          <button type="button" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity cursor-pointer">
+        <label class="flex items-center gap-2.5 px-3 py-2 bg-surface-container-low border border-outline-variant hover:border-amber-500/40 cursor-pointer select-none rounded">
+          <input id="secret-saved-check" type="checkbox" onchange="toggleSecretDone(this.checked)" class="w-4 h-4 accent-primary cursor-pointer shrink-0">
+          <span class="font-body text-body-sm text-on-surface">Я скопировал и сохранил секрет клиента</span>
+        </label>
+
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end rounded">
+          <button id="secret-done-btn" type="button" disabled class="px-4 py-2 bg-primary/40 text-on-primary/60 font-body text-body-sm font-medium cursor-not-allowed transition-colors rounded">
             Готово
           </button>
         </div>
       </div>
+      <script>
+        function toggleSecretDone(ready) {
+          const btn = document.getElementById('secret-done-btn');
+          const xBtn = document.getElementById('secret-close-x');
+          if (ready) {
+            btn.disabled = false;
+            btn.className = 'px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity cursor-pointer';
+            xBtn.disabled = false;
+            xBtn.className = 'p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer';
+          } else {
+            btn.disabled = true;
+            btn.className = 'px-4 py-2 bg-primary/40 text-on-primary/60 font-body text-body-sm font-medium cursor-not-allowed transition-colors';
+            xBtn.disabled = true;
+            xBtn.className = 'p-1 text-outline opacity-40 cursor-not-allowed';
+          }
+        }
+      </script>
     </div>
   </div>
 </body></html>
