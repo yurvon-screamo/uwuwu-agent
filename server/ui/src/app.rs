@@ -151,6 +151,12 @@ pub(crate) struct DeviceModal {
     pub(crate) id: Option<i64>,
     pub(crate) name: String,
     pub(crate) spec: String,
+    /// Адрес гейтвея исполнителя (#2475); пустой — не исполнитель.
+    pub(crate) url: String,
+    pub(crate) is_default: bool,
+    pub(crate) enabled: bool,
+    /// Выбранные проекты устройства (чекбоксы, только правка #2475).
+    pub(crate) projects: Vec<String>,
     pub(crate) error: Option<String>,
 }
 
@@ -298,6 +304,10 @@ impl App {
                 id: None,
                 name: String::new(),
                 spec: String::new(),
+                url: String::new(),
+                is_default: false,
+                enabled: true,
+                projects: Vec::new(),
                 error: None,
             },
             device_disconnect: DeviceDisconnect {
@@ -1237,6 +1247,10 @@ impl App {
             id: None,
             name: String::new(),
             spec: String::new(),
+            url: String::new(),
+            is_default: false,
+            enabled: true,
+            projects: Vec::new(),
             error: None,
         };
     }
@@ -1246,8 +1260,12 @@ impl App {
         self.device_modal = DeviceModal {
             open: true,
             id: Some(row.id),
-            name: row.name,
-            spec: row.spec,
+            name: row.name.clone(),
+            spec: row.spec.clone(),
+            url: row.url.clone(),
+            is_default: row.is_default,
+            enabled: row.enabled,
+            projects: row.projects.clone(),
             error: None,
         };
     }

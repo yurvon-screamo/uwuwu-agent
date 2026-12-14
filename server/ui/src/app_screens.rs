@@ -452,7 +452,22 @@ impl App {
                         .show(ui, |ui| {
                             ui.set_width(cell_w - 32.0);
                             ui.set_min_height(20.0);
-                            ui.selectable_label(false, label).clicked()
+                            let clicked = ui.selectable_label(false, label).clicked();
+                            // Плашка ноды проекта (#2475): устройство из
+                            // реестра, на котором спавнится проект.
+                            // Вложенная вертикаль: иначе пилюля в ряду
+                            // грида тянется по высоте подписи.
+                            if let Some(device) = &p.device {
+                                ui.vertical(|ui| {
+                                    ui.add_space(2.0);
+                                    widgets::pill(
+                                        ui,
+                                        device,
+                                        &crate::theme::pill(crate::theme::SKY),
+                                    );
+                                });
+                            }
+                            clicked
                         });
                     let frame_clicked = inner.response.interact(egui::Sense::click()).clicked();
                     if inner.inner || frame_clicked {

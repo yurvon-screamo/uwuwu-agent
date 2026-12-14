@@ -175,6 +175,7 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             ProjectRow {
                 name: "foilcap".into(),
                 description: "Второй контур фабрики".into(),
+                device: Some("redmi".into()),
             },
         ]),
         "projects-empty" => app.debug_open_projects(vec![]),
@@ -220,13 +221,11 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
         }
         "device-edit" => {
             app.debug_seed_devices(device_rows());
-            app.debug_open_device(device_row(
-                1,
-                "mac-studio-01",
-                "macOS 15.2 · Apple M2 Ultra · 64 GB",
-                true,
-                12,
-            ));
+            app.debug_seed_projects(vec![
+                ProjectRow::new("uwuwu"),
+                ProjectRow::new("foilcap"),
+            ]);
+            app.debug_open_device(device_rows()[0].clone());
         }
         "device-disconnect" => {
             app.debug_seed_devices(device_rows());

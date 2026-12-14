@@ -135,12 +135,15 @@ pub fn percent_encode(value: &str) -> String {
 }
 
 /// Строка общего списка проектов (#2416): имя и описание с сервера
-/// (у конфиг-проектов описание пустое до реестра #2424).
+/// (у конфиг-проектов описание пустое до реестра #2424); `device` —
+/// имя ноды из реестра устройств (#2475), плашка на карточке проекта.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ProjectRow {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub device: Option<String>,
 }
 
 impl ProjectRow {
@@ -148,6 +151,7 @@ impl ProjectRow {
         Self {
             name: name.to_string(),
             description: String::new(),
+            device: None,
         }
     }
 }
@@ -250,8 +254,9 @@ pub struct GoalRow {
     pub status: String,
 }
 
-/// Строка реестра устройств контура (#2415): статус `online`
-/// вычисляет сервер из `last_seen_ms`, клиент флаг не хранит.
+/// Строка реестра устройств контура (#2415, #2475): статус `online`
+/// вычисляет сервер из `last_seen_ms`, клиент флаг не хранит; поля
+/// исполнителя (url/роль/привязки) — серверные, как пришли.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct DeviceRow {
     pub id: i64,
@@ -259,6 +264,18 @@ pub struct DeviceRow {
     pub spec: String,
     pub online: bool,
     pub last_seen_ms: i64,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub projects: Vec<String>,
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 /// Фиксированное «сейчас» сидов экрана устройств (#2415): снапшоты
@@ -460,6 +477,7 @@ pub fn parse_projects(v: &Value) -> Vec<ProjectRow> {
                     Some(ProjectRow {
                         name: name.to_string(),
                         description: p["description"].as_str().unwrap_or("").to_string(),
+                        device: p["device"].as_str().map(str::to_string),
                     })
                 })
                 .collect()

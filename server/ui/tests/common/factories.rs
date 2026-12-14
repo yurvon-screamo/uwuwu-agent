@@ -119,20 +119,28 @@ pub fn device_row(id: i64, name: &str, spec: &str, online: bool, age_secs: i64) 
         spec: spec.into(),
         online,
         last_seen_ms: DEBUG_DEVICES_NOW_MS - age_secs * 1000,
+        url: String::new(),
+        is_default: false,
+        enabled: true,
+        projects: Vec::new(),
     }
 }
 
 /// Три устройства мока Stitch (#2415): детерминированное «виделось»
 /// — 12 сек / 1 мин / 2 дня, как в макете `devices`.
 pub fn device_rows() -> Vec<DeviceRow> {
+    let mut first = device_row(
+        1,
+        "mac-studio-01",
+        "macOS 15.2 · Apple M2 Ultra · 64 GB",
+        true,
+        12,
+    );
+    first.url = "https://opencode.uwuwu.net".to_string();
+    first.is_default = true;
+    first.projects = vec!["uwuwu".to_string()];
     vec![
-        device_row(
-            1,
-            "mac-studio-01",
-            "macOS 15.2 · Apple M2 Ultra · 64 GB",
-            true,
-            12,
-        ),
+        first,
         device_row(
             2,
             "linux-runner-eu",
