@@ -172,6 +172,65 @@ fn delete_requires_confirmation_and_404_refreshes_silently() {
     );
 }
 
+/// Отмена подтверждения удаления: DELETE не уходит, окно закрыто,
+/// строка секрета на месте — владелец передумал, ничего не потеряно.
+#[test]
+fn delete_cancel_sends_no_delete_and_keeps_row() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| app.debug_seed_secrets(secret_rows()));
+    ui.settle();
+    ui.click_label("Удалить секрет: SENTRY_AUTH_TOKEN");
+    assert!(ui.has_label_contains("будет удалён из проекта"));
+    ui.click_label("Отмена");
+    ui.settle();
+    assert!(
+        !ui.has_label_contains("будет удалён из проекта"),
+        "отмена закрыла подтверждение"
+    );
+    assert!(
+        !ui.request_paths().iter().any(|p| p.starts_with("DELETE")),
+        "DELETE не ушёл: {:?}",
+        ui.request_paths()
+    );
+    assert!(
+        ui.has_label_contains("SENTRY_AUTH_TOKEN"),
+        "секрет остался в списке"
+    );
+}
+
+/// Ошибка reveal: значение не показано, а in-flight сброшен —
+/// повторный клик владельца уходит вторым запросом, а не молча
+/// тонет в guard первого клика.
+#[test]
+fn reveal_failure_clears_in_flight_so_retry_sends_again() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| app.debug_seed_secrets(secret_rows()));
+    ui.settle();
+    ui.click_label("Показать секрет: SENTRY_AUTH_TOKEN");
+    ui.inject(Msg::SecretRevealed {
+        project: "uwuwu".into(),
+        key: "SENTRY_AUTH_TOKEN".into(),
+        value: Err("HTTP 500: {\"error\":\"store unavailable\"}".into()),
+    });
+    ui.settle();
+    assert!(
+        !ui.has_label_contains("sentryvalue2507"),
+        "значение после ошибки не показано"
+    );
+    ui.click_label("Показать секрет: SENTRY_AUTH_TOKEN");
+    let reveal_count = ui
+        .request_paths()
+        .iter()
+        .filter(|p| p.ends_with("/reveal"))
+        .count();
+    assert_eq!(
+        reveal_count,
+        2,
+        "повторный показ после ошибки: {:?}",
+        ui.request_paths()
+    );
+}
+
 /// Отказ сохранения: модалка остаётся открытой, ввод цел, текст
 /// ошибки сервера виден внутри окна.
 #[test]
