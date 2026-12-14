@@ -1317,6 +1317,8 @@ mod tests {
                 "токен aaaaaaaaaa/bbbbbbbbbb/ccccccccc конец",
                 "токен aaaaaaaaaa/\u{200b}bbbbbbbbbb/\u{200b}ccccccccc конец",
             ),
+            // Пункт 5, граница: обрезанная длина ровно 7 — не конвертируется.
+            ("см www.abc конец", "см www.abc конец"),
             // Пункт 1: перевод строки внутри destination копируется дословно.
             (
                 "[t](https://example.com/a\nb) хвост",
@@ -1357,6 +1359,64 @@ mod tests {
             soft_breaks_markdown(&format!("см https://{} конец", "a".repeat(520))),
             cap500,
             "bare-URL за капом 500"
+        );
+
+        // Пункт 7: длина от 32, но ровно один `/` — не конвертируется.
+        assert_eq!(
+            soft_breaks_markdown(&format!(
+                "токен {}/{} конец",
+                "a".repeat(20),
+                "b".repeat(15)
+            )),
+            format!(
+                "токен {}\u{200b}aaaa/{}\u{200b}bbbb конец",
+                "a".repeat(16),
+                "b".repeat(11)
+            ),
+            "path-like с одним слэшем"
+        );
+
+        // Пункт 6, кап 500: ahead урезается до 500 («https://» + 492 буквы),
+        // остаток токена идёт дефолтной веткой внутри текста ссылки.
+        assert_eq!(
+            soft_breaks_markdown(&format!(
+                "[https://{}](https://example.com/x)",
+                "a".repeat(520)
+            )),
+            format!(
+                "[https://\u{200b}{}{}{}{}](https://example.com/x)",
+                a16z.repeat(30),
+                "a".repeat(12),
+                a16z,
+                "a".repeat(12),
+            ),
+            "явная URL-форма за капом 500"
+        );
+
+        // Пункт 7, кап 500: токен режется до 501 символа (100/100/299),
+        // остаток идёт дефолтной веткой после ссылки. Видимый текст —
+        // тот же soft_breaks; пин капа несут href и хвост после ссылки.
+        let trimmed7 = format!(
+            "{}/{}/{}",
+            "a".repeat(100),
+            "b".repeat(100),
+            "c".repeat(299)
+        );
+        let c16z = format!("{}\u{200b}", "c".repeat(16));
+        assert_eq!(
+            soft_breaks_markdown(&format!(
+                "токен {}/{}/{} конец",
+                "a".repeat(100),
+                "b".repeat(100),
+                "c".repeat(340)
+            )),
+            format!(
+                "токен [{}](<#{trimmed7}>){}{} конец",
+                soft_breaks(&trimmed7),
+                c16z.repeat(2),
+                "c".repeat(9)
+            ),
+            "path-like за капом 500"
         );
     }
 
