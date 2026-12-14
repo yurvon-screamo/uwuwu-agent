@@ -1,6 +1,7 @@
 //! GitHub-адаптеры PR-контура: PR-шлюз (prgate) и проверки (prgate_checks).
 //! Доска хаба на GitHub снесена в #2349 (носитель задач — PostgreSQL).
 
+mod master_ci;
 mod prgate;
 mod prgate_checks;
 

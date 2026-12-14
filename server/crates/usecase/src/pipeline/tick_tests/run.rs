@@ -374,6 +374,8 @@ async fn enrichment_failure_skips_row() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.enrich_skipped, 1, "строка пропущена, не решена");
@@ -433,6 +435,8 @@ async fn executor_failure_lands_in_outcome_by_name() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -489,6 +493,8 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
     assert_eq!(
@@ -589,6 +595,7 @@ async fn several_boards_read_failure_tick_survives_with_full_composition() {
         repo: "a/c".into(),
         checkout: "/tmp/c3".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     });
     let u = multi_board_usecase(board);
     let out = u

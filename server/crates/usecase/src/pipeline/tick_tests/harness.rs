@@ -113,6 +113,8 @@ pub(super) fn tick_over(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     }
 }
 
@@ -363,6 +365,8 @@ pub(super) fn quota_stall_usecase(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota,
+        master_ci: None,
+        writer: None,
     }
 }
 
