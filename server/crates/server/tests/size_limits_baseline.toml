@@ -77,7 +77,7 @@
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
 "server/crates/server/tests/question_stand_e2e.rs" = 545
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 360
-"server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 222
+"server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 548
 "server/crates/server/tests/semantic_comments.rs" = 484
 "server/crates/server/tests/semantic_contract.rs" = 706
 "server/crates/server/tests/semantic_live_probe.rs" = 379
