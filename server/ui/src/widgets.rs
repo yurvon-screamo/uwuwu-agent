@@ -857,6 +857,39 @@ fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
     }
 }
 
+/// Пустое состояние макета (S2 #2508): карточка с рамкой, иконка
+/// в квадратном боксе, заголовок и подпись приглушённым текстом.
+pub fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, subtitle: &str) {
+    egui::Frame::new()
+        .fill(theme::alpha(theme::SURFACE_LOW, 175))
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
+        .inner_margin(Margin::same(24))
+        .show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                egui::Frame::new()
+                    .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                    .stroke(Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(glyph)
+                                .monospace()
+                                .size(20.0)
+                                .color(theme::MINT),
+                        );
+                    });
+                ui.add_space(12.0);
+                ui.label(RichText::new(title).size(16.0).strong().color(theme::TEXT));
+                if !subtitle.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(subtitle).color(theme::TEXT_DIM));
+                }
+            });
+        });
+}
+
 /// Первичная кнопка: сплошной mint, тёмный текст, радиус кнопки 4px.
 pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
     let resp = ui.add(

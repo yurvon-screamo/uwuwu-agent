@@ -49,6 +49,42 @@ pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
     clicked
 }
 
+/// Кнопка выхода эталона (#2508 S2): иконка logout пейтером
+/// (дверь + стрелка наружу) и, на широкой шапке, текст «Выйти»;
+/// компактная форма — только иконка (мобильная первая строка).
+pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
+    // Ширина подписи 14pt ≈ 44px; точный замер шрифта в egui 0.37
+    // требует mutable-доступ к Fonts, которого у Ui нет.
+    let text_w = if compact { 0.0 } else { 44.0 };
+    let w = 18.0 + if compact { 0.0 } else { 6.0 + text_w };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::click());
+    let resp = resp.accessible_name("Выйти");
+    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if resp.hovered() { theme::TEXT } else { theme::TEXT_DIM };
+    let stroke = Stroke::new(1.3, color);
+    let p = ui.painter();
+    let x = rect.left() + 2.0;
+    let y = rect.top() + 4.0;
+    // Дверной проём: левая стойка и верх/низ короче стены справа.
+    p.line_segment([Pos2::new(x, y), Pos2::new(x, y + 14.0)], stroke);
+    p.line_segment([Pos2::new(x, y), Pos2::new(x + 9.0, y)], stroke);
+    p.line_segment([Pos2::new(x, y + 14.0), Pos2::new(x + 9.0, y + 14.0)], stroke);
+    // Стрелка наружу: древко и наконечник.
+    p.line_segment([Pos2::new(x + 5.0, y + 7.0), Pos2::new(x + 16.0, y + 7.0)], stroke);
+    p.line_segment([Pos2::new(x + 12.0, y + 3.0), Pos2::new(x + 16.0, y + 7.0)], stroke);
+    p.line_segment([Pos2::new(x + 12.0, y + 11.0), Pos2::new(x + 16.0, y + 7.0)], stroke);
+    if !compact {
+        p.text(
+            Pos2::new(x + 22.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "Выйти",
+            egui::FontId::proportional(14.0),
+            color,
+        );
+    }
+    resp.clicked()
+}
+
 /// Иконка устройства макета (#2415): стек серверных блоков тонкими
 /// штрихами (аналог dns в макете); размер — вызывающий (строка/пустое
 /// состояние). Пейтер, а не шрифтовая пиктограмма (гарантии глифа нет).

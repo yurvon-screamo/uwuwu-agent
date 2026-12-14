@@ -24,7 +24,8 @@ fn project_label(name: &str) -> egui::text::LayoutJob {
         });
     };
     push(&mut job, "◈ ", theme::MINT);
-    push(&mut job, &name.to_uppercase(), theme::MINT);
+    // Имя проекта — как есть, без капса (S2 #2508).
+    push(&mut job, name, theme::MINT);
     // Кастомный попап (#2416) рисует шеврон сам — ComboBox больше нет.
     push(&mut job, " ▾", theme::TEXT_DIM);
     job
@@ -137,11 +138,12 @@ impl App {
         }
     }
 
-    /// Кнопка возврата на общий список проектов (#2416).
+    /// Кнопка возврата на общий список проектов (#2416): рамка и
+    /// стрелка макета «← Проекты» (S2 #2508).
     fn projects_button(&mut self, ui: &mut egui::Ui) {
-        let btn = egui::Button::new(RichText::new("Проекты").color(theme::TEXT_DIM))
-            .fill(egui::Color32::TRANSPARENT)
-            .stroke(egui::Stroke::NONE)
+        let btn = egui::Button::new(RichText::new("← Проекты").color(theme::TEXT))
+            .fill(theme::alpha(theme::FIELD_BG, 235))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4));
         if ui.add(btn).clicked() {
             self.screen = Screen::Projects;
@@ -152,15 +154,36 @@ impl App {
     }
 
     fn new_task_button(&mut self, ui: &mut egui::Ui) {
-        if crate::widgets::primary_button(ui, "+  Новая задача") {
+        // «+ Новая задача» живёт только на вкладке «Доска» (S2 #2508);
+        // статус-строка ошибок уехала в баннер под топбаром.
+        if self.tab == Tab::Board
+            && crate::widgets::primary_button(ui, "+  Новая задача")
+        {
             // Свежая модалка — чистый фокус (ревью раунда 3 Low-2): paste
             // без клика в поле уходит в дефолт «Постановка», не в поле
             // прошлой сессии.
             self.attach_focus = None;
             self.new_task.open = true;
         }
-        if !self.status_line.is_empty() {
+        if !self.status_line.is_empty() && !self.status_line.starts_with("Ошибка") {
             ui.label(RichText::new(&self.status_line).color(theme::TEXT_DIM));
+        }
+    }
+
+    /// Квадратная «[+]» мобильной шапки (S2 #2508): только на «Доске».
+    fn new_task_button_compact(&mut self, ui: &mut egui::Ui) {
+        if self.tab != Tab::Board {
+            return;
+        }
+        let btn = egui::Button::new(RichText::new("+").strong().color(theme::ON_MINT))
+            .fill(theme::MINT)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(egui::CornerRadius::same(4))
+            .min_size(egui::vec2(34.0, 34.0));
+        let resp = ui.add(btn).accessible_name("Новая задача");
+        if resp.clicked() {
+            self.attach_focus = None;
+            self.new_task.open = true;
         }
     }
 
@@ -203,20 +226,22 @@ impl App {
                         // иначе вкладка «Расписание» не влезала целиком.
                         st.text_styles
                             .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+                        // Первая строка (S2 #2508): возврат, переключатель
+                        // проекта и квадратная [+] справа.
                         ui.horizontal(|ui| {
                             self.projects_button(ui);
                             self.project_combo(ui);
-                        });
-                        // Вкладки оборачиваются (#2414): «Документация»
-                        // не выталкивает кнопку действия за экран.
-                        ui.horizontal_wrapped(|ui| {
-                            self.tabs_row(ui);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    self.new_task_button(ui);
+                                    self.new_task_button_compact(ui);
                                 },
                             );
+                        });
+                        // Вторая строка — вкладки целиком (#2414): «Документация»
+                        // не выталкивает кнопку действия за экран.
+                        ui.horizontal_wrapped(|ui| {
+                            self.tabs_row(ui);
                         });
                     });
                     return;

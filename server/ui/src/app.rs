@@ -280,6 +280,8 @@ pub struct App {
     /// по Done(Ok); Done(Err) оставляет её открытой с вводом целым.
     pub(crate) save_pending: Option<SaveKind>,
     pub(crate) status_line: String,
+    /// Текст ошибки, баннер по которому уже закрыт крестиком (S2 #2508).
+    pub(crate) error_banner_dismissed: String,
     pub(crate) new_task: NewTaskModal,
     pub(crate) goal_modal: GoalModal,
     pub(crate) cron_modal: CronModal,
@@ -378,6 +380,7 @@ impl App {
             awaiting_comment: false,
             save_pending: None,
             status_line: String::new(),
+            error_banner_dismissed: String::new(),
             new_task: NewTaskModal {
                 attach_statement: Default::default(),
                 attach_result: Default::default(),
@@ -870,20 +873,24 @@ impl eframe::App for App {
             Screen::Login => self.login_view(ui),
             Screen::Projects => {
                 self.projects_top_bar(ui, Screen::Projects);
+                self.error_banner(ui);
                 self.projects_view(ui);
             }
             Screen::Devices => {
                 self.projects_top_bar(ui, Screen::Devices);
+                self.error_banner(ui);
                 self.devices_view(ui);
                 self.modals(ui.ctx());
             }
             Screen::Connections => {
                 self.projects_top_bar(ui, Screen::Connections);
+                self.error_banner(ui);
                 self.connections_view(ui);
                 self.modals(ui.ctx());
             }
             Screen::Experience => {
                 self.projects_top_bar(ui, Screen::Experience);
+                self.error_banner(ui);
                 self.experience_view(ui);
                 // Модалки вики (#2414 ревью High-1): без этого вызова
                 // подтверждения Опыта не рендерятся вовсе.
@@ -891,6 +898,7 @@ impl eframe::App for App {
             }
             Screen::Workspace => {
                 self.top_bar(ui);
+                self.error_banner(ui);
                 match self.tab {
                     Tab::Board => self.board_view(ui),
                     Tab::Goals => self.goals_view(ui),

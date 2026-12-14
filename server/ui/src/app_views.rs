@@ -38,6 +38,8 @@ pub(crate) fn page_scroll(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut e
                 ui.add_space(side);
                 ui.vertical(|ui| {
                     ui.set_width(w);
+                    // Зазор между карточками списков макета — 12px (S2 #2508).
+                    ui.spacing_mut().item_spacing.y = 12.0;
                     add(ui);
                 });
             });

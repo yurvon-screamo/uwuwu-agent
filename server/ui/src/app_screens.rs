@@ -298,13 +298,21 @@ impl App {
                 // пункта навигации не влезают в один ряд с логотипом и
                 // «Выйти» — шапка уходит в две строки, пункты оборачиваются.
                 if ui.available_width() < 620.0 {
-                    ui.horizontal_wrapped(|ui| {
+                    // Мобильная шапка (S2 #2508): первая строка — логотип
+                    // и компактный выход иконкой справа, навигация —
+                    // целиком второй строкой.
+                    ui.horizontal(|ui| {
                         self.top_bar_logo(ui);
                         self.top_bar_status(ui);
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                self.top_bar_exit(ui, true);
+                            },
+                        );
                     });
                     ui.horizontal_wrapped(|ui| {
                         self.top_bar_nav(ui, current);
-                        self.top_bar_exit(ui);
                     });
                     return;
                 }
@@ -314,7 +322,7 @@ impl App {
                     self.top_bar_nav(ui, current);
                     self.top_bar_status(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.top_bar_exit(ui);
+                        self.top_bar_exit(ui, false);
                     });
                 });
             });
@@ -360,35 +368,94 @@ impl App {
         {
             self.open_devices();
         }
+        // Порядок макета (S2 #2508): Опыт раньше OAuth-клиентов.
+        if nav(ui, "Опыт", current == Screen::Experience) && current != Screen::Experience {
+            self.screen = Screen::Experience;
+        }
         if nav(ui, "Подключения", current == Screen::Connections) && current != Screen::Connections
         {
             self.open_connections();
-        }
-        if nav(ui, "Опыт", current == Screen::Experience) && current != Screen::Experience {
-            self.screen = Screen::Experience;
         }
     }
 
     /// Статус-строка на глобальных экранах (#2414 ревью High-1):
     /// предупреждения вики не должны молчать вне workspace.
     fn top_bar_status(&self, ui: &mut egui::Ui) {
-        if self.status_line.is_empty() {
+        // Ошибки рисует полноширинный баннер под топбаром (S2 #2508),
+        // здесь живут только предупреждения и «Готово».
+        if self.status_line.is_empty() || self.status_line.starts_with("Ошибка") {
             return;
         }
-        let color = if self.status_line.starts_with("Ошибка") {
-            theme::ERROR
-        } else {
-            theme::TEXT_DIM
-        };
-        ui.label(RichText::new(&self.status_line).color(color));
+        ui.label(RichText::new(&self.status_line).color(theme::TEXT_DIM));
     }
 
-    fn top_bar_exit(&mut self, ui: &mut egui::Ui) {
-        let out = egui::Button::new(RichText::new("Выйти").color(theme::TEXT_DIM))
-            .fill(egui::Color32::TRANSPARENT)
-            .stroke(egui::Stroke::NONE);
-        if ui.add(out).clicked() {
+    fn top_bar_exit(&mut self, ui: &mut egui::Ui, compact: bool) {
+        if crate::icons::logout_button(ui, compact) {
             self.api.spawn_logout(self.tx());
+        }
+    }
+
+    /// Полноширинный баннер ошибки под топбаром (S2 #2508): фон
+    /// error/10, иконка «(!)», «Повторить» перечитывает текущий
+    /// экран, крестик прячет этот текст до следующей ошибки.
+    /// Содержимое экрана под баннером не стирается.
+    pub(crate) fn error_banner(&mut self, ui: &mut egui::Ui) {
+        if !self.status_line.starts_with("Ошибка")
+            || self.error_banner_dismissed == self.status_line
+        {
+            return;
+        }
+        let text = self.status_line.clone();
+        let mut retry = false;
+        let mut dismiss = false;
+        egui::Panel::top("error_banner")
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::alpha(theme::ERROR, 26))
+                    .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 120)))
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("(!)").strong().color(theme::ERROR));
+                    ui.label(RichText::new(text.clone()).color(theme::TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("×").clicked() {
+                            dismiss = true;
+                        }
+                        ui.add_space(8.0);
+                        if widgets::text_button(ui, RichText::new("Повторить").color(theme::TEXT)) {
+                            retry = true;
+                        }
+                    });
+                });
+            });
+        if dismiss {
+            self.error_banner_dismissed = text.clone();
+        }
+        if retry {
+            self.error_banner_dismissed = text.clone();
+            self.retry_current();
+        }
+    }
+
+    /// Перечитать текущий экран (кнопка «Повторить» баннера S2).
+    fn retry_current(&mut self) {
+        use super::app::Tab;
+        match self.screen {
+            Screen::Projects => {
+                self.projects_load = ProjectsLoad::Loading;
+                self.refresh_projects();
+            }
+            Screen::Devices => self.refresh_devices(),
+            Screen::Connections => self.refresh_connections(),
+            Screen::Experience | Screen::Login => {}
+            Screen::Workspace => match self.tab {
+                Tab::Board => self.refresh_board(),
+                Tab::Goals => self.refresh_goals(),
+                Tab::Schedule => self.refresh_crons(),
+                Tab::Docs => {}
+            },
         }
     }
 
@@ -468,24 +535,13 @@ impl App {
     /// Пустое состояние (#2416): без кнопки создания — модалка и
     /// реестр проектов — объём #2424.
     fn projects_empty(&self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(40.0);
-            ui.label(RichText::new("◈").monospace().size(32.0).color(theme::MINT));
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new("Нет активных проектов")
-                    .size(18.0)
-                    .strong()
-                    .color(theme::TEXT),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
-                )
-                .color(theme::TEXT_DIM),
-            );
-        });
+        ui.add_space(40.0);
+        widgets::empty_state(
+            ui,
+            "◈",
+            "Нет активных проектов",
+            "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
+        );
     }
 
     fn projects_grid(&mut self, ui: &mut egui::Ui) {
