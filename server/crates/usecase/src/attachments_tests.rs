@@ -443,3 +443,122 @@ async fn confirm_streamed_oversize_deletes_object_and_stays_pending() {
         );
     }
 }
+
+/// Пин тестировщика (#2484, фикс Low-2 ревью): мета врёт о размере
+/// (999), живой объект по ключу — 5 байт. `open_ready` обязан отдать
+/// declared живого стрима (5), именно из него роут строит
+/// Content-Length; тело стрима — фактические 5 байт.
+#[tokio::test]
+async fn open_ready_declared_follows_live_object_not_meta() {
+    let store = Arc::new(FakeStore::default());
+    let repo = Arc::new(FakeRepo::default());
+    let uc = AttachmentUseCase::ready(
+        store.clone(),
+        repo.clone(),
+        limits(),
+        "https://example.test".into(),
+    );
+    let id = AttachmentId::parse("3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a77").expect("uuid v4");
+    let meta = AttachmentMeta {
+        id: id.clone(),
+        blob_key: format!("blobs/uwuwu/misc/{}-x.bin", id.as_str()),
+        project: "uwuwu".into(),
+        task_number: None,
+        comment_id: None,
+        filename: "x.bin".into(),
+        content_type: "application/octet-stream".into(),
+        size: Some(999),
+        sha256: None,
+        state: AttachmentState::Ready,
+        created_by: "test".into(),
+        created_ms: Some(1),
+    };
+    repo.insert(&meta).await.expect("insert");
+    let key = BlobKey::parse_read(&meta.blob_key).expect("key");
+    store
+        .put(&key, "application/octet-stream", b"12345")
+        .await
+        .expect("put");
+    let (opened_meta, declared, mut stream) = uc.open_ready(&id).await.expect("open_ready");
+    assert_eq!(opened_meta.size, Some(999), "мета как в строке");
+    assert_eq!(
+        declared,
+        Some(5),
+        "declared следует за живым объектом, не метой"
+    );
+    let mut bytes = Vec::new();
+    while let Some(chunk) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+        bytes.extend_from_slice(&chunk.expect("chunk"));
+    }
+    assert_eq!(bytes, b"12345");
+}
+
+/// Стор с падающим delete (#2484, пин тестировщика): захват строки
+/// уже состоялся — сбой удаления объекта считается в failed.
+struct FailingDeleteStore {
+    inner: FakeStore,
+}
+
+#[async_trait]
+impl BlobStore for FailingDeleteStore {
+    async fn put(&self, key: &BlobKey, ct: &str, bytes: &[u8]) -> UsecaseResult<()> {
+        self.inner.put(key, ct, bytes).await
+    }
+    async fn get(&self, key: &BlobKey) -> UsecaseResult<Vec<u8>> {
+        self.inner.get(key).await
+    }
+    async fn head(&self, key: &BlobKey) -> UsecaseResult<Option<u64>> {
+        self.inner.head(key).await
+    }
+    async fn delete(&self, _key: &BlobKey) -> UsecaseResult<()> {
+        Err(UsecaseError::Blob("simulated bucket delete failure".into()))
+    }
+    fn presign_get_url(&self, key: &BlobKey) -> String {
+        self.inner.presign_get_url(key)
+    }
+    fn presign_put_url(&self, key: &BlobKey, ct: &str) -> String {
+        self.inner.presign_put_url(key, ct)
+    }
+}
+
+#[tokio::test]
+async fn gc_delete_object_failure_counts_failed_and_row_is_gone() {
+    let store = Arc::new(FailingDeleteStore {
+        inner: FakeStore::default(),
+    });
+    let repo = Arc::new(FakeRepo::default());
+    let limits = BlobLimits {
+        attachment_gc_ttl_secs: 60,
+        ..test_blob_limits()
+    };
+    let uc = AttachmentUseCase::ready(store.clone(), repo.clone(), limits, "https://x".into());
+    let id = AttachmentId::parse("3f8a1c2e-4b5d-4e6f-8a9b-0c1d2e3f4a78").expect("uuid");
+    let meta = AttachmentMeta {
+        id: id.clone(),
+        blob_key: format!("blobs/uwuwu/misc/{}-x.bin", id.as_str()),
+        project: "uwuwu".into(),
+        task_number: None,
+        comment_id: None,
+        filename: "x.bin".into(),
+        content_type: "application/octet-stream".into(),
+        size: Some(4),
+        sha256: None,
+        state: AttachmentState::Ready,
+        created_by: "test".into(),
+        created_ms: Some(1),
+    };
+    repo.insert(&meta).await.expect("insert");
+    let key = BlobKey::parse_read(&meta.blob_key).expect("key");
+    store
+        .put(&key, "application/octet-stream", b"data")
+        .await
+        .expect("put");
+    let report = uc.gc_sweep(10_000_000_000).await.expect("sweep");
+    assert_eq!((report.removed, report.bytes, report.failed), (1, 4, 1));
+    assert!(uc.meta(&id).await.is_err(), "строка убрана");
+    assert_eq!(store.inner.object_count(), 1, "объект-сирота остался");
+    assert_eq!(
+        uc.gc_sweep(10_000_000_000).await.expect("second").removed,
+        0
+    );
+}

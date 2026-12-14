@@ -144,3 +144,47 @@ async fn gc_sweep_zero_ttl_is_noop() {
         "TTL=0 — kill-switch, строка жива"
     );
 }
+
+/// Пин тестировщика (#2484): ready, связанное только комментарием,
+/// не кандидат; created ровно на cutoff — жив, cutoff-1 — убран;
+/// повторный проход идемпотентен.
+#[tokio::test]
+async fn gc_keeps_comment_linked_and_exact_cutoff_second_sweep_noop() {
+    use crate::AttachmentState;
+    let store = Arc::new(FakeStore::default());
+    let repo = Arc::new(FakeRepo::default());
+    let limits = crate::blobs::BlobLimits {
+        attachment_gc_ttl_secs: 60,
+        ..crate::blobs::test_blob_limits()
+    };
+    let uc = AttachmentUseCase::ready(store.clone(), repo.clone(), limits, "https://x".into());
+    let cutoff = NOW_MS - 60_000;
+    let (at, over, linked) = (id("07"), id("08"), id("09"));
+    let mut m = meta(&linked, AttachmentState::Ready, None, OLD_MS);
+    m.comment_id = Some(42);
+    for (mm, created) in [(&at, cutoff), (&over, cutoff - 1)] {
+        seed(
+            &repo,
+            &store,
+            &meta(mm, AttachmentState::Ready, None, created),
+            Some(&b"data"[..]),
+        )
+        .await
+        .expect("seed");
+    }
+    seed(&repo, &store, &m, Some(&b"data"[..]))
+        .await
+        .expect("seed");
+    let report = uc.gc_sweep(NOW_MS).await.expect("sweep");
+    assert_eq!((report.removed, report.failed), (1, 0));
+    assert!(uc.meta(&at).await.is_ok(), "ровно на cutoff — не кандидат");
+    assert!(uc.meta(&over).await.is_err(), "cutoff-1 — кандидат");
+    assert!(
+        uc.meta(&linked).await.is_ok(),
+        "связанное комментарием живо"
+    );
+    assert_eq!(
+        uc.gc_sweep(NOW_MS).await.expect("second"),
+        crate::AttachmentGcReport::default()
+    );
+}
