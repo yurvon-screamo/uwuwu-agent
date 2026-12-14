@@ -50,7 +50,9 @@ impl PgSemanticBackend {
     /// Гард размерности: фактическая аннотация колонки embedding против
     /// [search] embed_dims. Расхождение — отказ с именем, не переиндексация.
     async fn ensure_dims(&self) -> UsecaseResult<()> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "search.pg_backend")
+            .await
+            .map_err(db::map_err)?;
         let row = client
             .query_opt(
                 "SELECT format_type(a.atttypid, a.atttypmod) \
@@ -78,7 +80,9 @@ impl PgSemanticBackend {
     }
 
     async fn known_hashes(&self) -> UsecaseResult<HashMap<String, String>> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "search.pg_backend")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query("SELECT slug, doc_hash FROM search_meta", &[])
             .await
@@ -100,7 +104,9 @@ impl PgSemanticBackend {
                 .collect();
             self.embeddings.embed_docs(&docs).await?
         };
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "search.pg_backend")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         tx.execute("DELETE FROM search_chunks WHERE slug = $1", &[&slug])
@@ -195,7 +201,9 @@ impl PgSemanticBackend {
         if stale.is_empty() {
             return Ok(0);
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "search.pg_backend")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         tx.execute("DELETE FROM search_chunks WHERE slug = ANY($1)", &[&stale])
@@ -287,7 +295,7 @@ impl PgSemanticBackend {
     /// Числа индекса из SQL для события semantic.index_state;
     /// comments — прогресс бэкфилла комментариев (uwuwu#2367).
     async fn index_state(&self) -> (Option<i64>, Option<i64>, Option<i64>) {
-        let client = match self.pool.get().await {
+        let client = match crate::db::checkout(&self.pool, "search.pg_backend").await {
             Ok(c) => c,
             Err(_) => return (None, None, None),
         };
@@ -325,7 +333,9 @@ impl PgSemanticBackend {
             return Ok(0);
         }
         let slugs: Vec<String> = shas.into_iter().map(|(slug, _)| slug).collect();
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "search.pg_backend")
+            .await
+            .map_err(db::map_err)?;
         let row = client
             .query_one(
                 "SELECT count(*) FROM unnest($1::text[]) AS s(slug) \
@@ -410,7 +420,9 @@ impl SemanticBackend for PgSemanticBackend {
                 "top × overfetch выше потолка ef_search=1000 — выдача усечена ANN"
             );
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "search.pg_backend")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         tx.batch_execute(&format!("SET LOCAL hnsw.ef_search = {ef}"))
@@ -447,7 +459,9 @@ impl SemanticBackend for PgSemanticBackend {
             return Ok(Vec::new());
         }
         let needle = tokens.join(" ");
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "search.pg_backend")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query(
                 "SELECT slug FROM search_chunks \
@@ -503,7 +517,7 @@ impl SemanticBackend for PgSemanticBackend {
             // HNSW-скан не видит свеже вставленные кортежи до VACUUM
             // (проверено на живом pgvector 0.8.7): без этого семантика
             // молча теряет только что проиндексированные доки до автоввакуума.
-            if let Ok(client) = self.pool.get().await {
+            if let Ok(client) = crate::db::checkout(&self.pool, "search.pg_backend").await {
                 if let Err(e) = client.simple_query("VACUUM ANALYZE search_chunks").await {
                     tracing::warn!(event = "semantic.vacuum_failed", error = %e, "VACUUM ANALYZE search_chunks failed — sync result intact");
                 }

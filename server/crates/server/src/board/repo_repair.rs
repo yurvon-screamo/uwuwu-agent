@@ -36,7 +36,9 @@ impl PostgresBoard {
                 "postgres board: пустой комментарий отклонён".into(),
             ));
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         // Приоритет канала един с MCP-путём (#2399 ревью): явный >
@@ -103,7 +105,9 @@ impl PostgresBoard {
 
     /// Текущий статус строки для гардов ремонтного набора.
     async fn current_status(&self, number: u64) -> UsecaseResult<Option<String>> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let row = client
             .query_opt(
                 "SELECT status FROM tasks WHERE number = $1",
@@ -126,7 +130,9 @@ impl PostgresBoard {
             return Ok(Repair::NotFound);
         }
         let name = uwuwu_usecase::status_name(status);
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         // Предохранитель Review (#2482): override судит тот же предикат,
@@ -159,7 +165,9 @@ impl PostgresBoard {
         if cur != "Done" && cur != "Deleted" {
             return Ok(Repair::WrongStatus);
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         tx.execute(
@@ -181,7 +189,9 @@ impl PostgresBoard {
         if cur == "Deleted" {
             return Ok(Repair::AlreadyDeleted);
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let n = tx
@@ -215,7 +225,9 @@ impl PostgresBoard {
         if cur != "Deleted" {
             return Ok(Repair::NotDeleted);
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         // Предохранитель Review (#2482): восстановление воскрешает
@@ -257,7 +269,9 @@ impl PostgresBoard {
         value: Option<&str>,
         op: &str,
     ) -> UsecaseResult<()> {
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let sql = format!("UPDATE tasks SET {col} = $1, updated_at = now() WHERE number = $2");

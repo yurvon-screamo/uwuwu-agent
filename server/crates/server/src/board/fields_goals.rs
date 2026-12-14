@@ -8,7 +8,9 @@ use uwuwu_usecase::{Goal, IssueCommentDigest, IssueDigest, IssueIndexSource, Use
 #[async_trait]
 impl uwuwu_usecase::GoalsRepo for PostgresBoard {
     async fn open_goals(&self, project: &str) -> UsecaseResult<Vec<Goal>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.fields_goals")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query(
                 "SELECT id, title, body FROM goals WHERE project = $1 AND status = 'open' ORDER BY id",
@@ -33,7 +35,9 @@ impl uwuwu_usecase::GoalsRepo for PostgresBoard {
 #[async_trait]
 impl IssueIndexSource for PostgresBoard {
     async fn recent_issues(&self, limit: usize) -> UsecaseResult<Vec<IssueDigest>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.fields_goals")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query(
                 "SELECT number, title, statement, result FROM tasks ORDER BY number DESC LIMIT $1",
@@ -60,7 +64,9 @@ impl IssueIndexSource for PostgresBoard {
     /// хвост корпуса добирается следующими. Фильтра по проекту/статусу
     /// нет (паритет с recent_issues).
     async fn pending_issue_comments(&self, limit: usize) -> UsecaseResult<Vec<IssueCommentDigest>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.fields_goals")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query(
                 "SELECT c.id, c.number, c.actor_kind, c.actor_ref, \
@@ -101,7 +107,9 @@ impl PostgresBoard {
         status: &str,
     ) -> UsecaseResult<i64> {
         let status = if status == "closed" { "closed" } else { "open" };
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(self.pool(), "board.fields_goals")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let row = tx
@@ -134,7 +142,9 @@ impl PostgresBoard {
         body: Option<&str>,
         status: Option<&str>,
     ) -> UsecaseResult<bool> {
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(self.pool(), "board.fields_goals")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         if let Some(t) = title {
@@ -185,7 +195,9 @@ impl PostgresBoard {
 
     /// Удаление цели: затронутый ряд обязателен, журнал в той же транзакции.
     pub async fn delete_goal(&self, id: i64) -> UsecaseResult<bool> {
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(self.pool(), "board.fields_goals")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let n = tx
