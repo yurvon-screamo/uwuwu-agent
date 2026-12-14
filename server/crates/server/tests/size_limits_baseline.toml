@@ -7,7 +7,7 @@
 "server/crates/domain/src/question.rs" = 354
 "server/crates/domain/src/task.rs" = 1788
 "server/crates/server/src/api/collision_tests.rs" = 344
-"server/crates/server/src/api/http.rs" = 588
+"server/crates/server/src/api/http.rs" = 589
 "server/crates/server/src/api/login.rs" = 271
 "server/crates/server/src/api/login_tests.rs" = 404
 "server/crates/server/src/api/mcp.rs" = 903
@@ -15,6 +15,7 @@
 "server/crates/server/src/api/oauth/admin_tests.rs" = 460
 "server/crates/server/src/api/oauth/support.rs" = 484
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
+"server/crates/server/src/api/public_docs_tests.rs" = 270
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 346
 "server/crates/server/src/api/test_support.rs" = 1039
@@ -78,7 +79,7 @@
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
 "server/crates/server/tests/question_stand_e2e.rs" = 545
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 360
-"server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 548
+"server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 494
 "server/crates/server/tests/semantic_comments.rs" = 484
 "server/crates/server/tests/semantic_contract.rs" = 706
 "server/crates/server/tests/semantic_live_probe.rs" = 379
@@ -88,7 +89,7 @@
 "server/crates/server/tests/toml_port_bind.rs" = 296
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 403
 "server/crates/server/tests/wiki_pg_contract.rs" = 311
-"server/crates/server/tests/wiki_route_pg.rs" = 310
+"server/crates/server/tests/wiki_route_pg.rs" = 255
 "server/crates/usecase/src/attachment_guard.rs" = 476
 "server/crates/usecase/src/attachments.rs" = 224
 "server/crates/usecase/src/attachments_tests.rs" = 564

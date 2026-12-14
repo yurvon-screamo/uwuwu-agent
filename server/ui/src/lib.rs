@@ -2,6 +2,8 @@ pub mod api;
 pub mod app;
 pub mod app_board;
 pub mod app_devices;
+pub mod app_public;
+pub mod app_public_view;
 pub mod app_screens;
 pub mod app_secrets;
 pub mod app_secrets_modals;
@@ -23,6 +25,7 @@ pub mod connections_view;
 pub mod fields;
 pub mod icons;
 pub mod modals;
+pub mod public;
 pub mod theme;
 #[cfg(target_arch = "wasm32")]
 pub mod web_transport;

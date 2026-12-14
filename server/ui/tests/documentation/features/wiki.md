@@ -30,4 +30,5 @@
 ![uwuwu — Опыт (Мобильный)](../../../../../design/screens/experience_mobile/index.png)
 ![uwuwu — Опыт (Редактирование)](../../../../../design/screens/experience_edit/index.png)
 ![uwuwu — Опыт (Новый документ)](../../../../../design/screens/experience_new_empty/index.png)
+![uwuwu — Публичная документация (без авторизации)](../../../../../design/screens/public_docs/index.png)
 <!-- /references:generated -->

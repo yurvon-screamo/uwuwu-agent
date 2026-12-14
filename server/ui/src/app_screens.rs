@@ -192,6 +192,11 @@ impl App {
         if (clicked && can) || (enter && can) {
             self.submit_login();
         }
+        // Публичная документация гостю (#2446): тихая ссылка под формой.
+        ui.add_space(8.0);
+        if widgets::text_button(ui, RichText::new("Документация").color(theme::MINT)) {
+            self.open_public_docs();
+        }
     }
 
     fn submit_login(&mut self) {
@@ -275,6 +280,11 @@ impl App {
     /// (ревью #2416, Low про гонку флагов).
     pub(crate) fn on_done_error(&mut self, e: String) -> Option<String> {
         use super::app::SaveKind;
+        // Гостевой экран (#2446): центральный контур ошибку не ведёт
+        // на вход — публичные запросы идут своими каналами Msg.
+        if self.screen == Screen::PublicDocs {
+            return None;
+        }
         if e.starts_with("HTTP 401") && self.screen != Screen::Login {
             self.enter_login_on_401();
             return None;
@@ -594,6 +604,8 @@ impl App {
                 _ => None,
             },
             Screen::Experience => wiki_failed(WikiCtx::Experience),
+            // Гость (#2446): ошибка списка рисуется локально экраном.
+            Screen::PublicDocs => None,
             Screen::Workspace => {
                 if self.tab == Tab::Docs {
                     wiki_failed(WikiCtx::Docs)
@@ -676,6 +688,7 @@ impl App {
             }
             Screen::Connections => self.refresh_connections(),
             Screen::Experience => self.ensure_wiki_loaded(crate::wiki::WikiCtx::Experience, true),
+            Screen::PublicDocs => self.ensure_public_loaded(true),
             Screen::Login => {}
             Screen::Workspace => match self.tab {
                 Tab::Board => self.refresh_board(),
