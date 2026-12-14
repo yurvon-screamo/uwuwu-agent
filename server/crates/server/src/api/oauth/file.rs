@@ -7,12 +7,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Запись файла: клиент + метка «авторизована» + штамп обновления.
+/// Запись файла: клиент + метка «авторизована» + штамп обновления
+/// + пауза (#2531 S5). Пауза: клиент протоколу не виден (authorize и
+/// выдача/обновление токенов запрещены), уже выданные токены не
+/// отзываются; отзыв — удаление клиента. Default — старые файлы
+/// читаются без миграции.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientRow {
     pub client: Client,
     #[serde(default)]
     pub authorized: bool,
+    #[serde(default)]
+    pub paused: bool,
     pub updated_ms: u64,
 }
 

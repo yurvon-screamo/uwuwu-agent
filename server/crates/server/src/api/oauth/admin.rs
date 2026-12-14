@@ -29,6 +29,7 @@ struct ConnectionDto {
     default_scopes: Vec<String>,
     grant_types: Vec<String>,
     authorized: bool,
+    paused: bool,
     updated_ms: u64,
 }
 
@@ -50,6 +51,7 @@ fn to_dto(row: &super::file::ClientRow) -> ConnectionDto {
             .map(|g| g.as_str().to_string())
             .collect(),
         authorized: row.authorized,
+        paused: row.paused,
         updated_ms: row.updated_ms,
     }
 }
@@ -305,6 +307,109 @@ async fn delete_connection(
     }
 }
 
+/// Тело PATCH (#2531 S5): правимы только paused/name/scopes.
+/// Разбор вручную (как регистрация): гейт срабатывает до тела, а
+/// чужие ключи (client_id, секрет, endpoints) — честный 400.
+#[derive(Debug, Deserialize)]
+struct PatchBody {
+    #[serde(default)]
+    paused: Option<bool>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    scopes: Option<Vec<String>>,
+}
+
+/// PATCH /api/oauth-clients/{client_id}: пауза, имя, scope тем же
+/// гейтом, что GET/POST/DELETE. Ответ — обновлённая строка списка.
+async fn patch_connection(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(client_id): Path<String>,
+    body_bytes: axum::body::Bytes,
+) -> Response {
+    if let Some(r) = gate(&state, &headers) {
+        return r;
+    }
+    let raw: serde_json::Value = match serde_json::from_slice(&body_bytes) {
+        Ok(v) => v,
+        Err(_) => return err_response(StatusCode::BAD_REQUEST, "Некорректное тело запроса."),
+    };
+    let Some(obj) = raw.as_object() else {
+        return err_response(StatusCode::BAD_REQUEST, "Некорректное тело запроса.");
+    };
+    if obj
+        .keys()
+        .any(|k| !matches!(k.as_str(), "paused" | "name" | "scopes"))
+    {
+        return err_response(
+            StatusCode::BAD_REQUEST,
+            "Править можно только паузу, имя и доступы.",
+        );
+    }
+    if obj.is_empty() {
+        return err_response(
+            StatusCode::BAD_REQUEST,
+            "Нечего менять: укажите паузу, имя или доступы.",
+        );
+    }
+    let body: PatchBody = match serde_json::from_value(raw) {
+        Ok(b) => b,
+        Err(_) => return err_response(StatusCode::BAD_REQUEST, "Некорректное тело запроса."),
+    };
+    let name = match body.name.as_deref().map(str::trim) {
+        Some("") => {
+            return err_response(StatusCode::BAD_REQUEST, "Имя не может быть пустым.")
+        }
+        Some(n) => Some(n.to_string()),
+        None => None,
+    };
+    let scopes = match &body.scopes {
+        Some(tokens) => {
+            let tokens: Vec<String> = tokens
+                .iter()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+            if tokens.is_empty() {
+                return err_response(
+                    StatusCode::BAD_REQUEST,
+                    "Нужен хотя бы один скоуп.",
+                );
+            }
+            match oauth_as::ScopeSet::from_tokens(tokens.iter()) {
+                Ok(s) => Some(s),
+                Err(_) => {
+                    return err_response(
+                        StatusCode::BAD_REQUEST,
+                        "Недопустимые скоупы. Проверьте доступы.",
+                    )
+                }
+            }
+        }
+        None => None,
+    };
+    let server = match oauth_server(&state) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match server
+        .store()
+        .patch_client(&client_id, body.paused, name, scopes)
+        .await
+    {
+        Ok(Some(row)) => (StatusCode::OK, Json(serde_json::json!(to_dto(&row)))).into_response(),
+        Ok(None) => err_response(StatusCode::NOT_FOUND, "Подключение не найдено."),
+        Err(e) => {
+            tracing::error!(event = "oauth.admin_patch_failed", error = %e);
+            err_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Правка не выполнена, попробуйте ещё раз.",
+            )
+        }
+    }
+}
+
 pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route(
@@ -313,7 +418,7 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route(
             "/api/oauth-clients/{client_id}",
-            axum::routing::delete(delete_connection),
+            axum::routing::delete(delete_connection).patch(patch_connection),
         )
         .with_state(state)
 }

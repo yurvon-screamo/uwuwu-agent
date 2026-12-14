@@ -274,8 +274,12 @@ async fn json_login_contract() {
         assert!(res.headers().get(header::SET_COOKIE).is_none(), "{body}");
         let text = body_text(res).await;
         assert!(
-            text.contains("Неверный пароль"),
-            "401 текстом ошибки: {text}"
+            text.contains("Неверный логин или пароль"),
+            "401 текстом ошибки (#2531 S5): {text}"
+        );
+        assert!(
+            text.contains("attempts_left"),
+            "401 несёт остаток попыток (#2531 S5): {text}"
         );
     }
 
@@ -311,6 +315,37 @@ async fn json_login_shares_limiter_with_form() {
     // JSON-попытка с другого IP доходит до сверки и сбрасывает окно.
     let res = post_json(&app, r#"{"password":"sekret"}"#, "8.8.8.8").await;
     assert_eq!(res.status(), StatusCode::OK);
+}
+
+/// #2531 S5: 401 несёт attempts_left из окна IpLimiter — убывает с
+/// каждой неудачей, успешный вход сбрасывает окно (снова полный
+/// лимит), а тело 429 дублирует Retry-After полем retry_after.
+#[tokio::test]
+async fn attempts_left_decrements_and_resets_on_success() {
+    let app = app_with_limiter(Some("sekret"), 3, 15 * 60_000, Arc::new(FakeClock::new(0)));
+    async fn left(app: &Router, body: &str) -> serde_json::Value {
+        let res = post_json(app, body, "5.5.5.5").await;
+        let text = body_text(res).await;
+        serde_json::from_str(&text).unwrap_or_else(|_| panic!("JSON-тело: {text}"))
+    }
+    let v = left(&app, r#"{"password":"wrong"}"#).await;
+    assert_eq!(v["error"], "Неверный логин или пароль", "{v}");
+    assert_eq!(v["attempts_left"], 2, "первая неудача: {v}");
+    let v = left(&app, r#"{"password":"wrong"}"#).await;
+    assert_eq!(v["attempts_left"], 1, "вторая неудача: {v}");
+    let res = post_json(&app, r#"{"password":"sekret"}"#, "5.5.5.5").await;
+    assert_eq!(res.status(), StatusCode::OK, "успех сбрасывает окно");
+    let v = left(&app, r#"{"password":"wrong"}"#).await;
+    assert_eq!(v["attempts_left"], 2, "после сброса снова 2: {v}");
+    // Исчерпание окна: дальше 429 телом с retry_after.
+    let _ = left(&app, r#"{"password":"wrong"}"#).await;
+    let _ = left(&app, r#"{"password":"wrong"}"#).await;
+    let res = post_json(&app, r#"{"password":"wrong"}"#, "5.5.5.5").await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    let text = body_text(res).await;
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["error"], "rate limited", "{v}");
+    assert!(v["retry_after"].as_u64().unwrap_or(0) > 0, "retry_after: {v}");
 }
 
 /// #2416: JSON-логин без настройки на сервере — честный 503.

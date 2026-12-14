@@ -49,6 +49,20 @@ impl IpLimiter {
         }
     }
 
+    /// Остаток попыток в текущем окне IP (#2531, контракт S5):
+    /// лимит минус использовано; окна нет или оно протухло — полный
+    /// лимит. Чтение без инкремента: вызов остаток не расходует.
+    pub fn remaining(&self, ip: &str) -> u32 {
+        let now = self.clock.now_ms();
+        let hits = self.hits.lock().expect("oauth limiter lock");
+        match hits.get(ip) {
+            Some((start, used)) if now.saturating_sub(*start) <= self.window_ms => {
+                self.limit.saturating_sub(*used)
+            }
+            _ => self.limit,
+        }
+    }
+
     /// Сброс окна одного IP (успешный вход веб-UI, #2383): счётчик
     /// снят, следующее окно начнётся с ближайшей попытки.
     pub fn reset(&self, ip: &str) {
@@ -90,6 +104,25 @@ mod tests {
         lim.reset("a");
         assert!(lim.check("a").is_ok(), "сброс открывает новое окно");
         assert!(lim.check("b").is_ok(), "соседний IP reset не трогает");
+    }
+
+    #[test]
+    fn remaining_counts_down_without_spending() {
+        let clock = std::sync::Arc::new(FakeClock::new(0));
+        let lim = limiter(3, &clock);
+        assert_eq!(lim.remaining("a"), 3, "окна ещё нет — полный лимит");
+        assert!(lim.check("a").is_ok());
+        assert_eq!(lim.remaining("a"), 2);
+        assert_eq!(lim.remaining("a"), 2, "чтение не расходует попытку");
+        assert!(lim.check("a").is_ok());
+        assert!(lim.check("a").is_ok());
+        assert_eq!(lim.remaining("a"), 0, "окно исчерпано");
+        assert!(lim.check("a").is_err());
+        lim.reset("a");
+        assert_eq!(lim.remaining("a"), 3, "reset возвращает полный лимит");
+        assert!(lim.check("a").is_ok());
+        clock.advance_ms(16 * 60_000);
+        assert_eq!(lim.remaining("a"), 3, "протухшее окно — снова лимит");
     }
 
     #[test]
