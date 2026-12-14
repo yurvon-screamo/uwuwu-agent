@@ -147,12 +147,15 @@ impl GiteaPrGateway {
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|e| UsecaseError::Pr(format!("transport {path}: {e}")))?;
+            // #2466: сетевой отказ пробы — transient-класс (эпизодная
+            // публикация без bounce); статусные отказы ниже остаются
+            // Foreign по вендорному контракту #1269.
+            .map_err(|e| UsecaseError::PrTransient(format!("transport {path}: {e}")))?;
         let status = resp.status().as_u16();
         let text = resp
             .text()
             .await
-            .map_err(|e| UsecaseError::Pr(format!("body {path}: {e}")))?;
+            .map_err(|e| UsecaseError::PrTransient(format!("body {path}: {e}")))?;
         Ok((status, serde_json::from_str(&text).ok()))
     }
 }
