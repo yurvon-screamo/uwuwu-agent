@@ -290,7 +290,9 @@ impl App {
 /// в каноническом порядке; каналы вне списка — следом по алфавиту.
 /// («Все» как вкладки нет с #2524: пустой фильтр = все каналы.)
 fn comment_tab_kinds(card: &crate::api::TaskCard) -> Vec<String> {
-    let mut tabs: Vec<String> = Vec::new();
+    // #2546: «Главная» (user) — всегда первая вкладка и дефолт,
+    // даже если юзерских комментариев ещё нет (счётчик 0).
+    let mut tabs: Vec<String> = vec!["user".to_string()];
     for k in TAB_CHANNELS {
         if card.comments.iter().any(|c| c.channel_name() == *k) {
             tabs.push(k.to_string());

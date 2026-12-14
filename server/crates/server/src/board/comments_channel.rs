@@ -9,13 +9,15 @@ use uwuwu_usecase::{
 };
 
 impl PostgresBoard {
-    /// Коммент в явный канал: actor_kind — scoped-актор контура
-    /// (MCP без скоупа — `agent`, как прежде), канал — аргумент.
+    /// Коммент в явный канал: actor_kind — переданный писателем актор
+    /// роли сессии (#2546), иначе scoped-актор контура (MCP без скоупа
+    /// и без сессии — `agent`, как прежде), канал — аргумент.
     pub(crate) async fn w_post_comment_channel(
         &self,
         number: u64,
         body: &str,
         channel: CommentChannel,
+        actor: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
         if body.trim().is_empty() {
             return Err(UsecaseError::Board(
@@ -28,6 +30,9 @@ impl PostgresBoard {
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let node_id = format!("task-comment-{}", uuid::Uuid::new_v4());
+        let actor_kind = actor
+            .map(str::to_string)
+            .unwrap_or_else(super::current_actor);
         let row = tx
             .query_one(
                 "INSERT INTO task_comments (node_id, number, actor_kind, channel, body) \
@@ -35,7 +40,7 @@ impl PostgresBoard {
                 &[
                     &node_id,
                     &(number as i64),
-                    &super::current_actor(),
+                    &actor_kind,
                     &channel_name(channel).to_string(),
                     &body,
                 ],
