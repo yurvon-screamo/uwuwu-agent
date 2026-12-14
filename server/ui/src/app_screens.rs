@@ -52,11 +52,13 @@ impl App {
                         );
                     });
                 } else {
-                    // Мобильная: форма сверху, квадрат орб ниже.
+                    // Мобильная: форма сверху на всю ширину (#2531 S3:
+                    // панель без чёрной полосы справа), квадрат орб ниже.
                     egui::Frame::new()
                         .fill(theme::SURFACE_LOW)
                         .inner_margin(egui::Margin::same(24))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             self.login_panel(ui, false);
                         });
                     let h = ui.available_height().max(160.0);

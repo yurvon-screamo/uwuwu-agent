@@ -1056,6 +1056,40 @@ fn primary_button_enabled_sized(
     if danger {
         return crate::icons::danger_primary_button(ui, text, name.unwrap_or(text), enabled);
     }
+    // Широкая кнопка (форма входа, #2531 S3): текст — по центру,
+    // как в эталоне. Штатный Button egui текст при широкой кнопке
+    // ставит слева — рисуем прямоугольник и текст сами (приём
+    // danger_primary_button), клик — Sense::click по той же зоне.
+    if min_w > 0.0 {
+        let (fill, fg) = if enabled {
+            (theme::MINT, theme::ON_MINT)
+        } else {
+            (
+                theme::alpha(theme::SURFACE_HIGHEST, 200),
+                theme::TEXT_DIM,
+            )
+        };
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(min_w, 34.0), egui::Sense::click());
+        let resp = resp.accessible_name(name.unwrap_or(text));
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(4),
+            fill,
+        );
+        let font_id = egui::TextStyle::Button.resolve(ui.style());
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            font_id,
+            fg,
+        );
+        if enabled {
+            primary_hover_glow(ui, &resp);
+        }
+        return enabled && resp.clicked();
+    }
     // Disabled (#2443): add_enabled(false) глушит альфу MINT+ON_MINT в
     // нечитаемое «болото» — рисуем явную приглушённую палитру и гейтим
     // клик сами, виджет при этом остаётся доступным дереву.

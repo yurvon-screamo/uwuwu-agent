@@ -345,29 +345,35 @@ impl App {
         work_toggle: bool,
     ) -> bool {
         // Шапка колонки (#2531 S3): имя + бейдж «N ⇕»/«Свернуть ×»
-        // инлайн (эталон board_expanded), счётчик plain справа.
-        // Красная точка опасности — 6px кружком пейтером, заголовок
-        // не переносится (Truncate) ни на узкой ширине.
+        // инлайн, счётчик plain справа (Grid — урок #2443: scope в
+        // horizontal растягивал счётчик на весь рост колонки).
+        // Красная точка опасности — 6px кружком пейтером; заголовок
+        // опасности не переносится (Truncate) на узкой ширине.
         let danger = name == "Требует внимания";
         let mut toggled = false;
-        col.horizontal_top(|col| {
-            if danger {
-                let (rect, _) =
-                    col.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-                let c = egui::pos2(
-                    rect.left() + 3.0,
-                    col.cursor().min.y + 7.0,
-                );
-                col.painter().circle_filled(c, 3.0, theme::ERROR);
-                col.add_space(3.0);
-            }
-            let title_color = if danger { theme::ERROR } else { theme::TEXT };
-            let reserve = 26.0 + 8.0 * count.to_string().len() as f32;
-            let title_w = (col.available_width() - reserve - 70.0).max(56.0);
-            let resp = col.allocate_ui_with_layout(
-                egui::vec2(title_w, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |col| {
+        // Ширина ячейки заголовка явная (урок #2443): считается ДО
+        // Grid (внутри ячейки Grid уже урезал колонку по слову).
+        let title_w = (col.available_width() - 34.0).max(60.0);
+        egui::Grid::new(("column_header", name))
+            .num_columns(2)
+            .spacing([8.0, 0.0])
+            .show(col, |col| {
+                col.scope(|col| {
+                    col.set_width(title_w);
+                    col.horizontal(|col| {
+                    if danger {
+                        let (rect, _) = col.allocate_exact_size(
+                            egui::vec2(6.0, 14.0),
+                            egui::Sense::hover(),
+                        );
+                        col.painter()
+                            .circle_filled(rect.center(), 3.0, theme::ERROR);
+                    }
+                    let title_color = if danger {
+                        theme::ERROR
+                    } else {
+                        theme::TEXT
+                    };
                     let wrap = if danger {
                         egui::TextWrapMode::Truncate
                     } else {
@@ -376,39 +382,35 @@ impl App {
                     col.add(
                         egui::Label::new(theme::heading(name, 14.0, title_color))
                             .wrap_mode(wrap),
-                    )
-                },
-            );
-            if danger {
-                resp.inner.on_hover_text(name);
-            }
-            if work_toggle {
-                let (label, accessible) = if detail {
-                    ("Свернуть ×".to_string(), "Свернуть этапы")
-                } else {
-                    (format!("{count} ⇕"), "Развернуть этапы")
-                };
-                let btn = egui::Button::new(
-                    RichText::new(label)
-                        .monospace()
-                        .size(11.0)
-                        .color(theme::TEXT_DIM),
-                )
-                .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(3));
-                if col.add(btn).accessible_name(accessible).clicked() {
-                    toggled = true;
-                }
-            }
-            col.with_layout(egui::Layout::right_to_left(egui::Align::Center), |col| {
+                    );
+                    if work_toggle {
+                        let (label, accessible) = if detail {
+                            ("Свернуть ×".to_string(), "Свернуть этапы")
+                        } else {
+                            (format!("{count} ⇕"), "Развернуть этапы")
+                        };
+                        let btn = egui::Button::new(
+                            RichText::new(label)
+                                .monospace()
+                                .size(11.0)
+                                .color(theme::TEXT_DIM),
+                        )
+                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(3));
+                        if col.add(btn).accessible_name(accessible).clicked() {
+                            toggled = true;
+                        }
+                    }
+                    });
+                });
                 col.label(RichText::new(count.to_string()).color(if danger {
                     theme::ERROR
                 } else {
                     theme::TEXT_DIM
                 }));
+                col.end_row();
             });
-        });
         toggled
     }
 
@@ -611,8 +613,8 @@ impl App {
         if ui.available_width() < 900.0 {
             return self.board_stack(ui, columns_data, detail);
         }
-        if detail && (columns_data.len() as f32 * 205.0) > ui.available_width() {
-            return self.board_detail_scroll(ui, columns_data, detail, 205.0);
+        if detail && (columns_data.len() as f32 * 250.0) > ui.available_width() {
+            return self.board_detail_scroll(ui, columns_data, detail, 250.0);
         }
         Self::board_wide(ui, columns_data, detail)
     }
