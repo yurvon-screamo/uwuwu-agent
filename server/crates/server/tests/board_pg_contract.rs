@@ -983,3 +983,72 @@ async fn filled_upgrade_to_v14_sweeps_split_row_and_owner_answer_exits() {
 
     cleanup(pool, dbname, admin).await;
 }
+
+/// Зеркальная дорожка (б) #2495 (тестер): Done без closed_at на свежей
+/// V14 тоже отклоняется CHECK по имени — эквивалентность двусторонняя,
+/// однонаправленный CHECK такое не ловит.
+#[tokio::test]
+async fn done_without_closed_at_insert_is_rejected_by_check_on_fresh_v14() {
+    let Some((_, pool, dbname, admin)) = pg_board("done-nodate-v14").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    let err = client
+        .execute(
+            "INSERT INTO tasks (number, project, title, status, closed_at, statement, result) \
+             VALUES (2495104, 'uwuwu', 'Done без даты 2495104', 'Done', NULL, 'Тело', '')",
+            &[],
+        )
+        .await
+        .expect_err("CHECK обязан отклонить Done без closed_at");
+    let message = err
+        .as_db_error()
+        .map(|e| e.message().to_string())
+        .unwrap_or_else(|| err.to_string());
+    assert!(
+        message.contains("tasks_done_closed_at_invariant"),
+        "отказ называет constraint: {message}"
+    );
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Зеркальная дорожка (в) #2495 (тестер): Done без даты на V13 — свип
+/// V14 бэкфиллит closed_at из updated_at; без второго UPDATE миграции
+/// добавление CHECK на такой базе падает, пин это ловит.
+#[tokio::test]
+async fn filled_upgrade_to_v14_backfills_done_without_date() {
+    let Some((_, pool, dbname, admin)) = pg_board_at("done-nodate-upgrade", Some(13)).await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    client
+        .execute(
+            "INSERT INTO tasks (number, project, title, status, closed_at, statement, result, \
+             updated_at) VALUES (2495105, 'uwuwu', 'Done без даты 2495105', 'Done', NULL, \
+             'Тело done-строки', '', '2026-01-02 03:04:05+00')",
+            &[],
+        )
+        .await
+        .expect("seed Done без даты");
+    drop(client);
+    let test_url = board::replace_dbname(&admin, &dbname);
+    db::migrations::migrate(&test_url)
+        .await
+        .expect("апгрейд до головы проходит на Done без даты");
+    let client = pool.get().await.expect("client");
+    let row = client
+        .query_one(
+            "SELECT status, (closed_at = updated_at) AS backfilled, statement \
+             FROM tasks WHERE number = 2495105",
+            &[],
+        )
+        .await
+        .expect("строка после свипа");
+    assert_eq!(row.get::<_, String>("status"), "Done");
+    assert!(
+        row.get::<_, bool>("backfilled"),
+        "бэкфилл берёт дату из updated_at"
+    );
+    assert_eq!(row.get::<_, String>("statement"), "Тело done-строки");
+    cleanup(pool, dbname, admin).await;
+}

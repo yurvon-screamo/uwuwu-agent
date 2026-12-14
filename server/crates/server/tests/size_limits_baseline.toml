@@ -61,7 +61,7 @@
 "server/crates/server/src/task_env_sh_tests.rs" = 622
 "server/crates/server/src/wiki/postgres_wiki.rs" = 303
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
-"server/crates/server/tests/board_pg_contract.rs" = 985
+"server/crates/server/tests/board_pg_contract.rs" = 1054
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
 "server/crates/server/tests/common/stand.rs" = 734
 "server/crates/server/tests/compaction_stall_stand_e2e.rs" = 234
