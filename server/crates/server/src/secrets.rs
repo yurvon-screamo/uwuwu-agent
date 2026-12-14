@@ -32,15 +32,15 @@ fn table_name(project: &str) -> String {
 /// Meta-таблица описаний (#2507): префикс вне `secrets_*`-пространства
 /// имён значений — иначе таблица значений проекта `meta_<p>` коллидирует
 /// с meta-таблицей проекта `<p>` (ревью #2507, Common).
+/// Legacy-таблицы первой редакции (`secrets_meta_<p>`, существовали
+/// только на незамерженных ветках — фича в прод не попадала) не
+/// мигрируются и не сносятся: отличить описания `<p>` от значений
+/// `meta_<p>` в такой таблице по конфигу нельзя, а перенос по
+/// эвристике при смене конфига превратил бы чужие значения в описания
+/// (ревью раунда 2, Low). Явное решение: описания из legacy-таблиц
+/// брошены на дев-стендах, сами таблицы не трогаются.
 fn meta_table_name(project: &str) -> String {
     format!("desc_secrets_{project}")
-}
-
-/// Legacy-имя meta-таблицы первой редакции (#2507 до ревью): мигрирует
-/// в `desc_secrets_*` при открытии, если проект `meta_<p>` не сконфигурирован
-/// (иначе имя — его таблица значений, трогать нельзя).
-fn legacy_meta_table_name(project: &str) -> String {
-    format!("secrets_meta_{project}")
 }
 
 pub struct RedbSecretStore {
@@ -81,64 +81,7 @@ impl RedbSecretStore {
                     .map_err(|e| format!("redb create table {project}: {e}"))?;
             }
         }
-        self.migrate_legacy_meta(&txn)?;
         txn.commit().map_err(|e| format!("redb commit: {e}"))?;
-        Ok(())
-    }
-
-    /// Миграция legacy meta-таблиц первой редакции (#2507 ревью):
-    /// `secrets_meta_<p>` → `desc_secrets_<p>` с переносом строк и
-    /// сносом старой таблицы. Пропуск, когда проект `meta_<p>`
-    /// сконфигурирован: имя тогда принадлежит его таблице значений.
-    /// На боевом файле legacy-таблиц нет (фича не мержилась) — миграция
-    /// no-op; молча терять описания она не даёт ни в каком случае.
-    fn migrate_legacy_meta(&self, txn: &redb::WriteTransaction) -> Result<(), String> {
-        use redb::TableHandle;
-        let existing: Vec<String> = txn
-            .list_tables()
-            .map_err(|e| format!("redb list_tables: {e}"))?
-            .map(|h| h.name().to_string())
-            .collect();
-        for project in &self.projects {
-            if self.projects.contains(&format!("meta_{project}")) {
-                continue;
-            }
-            let legacy = legacy_meta_table_name(project);
-            if !existing.contains(&legacy) {
-                continue;
-            }
-            let rows: Vec<(String, String)> = {
-                let ldef = TableDefinition::<&str, &str>::new(legacy.as_str());
-                let table = txn
-                    .open_table(ldef)
-                    .map_err(|e| format!("redb open legacy meta {project}: {e}"))?;
-                let mut rows = Vec::new();
-                for entry in table
-                    .iter()
-                    .map_err(|e| format!("redb iter legacy meta {project}: {e}"))?
-                {
-                    let (k, v) =
-                        entry.map_err(|e| format!("redb iter legacy meta {project}: {e}"))?;
-                    rows.push((k.value().to_string(), v.value().to_string()));
-                }
-                rows
-            };
-            let meta = meta_table_name(project);
-            let mdef = TableDefinition::<&str, &str>::new(meta.as_str());
-            {
-                let mut table = txn
-                    .open_table(mdef)
-                    .map_err(|e| format!("redb open meta {project}: {e}"))?;
-                for (k, v) in &rows {
-                    table
-                        .insert(k.as_str(), v.as_str())
-                        .map_err(|e| format!("redb migrate meta {project}: {e}"))?;
-                }
-            }
-            let ldef = TableDefinition::<&str, &str>::new(legacy.as_str());
-            txn.delete_table(ldef)
-                .map_err(|e| format!("redb drop legacy meta {project}: {e}"))?;
-        }
         Ok(())
     }
 }
@@ -614,10 +557,13 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// #2507 ревью (Common): legacy meta-таблица первой редакции
-    /// мигрирует в desc_secrets_* при открытии и сносится; описания целы.
+    /// #2507 ревью раунда 2 (Low): legacy-таблица `secrets_meta_alpha`
+    /// первой редакции не мигрируется и не сносится при открытии —
+    /// описания из неё брошены явным решением (фича не мержилась,
+    /// отличить описания от значений meta_<p> по конфигу нельзя),
+    /// значения в ней и рядом целы.
     #[tokio::test]
-    async fn legacy_meta_table_migrates_on_open() {
+    async fn legacy_meta_table_left_untouched() {
         let path = temp_path("legacy-meta");
         {
             let db = redb::Builder::new().create(&path).unwrap();
@@ -637,20 +583,33 @@ mod tests {
         }
         let store = RedbSecretStore::open(&path, 16 * 1024 * 1024, projects()).unwrap();
         let entries = store.list_entries("alpha").await.unwrap();
-        assert_eq!(entries[0].description.as_deref(), Some("старое описание"));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].description, None,
+            "legacy-описание не мигрировано"
+        );
+        assert_eq!(
+            store
+                .get("alpha", &SecretKey::parse("api_token").unwrap())
+                .await
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            "значение-a"
+        );
         drop(store);
         {
+            use redb::TableHandle;
             let db = redb::Database::open(&path).unwrap();
             let txn = db.begin_read().unwrap();
-            use redb::TableHandle;
             let names: Vec<String> = txn
                 .list_tables()
                 .unwrap()
                 .map(|h| h.name().to_string())
                 .collect();
             assert!(
-                !names.iter().any(|n| n == "secrets_meta_alpha"),
-                "legacy-таблица снесена: {names:?}"
+                names.iter().any(|n| n == "secrets_meta_alpha"),
+                "legacy-таблица нетронута: {names:?}"
             );
             assert!(names.iter().any(|n| n == "desc_secrets_alpha"), "{names:?}");
         }

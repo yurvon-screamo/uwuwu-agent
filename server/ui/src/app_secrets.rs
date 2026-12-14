@@ -186,8 +186,18 @@ impl App {
 
     /// Исход reveal (#2507): значение живёт только в карте показанных
     /// до скрытия/сброса (решение 2 плана).
-    pub(crate) fn on_secret_revealed(&mut self, key: &str, result: Result<String, String>) {
+    pub(crate) fn on_secret_revealed(
+        &mut self,
+        project: &str,
+        key: &str,
+        result: Result<String, String>,
+    ) {
         self.revealing.remove(key);
+        // Ответ проекта, ушедшего со сменой переключателя, не класть
+        // в карту нового проекта под тем же ключом (ревью #2507).
+        if project != self.project {
+            return;
+        }
         match result {
             Ok(value) => {
                 self.revealed.insert(key.to_string(), value);

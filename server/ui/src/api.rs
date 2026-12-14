@@ -120,6 +120,7 @@ pub enum Msg {
     SecretsFailed(String),
     /// Reveal значения по явному действию (#2507): ключ + результат.
     SecretRevealed {
+        project: String,
         key: String,
         value: Result<String, String>,
     },
@@ -678,6 +679,7 @@ impl Api {
     pub fn spawn_secret_reveal(&self, tx: Sender<Msg>, project: String, key: String) {
         if !self.record("GET", secrets_reveal_path(&project, &key), Value::Null) {
             let _ = tx.send(Msg::SecretRevealed {
+                project,
                 key,
                 value: Err(
                     "native transport removed (#2363): интерфейс работает только в браузере".into(),

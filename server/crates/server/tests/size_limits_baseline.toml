@@ -55,7 +55,7 @@
 "server/crates/server/src/s3.rs" = 700
 "server/crates/server/src/search/pg_backend.rs" = 590
 "server/crates/server/src/search/semantic.rs" = 425
-"server/crates/server/src/secrets.rs" = 699
+"server/crates/server/src/secrets.rs" = 658
 "server/crates/server/src/state.rs" = 2650
 "server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 622

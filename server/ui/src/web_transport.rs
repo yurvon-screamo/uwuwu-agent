@@ -207,6 +207,7 @@ impl Api {
                 Err(e) => Err(e),
             };
             Msg::SecretRevealed {
+                project,
                 key: key_for_msg,
                 value,
             }

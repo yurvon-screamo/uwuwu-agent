@@ -794,7 +794,11 @@ impl App {
                 Msg::WikiDeleted(ctx, prefix, r) => self.on_wiki_deleted(ctx, prefix, r),
                 Msg::Secrets(list) => self.on_secrets_list(list),
                 Msg::SecretsFailed(e) => self.on_secrets_failed(e),
-                Msg::SecretRevealed { key, value } => self.on_secret_revealed(&key, value),
+                Msg::SecretRevealed {
+                    project,
+                    key,
+                    value,
+                } => self.on_secret_revealed(&project, &key, value),
                 // Варианты подключений разобраны take_connection_msg выше.
                 Msg::Connections(_) | Msg::ConnectionsFailed(_) | Msg::Registered { .. } => {}
                 Msg::AttachFile { name, bytes } => {

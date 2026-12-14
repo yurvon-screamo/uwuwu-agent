@@ -43,11 +43,25 @@ fn tab_click_loads_list_and_reveal_only_on_action() {
         ui.request_paths()
     );
     ui.inject(Msg::SecretRevealed {
+        project: "uwuwu".into(),
         key: "SENTRY_AUTH_TOKEN".into(),
         value: Ok("sentryvalue2507".into()),
     });
     ui.settle();
     assert!(ui.has_label_contains("sentryvalue"), "значение показано");
+    // Ответ reveal чужого проекта (смена переключателя во время RTT)
+    // в карту текущего не кладётся (ревью #2507).
+    ui.click_label("Показать секрет: OPENAI_API_KEY");
+    ui.inject(Msg::SecretRevealed {
+        project: "other".into(),
+        key: "OPENAI_API_KEY".into(),
+        value: Ok("stale-value-2507".into()),
+    });
+    ui.settle();
+    assert!(
+        !ui.has_label_contains("stale-value"),
+        "значение чужого проекта отброшено"
+    );
     ui.click_label("Скрыть секрет: SENTRY_AUTH_TOKEN");
     assert!(
         !ui.has_label_contains("sentryvalue"),

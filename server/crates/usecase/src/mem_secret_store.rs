@@ -36,12 +36,15 @@ impl SecretStore for MemSecretStore {
             .map(|v| SecretValue::new(v.clone())))
     }
     async fn delete(&self, project: &str, key: &SecretKey) -> UsecaseResult<bool> {
+        // Оба лока в одном порядке с put_entry (data, затем meta) и
+        // удержанием на обе мутации: конкурентный put_entry/delete
+        // не оставляют описание-призрак и в фикстуре (ревью #2507).
         let mut map = self.data.lock().expect("mem lock");
         let removed = map.remove(&(project.into(), key.as_str().into())).is_some();
-        self.meta
-            .lock()
-            .expect("mem lock")
-            .remove(&(project.into(), key.as_str().into()));
+        let mut meta = self.meta.lock().expect("mem lock");
+        meta.remove(&(project.into(), key.as_str().into()));
+        drop(meta);
+        drop(map);
         Ok(removed)
     }
     async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<SecretEntry>> {
@@ -76,9 +79,12 @@ impl SecretStore for MemSecretStore {
         description: Option<&str>,
     ) -> UsecaseResult<(bool, Option<String>)> {
         let id = (project.to_string(), key.as_str().to_string());
-        let existed = self.data.lock().expect("mem lock").contains_key(&id);
-        // Атомарность с редб-адаптером: проверка существования — здесь,
-        // до записи meta (TOCTOU призрака, ревью #2507).
+        // Лок data удерживается через запись meta (порядок data→meta
+        // общий с delete): проверка существования и запись описания —
+        // одна атомарная секция, призрак при конкурентном delete
+        // невозможен, как в транзакции редб-адаптера (ревью #2507).
+        let mut data = self.data.lock().expect("mem lock");
+        let existed = data.contains_key(&id);
         if value.is_none() && !existed {
             return Err(UsecaseError::SecretAbsent(format!(
                 "{project}:{}",
@@ -86,10 +92,7 @@ impl SecretStore for MemSecretStore {
             )));
         }
         if let Some(v) = value {
-            self.data
-                .lock()
-                .expect("mem lock")
-                .insert(id.clone(), v.as_str().to_string());
+            data.insert(id.clone(), v.as_str().to_string());
         }
         let description_after = match description {
             Some(d) => {
@@ -105,6 +108,7 @@ impl SecretStore for MemSecretStore {
             }
             None => self.meta.lock().expect("mem lock").get(&id).cloned(),
         };
+        drop(data);
         Ok((existed, description_after))
     }
     async fn list_keys(&self, project: &str) -> UsecaseResult<Vec<SecretKey>> {
