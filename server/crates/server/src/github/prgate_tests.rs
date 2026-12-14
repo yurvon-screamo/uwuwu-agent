@@ -27,6 +27,53 @@ fn probe_status_classification_matches_owner_boundary() {
 }
 
 #[test]
+fn probe_outcome_maps_instance_2391_path_to_pr_transient() {
+    // #2466, тест-ревью High: точный путь инстанса #2391 — HTTP 401 при
+    // PR-ячейке с URL (шаблон probe_pull) — обязан давать PrTransient с
+    // нынешним текстом. Мутация-пин: замена PrTransient на Pr внутри
+    // probe_outcome краснит этот тест (до шва мутация probe_pull-ветки
+    // набор не ловил — петля bounce вернулась бы молча).
+    use reqwest::StatusCode;
+    assert_eq!(
+        probe_outcome(StatusCode::UNAUTHORIZED, "probe pulls/748", false),
+        ProbeOutcome::Failed(UsecaseError::PrTransient(
+            "probe pulls/748: HTTP 401 Unauthorized".into()
+        ))
+    );
+    // Тот же класс по веточному шаблону; 5xx/429 — transient везде.
+    for (status, ctx) in [
+        (StatusCode::FORBIDDEN, "probe by branch work/task-1"),
+        (StatusCode::TOO_MANY_REQUESTS, "probe pulls/7"),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "probe by branch work/task-1",
+        ),
+    ] {
+        assert_eq!(
+            probe_outcome(status, ctx, true),
+            ProbeOutcome::Failed(UsecaseError::PrTransient(format!("{ctx}: HTTP {status}"))),
+            "status={status} ctx={ctx}"
+        );
+    }
+    // 404: probe_pull — Missing (фолбэк на веточную пробу), веточная
+    // проба — definitive Pr с её шаблоном, как сегодня.
+    assert_eq!(
+        probe_outcome(StatusCode::NOT_FOUND, "probe pulls/748", false),
+        ProbeOutcome::Missing
+    );
+    assert_eq!(
+        probe_outcome(StatusCode::NOT_FOUND, "probe by branch work/task-1", true),
+        ProbeOutcome::Failed(UsecaseError::Pr(
+            "probe by branch work/task-1: HTTP 404 Not Found".into()
+        ))
+    );
+    assert_eq!(
+        probe_outcome(StatusCode::OK, "probe pulls/748", false),
+        ProbeOutcome::Proceed
+    );
+}
+
+#[test]
 fn base_fresh_transient_statuses_are_infrastructure_only() {
     // #2466: 401/403/429/5xx на GET свежести — transient; прочие
     // не-success (404 и подобные) остаются fail-closed false

@@ -56,6 +56,43 @@ fn classify_probe_status(status: reqwest::StatusCode) -> ProbeStatusClass {
     }
 }
 
+/// Диспозиция HTTP-статуса пробы после отображения в ошибку (#2466).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProbeOutcome {
+    /// Статус успешный — тело ответа в работу.
+    Proceed,
+    /// 404 пробы по URL: PR не найден, вызывающий уходит в веточную пробу.
+    Missing,
+    /// Отказ пробы: класс ошибки уже решён отображением ниже.
+    Failed(UsecaseError),
+}
+
+/// Чистое отображение статуса пробы в ошибку — единая точка для
+/// `probe_pull` и `probe_by_branch` (тест-ревью #2466: точный путь
+/// инстанса #2391 — HTTP 401 при PR-ячейке с URL — запинен здесь
+/// мутационно; смена класса в этой функции краснит пин в prgate_tests,
+/// а не уходит молча в bounce-цикл). `context` — префикс сообщения
+/// («probe pulls/{n}» / «probe by branch {branch}»);
+/// `not_found_definitive` — 404 является definitive-вердиктом
+/// (веточная проба: Pr) либо отсутствием PR с фолбэком (probe_pull:
+/// Missing). Прочие не-2xx не-404 — PrTransient по границе варианта 1.
+fn probe_outcome(
+    status: reqwest::StatusCode,
+    context: &str,
+    not_found_definitive: bool,
+) -> ProbeOutcome {
+    match classify_probe_status(status) {
+        ProbeStatusClass::Success => ProbeOutcome::Proceed,
+        ProbeStatusClass::NotFound if not_found_definitive => {
+            ProbeOutcome::Failed(UsecaseError::Pr(format!("{context}: HTTP {status}")))
+        }
+        ProbeStatusClass::NotFound => ProbeOutcome::Missing,
+        ProbeStatusClass::Transient => ProbeOutcome::Failed(UsecaseError::PrTransient(format!(
+            "{context}: HTTP {status}"
+        ))),
+    }
+}
+
 /// Статусы GET-запросов `base_fresh`, при которых проба целиком
 /// инфраструктурно отказала (#2466, граница варианта 1): 401/403/429/5xx
 /// пробрасываются как PrTransient; прочие не-success (404 и подобные)
@@ -319,14 +356,10 @@ impl GhPrGateway {
         let (status, pr) = self
             .get(&format!("/repos/{owner}/{repo}/pulls/{number}"))
             .await?;
-        match classify_probe_status(status) {
-            ProbeStatusClass::NotFound => return Ok(None),
-            ProbeStatusClass::Transient => {
-                return Err(UsecaseError::PrTransient(format!(
-                    "probe pulls/{number}: HTTP {status}"
-                )));
-            }
-            ProbeStatusClass::Success => {}
+        match probe_outcome(status, &format!("probe pulls/{number}"), false) {
+            ProbeOutcome::Missing => return Ok(None),
+            ProbeOutcome::Failed(e) => return Err(e),
+            ProbeOutcome::Proceed => {}
         }
         if pr["merged"].as_bool() == Some(true) {
             return Ok(Some(PrState::Merged));
@@ -376,20 +409,12 @@ impl GhPrGateway {
                 "/repos/{repo}/pulls?head={owner}:{branch}&state=all"
             ))
             .await?;
-        match classify_probe_status(status) {
-            // #2466: веточный 404 — проба состоялась, PR по ветке не
-            // найден: definitive (Pr). Прочие не-2xx — transient.
-            ProbeStatusClass::NotFound => {
-                return Err(UsecaseError::Pr(format!(
-                    "probe by branch {branch}: HTTP {status}"
-                )));
-            }
-            ProbeStatusClass::Transient => {
-                return Err(UsecaseError::PrTransient(format!(
-                    "probe by branch {branch}: HTTP {status}"
-                )));
-            }
-            ProbeStatusClass::Success => {}
+        match probe_outcome(status, &format!("probe by branch {branch}"), true) {
+            ProbeOutcome::Failed(e) => return Err(e),
+            ProbeOutcome::Proceed => {}
+            // 404 веточной пробы — definitive Pr внутри probe_outcome:
+            // Missing здесь недостижимо по построению отображения.
+            ProbeOutcome::Missing => unreachable!("404 веточной пробы definitive"),
         }
         let items: Vec<(u64, bool)> = list
             .as_array()
