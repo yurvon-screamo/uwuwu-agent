@@ -110,10 +110,14 @@ pub fn paint_scaled(painter: &Painter, rect: Rect, glass_scale: f32, disc_scale:
     for (fx, fy, radius, stops, glass) in orb_specs(w, h) {
         let scale = if glass { glass_scale } else { disc_scale };
         let center = Pos2::new(rect.left() + w * fx, rect.top() + h * fy);
+        // Усиленные стопы делятся мельче (Low 3 ревью раунда 2):
+        // шаг альфы между кольцами при масштабе больше — ступени
+        // меша («бычий глаз») пропорционально меньше.
+        let sub_div = scale.clamp(1.0, 3.0);
         let (step, segs) = if glass {
-            (GLASS_RING_STEP, GLASS_SEGMENTS)
+            (GLASS_RING_STEP / sub_div, GLASS_SEGMENTS)
         } else {
-            (RING_STEP, SEGMENTS)
+            (RING_STEP / sub_div, SEGMENTS)
         };
         // Колец-ободков нет (#2531 S1): жёсткие circle_stroke поверх
         // меша читались концентрическими кольцами на снимках — край

@@ -793,6 +793,10 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::symmetric(10, 7))
             .show(ui, |ui| {
+                // Ширина фрейма — ширина ячейки грида (Low 2 ревью):
+                // без set_width фрейм сжимался по контенту и трети
+                // выходили разной ширины.
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let dot = if selected { "●" } else { "○" };
                     let dot_c = if selected {

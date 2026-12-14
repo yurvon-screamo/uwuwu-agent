@@ -195,9 +195,11 @@ impl App {
     }
 
     /// Вкладки равномерной строкой на всю ширину (мобильный топбар).
+    /// Ячейки пропорциональны длинам подписей (Low 1 ревью раунда 2):
+    /// равные 1/5 на 300px обрезали «Документацию» эллипсисом, а
+    /// пропорциональные дают длинным подписям их ширину без переноса.
     fn tabs_row_spread(&mut self, ui: &mut egui::Ui) {
         let total = ui.available_width();
-        let cell = total / 5.0;
         // Нулевые горизонтальные паддинги вкладок: с дефолтными
         // «Документация» в ячейку 1/5 не влезала и переносилась
         // посреди слова (Common 2 ревью S1-раунда).
@@ -205,22 +207,17 @@ impl App {
             ui.style_mut().spacing.button_padding.x = 1.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                for (tab, name) in [
-                    (Tab::Board, "Доска"),
-                    (Tab::Goals, "Цели"),
-                    (Tab::Schedule, "Расписание"),
-                    (Tab::Docs, "Документация"),
-                    (Tab::Secrets, "Секреты"),
+                for (tab, name, weight) in [
+                    (Tab::Board, "Доска", 4.0),
+                    (Tab::Goals, "Цели", 4.0),
+                    (Tab::Schedule, "Расписание", 10.0),
+                    (Tab::Docs, "Документация", 12.0),
+                    (Tab::Secrets, "Секреты", 7.0),
                 ] {
-                    // Кегль по ячейке: на 300px «Расписание»/
-                    // «Документация» в 75px иначе переносятся.
-                    let size = if cell < 70.0 {
-                        9.0
-                    } else if cell < 85.0 {
-                        10.0
-                    } else {
-                        12.5
-                    };
+                    let cell = total * weight / 37.0;
+                    // Кегль по ячейке: на 300px длинные подписи в
+                    // пропорциональной ячейке держат 10px без переноса.
+                    let size = if cell < 70.0 { 10.0 } else { 12.5 };
                     ui.allocate_ui_with_layout(
                         egui::vec2(cell, 0.0),
                         egui::Layout::top_down(egui::Align::Center),
