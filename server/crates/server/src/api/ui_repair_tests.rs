@@ -565,3 +565,180 @@ async fn review_composite_edit_and_rest_refusal_on_pg() {
         }
     }
 }
+
+/// #2497 Low ревью-раунда 1: проводка `close_with_reason` в REST-
+/// хендлере UI-закрытия — пустая строка с причиной модалки
+/// закрывается, без причины получает отказ гарда (#2497 в теле, не
+/// 500) и статус остаётся целым. Регрессия хендлера к `close` без
+/// передачи `reason` ловится именно здесь.
+#[tokio::test]
+async fn close_with_reason_rest_passes_and_without_reason_refused() {
+    let Some(url) = stand_env() else {
+        return;
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dbname = format!("uwuwu_close2497_{}_{nanos}", std::process::id());
+    let admin = crate::db::open_pool(&url).expect("admin pool");
+    {
+        let client = admin.get().await.expect("admin client");
+        client
+            .execute(&format!("CREATE DATABASE \"{dbname}\""), &[])
+            .await
+            .expect("create test database");
+    }
+    admin.close();
+    let test_url = {
+        let (base, query) = match url.find('?') {
+            Some(i) => (&url[..i], &url[i..]),
+            None => (&url[..], ""),
+        };
+        format!(
+            "{}/{dbname}{query}",
+            &base[..base.rfind('/').expect("db path")]
+        )
+    };
+    crate::db::migrations::migrate(&test_url)
+        .await
+        .expect("миграции");
+    let pool = crate::db::open_pool(&test_url).expect("test pool");
+    let pg = Arc::new(crate::board::PostgresBoard::new(
+        pool.clone(),
+        vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+    ));
+    async {
+        let clock: Arc<dyn uwuwu_usecase::Clock> = Arc::new(crate::clock::SystemClock);
+        let writer = Arc::new(TaskWriteUseCase {
+            board: pg.clone(),
+            fields: pg.clone(),
+            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+            clock: clock.clone(),
+            state: Arc::new(StubState),
+        });
+        let sessions = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            StubSessions,
+        )));
+        let crons = Arc::new(uwuwu_usecase::CronUseCase::new(
+            Arc::new(StubWiki),
+            sessions.clone(),
+            clock.clone(),
+            Arc::new(models_fixture()),
+            Default::default(),
+            7,
+            Arc::new(StubCronState::default()),
+        ));
+        let store: Arc<dyn uwuwu_usecase::BlobStore> =
+            Arc::new(crate::s3::MemoryBlobStore::default());
+        let att = Arc::new(uwuwu_usecase::AttachmentUseCase::ready(
+            store,
+            pg.clone(),
+            blob_limits(),
+            "https://example.test".to_string(),
+        ));
+        let ui_state = Arc::new(UiState {
+            pg: pg.clone(),
+            writer: writer.clone(),
+            sessions,
+            wiki: Arc::new(StubWiki),
+            crons,
+            attachments: att.clone(),
+            blobs: crate::api::test_support::blob_usecase(),
+            secrets: crate::api::test_support::secrets_usecase(),
+            boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        });
+        let state = Arc::new(crate::api::http::AppState {
+            mode: "test",
+            wiki_db: None,
+            gate_cookie: Some(Arc::new("oc_gate=test-hash".into())),
+            login_password: None,
+            web_login_limiter: Arc::new(crate::api::oauth::IpLimiter::new(
+                10,
+                900_000,
+                Arc::new(crate::clock::SystemClock),
+            )),
+            ui: Some(ui_state),
+            attachments: Some(att),
+            oauth: None,
+        });
+        let app = crate::api::http::router(state);
+        let mk = |title: &'static str| {
+            let pg = pg.clone();
+            async move {
+                pg.create_issue("Задачи uwuwu", "uwuwu", title, "Тело.", None)
+                    .await
+                    .expect("create task")
+            }
+        };
+        let post_close = |n: u64, body: serde_json::Value| {
+            let app = app.clone();
+            async move {
+                app.oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/api/tasks/{n}/close"))
+                        .header("cookie", "oc_gate=test-hash")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .expect("close service")
+            }
+        };
+        // Без причины: отказ гарда молчаливого Done, статус цел.
+        let bare = mk("Закрытие без причины #2497").await;
+        let res = post_close(bare, json!({})).await;
+        assert_eq!(
+            res.status(),
+            StatusCode::BAD_REQUEST,
+            "close без причины — 400"
+        );
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .expect("body close");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("#2497"), "тело несёт маркер рецепта: {text}");
+        assert_eq!(
+            pg.row_status("Задачи uwuwu", bare)
+                .await
+                .expect("status bare"),
+            Some(uwuwu_domain::Status::Analys),
+            "отказ до записи: строка осталась в Analys"
+        );
+        // С причиной модалки: явное отклонение проходит, причина
+        // записана комментарием владельца.
+        let reasoned = mk("Закрытие с причиной #2497").await;
+        let res = post_close(reasoned, json!({ "reason": "дубль волны, причина #2497" })).await;
+        assert_eq!(res.status(), StatusCode::OK, "close с причиной проходит");
+        assert_eq!(
+            pg.row_status("Задачи uwuwu", reasoned)
+                .await
+                .expect("status reasoned"),
+            Some(uwuwu_domain::Status::Done)
+        );
+        let view = pg
+            .read_issue("Задачи uwuwu", reasoned)
+            .await
+            .expect("read_issue reasoned");
+        assert!(
+            view.comments
+                .iter()
+                .any(|c| c.body.contains("причина #2497")),
+            "причина модалки записана комментарием: {:?}",
+            view.comments.iter().map(|c| &c.body).collect::<Vec<_>>()
+        );
+    }
+    .await;
+    if let Ok(admin) = crate::db::open_pool(&url) {
+        if let Ok(client) = admin.get().await {
+            let _ = client
+                .execute(
+                    &format!("DROP DATABASE IF EXISTS \"{dbname}\" WITH (FORCE)"),
+                    &[],
+                )
+                .await;
+        }
+    }
+}

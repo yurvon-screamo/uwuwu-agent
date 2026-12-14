@@ -26,7 +26,7 @@
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
 "server/crates/server/src/api/ui_repair.rs" = 326
-"server/crates/server/src/api/ui_repair_tests.rs" = 567
+"server/crates/server/src/api/ui_repair_tests.rs" = 744
 "server/crates/server/src/api/ui_write.rs" = 205
 "server/crates/server/src/api/web_ui.rs" = 232
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
