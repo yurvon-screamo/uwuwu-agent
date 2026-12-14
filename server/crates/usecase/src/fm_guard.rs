@@ -225,11 +225,64 @@ fn stamped_fm(existing_fm: &str, now: &str) -> String {
 /// голая сериализация рвёт YAML-рендер), `date` = `lastmod` = now.
 pub fn canonical(slug: &str, body: &str, now: &str) -> String {
     let tail = slug.rsplit('/').next().unwrap_or(slug);
+    canonical_titled(tail, body, now)
+}
+
+/// Каноническая шапка с явным заголовком (#2414): та же сериализация
+/// `yaml_scalar`, что у хвоста слага выше.
+fn canonical_titled(title: &str, body: &str, now: &str) -> String {
     let mut out = format!(
         "---\ntitle: {}\ndate: {now}\nlastmod: {now}\n---\n",
-        yaml_scalar(tail)
+        yaml_scalar(title)
     );
     push_body(&mut out, body);
+    out
+}
+
+/// Документ UI-правки (#2414): существующая шапка сохраняется байт-в-
+/// байт, кроме двух строк — `title` заменяется значением поля (тем же
+/// `yaml_scalar`, что каноническая ветка; при отсутствии строки title
+/// она вставляется первой строкой блока) и `lastmod` обновляется.
+/// Шапки нет нигде — каноническая с title из поля.
+pub fn with_title(existing: Option<&str>, title: &str, body: &str, now: &str) -> String {
+    match existing.and_then(split) {
+        Some((fm, _)) => {
+            let mut out = stamped_fm_titled(fm, title, now);
+            out.push('\n');
+            push_body(&mut out, body);
+            out
+        }
+        None => canonical_titled(title, body, now),
+    }
+}
+
+/// Шапка `with_title`: как `stamped_fm`, плюс замена/вставка `title`.
+fn stamped_fm_titled(existing_fm: &str, title: &str, now: &str) -> String {
+    let stamp = format!("lastmod: {now}");
+    let title_line = format!("title: {}", yaml_scalar(title));
+    let mut out = String::from("---\n");
+    let mut stamped = false;
+    let mut titled = false;
+    for line in existing_fm.lines() {
+        if line.trim_start().starts_with("title:") && !titled {
+            out.push_str(&title_line);
+            titled = true;
+        } else if line.trim_start().starts_with("lastmod:") {
+            out.push_str(&stamp);
+            stamped = true;
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    if !titled {
+        out = format!("---\n{title_line}\n{}", &out[4..]);
+    }
+    if !stamped {
+        out.push_str(&stamp);
+        out.push('\n');
+    }
+    out.push_str("---");
     out
 }
 
@@ -440,6 +493,32 @@ mod tests {
         let (out, verdict) = stamp_lastmod(md, "N");
         assert_eq!(verdict, AppendFm::NoHeader);
         assert_eq!(out, md);
+    }
+
+    #[test]
+    fn with_title_replaces_only_title_line_and_refreshes_lastmod() {
+        // #2414 Low-1: прочие поля байт-в-байт, title — yaml_scalar.
+        let existing = "---\ntitle: Старое\ncustom: keep\ndate: D\nlastmod: L\n---\n\nтело\n";
+        let out = with_title(Some(existing), "Новое: с двоеточием", "# новое\n", "N");
+        assert_eq!(
+            out,
+            "---\ntitle: \"Новое: с двоеточием\"\ncustom: keep\ndate: D\nlastmod: N\n---\n\n# новое\n"
+        );
+    }
+
+    #[test]
+    fn with_title_inserts_missing_title_and_lastmod() {
+        let out = with_title(Some("---\ncustom: k\n---\n\nтело\n"), "T", "b\n", "N");
+        assert_eq!(out, "---\ntitle: T\ncustom: k\nlastmod: N\n---\n\nb\n");
+    }
+
+    #[test]
+    fn with_title_without_header_creates_canonical_with_field_title() {
+        let out = with_title(None, "Мой заголовок", "# тело\n", "N");
+        assert_eq!(
+            out,
+            "---\ntitle: Мой заголовок\ndate: N\nlastmod: N\n---\n\n# тело\n"
+        );
     }
 
     #[test]

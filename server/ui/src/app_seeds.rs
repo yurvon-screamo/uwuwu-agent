@@ -12,7 +12,7 @@ use crate::api::{
 impl App {
     /// База workspace-сидов (#2416): один проект uwuwu, экран Workspace,
     /// список Loaded — прежние снапшоты досок остаются workspace-экраном.
-    fn debug_workspace_seed(&mut self) {
+    pub(crate) fn debug_workspace_seed(&mut self) {
         self.projects = vec![ProjectRow::new("uwuwu")];
         self.screen = Screen::Workspace;
         self.projects_load = ProjectsLoad::Loaded;

@@ -92,8 +92,48 @@ pub enum Msg {
     /// Ответ экрана входа (#2416): Err — человеческий текст ошибки
     /// для формы, не статус-строка workspace.
     Login(Result<(), String>),
+    /// Список слагов вики (#2414 ревью Common-1): контекст и префикс
+    /// запроса едут тегом — ответ применяется только к совпадающему
+    /// состоянию, навигация во время запроса картинку не путает.
+    WikiList(crate::wiki::WikiCtx, String, Result<Vec<String>, String>),
+    /// Документ вики (#2414): тег контекста, префикса и слага.
+    WikiDoc(
+        crate::wiki::WikiCtx,
+        String,
+        String,
+        Result<crate::wiki::WikiDoc, String>,
+    ),
+    /// Исход сохранения вики (#2414): тег контекста и префикса;
+    /// предупреждение — половинчатое перемещение.
+    WikiSaved(
+        crate::wiki::WikiCtx,
+        String,
+        Result<WikiSaveOutcome, String>,
+    ),
+    /// Исход удаления вики (#2414): тег контекста и префикса.
+    WikiDeleted(crate::wiki::WikiCtx, String, Result<String, String>),
     /// Выход выполнен (#2416): экран логина, поля очищены.
     LoggedOut,
+}
+
+/// Итог сохранения документа вики (#2414).
+#[derive(Debug, Clone)]
+pub struct WikiSaveOutcome {
+    pub slug: String,
+    pub warning: Option<String>,
+}
+
+/// Пути вики-эндпоинтов (#2414): слаг — сырые сегменты пути, как у
+/// соседних спавнов; префикс списка — percent-encoded query.
+pub fn wiki_list_path(prefix: &str) -> String {
+    format!("/api/wiki/docs?prefix={}", percent_encode(prefix))
+}
+
+pub fn wiki_doc_path(slug: &str) -> String {
+    // Каждый сегмент percent-encoded (ревью Low-1): «?» и «#» в имени
+    // не обрежут путь в wasm-транспорте; разделители-слэши сохранены.
+    let encoded: Vec<String> = slug.split('/').map(percent_encode).collect();
+    format!("/api/wiki/docs/{}", encoded.join("/"))
 }
 
 /// Квитанция загрузки вложения для сниппета в тексте поля (#2374).
@@ -484,6 +524,53 @@ impl Api {
             let _ = tx.send(Msg::LoggedOut);
         }
     }
+
+    /// Вики-спавны (#2414): мок записывает метод/путь/тело дословно,
+    /// ответы тест инжектит каналами Wiki*.
+    pub fn spawn_wiki_list(&self, tx: Sender<Msg>, _ctx: crate::wiki::WikiCtx, prefix: String) {
+        if !self.record("GET", wiki_list_path(&prefix), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    pub fn spawn_wiki_doc(
+        &self,
+        tx: Sender<Msg>,
+        _ctx: crate::wiki::WikiCtx,
+        _prefix: String,
+        slug: String,
+    ) {
+        if !self.record("GET", wiki_doc_path(&slug), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    pub fn spawn_wiki_save(
+        &self,
+        tx: Sender<Msg>,
+        _ctx: crate::wiki::WikiCtx,
+        _prefix: String,
+        slug: String,
+        body: Value,
+    ) {
+        if !self.record("PUT", wiki_doc_path(&slug), body) {
+            Self::stub(tx);
+        }
+    }
+
+    pub fn spawn_wiki_delete(
+        &self,
+        tx: Sender<Msg>,
+        _ctx: crate::wiki::WikiCtx,
+        _prefix: String,
+        slug: String,
+        expected_sha: String,
+    ) {
+        let body = serde_json::json!({ "expected_sha": expected_sha });
+        if !self.record("DELETE", wiki_doc_path(&slug), body) {
+            Self::stub(tx);
+        }
+    }
 }
 
 /// Разборы ответов REST: единственный потребитель — wasm-транспорт.
@@ -543,6 +630,48 @@ pub fn projects_error_text(err: &str) -> String {
         404 => "Список проектов на этом сервере недоступен.".into(),
         0 => err.to_string(),
         _ => json_error.unwrap_or_else(|| format!("Ошибка загрузки списка (HTTP {status})")),
+    }
+}
+
+/// Список слагов вики из ответа (#2414): поле `docs`.
+pub fn parse_wiki_list(v: &Value) -> Vec<String> {
+    v["docs"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| d.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// DTO чтения вики (#2414): fm режет и парсит сервер.
+pub fn parse_wiki_doc(v: &Value) -> Result<crate::wiki::WikiDoc, String> {
+    let slug = v["slug"].as_str().ok_or("wiki doc: нет slug")?;
+    Ok(crate::wiki::WikiDoc {
+        slug: slug.to_string(),
+        title: v["title"].as_str().unwrap_or_default().to_string(),
+        updated: v["updated"].as_str().unwrap_or_default().to_string(),
+        body: v["body"].as_str().unwrap_or_default().to_string(),
+        blob_sha: v["blob_sha"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+/// Исход сохранения из ответа (#2414): slug и необязательное предупреждение.
+pub fn parse_wiki_saved(v: &Value) -> WikiSaveOutcome {
+    WikiSaveOutcome {
+        slug: v["slug"].as_str().unwrap_or_default().to_string(),
+        warning: v["warning"].as_str().map(str::to_string),
+    }
+}
+
+/// Человеческий текст ошибки вики-эндпоинтов: поле `error` JSON-тела.
+pub fn wiki_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match (status, json_error) {
+        (409, Some(e)) => e,
+        (_, Some(e)) if status != 0 => e,
+        _ => err.to_string(),
     }
 }
 
@@ -615,7 +744,7 @@ pub fn connection_error_text(err: &str) -> String {
 mod tests {
     use super::{
         device_mutation_error_text, devices_error_text, login_error_text, parse_devices,
-        parse_projects, projects_error_text,
+        parse_projects, projects_error_text, wiki_doc_path,
     };
 
     /// #2416: форма списка на клиенте — имя обязательно, описание
@@ -634,6 +763,20 @@ mod tests {
         assert_eq!(rows[0].name, "uwuwu");
         assert_eq!(rows[1].description, "Второй контур");
         assert_eq!(parse_projects(&serde_json::json!({})).len(), 0);
+    }
+
+    /// #2414 ревью Low-1: сегменты слага кодируются по отдельности,
+    /// разделители и обычные символы не трогаются.
+    #[test]
+    fn wiki_doc_path_encodes_segments() {
+        assert_eq!(
+            wiki_doc_path("Projects/uwuwu/Guide"),
+            "/api/wiki/docs/Projects/uwuwu/Guide"
+        );
+        assert_eq!(
+            wiki_doc_path("Projects/uwuwu/Что? #1"),
+            "/api/wiki/docs/Projects/uwuwu/%D0%A7%D1%82%D0%BE%3F%20%231"
+        );
     }
 
     /// #2416: человеческие тексты ошибок обоих экранов по статусам

@@ -187,6 +187,7 @@ fn request() -> DeleteRequest {
         project: "uwuwu".to_string(),
         message: "delete: Projects/foo".to_string(),
         twins: vec!["Experience/uwuwu/Projects/foo".to_string()],
+        expected_sha: None,
     }
 }
 
