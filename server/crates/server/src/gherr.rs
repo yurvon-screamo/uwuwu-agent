@@ -97,6 +97,134 @@ pub fn classify_gql_errors(body: &serde_json::Value) -> Option<GhFail> {
     limited.then_some(GhFail::Core { reset_epoch: None })
 }
 
+/// Потолок правдоподобности задержки гейта (#2345, #2439): окно квоты
+/// GitHub — до часа, сутки с запасом; абсурдный reset/Retry-After из
+/// заголовков за этим порогом не взводит гейт навсегда.
+const MAX_PLAUSIBLE_DELAY_SECS: u64 = 86_400;
+
+/// Чем взведён гейт: определяет матрицу полей `PrState::Deferred`
+/// (Core с reset — epoch; всё прочее — остаток секунд до дедлайна).
+#[derive(Debug, Clone, Copy)]
+enum ArmedKind {
+    Reset(i64),
+    Backoff,
+}
+
+/// Общий defer-гейт GitHub-квоты аккаунта (#2345, возвращён #2439):
+/// Core- и Secondary-отказ взводит дедлайн; повторный arm дедлайн не
+/// укорачивает; Permission гейт не взводит. Один инстанс живёт в
+/// `GhPrGateway` — проба автомержа и MCP-тул `pr_status` делят его
+/// через один шлюз.
+#[derive(Debug, Default)]
+pub struct RestDeferGate {
+    blocked: std::sync::RwLock<Option<(std::time::Instant, ArmedKind)>>,
+}
+
+impl RestDeferGate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Дедлайн, если гейт ещё активен в момент `now`.
+    pub fn blocked_until(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        self.blocked
+            .read()
+            .expect("rest defer gate lock")
+            .filter(|(until, _)| *until > now)
+            .map(|(until, _)| until)
+    }
+
+    /// Состояние `Deferred` по живому дедлайну (None — гейт не взведён
+    /// или срок вышел). Secondary и Core-без-reset несут эффективные
+    /// секунды гейта, не сырое значение заголовка.
+    pub fn deferred_state(&self, now: std::time::Instant) -> Option<uwuwu_usecase::PrState> {
+        let guard = self.blocked.read().expect("rest defer gate lock");
+        let (until, kind) = match *guard {
+            Some(entry) if entry.0 > now => entry,
+            _ => return None,
+        };
+        let retry_after_secs = until.duration_since(now).as_secs().max(1);
+        Some(match kind {
+            ArmedKind::Reset(epoch) => uwuwu_usecase::PrState::Deferred {
+                reset_epoch: Some(epoch),
+                retry_after_secs: None,
+            },
+            ArmedKind::Backoff => uwuwu_usecase::PrState::Deferred {
+                reset_epoch: None,
+                retry_after_secs: Some(retry_after_secs),
+            },
+        })
+    }
+
+    /// Взведение: Core с правдоподобным reset в будущем — дедлайн по
+    /// reset; Core без reset/GraphQL — backoff; Secondary — его
+    /// Retry-After под тем же суточным капом. `checked_add` против
+    /// переполнения `Instant`. True — установлен/продлён.
+    pub fn arm(
+        &self,
+        fail: &GhFail,
+        now: std::time::Instant,
+        epoch_now: i64,
+        backoff: std::time::Duration,
+    ) -> bool {
+        let fallback = now.checked_add(backoff).unwrap_or(now);
+        let (candidate, kind) = match fail {
+            GhFail::Core { reset_epoch } => match reset_epoch {
+                Some(reset)
+                    if *reset > epoch_now
+                        && (*reset - epoch_now) as u64 <= MAX_PLAUSIBLE_DELAY_SECS =>
+                {
+                    let delta = std::time::Duration::from_secs((*reset - epoch_now) as u64);
+                    (
+                        now.checked_add(delta).unwrap_or(fallback),
+                        ArmedKind::Reset(*reset),
+                    )
+                }
+                _ => (fallback, ArmedKind::Backoff),
+            },
+            GhFail::Secondary { retry_after_secs } => {
+                let effective = (*retry_after_secs).min(MAX_PLAUSIBLE_DELAY_SECS);
+                (
+                    now.checked_add(std::time::Duration::from_secs(effective))
+                        .unwrap_or(fallback),
+                    ArmedKind::Backoff,
+                )
+            }
+            GhFail::Permission => return false,
+        };
+        let mut guard = self.blocked.write().expect("rest defer gate lock");
+        match *guard {
+            Some((until, _)) if until >= candidate => false,
+            _ => {
+                *guard = Some((candidate, kind));
+                true
+            }
+        }
+    }
+
+    /// Взведение по живому отказу: backoff передаёт вызывающий из
+    /// runtime; warn только при фактическом взведении/продлении.
+    pub fn arm_with_warn(&self, fail: &GhFail, backoff: std::time::Duration) -> bool {
+        let now = std::time::Instant::now();
+        let epoch_now = chrono::Utc::now().timestamp();
+        if self.arm(fail, now, epoch_now, backoff) {
+            // Фактический остаток дедлайна, не переданный backoff (#2345).
+            let deadline_secs = self
+                .blocked_until(now)
+                .map_or(0, |until| until.duration_since(now).as_secs());
+            tracing::warn!(
+                event = "rest.rate_limited",
+                fail = %fail,
+                deadline_secs,
+                "GitHub rate limit: общий defer-гейт взведён (#2439)"
+            );
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Reset-время для текста ошибки: абсолют UTC + относительное «через ~N мин».
 pub fn format_reset(reset_epoch: i64, now: chrono::DateTime<chrono::Utc>) -> String {
     let reset = chrono::DateTime::from_timestamp(reset_epoch, 0);

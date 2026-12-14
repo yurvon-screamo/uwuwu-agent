@@ -33,26 +33,17 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
 3. **Two sequential phases** — phase 1: the manual run, use the solution like a live user;
    phase 2: auto-coverage, cover the change with tests so a regression cannot pass unnoticed.
    These are phases, not a choice. In both: the main scenario first, edge cases after it.
-4. **Other quality checks**: CI green — use the single CI watcher form of the general canon:
-   one foreground `gh pr checks <URL> --required --watch`
-   (`gt pr checks <N> --host <url> --repo <owner>/<repo> --required --watch` on Forgejo/Gitea);
-   a watcher past the shell timeout moves to the
-   background — wait for its completion notification, no second watcher and no polling (see Phase 1).
+4. **Other quality checks**: CI green — by `pr_status` snapshot re-asks (#2439, general canon):
+   `state=open` with `ci_green=true` and `mergeable=true` is the green required verdict.
    Only required checks (the merge gate, e.g. `CI Gate`) decide the verdict: a red non-required check
-   such as CodeQL goes into the report, not into a `fail`. If the gate has not been reported yet
-   (`no required checks reported` or `no checks reported on the '<branch>' branch`),
-   first confirm a CI run exists for the head commit: on GitHub
-   `gh run list --commit <sha> --workflow <workflow>`; on Forgejo/Gitea
-   `gt run list -c <sha> --host <url> --repo <owner>/<repo>` (with `-w <workflow>` when the workflow
-   is known): no run means CI never started — report it,
-   do not watch a nonexistent run; with a run present, wait for it
-   (`gh run watch <ci-run-id>`; on Forgejo/Gitea
-   `gt run watch <run-id> --expect-head <sha> --host <url> --repo <owner>/<repo>`) and
-   repeat the required watcher. When the repository has no required checks at all, use the plain
-   watcher (`gh pr checks <URL> --watch`;
-   `gt pr checks <N> --host <url> --repo <owner>/<repo> --watch`) once that CI run finishes;
-   with no required checks the adapter's `mergeable_state` (ADR-120) is the final merge arbiter,
-   not the watcher. The report in the body matches the checklist
+   such as CodeQL goes into the report, not into a `fail`. `pending` — re-ask (probes are cached 60s
+   behind the shared quota defer gate); between long waits — a background sleep command with a wakeup,
+   quota is not spent sleeping. `deferred` is NOT a verdict: the state is unknown until `reset_text` —
+   wait for reset, then re-ask; never pass on unverified CI. `vendor=gitea` with `ci_green=true` means
+   the forge holds the required checks — the factory did not read them (ADR-112); it is not equal to
+   GitHub-green — state that caveat verbatim in the report. `gh`/`gt` `--required --watch` watchers are
+   the fallback only where the surface cannot answer (foreign vendor form, Gitea without token, project
+   without repo in the server config), with the reason in the report. The report in the body matches the checklist
    canon (`~/uwuwu-agent/TASK-TEMPLATE.md` — the agent's master-checkout file, not in the wiki);
    the project docs were not left lying: topology/commands/statuses from
    the change are reflected in the Stack/Runbooks, if they should be.
@@ -148,13 +139,11 @@ and do everything they would do.
    before/after and layout — attachments via `blob_put` with links in the report comment,
    record surprises even on overall success.
 
-**Long runs and their progress.** A capture or a CI run watch — start it with the shell tool's
-background flag and keep working; the tool notifies you when it ends. The CI watcher follows the
-general canon: one foreground `gh pr checks <URL> --required --watch`
-(`gt pr checks <N> --host <url> --repo <owner>/<repo> --required --watch` on Forgejo/Gitea);
-a watcher past the shell
-timeout moves to the background — wait for its completion notification, no second watcher and no
-polling. Non-required checks (CodeQL and friends) are not watched for the verdict. Read
+**Long runs and their progress.** A capture — start it with the shell tool's
+background flag and keep working; the tool notifies you when it ends. CI observation follows the
+general canon (`pr_status` snapshot re-asks, #2439): between long waits a background sleep command
+with a wakeup spends no quota; `deferred` is not a verdict — wait for reset and re-ask.
+Non-required checks (CodeQL and friends) are not part of the verdict. Read
 progress from the run's artifacts: frame timestamps (for example `<env>/scratch/shots/<label>`),
 fresh `test-results/*/error-context.md`. A `| tail -80` log stays empty until the run ends — it is
 not progress. A `while kill -0 <pid>; do sleep 15; done` guard that never checks artifacts is not
