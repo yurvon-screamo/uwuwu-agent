@@ -307,3 +307,45 @@ fn mobile_topbar_tab_labels_stay_one_line() {
         );
     }
 }
+
+/// Low 2 ревью-раунда фикса (#2531): карточки режима новой задачи —
+/// одна выровненная строка равных третей эталона create_task_modal:
+/// вершины labels совпадают, шаги левых краёв равны (ячейки грида).
+#[test]
+fn mode_cards_one_aligned_row_of_equal_thirds() {
+    let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "new-task"));
+    ui.settle();
+    let normal = ui.rect_label("Обычная задача");
+    let direct = ui.rect_label("Прямая задача (сразу в работе)");
+    let draft = ui.rect_label("Черновик (вне пайплайна до подъёма владельцем)");
+    let tops = [normal.top(), direct.top(), draft.top()];
+    let spread = tops.iter().copied().fold(f32::MIN, f32::max)
+        - tops.iter().copied().fold(f32::MAX, f32::min);
+    assert!(
+        spread <= 3.0,
+        "карточки режима одной строкой: вершины {tops:?}"
+    );
+    let step1 = direct.left() - normal.left();
+    let step2 = draft.left() - direct.left();
+    assert!(
+        (step1 - step2).abs() <= 4.0,
+        "трети равны: шаги {step1:.1} и {step2:.1}"
+    );
+}
+
+/// Low 1 ревью-раунда фикса (#2531): на 300px вкладка «Документация»
+/// видна полностью — узел не уже полной подписи (усечённая подпись
+/// «Документац…» была на снимке board-300 до фикса).
+#[test]
+fn mobile_topbar_documentation_full_width_at_300() {
+    let mut ui = UiTest::new(egui::vec2(300.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "board"));
+    ui.settle();
+    let rect = first_rect(&ui, "Документация");
+    assert!(
+        rect.width() >= 80.0,
+        "полная подпись на 300px: ширина {:?}",
+        rect.width()
+    );
+}
