@@ -166,6 +166,7 @@ impl App {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
                                 ui.label(RichText::new("(!)").strong().color(theme::ERROR));
                                 ui.label(RichText::new(err.clone()).color(theme::ERROR));
                             });
@@ -692,10 +693,19 @@ impl App {
                 // Заголовок макета: название + серый счётчик plain-текстом.
                 ui.horizontal(|ui| {
                     widgets::glitch_title(ui, "Проекты", 22.0, theme::TEXT);
-                    ui.label(
-                        RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
-                            .color(theme::TEXT_DIM),
-                    );
+                    // Счётчик пустого состояния — тег в рамке (#2531 S3).
+                    if n == 0 {
+                        widgets::count_chip(
+                            ui,
+                            &widgets::plural(n, "проект", "проекта", "проектов"),
+                            theme::TEXT_DIM,
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
+                                .color(theme::TEXT_DIM),
+                        );
+                    }
                 });
                 ui.add_space(10.0);
                 ui.separator();

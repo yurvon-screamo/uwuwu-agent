@@ -340,6 +340,41 @@ pub fn warning_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     p.circle_filled(at(12.0, 18.0), 0.9 * unit.max(0.6), color);
 }
 
+/// Четырёхконечная звезда статуса цели (#2531 S6): глифа ✦ в
+/// Geist/JetBrains нет (тофу на снимке) — линии пейтером.
+pub fn spark_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let c = rect.center();
+    let r = size / 2.0;
+    let stroke = Stroke::new(1.3, color);
+    let p = ui.painter();
+    p.line_segment([Pos2::new(c.x, c.y - r), Pos2::new(c.x, c.y + r)], stroke);
+    p.line_segment([Pos2::new(c.x - r, c.y), Pos2::new(c.x + r, c.y)], stroke);
+    let d = r * 0.55;
+    p.line_segment([Pos2::new(c.x - d, c.y - d), Pos2::new(c.x + d, c.y + d)], stroke);
+    p.line_segment([Pos2::new(c.x + d, c.y - d), Pos2::new(c.x - d, c.y + d)], stroke);
+}
+
+/// Контурный ромб статуса закрытой цели (#2531 S6): ◈ пейтером.
+pub fn diamond_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let c = rect.center();
+    let r = size / 2.0 - 1.0;
+    let stroke = Stroke::new(1.3, color);
+    let p = ui.painter();
+    let pts = [
+        Pos2::new(c.x, c.y - r),
+        Pos2::new(c.x + r, c.y),
+        Pos2::new(c.x, c.y + r),
+        Pos2::new(c.x - r, c.y),
+    ];
+    for w in pts.windows(2) {
+        p.line_segment([w[0], w[1]], stroke);
+    }
+    p.line_segment([pts[3], pts[0]], stroke);
+    p.circle_filled(c, 1.2, color);
+}
+
 /// Аватар актора комментария (#2531 S4): линейные иконки по ролям
 /// вместо шрифтовых глифов (`◆`/`☒`-тофу и примитивов). Владелец —
 /// человек (голова+плечи), боты — квадратная голова с глазами-чертой,

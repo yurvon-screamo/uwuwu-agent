@@ -87,8 +87,13 @@ fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
     // 4.0 в need — допуск на рамку кнопки; то же соглашение в
     // card.rs (card_header), здесь сверху добавлен item_spacing.x,
     // потому что кнопку здесь отделяет от счётчика именно он.
+    let title_size = if ui.available_width() < 620.0 {
+        24.0
+    } else {
+        26.0
+    };
     ui.horizontal_wrapped(|ui| {
-        widgets::glitch_title(ui, h.title, 26.0, theme::TEXT);
+        widgets::glitch_title(ui, h.title, title_size, theme::TEXT);
         ui.label(RichText::new(&h.count_text).color(theme::TEXT_DIM));
         let font = egui::TextStyle::Button.resolve(ui.style());
         let text_w = ui.ctx().fonts_mut(|f| {
@@ -222,10 +227,10 @@ impl App {
         // матрицы S0 (прежняя подпись «Активна» — слово B3 #2425 —
         // эталоном карточки не подтверждена).
         // Иконка ✦/◈ перед статусом — как в эталоне, не точка.
-        let (label, glyph, glyph_color) = if g.status == "closed" {
-            ("Достигнута", "◈", theme::SUCCESS)
+        let (label, closed, glyph_color) = if g.status == "closed" {
+            ("Достигнута", true, theme::SUCCESS)
         } else {
-            ("В работе", "✦", theme::MINT)
+            ("В работе", false, theme::MINT)
         };
         let mut action = RowAction::None;
         panel_frame(
@@ -234,7 +239,11 @@ impl App {
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(glyph).color(glyph_color));
+                if closed {
+                    crate::icons::diamond_icon(ui, 12.0, glyph_color);
+                } else {
+                    crate::icons::spark_icon(ui, 12.0, glyph_color);
+                }
                 ui.label(RichText::new(label).color(glyph_color));
                 action = row_icons(
                     ui,
@@ -288,11 +297,18 @@ impl App {
                         );
                     },
                 );
-                action = row_icons(
+                // Иконки фиксированной аллокацией хелпера: RTL-обёртка
+                // центрировала ряд по высоте колонки (#2531 S6).
+                let (edit_clicked, delete_clicked) = widgets::icon_actions(
                     ui,
                     &format!("Редактировать расписание: {}", c.title),
                     &format!("Удалить расписание: {}", c.title),
                 );
+                if edit_clicked {
+                    action = RowAction::Edit;
+                } else if delete_clicked {
+                    action = RowAction::Delete;
+                }
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -362,7 +378,7 @@ impl App {
                         PageHead {
                             title: "Расписание",
                             count_text,
-                            button_text: "+  Новое расписание",
+                            button_text: "+ Новое расписание",
                             button_name: "＋ Расписание",
                             eyebrow: Some(("⌘", "CRON // ПЛАНИРОВЩИК ЗАДАЧ")),
                         },

@@ -573,19 +573,51 @@ impl App {
             let mut open = ui
                 .ctx()
                 .data_mut(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-            // Шеврон пейтером справа от кнопки (L4 раунда 2) вместо глифа ▾.
-            let btn = egui::Button::new(egui::RichText::new(selected))
-                .fill(crate::theme::alpha(crate::theme::FIELD_BG, 242))
-                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
-                .min_size(egui::vec2((ui.available_width() - 24.0).max(80.0), 34.0));
-            let resp = ui
-                .horizontal(|ui| {
-                    let resp = ui.add(btn).labelled_by(lab);
-                    crate::icons::chevron_icon(ui, 16.0, false);
-                    resp
-                })
-                .inner;
+            // Кнопка-кастом (#2531 S4): текст по левому краю, шеврон
+            // ⌄ пейтером ВНУТРИ рамки справа (штатный Button текст
+            // центрировал, а шеврон стоял снаружи — оба дефекта аудита).
+            let w = (ui.available_width() - 24.0).max(80.0);
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
+            let resp = resp.labelled_by(lab);
+            {
+                let p = ui.painter();
+                let bg = if resp.hovered() || open {
+                    crate::theme::SURFACE_HIGH
+                } else {
+                    crate::theme::alpha(crate::theme::FIELD_BG, 242)
+                };
+                p.rect(
+                    rect,
+                    egui::CornerRadius::same(3),
+                    bg,
+                    egui::Stroke::new(1.0, crate::theme::BORDER),
+                    egui::StrokeKind::Inside,
+                );
+                p.text(
+                    egui::pos2(rect.left() + 12.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    selected,
+                    egui::FontId::proportional(14.0),
+                    crate::theme::TEXT,
+                );
+                let stroke = egui::Stroke::new(1.3, crate::theme::TEXT_DIM);
+                let cy = rect.center().y;
+                p.line_segment(
+                    [
+                        egui::pos2(rect.right() - 18.0, cy - 2.5),
+                        egui::pos2(rect.right() - 12.0, cy + 3.0),
+                    ],
+                    stroke,
+                );
+                p.line_segment(
+                    [
+                        egui::pos2(rect.right() - 12.0, cy + 3.0),
+                        egui::pos2(rect.right() - 6.0, cy - 2.5),
+                    ],
+                    stroke,
+                );
+            }
             if resp.clicked() {
                 open = !open;
                 ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
@@ -753,6 +785,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         let selected = *mode == *value;
         let stroke_c = if selected { theme::MINT } else { theme::BORDER };
         let _ = subtitle;
+        ui.set_width(ui.available_width());
         let frame = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, stroke_c))
@@ -768,7 +801,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                     };
                     ui.label(RichText::new(dot).color(dot_c));
                     let resp = ui
-                        .selectable_label(false, RichText::new(title).color(theme::TEXT))
+                        .selectable_label(false, RichText::new(title).size(13.0).color(theme::TEXT))
                         .accessible_name(accessible);
                     if resp.clicked() {
                         *mode = *value;

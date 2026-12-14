@@ -155,14 +155,22 @@ impl App {
         if ui.available_width() < 620.0 {
             ui.horizontal(|ui| {
                 widgets::glitch_title(ui, "OAuth клиенты", 26.0, theme::TEXT);
-                ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
+                if self.connections.is_empty() {
+                    widgets::count_chip(ui, &count_text, theme::TEXT_DIM);
+                } else {
+                    ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
+                }
             });
             ui.add_space(8.0);
             clicked = widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
         } else {
             ui.horizontal(|ui| {
                 widgets::glitch_title(ui, "OAuth клиенты", 26.0, theme::TEXT);
-                ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
+                if self.connections.is_empty() {
+                    widgets::count_chip(ui, &count_text, theme::TEXT_DIM);
+                } else {
+                    ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     clicked =
                         widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
@@ -271,6 +279,7 @@ impl App {
                         .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                         .inner_margin(egui::Margin::same(8))
                         .show(ui, |ui| {
+                            ui.set_width(20.0);
                             crate::icons::key_icon(ui, 20.0);
                         });
                     ui.add_space(12.0);

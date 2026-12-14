@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{seed_for_screen, UiTest};
+use common::{goal_row, seed_for_screen, UiTest};
 use egui_kittest::kittest::Queryable;
 
 /// Прямоугольник ПЕРВОГО узла по подстроке метки (списки дают
@@ -215,7 +215,12 @@ fn goal_status_icon_and_etalon_label() {
     let mut ui = UiTest::new(egui::vec2(390.0, 884.0));
     ui.seed(|app| seed_for_screen(app, "goals"));
     ui.settle();
-    assert!(ui.has_label_contains("✦"), "иконка ✦ перед статусом");
+    // Иконка статуса — пейтер (глифа ✦ в шрифтах нет, тофу на снимке):
+    // пинится визуально снимком goals-mobile; здесь — подписи эталона.
+    assert!(
+        !ui.has_label_contains("Активна"),
+        "прежняя подпись «Активна» эталоном карточки не подтверждена"
+    );
     assert!(ui.has_label_contains("В работе"), "подпись open по эталону карточки");
     assert!(ui.has_label_contains("Достигнута"), "подпись closed");
 }
@@ -260,3 +265,6 @@ fn row_icons_edit_left_of_delete_on_desktop() {
     let del = first_rect(&ui, "Удалить расписание:").center().x;
     assert!(edit < del, "✎ левее 🗑: edit@{edit} del@{del}");
 }
+
+
+

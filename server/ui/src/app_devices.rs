@@ -87,8 +87,12 @@ impl App {
                     // Глифа ⟐ макета в шрифте UI нет (тофу, урок попапа
                     // #2416): заголовок без него, как у целей.
                     widgets::glitch_title(ui, "Устройства", 26.0, theme::TEXT);
-                    // Счётчик plain-текстом без синего бокса (S2 #2508).
-                    ui.label(RichText::new(&count).color(theme::TEXT_DIM));
+                    // Счётчик пустого состояния — тег в рамке (#2531 S8).
+                    if self.devices.is_empty() {
+                        widgets::count_chip(ui, &count, theme::TEXT_DIM);
+                    } else {
+                        ui.label(RichText::new(&count).color(theme::TEXT_DIM));
+                    }
                 };
                 if narrow {
                     ui.horizontal(|ui| title(ui));
@@ -158,6 +162,7 @@ impl App {
                         .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                         .inner_margin(egui::Margin::same(8))
                         .show(ui, |ui| {
+                            ui.set_width(20.0);
                             crate::icons::device_icon(ui, 20.0);
                         });
                     ui.add_space(12.0);

@@ -193,6 +193,7 @@ impl App {
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| {
                         let text = RichText::new(name)
+                            .size(12.5)
                             .color(if active { theme::TEXT } else { theme::TEXT_DIM });
                         let btn = egui::Button::new(text)
                             .fill(if active {

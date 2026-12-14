@@ -983,19 +983,29 @@ pub fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, subtitle: &str) 
         .inner_margin(Margin::same(24))
         .show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                    .stroke(Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
-                    .inner_margin(Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(glyph)
-                                .monospace()
-                                .size(20.0)
-                                .color(theme::MINT),
-                        );
-                    });
+                // Квадрат 40×40 точной аллокацией (#2531 S3): фрейм в
+                // vertical_centered растягивался на всю ширину карточки.
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+                let painter = ui.painter();
+                painter.rect_filled(
+                    rect,
+                    CornerRadius::same(theme::RADIUS_CONTAINER),
+                    theme::alpha(theme::SURFACE_HIGH, 150),
+                );
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(theme::RADIUS_CONTAINER),
+                    Stroke::new(1.0, theme::BORDER),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    glyph,
+                    egui::FontId::monospace(20.0),
+                    theme::MINT,
+                );
                 ui.add_space(12.0);
                 ui.label(theme::heading(title, 16.0, theme::TEXT));
                 if !subtitle.is_empty() {

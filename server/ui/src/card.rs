@@ -238,9 +238,17 @@ impl App {
                         }
                     })
                     .response;
-                // Шеврон ⌄ пейтером внутри рамки справа (глиф ▾
-                // комбобокса шрифтом не гарантирован, S4).
+                // Шеврон ⌄ пейтером внутри рамки справа: штатную
+                // стрелку комбобокса перекрываем фоном поля (S4).
                 let r = resp.rect;
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(r.right() - 20.0, r.top()),
+                        egui::pos2(r.right() - 1.0, r.bottom()),
+                    ),
+                    egui::CornerRadius::same(2),
+                    theme::FIELD_BG,
+                );
                 let cy = r.center().y;
                 let painter = ui.painter();
                 let stroke = egui::Stroke::new(1.3, theme::TEXT_DIM);
@@ -334,12 +342,20 @@ impl App {
         } else {
             ("Нет", theme::TEXT_DIM)
         };
+        // Высота слота строки Параметров (~26px): глобальная высота
+        // контролов 34pt сужается локально, как у комбо-пилюль.
         let resp = ui
-            .add(
-                egui::Button::new(RichText::new(text).color(color))
-                    .fill(egui::Color32::TRANSPARENT)
-                    .stroke(egui::Stroke::NONE),
-            )
+            .scope(|ui| {
+                let st = ui.style_mut();
+                st.spacing.interact_size.y = 20.0;
+                st.spacing.button_padding = egui::vec2(10.0, 2.0);
+                ui.add(
+                    egui::Button::new(RichText::new(text).color(color))
+                        .fill(egui::Color32::TRANSPARENT)
+                        .stroke(egui::Stroke::NONE),
+                )
+            })
+            .inner
             .labelled_by(lab);
         let rect = resp.rect;
         if resp.clicked() {
@@ -395,13 +411,22 @@ impl App {
 
     /// Панель «Параметры» макета (#2370): статус и enum-поля редактируемы
     /// (#2372), пустое показывает дефолт создания; ветка/PR/direct — показ.
-    fn card_params(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> egui::Rect {
+    fn card_params(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        stretch_h: f32,
+    ) -> egui::Rect {
         let resp = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
+                // Правая панель тянется по высоте левой колонки
+                // (items-stretch эталона, #2531 S4): min_height минус
+                // поля фрейма (16×2).
+                ui.set_min_height((stretch_h - 32.0).max(0.0));
                 // Шаг строк макета ~26px (D1 #2425): вертикальный
                 // интервал дефолтного стека egui съедал ~17px на строку.
                 ui.spacing_mut().item_spacing.y = 1.0;
@@ -599,7 +624,9 @@ impl App {
             );
         };
         let avail = ui.available_width();
-        if avail >= 400.0 {
+        // Однорядная шапка — только где ряд действий влезает (≥700):
+        // на 461 прежний порог распирал страницу за вьюпорт (S4).
+        if avail >= 700.0 {
             ui.horizontal(|ui| {
                 back_btn(ui, self);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -609,7 +636,11 @@ impl App {
                         self.close_button(ui, card);
                     }
                     ui.add_space(6.0);
-                    self.status_primary(ui, card);
+                    // Переходы — LTR-группой: первичная первой слева
+                    // (в чистом RTL ряд переходов шёл наоборот, S4).
+                    ui.horizontal(|ui| {
+                        self.status_primary(ui, card);
+                    });
                 });
             });
         } else {
@@ -626,7 +657,7 @@ impl App {
                 });
             });
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 self.status_primary(ui, card);
             });
         }
@@ -648,9 +679,20 @@ impl App {
                 return;
             }
             ui.add_space(10.0);
+            // Мобильный кегль 22: сегмент заголовка SemiBold 26px
+            // не влезал в 380px вьюпорт (#2531 S3, пин контура).
+            let title_size = if ui.available_width() < 620.0 {
+                22.0
+            } else {
+                26.0
+            };
             crate::widgets::wrap_label(
                 ui,
-                theme::heading(&crate::widgets::soft_breaks(&card.title), 26.0, theme::TEXT),
+                theme::heading(
+                    &crate::widgets::soft_breaks(&card.title),
+                    title_size,
+                    theme::TEXT,
+                ),
             );
             ui.add_space(14.0);
             let result_md = if card.result.trim().is_empty() {
@@ -668,26 +710,27 @@ impl App {
                 // horizontal_top ширину не держит (textarea формы
                 // с desired_width INF распирает колонку за страницу).
                 ui.horizontal_top(|ui| {
-                    ui.allocate_ui_with_layout(
+                    let left_resp = ui.allocate_ui_with_layout(
                         egui::vec2(total * 0.65 - 8.0, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             self.card_comments(ui, &card);
                         },
                     );
+                    let left_h = left_resp.response.rect.height();
                     ui.add_space(16.0);
                     ui.allocate_ui_with_layout(
                         egui::vec2(total * 0.35 - 8.0, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            self.card_params(ui, &card);
+                            self.card_params(ui, &card, left_h);
                         },
                     );
                 });
             } else {
                 self.card_comments(ui, &card);
                 ui.add_space(12.0);
-                self.card_params(ui, &card);
+                self.card_params(ui, &card, 0.0);
             }
             ui.add_space(12.0);
             self.section_panel(ui, &card, "Итог", &result_md);

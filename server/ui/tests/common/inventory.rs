@@ -253,7 +253,7 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             app.debug_open_login("");
             app.debug_fill_login_password("секрет");
         }
-        "login-error" => app.debug_open_login("Неверный пароль"),
+        "login-error" => app.debug_open_login("Неверный логин или пароль. Осталось 2 попытки."),
         // Экран устройств (#2415): список мока, пусто, ошибка чтения
         // и три состояния диалогов поверх списка.
         "devices" => app.debug_seed_devices(device_rows()),

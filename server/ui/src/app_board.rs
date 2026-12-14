@@ -529,9 +529,19 @@ impl App {
                 .show(ui, |ui| {
                     ui.horizontal_top(|ui| {
                         for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                            // Первая подколонка детали шире (#2531 S3):
+                            // заголовок + бейдж «Свернуть ×» в одну строку;
+                            // прочие колонки 205 — «Разработка» в кадре.
+                            let col_w = if detail && name == stage_label("design") {
+                                252.0
+                            } else if detail {
+                                180.0
+                            } else {
+                                min_col_w
+                            };
                             let (c, t) = ui
                                 .allocate_ui_with_layout(
-                                    egui::vec2(min_col_w, ui.available_height()),
+                                    egui::vec2(col_w, ui.available_height()),
                                     egui::Layout::top_down(egui::Align::Min),
                                     |ui| {
                                         Self::column_frame(
@@ -613,8 +623,8 @@ impl App {
         if ui.available_width() < 900.0 {
             return self.board_stack(ui, columns_data, detail);
         }
-        if detail && (columns_data.len() as f32 * 250.0) > ui.available_width() {
-            return self.board_detail_scroll(ui, columns_data, detail, 250.0);
+        if detail && (columns_data.len() as f32 * 205.0 + 47.0) > ui.available_width() {
+            return self.board_detail_scroll(ui, columns_data, detail, 205.0);
         }
         Self::board_wide(ui, columns_data, detail)
     }
