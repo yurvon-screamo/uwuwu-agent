@@ -159,6 +159,20 @@ fn assert_binary_lists_complete(ui: &str) {
     }
 }
 
+/// Блок одного шага job: от `      - name: <name>` до следующего шага
+/// того же уровня (шаги job ui лежат в шесть пробелов).
+fn step_block<'a>(job: &'a str, name: &str) -> &'a str {
+    let marker = format!("\n      - name: {name}\n");
+    let start = job
+        .find(&marker)
+        .unwrap_or_else(|| panic!("шаг {name} не найден в job ui"));
+    let rest = &job[start + 1..];
+    match rest[1..].find("\n      - ") {
+        Some(rel) => &rest[..rel + 2],
+        None => rest,
+    }
+}
+
 #[test]
 fn ui_job_triggers_and_commands_are_pinned() {
     let yaml = workflow();
@@ -247,5 +261,80 @@ fn ui_job_triggers_and_commands_are_pinned() {
     assert!(
         ci.contains("needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate]"),
         "ui выпал из needs агрегатора CI"
+    );
+}
+
+/// Гейт std-часов под wasm (#2516, UC-1): дословное значение env шага,
+/// его резолв в существующий конфиг с пятью путями, deny-атрибут строкой
+/// кода и env строго внутри wasm-шага — иначе гейт молча зелёный, а CI
+/// думает, что он есть (слепые зоны foilcap #1929).
+#[test]
+fn wasm_clock_gate_is_pinned() {
+    let yaml = workflow();
+    let ui = job_block(&yaml, "ui");
+
+    let wasm_step = step_block(ui, "cargo clippy (ui wasm)");
+    let native_step = step_block(ui, "cargo clippy (ui native)");
+    assert_eq!(
+        ui.matches("CLIPPY_CONF_DIR").count(),
+        1,
+        "CLIPPY_CONF_DIR встречается не ровно один раз в job ui"
+    );
+    assert!(
+        !native_step.contains("CLIPPY_CONF_DIR"),
+        "CLIPPY_CONF_DIR уехал на нативный шаг"
+    );
+    let value_line = wasm_step
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("CLIPPY_CONF_DIR:"))
+        .expect("CLIPPY_CONF_DIR отсутствует в блоке wasm-шага");
+    let value = value_line
+        .strip_prefix("CLIPPY_CONF_DIR:")
+        .expect("строка значения CLIPPY_CONF_DIR")
+        .trim()
+        .trim_matches('"');
+    assert_eq!(
+        value, "clippy-wasm",
+        "значение CLIPPY_CONF_DIR уехало от пробной формы"
+    );
+
+    // Резолв значения (шаг идёт из server/ui) — существующий конфиг.
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let config_path = manifest.join(value).join("clippy.toml");
+    let config = std::fs::read_to_string(&config_path)
+        .unwrap_or_else(|_| panic!("конфиг по CLIPPY_CONF_DIR не читается: {config_path:?}"));
+    for path in [
+        "std::time::Instant",
+        "std::time::SystemTime",
+        "std::time::Instant::now",
+        "std::time::SystemTime::now",
+        "std::time::SystemTime::elapsed",
+    ] {
+        assert!(
+            config.contains(&format!("path = \"{path}\"")),
+            "конфиг потерял путь {path}"
+        );
+    }
+    assert!(
+        config.contains("crate::api::now_ms"),
+        "конфиг потерял reason про единый механизм времени"
+    );
+
+    // deny-атрибут — строка кода lib.rs, а не комментарий. Сверка по
+    // склейке без пробелов: rustfmt раскладывает атрибут на строки.
+    let lib_rs = ui_file("src/lib.rs");
+    let code_only: String = lib_rs
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<String>()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        code_only.contains(
+            "#![cfg_attr(target_arch=\"wasm32\",deny(clippy::disallowed_types,clippy::disallowed_methods))]"
+        ),
+        "deny-атрибут wasm-часов потерян из lib.rs"
     );
 }
