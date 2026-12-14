@@ -2130,24 +2130,17 @@ async fn session_export_requires_ses_prefix() {
     assert_eq!(err, "session must be ses_…");
 }
 
-/// #2496 срез 3: ToolHub с гейтвеем «сессии нет нигде» (all-404) на
-/// MemoryHub-доске, чья вторая половинка — носитель задач пина.
-fn gone_hub() -> (Arc<ToolHub>, Arc<crate::mockhub::MemoryHub>) {
-    use crate::api::test_support::NotFoundStubSessions;
-    let (base, memory) = tool_hub(
-        Arc::new(crate::mockhub::MemoryHub::from_env()),
-        blob_usecase(),
-        Arc::new(StubCronState::default()),
-    );
-    let tools = Arc::new(ToolHub {
+/// #2496: тот же ToolHub, что у базы, с подменённым роутером сессий —
+/// единая точка сборки gone-пинов (все-404, смешанный веер, мёртвый
+/// lookup): поля копируются здесь один раз, пины различаются роутером.
+fn hub_with_sessions(base: &ToolHub, sessions: Arc<uwuwu_usecase::SessionRouter>) -> Arc<ToolHub> {
+    Arc::new(ToolHub {
         tasks: base.tasks.clone(),
         docs: base.docs.clone(),
         person: base.person.clone(),
         writer: base.writer.clone(),
         wiki: base.wiki.clone(),
-        sessions: Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
-            NotFoundStubSessions,
-        ))),
+        sessions,
         search: base.search.clone(),
         crons: base.crons.clone(),
         blobs: base.blobs.clone(),
@@ -2158,7 +2151,24 @@ fn gone_hub() -> (Arc<ToolHub>, Arc<crate::mockhub::MemoryHub>) {
         grep: base.grep.clone(),
         prs: base.prs.clone(),
         project_repos: base.project_repos.clone(),
-    });
+    })
+}
+
+/// #2496 срез 3: ToolHub с гейтвеем «сессии нет нигде» (all-404) на
+/// MemoryHub-доске, чья вторая половинка — носитель задач пина.
+fn gone_hub() -> (Arc<ToolHub>, Arc<crate::mockhub::MemoryHub>) {
+    use crate::api::test_support::NotFoundStubSessions;
+    let (base, memory) = tool_hub(
+        Arc::new(crate::mockhub::MemoryHub::from_env()),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let tools = hub_with_sessions(
+        &base,
+        Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            NotFoundStubSessions,
+        ))),
+    );
     (tools, memory)
 }
 
@@ -2273,6 +2283,124 @@ async fn session_export_gone_verdict_names_newest_owner_row() {
     let verdict: Value = serde_json::from_str(&out).expect("JSON");
     assert_eq!(verdict["verdict"], "session_gone");
     assert_eq!(verdict["task"], second, "новейший клейм побеждает");
+}
+
+/// #2496 (тестер): снятая (cleared) строка журнала — вердикт строится и
+/// по ней: cleared_at в вердикте — непустой RFC3339, задача/слот те же.
+#[tokio::test]
+async fn session_export_gone_cleared_session_still_returns_verdict() {
+    use uwuwu_usecase::TaskBoardRepo as _;
+    let (tools, memory) = gone_hub();
+    let number = gone_hub_task(&tools, &memory, "ses_goneclear7777").await;
+    memory
+        .clear_session("Задачи uwuwu", number, uwuwu_domain::Slot::Dev)
+        .await
+        .expect("снятие слота в журнале");
+
+    let out = call(
+        &tools,
+        "session_export",
+        json!({ "session": "ses_goneclear7777" }),
+    )
+    .await
+    .expect("вердикт по cleared-строке");
+    let verdict: Value = serde_json::from_str(&out).expect("JSON-вердикт");
+    assert_eq!(verdict["verdict"], "session_gone", "{out}");
+    assert_eq!(verdict["task"], number);
+    assert_eq!(verdict["slot"], "dev");
+    let cleared_at = verdict["cleared_at"]
+        .as_str()
+        .expect("cleared_at снятой строки — строка, не null");
+    assert!(
+        cleared_at.contains('T') && cleared_at.ends_with('Z'),
+        "cleared_at — RFC3339: {cleared_at}"
+    );
+}
+
+/// #2496 (тестер): смешанный веер (один исполнитель 404, второй —
+/// транспортный отказ) по известной задаче сессии вердикта НЕ строит:
+/// прежний громкий агрегат с именами обоих исполнителей.
+#[tokio::test]
+async fn session_export_gone_mixed_fan_refused_without_verdict() {
+    use crate::api::test_support::{NotFoundStubSessions, TransportStubSessions};
+    let (base, memory) = tool_hub(
+        Arc::new(crate::mockhub::MemoryHub::from_env()),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let tools = hub_with_sessions(
+        &base,
+        Arc::new(uwuwu_usecase::SessionRouter::new(
+            "gonebox",
+            Arc::new(NotFoundStubSessions),
+            vec![("deadbox".to_string(), Arc::new(TransportStubSessions))],
+            std::collections::HashMap::new(),
+        )),
+    );
+    gone_hub_task(&tools, &memory, "ses_mixedfan88888").await;
+
+    let err = call(
+        &tools,
+        "session_export",
+        json!({ "session": "ses_mixedfan88888" }),
+    )
+    .await
+    .expect_err("смешанный веер — громкий отказ, не вердикт");
+    assert!(err.contains("gonebox"), "{err}");
+    assert!(err.contains("deadbox"), "{err}");
+    assert!(err.contains("502"), "{err}");
+    assert!(!err.contains("session_gone"), "{err}");
+}
+
+/// #2496 (тестер): префикс короче 8 символов после ses_ по известной
+/// задаче сессии вердикта не строит — прежний отказ «prefix too short».
+#[tokio::test]
+async fn session_export_gone_short_prefix_refused_without_verdict() {
+    let (tools, memory) = gone_hub();
+    gone_hub_task(&tools, &memory, "ses_short7777777").await;
+
+    let err = call(&tools, "session_export", json!({ "session": "ses_short" }))
+        .await
+        .expect_err("короткий префификс — прежний громкий отказ");
+    assert!(err.contains("prefix too short"), "{err}");
+    assert!(!err.contains("session_gone"), "{err}");
+}
+
+/// #2496 (тестер): lookup журнала недоступен (carrier без реализации —
+/// дефолт порта Err) при all-404 веере: вердикт не выдумывается,
+/// пользователю уходит исходный not-found отказ исполнителей.
+#[tokio::test]
+async fn session_export_gone_lookup_failure_keeps_loud_refusal() {
+    use crate::api::test_support::NotFoundStubSessions;
+    let memory = Arc::new(crate::mockhub::MemoryHub::from_env());
+    let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = Arc::new(UnverifiedStatusBoard {
+        inner: memory.clone(),
+    });
+    let (base, _aux) = super::test_support::tool_hub_on_board(
+        Arc::new(crate::mockhub::MemoryHub::from_env()),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+        board,
+        memory.clone(),
+    );
+    let tools = hub_with_sessions(
+        &base,
+        Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
+            NotFoundStubSessions,
+        ))),
+    );
+    gone_hub_task(&tools, &memory, "ses_lookupfail9999").await;
+
+    let err = call(
+        &tools,
+        "session_export",
+        json!({ "session": "ses_lookupfail9999" }),
+    )
+    .await
+    .expect_err("lookup недоступен — прежний отказ, вердикт не выдумывается");
+    assert!(err.contains("session not found"), "{err}");
+    assert!(err.contains("default"), "{err}");
+    assert!(!err.contains("session_gone"), "{err}");
 }
 
 /// #2270 (пп. 1, 5): квитанция task_comment несёт comment_id (database_id)
