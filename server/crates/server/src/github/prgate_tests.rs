@@ -226,7 +226,11 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (false, "dirty", None, true, false, open(false, false)),
         (false, "dirty", Some(false), true, false, open(false, false)),
         (true, "clean", Some(true), true, false, open(true, true)),
-        (true, "clean", Some(true), false, false, stale),
+        // инстанс origa#2354: GitHub подтвердил текстовый мерж против
+        // текущего конца базы (clean), CI-зелёный на снимке — мерж разрешён
+        // несмотря на отстающий снимок базы (вариант A, #2468)
+        (true, "clean", Some(true), false, false, open(true, true)),
+        (true, "unstable", Some(true), false, false, open(true, true)),
         // анализ упал, но GitHub мерж разрешает (доски без гейта) — зелёный
         (true, "clean", Some(true), true, true, open(true, true)),
         (true, "unstable", Some(true), true, false, open(true, true)),
