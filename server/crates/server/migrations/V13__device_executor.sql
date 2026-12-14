@@ -34,9 +34,19 @@ INSERT INTO spawn_settings (id, aliases_json, assignments_json) VALUES (
 -- kisa: фактический прод-адрес — релей Railway (env UWUWU_EXECUTOR_URL
 -- перекрывал [executor].url в конфиге, см. Деплоймент); публичный
 -- https://opencode.uwuwu.net остаётся запасным — правится в UI.
-UPDATE devices
-   SET url = 'http://relay.railway.internal:2335', is_default = true, enabled = true
- WHERE name = 'kisa';
+-- INSERT (не UPDATE): на чистой базе без готового kisa дефолт обязан
+-- появиться миграцией, иначе роутер остался бы без дефолта (#2475 ревью).
+INSERT INTO devices (name, spec, last_seen_ms, url, is_default, enabled)
+VALUES (
+    'kisa',
+    'Основной узел контура',
+    0,
+    'http://relay.railway.internal:2335',
+    true,
+    true
+)
+ON CONFLICT (name) DO UPDATE
+   SET url = EXCLUDED.url, is_default = true, enabled = true;
 
 INSERT INTO devices (name, spec, last_seen_ms, url, is_default, enabled)
 VALUES (

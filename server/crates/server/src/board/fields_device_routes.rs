@@ -11,11 +11,11 @@ use super::PostgresBoard;
 use crate::db;
 use uwuwu_usecase::UsecaseResult;
 
-/// Занято ли устройство привязками или ролью дефолта (гард NFT-3).
-async fn device_in_use(
+/// Состояние устройства для гардов NFT-3: (is_default, есть привязки).
+async fn device_state(
     tx: &deadpool_postgres::Transaction<'_>,
     id: i64,
-) -> UsecaseResult<Option<bool>> {
+) -> UsecaseResult<Option<(bool, bool)>> {
     let row = tx
         .query_opt("SELECT is_default FROM devices WHERE id = $1", &[&id])
         .await
@@ -30,7 +30,11 @@ async fn device_in_use(
         .await
         .map_err(db::map_err)?
         .get(0);
-    Ok(Some(is_default || bound > 0))
+    Ok(Some((is_default, bound > 0)))
+}
+
+fn occupied(state: (bool, bool)) -> bool {
+    state.0 || state.1
 }
 
 impl PostgresBoard {
@@ -41,13 +45,25 @@ impl PostgresBoard {
         let mut client = self.pool().get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
-        let Some(in_use) = device_in_use(&tx, id).await? else {
+        let Some((was_default, _)) = device_state(&tx, id).await? else {
             return Ok(false);
         };
         if edit.is_empty() {
             return Ok(true);
         }
-        if edit.enabled == Some(false) && (in_use || edit.is_default == Some(true)) {
+        // Снятие единственного дефолта запрещено (#2475 ревью): сначала
+        // назначить дефолтом другое устройство (это снимет флаг здесь).
+        if was_default && edit.is_default == Some(false) {
+            return Err(db::err(DEVICE_IN_USE.to_string()));
+        }
+        // Привязки применяются ДО гарда выключения (ревью Low): PATCH
+        // «снять все проекты и выключить» в одной транзакции делает
+        // устройство свободным, а не конфликтует сам с собой.
+        if let Some(projects) = &edit.projects {
+            apply_device_projects(&tx, id, projects).await?;
+        }
+        let state_after = device_state(&tx, id).await?.expect("строка есть выше");
+        if edit.enabled == Some(false) && (occupied(state_after) || edit.is_default == Some(true)) {
             return Err(db::err(DEVICE_IN_USE.to_string()));
         }
         if let Some(n) = edit.name {
@@ -92,9 +108,6 @@ impl PostgresBoard {
                 .await
                 .map_err(db::map_err)?;
         }
-        if let Some(projects) = &edit.projects {
-            apply_device_projects(&tx, id, projects).await?;
-        }
         super::event_as(
             &tx,
             None,
@@ -114,7 +127,7 @@ impl PostgresBoard {
         let mut client = self.pool().get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
-        if device_in_use(&tx, id).await?.unwrap_or(false) {
+        if device_state(&tx, id).await?.is_some_and(occupied) {
             return Err(db::err(DEVICE_IN_USE.to_string()));
         }
         let n = tx

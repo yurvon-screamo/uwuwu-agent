@@ -175,6 +175,10 @@ impl App {
                 self.device_modal.error = Some(crate::api::device_mutation_error_text(&e));
                 return None;
             }
+            Some(SaveKind::SpawnSettings) => {
+                self.spawn_settings_modal.error = Some(crate::api::device_mutation_error_text(&e));
+                return None;
+            }
             Some(SaveKind::DeviceDisconnect) => {
                 self.device_disconnect.error = Some(crate::api::device_mutation_error_text(&e));
                 return None;
@@ -234,6 +238,10 @@ impl App {
             Some(SaveKind::Device) => {
                 self.device_modal.open = false;
                 self.device_modal.error = None;
+            }
+            Some(SaveKind::SpawnSettings) => {
+                self.spawn_settings_modal.open = false;
+                self.spawn_settings_modal.error = None;
             }
             Some(SaveKind::DeviceDisconnect) => {
                 self.device_disconnect.open = false;

@@ -305,3 +305,16 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
         policy
     );
 }
+
+/// Лишний ключ назначений отклоняется с именем ключа (#2475 ревью Low):
+/// такую карту PATCH /api/spawn-settings в spawn_settings не пишет.
+#[test]
+fn unknown_assignment_key_is_rejected_by_name() {
+    let mut assignments = fixture_assignment_raws();
+    assignments.insert("uwuwu-probe-agent".into(), "flash".into());
+    let error = from_parts(None, Some(&assignments)).expect_err("лишний ключ отклоняется");
+    assert!(
+        error.contains("[spawn_settings.assignments].uwuwu-probe-agent"),
+        "{error}"
+    );
+}

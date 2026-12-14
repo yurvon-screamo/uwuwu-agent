@@ -60,6 +60,10 @@ pub enum Msg {
     /// Ошибка чтения списка устройств (#2415): отдельный канал,
     /// чтобы сбой GET не поглощался веткой мутаций в `Done(Err)`.
     DevicesFailed(String),
+    /// Карты моделей спавна из реестра (#2475): ответ редактора карт.
+    SpawnSettings(SpawnSettings),
+    /// Ошибка чтения карт моделей: текст — в модалку редактора.
+    SpawnSettingsFailed(String),
     Connections(Vec<ConnectionRow>),
     /// Ошибка чтения списка подключений (#2375): отдельный канал,
     /// чтобы вкладка показала Failed-текст, а 401 ушёл на Login.
@@ -278,6 +282,16 @@ fn default_enabled() -> bool {
     true
 }
 
+/// Карты моделей спавна spawn_settings (#2475): алиасы → raw-модель,
+/// назначения агент → алиас. Редактор в экране устройств.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SpawnSettings {
+    #[serde(default)]
+    pub aliases: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub assignments: std::collections::HashMap<String, String>,
+}
+
 /// Фиксированное «сейчас» сидов экрана устройств (#2415): снапшоты
 /// детерминированы, относительное время сидов считается от него.
 pub const DEBUG_DEVICES_NOW_MS: i64 = 1_800_000_000_000;
@@ -392,6 +406,12 @@ impl Api {
 
     pub fn spawn_devices(&self, tx: Sender<Msg>) {
         if !self.record("GET", "/api/devices".into(), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    pub fn spawn_spawn_settings(&self, tx: Sender<Msg>) {
+        if !self.record("GET", "/api/spawn-settings".into(), Value::Null) {
             Self::stub(tx);
         }
     }

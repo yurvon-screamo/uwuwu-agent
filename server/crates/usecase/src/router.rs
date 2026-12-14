@@ -482,17 +482,25 @@ fn build_snapshot(routes: &[DeviceRoute], prev: &Snapshot, factory: &GatewayFact
         }
         return snap;
     }
-    let default_route = usable
-        .iter()
-        .find(|r| r.is_default)
-        .copied()
-        .unwrap_or_else(|| {
+    // Нет usable-дефолта — громкая заглушка вместо тихого первого
+    // устройства (#2475 ревью): непривязанные проекты не уезжают
+    // молча на случайную ноду. Warn — только на переходе в это
+    // состояние, не каждые 15 с поллинга.
+    let default_route = usable.iter().find(|r| r.is_default).copied();
+    if default_route.is_none() {
+        if prev.default_name.is_empty() && !prev.all.is_empty() {
+            tracing::debug!(
+                event = "devices.no_default",
+                "состояние «нет дефолта» продолжается — спавн непривязанных проектов заглушён"
+            );
+        } else {
             tracing::warn!(
                 event = "devices.no_default",
-                "в реестре нет устройства по умолчанию — дефолтом взят первый включённый"
+                "в реестре нет включённого устройства по умолчанию с адресом — \
+                 спавн непривязанных проектов заглушён до назначения дефолта в UI"
             );
-            usable[0]
-        });
+        }
+    }
     let mut all: Vec<(String, Gateway)> = Vec::new();
     let mut urls: HashMap<String, String> = HashMap::new();
     let mut gateways: HashMap<String, Gateway> = HashMap::new();
@@ -507,10 +515,22 @@ fn build_snapshot(routes: &[DeviceRoute], prev: &Snapshot, factory: &GatewayFact
         gateways.insert(route.name.clone(), gateway.clone());
         all.push((route.name.clone(), gateway));
     }
-    let default_gateway = gateways
-        .get(&default_route.name)
-        .expect("дефолт собран выше")
-        .clone();
+    let (default_name, default_gateway) = match default_route {
+        Some(route) => (
+            route.name.clone(),
+            gateways
+                .get(&route.name)
+                .expect("дефолт собран выше")
+                .clone(),
+        ),
+        None => (
+            String::new(),
+            Arc::new(UnavailableGateway::new(
+                "в реестре устройств нет включённого устройства по умолчанию с адресом — \
+                 спавн непривязанных проектов недоступен; назначьте дефолт в экране «Устройства»",
+            )) as Gateway,
+        ),
+    };
     let mut by_project: HashMap<String, Gateway> = HashMap::new();
     let mut project_device: HashMap<String, String> = HashMap::new();
     for route in routes {
@@ -527,7 +547,7 @@ fn build_snapshot(routes: &[DeviceRoute], prev: &Snapshot, factory: &GatewayFact
         }
     }
     Snapshot {
-        default_name: default_route.name.clone(),
+        default_name,
         default: default_gateway,
         all,
         by_project,

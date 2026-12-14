@@ -138,6 +138,11 @@ fn devices_disconnect_snapshot() {
     run_snapshot_by_id("devices-disconnect");
 }
 
+#[test]
+fn spawn_settings_modal_snapshot() {
+    run_snapshot_by_id("spawn-settings-modal");
+}
+
 // Вкладка «Подключения» и её модалки (#2375).
 #[test]
 fn connections_desktop_snapshot() {

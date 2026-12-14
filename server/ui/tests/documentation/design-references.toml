@@ -199,6 +199,10 @@ id = "devices-edit-modal"
 reason = "вариант редактирования модалки устройств: отдельного эталона нет, тот же хром, что screens/devices_modal (переиспользование модалки в макете)"
 
 [[state]]
+id = "spawn-settings-modal"
+reason = "редактор карт моделей спавна (#2475): отдельного эталона нет, тот же хром модалок, что у screens/devices_modal"
+
+[[state]]
 id = "devices-disconnect"
 references = ["screens/devices_disconnect_confirm/index.png"]
 # фича: devices | снимок: devices-disconnect.png

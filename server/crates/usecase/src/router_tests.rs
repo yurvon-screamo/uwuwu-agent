@@ -563,6 +563,55 @@ async fn dynamic_router_bound_disabled_device_fails_loudly_without_fallback() {
     assert_eq!(id, "ses-on-node-a");
 }
 
+/// Нет usable-дефолта (#2475 ревью): непривязанный проект получает
+/// громкую заглушку, а не молча первое устройство; привязанный — жив.
+#[tokio::test]
+async fn dynamic_router_without_usable_default_fails_loudly() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (router, _source) = dynamic_router(
+        vec![
+            route("node-a", "http://a", false, true, &[]),
+            route("node-b", "http://b", true, true, &["game-project"]),
+        ],
+        calls,
+    );
+    router.refresh().await.expect("refresh");
+    // node-b — дефолт и включён: сначала снимаем его доступность через
+    // второй refresh с пустым url дефолта в свежем роутере ниже.
+    let id = router
+        .project("uwuwu")
+        .create_session(&spec())
+        .await
+        .expect("дефолт node-b работает");
+    assert_eq!(id, "ses-on-node-b");
+
+    let calls2 = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (router2, _s2) = dynamic_router(
+        vec![
+            route("node-a", "http://a", false, true, &[]),
+            route("node-b", "", true, true, &["game-project"]),
+        ],
+        calls2,
+    );
+    router2.refresh().await.expect("refresh без usable-дефолта");
+    let err = router2
+        .project("uwuwu")
+        .create_session(&spec())
+        .await
+        .expect_err("без дефолта непривязанный проект не спавнится молча");
+    assert!(
+        err.to_string().contains("по умолчанию"),
+        "ошибка называет причину: {err}"
+    );
+    // Привязанный к недоступному (без url) устройству — именованная заглушка.
+    let err2 = router2
+        .project("game-project")
+        .create_session(&spec())
+        .await
+        .expect_err("привязанный проект без адреса не спавнится");
+    assert!(err2.to_string().contains("node-b"), "{err2}");
+}
+
 fn spec() -> SessionSpec {
     SessionSpec {
         directory: String::new(),

@@ -1,6 +1,6 @@
 use uwuwu_ui::api::{
     channel_of_actor, AttachmentRow, CommentRow, ConnectionRow, CronRow, DeviceRow, GoalRow,
-    TaskCard, TaskRow, DEBUG_DEVICES_NOW_MS,
+    SpawnSettings, TaskCard, TaskRow, DEBUG_DEVICES_NOW_MS,
 };
 
 pub fn connection_row(client_id: &str, name: &str, authorized: bool) -> ConnectionRow {
@@ -156,6 +156,34 @@ pub fn device_rows() -> Vec<DeviceRow> {
             2 * 86_400 + 3_600,
         ),
     ]
+}
+
+/// Карты моделей сидов (#2475): продовая раскладка из spawn_settings.
+pub fn spawn_settings() -> SpawnSettings {
+    let pair = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    SpawnSettings {
+        aliases: pair(&[
+            ("flash", "meta/muse-ember-1.1#high"),
+            ("common", "meta/muse-ember-1.1#high"),
+            ("smart", "meta/muse-ember-1.1#max"),
+        ]),
+        assignments: pair(&[
+            ("default", "common"),
+            ("developer", "flash"),
+            ("plan-reviewer", "smart"),
+            ("code-quality-reviewer", "smart"),
+            ("tester", "flash"),
+            ("test-reviewer", "smart"),
+            ("analyst", "common"),
+            ("analyst-reviewer", "common"),
+            ("dreamer", "flash"),
+        ]),
+    }
 }
 
 /// Длинные значения без пробелов (#2415 приёмка): имя и конфигурация

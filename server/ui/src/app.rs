@@ -1,7 +1,8 @@
 //! Приложение UI задач (#1531 С7 v1): доска, карточка, цели, расписание.
 
 use crate::api::{
-    Api, ConnectionRow, CronRow, DeviceRow, GoalRow, Msg, ProjectRow, TaskCard, TaskRow,
+    Api, ConnectionRow, CronRow, DeviceRow, GoalRow, Msg, ProjectRow, SpawnSettings, TaskCard,
+    TaskRow,
 };
 use crate::theme;
 use egui::RichText;
@@ -160,6 +161,32 @@ pub(crate) struct DeviceModal {
     pub(crate) error: Option<String>,
 }
 
+/// Ключи назначений карт моделей в порядке редактора (#2475).
+pub(crate) const SPAWN_ASSIGNMENT_KEYS: [&str; 9] = [
+    "default",
+    "developer",
+    "plan-reviewer",
+    "code-quality-reviewer",
+    "tester",
+    "test-reviewer",
+    "analyst",
+    "analyst-reviewer",
+    "dreamer",
+];
+
+/// Редактор карт моделей спавна (#2475): алиасы и назначения; ошибка
+/// сохранения — внутри окна, как у модалки устройства.
+pub(crate) struct SpawnSettingsModal {
+    pub(crate) open: bool,
+    pub(crate) loaded: bool,
+    pub(crate) flash: String,
+    pub(crate) common: String,
+    pub(crate) smart: String,
+    /// (агент, выбранный алиас): порядок ключей фиксирован для снимков.
+    pub(crate) assignments: Vec<(String, String)>,
+    pub(crate) error: Option<String>,
+}
+
 /// Подтверждение жёсткого отключения устройства (#2415): кого
 /// отключаем и текст ошибки удаления внутри окна.
 pub(crate) struct DeviceDisconnect {
@@ -200,6 +227,7 @@ pub(crate) enum SaveKind {
     Reason,
     Device,
     DeviceDisconnect,
+    SpawnSettings,
     Connection,
     ConnectionDelete,
 }
@@ -229,6 +257,7 @@ pub struct App {
     pub(crate) devices_now_ms: Option<i64>,
     pub(crate) device_modal: DeviceModal,
     pub(crate) device_disconnect: DeviceDisconnect,
+    pub(crate) spawn_settings_modal: SpawnSettingsModal,
     pub(crate) connections: Vec<ConnectionRow>,
     pub(crate) connections_load: ConnectionsLoad,
     pub(crate) connection_modal: ConnectionModal,
@@ -314,6 +343,15 @@ impl App {
                 open: false,
                 id: 0,
                 name: String::new(),
+                error: None,
+            },
+            spawn_settings_modal: SpawnSettingsModal {
+                open: false,
+                loaded: false,
+                flash: String::new(),
+                common: String::new(),
+                smart: String::new(),
+                assignments: Vec::new(),
                 error: None,
             },
             connections: Vec::new(),
@@ -492,6 +530,28 @@ impl App {
             self.devices_load = DevicesLoad::Failed(e);
         }
     }
+    /// Пришли карты моделей (#2475): поля редактора заполнены из
+    /// spawn_settings; назначения — в фиксированном порядке ключей.
+    pub(crate) fn on_spawn_settings_list(&mut self, data: SpawnSettings) {
+        let m = &mut self.spawn_settings_modal;
+        m.flash = data.aliases.get("flash").cloned().unwrap_or_default();
+        m.common = data.aliases.get("common").cloned().unwrap_or_default();
+        m.smart = data.aliases.get("smart").cloned().unwrap_or_default();
+        m.assignments = SPAWN_ASSIGNMENT_KEYS
+            .iter()
+            .map(|key| {
+                (
+                    key.to_string(),
+                    data.assignments
+                        .get(*key)
+                        .cloned()
+                        .unwrap_or_else(|| "common".to_string()),
+                )
+            })
+            .collect();
+        m.loaded = true;
+        m.error = None;
+    }
     /// «Сейчас» для относительного времени устройств (#2415):
     /// сид-оверрайд у снапшотов, иначе системное время.
     pub(crate) fn devices_now(&self) -> i64 {
@@ -617,6 +677,10 @@ impl App {
                 }
                 Msg::Devices(d) => self.on_devices_list(d),
                 Msg::DevicesFailed(e) => self.on_devices_failed(e),
+                Msg::SpawnSettings(data) => self.on_spawn_settings_list(data),
+                Msg::SpawnSettingsFailed(e) => {
+                    self.spawn_settings_modal.error = Some(e);
+                }
                 // Варианты подключений разобраны take_connection_msg выше.
                 Msg::Connections(_) | Msg::ConnectionsFailed(_) | Msg::Registered { .. } => {}
                 Msg::AttachFile { name, bytes } => {
@@ -1281,6 +1345,12 @@ impl App {
             projects: row.projects.clone(),
             error: None,
         };
+    }
+
+    /// Открыть редактор карт моделей с готовыми данными (#2475 снимок).
+    pub fn debug_open_spawn_settings(&mut self, data: SpawnSettings) {
+        self.spawn_settings_modal.open = true;
+        self.on_spawn_settings_list(data);
     }
 
     /// Открыть подтверждение отключения устройства (#2415).

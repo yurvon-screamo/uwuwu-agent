@@ -68,6 +68,34 @@ impl SpawnModels {
         peak_provider: &str,
     ) -> Result<Self, String> {
         let aliases = ModelAliases::from_map(alias_raw)?;
+        // Лишний ключ назначения — отказ с именем (#2475 ревью Low:
+        // до переезда это ловил validate конфига; алиасы from_map
+        // неизвестные ключи отклоняют симметрично).
+        let mut allowed: Vec<&str> = [
+            Agent::Developer,
+            Agent::PlanReviewer,
+            Agent::CodeQualityReviewer,
+            Agent::Tester,
+            Agent::TestReviewer,
+            Agent::Analyst,
+            Agent::AnalystReviewer,
+            Agent::Dreamer,
+        ]
+        .iter()
+        .map(|agent| naming::agent_name(*agent))
+        .collect();
+        allowed.push("default");
+        let mut extra: Vec<&str> = assignment_raw
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !allowed.contains(k))
+            .collect();
+        extra.sort_unstable();
+        if let Some(key) = extra.first() {
+            return Err(format!(
+                "[spawn_settings.assignments].{key}: лишний ключ назначения"
+            ));
+        }
         let assignments = assignment_raw
             .iter()
             .map(|(key, value)| {

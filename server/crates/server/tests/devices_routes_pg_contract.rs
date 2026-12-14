@@ -33,6 +33,13 @@ fn bind(projects: &[&str]) -> DeviceEdit<'static> {
     }
 }
 
+fn bind_off(projects: &[&str]) -> DeviceEdit<'static> {
+    DeviceEdit {
+        enabled: Some(false),
+        ..bind(projects)
+    }
+}
+
 #[tokio::test]
 async fn device_routes_guards_bindings_and_spawn_settings() {
     let Some((board, pool, dbname, admin)) = pg_board("devices-routes").await else {
@@ -99,6 +106,26 @@ async fn device_routes_guards_bindings_and_spawn_settings() {
     let route_b = routes.iter().find(|r| r.name == "route-b").expect("b");
     assert_eq!(route_b.projects, vec!["proj-a".to_string()]);
     assert_eq!(route_b.url, "https://b.example");
+
+    // L1 (#2475 ревью): один PATCH «отвязать все проекты + выключить»
+    // проходит — гард смотрит состояние после применения привязок.
+    assert!(board
+        .edit_device(id_b, &bind_off(&[]))
+        .await
+        .expect("unbind+off in one edit"));
+    let routes = board.list_device_routes().await.expect("routes after off");
+    let route_b = routes.iter().find(|r| r.name == "route-b").expect("b");
+    assert!(
+        !route_b.enabled && route_b.projects.is_empty(),
+        "{route_b:?}"
+    );
+
+    // Снятие единственного дефолта запрещено: сначала назначить другое.
+    let unset = board
+        .edit_device(id_c, &edit(None, Some(false)))
+        .await
+        .expect_err("unset default must fail");
+    assert!(unset.to_string().contains(DEVICE_IN_USE), "{unset}");
 
     // spawn_settings: сид миграции читается, запись заменяет карты.
     let seeded = board

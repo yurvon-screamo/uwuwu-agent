@@ -110,6 +110,7 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "device-new" => ui.seed(|app| seed_for_screen(app, "device-new")),
         "device-edit" => ui.seed(|app| seed_for_screen(app, "device-edit")),
         "device-disconnect" => ui.seed(|app| seed_for_screen(app, "device-disconnect")),
+        "spawn-settings" => ui.seed(|app| seed_for_screen(app, "spawn-settings")),
         "new-task" => ui.seed(|app| app.debug_open_new_task("Название новой задачи")),
         "new-task-empty" => ui.seed(|app| app.debug_open_new_task("")),
         "goals" => ui.seed(|app| seed_for_screen(app, "goals")),
