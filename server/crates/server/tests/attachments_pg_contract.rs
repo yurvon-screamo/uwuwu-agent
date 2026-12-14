@@ -108,3 +108,95 @@ async fn attachments_repo_roundtrip_and_link_rules() {
         .expect_err("foreign project refused");
     assert!(format!("{err}").contains("belongs to project"), "{err}");
 }
+
+/// GC-кандидаты поверх живого PG (#2484): листинг по предикату
+/// (старое висячее/pending), охраняемый захват удаляет только
+/// кандидата; связанное ready и свежее — вне списка и под гардом.
+#[tokio::test]
+async fn attachments_gc_candidates_and_guarded_claim() {
+    let Some((board, pool, _dbname, _admin)) = pg_board("attachments_gc").await else {
+        return;
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as i64;
+    let cutoff_ms = now_ms - 86_400_000;
+    // task_number — FK в tasks: связанные строки только с живой задачей.
+    let task = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Вложения GC-контракт",
+            "## Постановка\n\nТело.",
+            Some("Feature"),
+        )
+        .await
+        .expect("create task");
+    let task_id = task as i64;
+    let old_free = meta("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", None);
+    let mut old_pending = meta("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", Some(task_id));
+    old_pending.state = AttachmentState::Pending;
+    let linked_ready = meta("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3", Some(task_id));
+    let young_free = meta("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4", None);
+    for m in [&old_free, &old_pending, &linked_ready, &young_free] {
+        board.insert(m).await.expect("insert");
+    }
+    let client = pool.get().await.expect("client");
+    client
+        .execute(
+            "UPDATE attachments SET created_at = now() - interval '2 days' \
+             WHERE id IN ($1::text::uuid, $2::text::uuid, $3::text::uuid)",
+            &[
+                &old_free.id.as_str().to_string(),
+                &old_pending.id.as_str().to_string(),
+                &linked_ready.id.as_str().to_string(),
+            ],
+        )
+        .await
+        .expect("backdate");
+
+    let candidates = board
+        .list_gc_candidates(cutoff_ms, 100)
+        .await
+        .expect("list candidates");
+    let ids: Vec<String> = candidates
+        .iter()
+        .map(|m| m.id.as_str().to_string())
+        .collect();
+    assert!(
+        ids.contains(&old_free.id.as_str().to_string()),
+        "висячее ready: {ids:?}"
+    );
+    assert!(
+        ids.contains(&old_pending.id.as_str().to_string()),
+        "pending с задачей-маркером: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&linked_ready.id.as_str().to_string()),
+        "связанное мимо: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&young_free.id.as_str().to_string()),
+        "свежее мимо: {ids:?}"
+    );
+
+    let claimed = board
+        .claim_gc_candidate(&old_free.id, cutoff_ms)
+        .await
+        .expect("claim");
+    assert!(claimed.is_some(), "кандидат захвачен");
+    assert!(
+        board.get(&old_free.id).await.expect("get").is_none(),
+        "строка удалена"
+    );
+    let refused = board
+        .claim_gc_candidate(&linked_ready.id, cutoff_ms)
+        .await
+        .expect("guarded claim");
+    assert!(refused.is_none(), "гард не даёт тронуть связанное");
+    assert!(
+        board.get(&linked_ready.id).await.expect("get").is_some(),
+        "связанное живо"
+    );
+}

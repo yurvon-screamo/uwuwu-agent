@@ -38,6 +38,8 @@ redb = "5.0"
 subtle = { workspace = true }
 sha2 = { workspace = true }
 uuid = { workspace = true }
+futures-core = { workspace = true }
+bytes = { workspace = true }
 
 [dev-dependencies]
 # только тесты/пробы (прод-код futures больше не зовёт после сноса Lance, uwuwu#2216)

@@ -6,6 +6,7 @@
 mod attachment_guard;
 mod attachment_meta;
 pub mod attachments;
+mod attachments_gc;
 mod attachments_link;
 mod attachments_write;
 pub mod blobs;
@@ -46,11 +47,11 @@ pub mod spawn_models;
 mod tasks;
 
 pub use attachments::{
-    AttachmentMeta, AttachmentReceipt, AttachmentRepo, AttachmentReserveReceipt, AttachmentState,
-    AttachmentUseCase,
+    AttachmentGcReport, AttachmentMeta, AttachmentReceipt, AttachmentRepo,
+    AttachmentReserveReceipt, AttachmentState, AttachmentUseCase,
 };
 pub use blobs::{
-    BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
+    BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobStream, BlobUseCase,
 };
 pub use compact::{compact_verdict, CompactFacts, CompactPolicy, CompactVerdict};
 pub use crons::{

@@ -133,9 +133,35 @@ impl AttachmentUseCase {
                 id.as_str()
             )));
         }
-        let bytes = store.get_bounded(&key, self.attachment_max_bytes()).await?;
-        repo.mark_ready(id, bytes.len() as u64, &sha256_hex(&bytes))
-            .await?;
+        // Поток под sha256 (#2484): инкрементный хэш и счётчик по
+        // чанкам — объект до капа не материализуется целиком. Превышение
+        // капа в потоке (объект заменён между head и чтением) карается
+        // как head-oversize выше: объект удалён, строка pending.
+        let (_declared, mut stream) = store.open_stream(&key, self.attachment_max_bytes()).await?;
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        let mut total: u64 = 0;
+        while let Some(chunk) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+            let chunk = chunk?;
+            total += chunk.len() as u64;
+            if total > cap {
+                store.delete(&key).await?;
+                return Err(UsecaseError::BlobTooBig(format!(
+                    "attachment {} object is {total} bytes over the {cap} limit \
+                     ([blob] attachment_max_bytes): the oversize object was deleted, the \
+                     attachment stays pending and its URL answers 404; reserve again \
+                     with a file within the limit",
+                    id.as_str()
+                )));
+            }
+            hasher.update(&chunk);
+        }
+        let sha = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        repo.mark_ready(id, total, &sha).await?;
         self.meta_inner(repo, id).await
     }
 

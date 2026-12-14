@@ -99,10 +99,17 @@ pub(crate) async fn serve_attachment(
     if meta.state != AttachmentState::Ready {
         return err(StatusCode::NOT_FOUND, "attachment is not confirmed yet");
     }
-    match att.bytes(&id).await {
-        Ok((meta, bytes)) => {
-            let headers = serve_headers(&meta.content_type, &meta.filename);
-            (StatusCode::OK, headers, Body::from(bytes)).into_response()
+    // Потоковая отдача (#2484): тело — стрим носителя, файл не
+    // материализуется в память. Content-Length — из меты ready.
+    match att.open_ready(&id).await {
+        Ok((meta, stream)) => {
+            let mut headers = serve_headers(&meta.content_type, &meta.filename);
+            if let Some(size) = meta.size {
+                if let Ok(v) = axum::http::HeaderValue::from_str(&size.to_string()) {
+                    headers.insert(header::CONTENT_LENGTH, v);
+                }
+            }
+            (StatusCode::OK, headers, Body::from_stream(stream)).into_response()
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }

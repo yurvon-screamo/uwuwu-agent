@@ -424,6 +424,10 @@ pub struct BlobCfg {
     /// конфигам без ключа поле не ломает.
     #[serde(default = "default_attachment_max_bytes")]
     pub attachment_max_bytes: usize,
+    /// TTL висячих/pending вложений до GC (#2484), секунды: 0 —
+    /// механика выключена (kill-switch, как `env_gc_hours = 0`).
+    #[serde(default = "default_attachment_gc_ttl_secs")]
+    pub attachment_gc_ttl_secs: u64,
     /// Публичная база вечных URL вложений (#2374), напр.
     /// `https://agent.uwuwu.net`. Пусто — attach-тулы отказывают громко,
     /// сервер стартует (safe default плана).
@@ -433,6 +437,10 @@ pub struct BlobCfg {
 
 fn default_attachment_max_bytes() -> usize {
     104_857_600
+}
+
+fn default_attachment_gc_ttl_secs() -> u64 {
+    604_800
 }
 
 fn default_asset_name_max_bytes() -> usize {
