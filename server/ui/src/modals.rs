@@ -799,8 +799,9 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                 // без set_width фрейм сжимался по контенту и трети
                 // выходили разной ширины.
                 ui.set_width(ui.available_width());
-                // Равная высота ряда эталона (Low ревью раунда 3):
-                // min_height фрейма по высоте прошлого кадра.
+                // Равная высота ряда эталона: min_height фрейма по
+                // общей высоте ряда, замеренной по факту переноса
+                // подписей (galley с wrap, см. mode_cards ниже).
                 ui.set_min_height((row_h - 14.0).max(0.0));
                 ui.horizontal(|ui| {
                     let dot = if selected { "●" } else { "○" };
@@ -846,23 +847,31 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
             // точка со spacing (~18) и горизонтальные паддинги кнопки
             // подписи (2×button_padding.x) — без последних оценка
             // считала «Прямую» одностраничной (delta-fail тестера №2).
-            let pad_x = ui.spacing().button_padding.x;
-            // Запас 16px: замер layout_no_wrap у грани wrap'а кнопки
-            // ошибался на единицы пикселей и занижал высоту
-            // (delta-fail тестера №2); temp-коррекция прошлого кадра
-            // расходилась между харнессами снимков — только аналитика.
-            let inner_w = (cell - 54.0 - 2.0 * pad_x).max(40.0);
-            let font = egui::FontId::proportional(12.5);
-            let lines = |t: &str| {
-                let w = ui.ctx().fonts_mut(|f| {
-                    f.layout_no_wrap(t.to_string(), font.clone(), egui::Color32::WHITE)
-                        .size()
-                        .x
-                });
-                (w / inner_w).ceil().max(1.0)
+            let pad = ui.spacing().button_padding;
+            // Доступная ширина подписи: ячейка минус поля фрейма (20),
+            // точка со spacing (~18) и горизонтальные паддинги кнопки
+            // подписи (2×button_padding.x).
+            let inner_w = (cell - 38.0 - 2.0 * pad.x).max(40.0);
+            // Высота по ФАКТУ переноса (Common ревью раунда 3): galley
+            // подписи с wrap по той же доступной ширине — число строк
+            // целочисленным делением ширины не моделируется egui-wrap.
+            let text_h = |t: &str| {
+                ui.ctx().fonts_mut(|f| {
+                    let mut job = egui::text::LayoutJob::single_section(
+                        t.to_string(),
+                        egui::TextFormat {
+                            font_id: egui::FontId::proportional(12.5),
+                            ..Default::default()
+                        },
+                    );
+                    job.wrap.max_width = inner_w;
+                    f.layout_job(job).size().y
+                })
             };
-            let max_lines = cards.iter().map(|c| lines(c.1)).fold(1.0f32, f32::max);
-            let row_h = 14.0 + max_lines * 17.0;
+            let max_text_h = cards.iter().map(|c| text_h(c.1)).fold(0.0f32, f32::max);
+            // Поля фрейма (14) + вертикальные паддинги кнопки подписи
+            // (2×pad.y) + высота самого высокого текста.
+            let row_h = 14.0 + 2.0 * pad.y + max_text_h;
             for (value, title, subtitle, accessible) in &cards {
                 ui.allocate_ui_with_layout(
                     egui::vec2(cell, 0.0),
