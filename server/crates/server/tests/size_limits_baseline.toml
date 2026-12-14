@@ -7,7 +7,7 @@
 "server/crates/domain/src/question.rs" = 354
 "server/crates/domain/src/task.rs" = 1788
 "server/crates/server/src/api/collision_tests.rs" = 344
-"server/crates/server/src/api/http.rs" = 569
+"server/crates/server/src/api/http.rs" = 588
 "server/crates/server/src/api/login.rs" = 265
 "server/crates/server/src/api/login_tests.rs" = 366
 "server/crates/server/src/api/mcp.rs" = 903
@@ -37,7 +37,7 @@
 "server/crates/server/src/board/repo_write.rs" = 224
 "server/crates/server/src/board/repo_write2.rs" = 230
 "server/crates/server/src/config.rs" = 2004
-"server/crates/server/src/db/mod.rs" = 231
+"server/crates/server/src/db/mod.rs" = 242
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 323
 "server/crates/server/src/executor/opencode_tests.rs" = 1304

@@ -91,10 +91,29 @@ async fn probe_db(pool: &Pool) -> Result<(), &'static str> {
         recycle: Some(Duration::from_secs(2)),
     };
     let inner = async {
-        let client = pool
-            .timeout_get(&timeouts)
-            .await
-            .map_err(|e| checkout_reason(&e))?;
+        // Проба — второй осознанный путь взятия коннекта мимо db::checkout
+        // (бюджет пробы), поэтому её отказ логируем тем же событием с
+        // ctx = "api.ready", иначе сигнал виден только в HTTP-ответе пробы
+        // (Low ревью #2491). Снимок — после завершения timeout_get.
+        let started = std::time::Instant::now();
+        let client = match pool.timeout_get(&timeouts).await {
+            Ok(client) => client,
+            Err(e) => {
+                let status = pool.status();
+                tracing::error!(
+                    event = "db.pool_checkout_failed",
+                    ctx = "api.ready",
+                    wait_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                    size = status.size,
+                    max_size = status.max_size,
+                    available = status.available,
+                    waiting = status.waiting,
+                    error = crate::db::pool_error_kind(&e),
+                    "ready probe pool checkout failed"
+                );
+                return Err(checkout_reason(&e));
+            }
+        };
         client
             .query_one("SELECT 1", &[])
             .await

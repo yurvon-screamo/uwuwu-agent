@@ -78,10 +78,14 @@ pub fn pool_error_kind(e: &PoolError) -> &'static str {
     }
 }
 
-/// Единственная точка взятия коннекта прод-кода (#2491, UC-1): замеряет
-/// ожидание `pool.get()`, медленный успех — WARN `db.pool_checkout_slow`,
-/// любая ошибка — ERROR `db.pool_checkout_failed`, сырая ошибка deadpool
+/// Точка взятия коннекта прод-кода (#2491, UC-1): замеряет ожидание
+/// `pool.get()`, медленный успех — WARN `db.pool_checkout_slow`, любая
+/// ошибка — ERROR `db.pool_checkout_failed`, сырая ошибка deadpool
 /// возвращается вызывающему (конвертация остаётся у точек вызова).
+/// Осознанное исключение — проба GET /ready (api/http.rs): её бюджет
+/// несовместим с `pool.get()`, поэтому она берёт коннект через
+/// `timeout_get` напрямую и логирует свой отказ тем же событием
+/// `db.pool_checkout_failed` с `ctx = "api.ready"`.
 ///
 /// Момент снимка: `pool.status()` — ПОСЛЕ завершения `get()`. Поле
 /// `waiting` себя НЕ включает (на slow-success ожидающий стал держателем,
@@ -92,8 +96,11 @@ pub fn pool_error_kind(e: &PoolError) -> &'static str {
 pub async fn checkout(pool: &Pool, ctx: &'static str) -> Result<Object, PoolError> {
     let started = Instant::now();
     let result = pool.get().await;
-    let wait_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-    let wait = Duration::from_millis(wait_ms);
+    // Порог сравниваем с исходным elapsed(): реконструкция из усечённых
+    // миллисекунд занижала ожидание почти на 1 мс и классифицировала
+    // wait в (1000, 1001) мс как Silent (Low ревью #2491).
+    let wait = started.elapsed();
+    let wait_ms = wait.as_millis().min(u128::from(u64::MAX)) as u64;
     let status = pool.status();
     match checkout_level(wait, result.is_err()) {
         CheckoutLevel::Silent => {}
@@ -225,6 +232,10 @@ mod tests {
         assert_eq!(checkout_level(fast, false), CheckoutLevel::Silent);
         assert_eq!(checkout_level(at_threshold, false), CheckoutLevel::Silent);
         assert_eq!(checkout_level(slow, false), CheckoutLevel::Slow);
+        // Граница порога по исходному elapsed, не по усечённым мс (Low #2491):
+        // (1000, 1001) мс — уже Slow.
+        let just_over = CHECKOUT_SLOW_THRESHOLD + Duration::from_micros(1);
+        assert_eq!(checkout_level(just_over, false), CheckoutLevel::Slow);
         assert_eq!(checkout_level(fast, true), CheckoutLevel::Failed);
         assert_eq!(checkout_level(slow, true), CheckoutLevel::Failed);
     }
