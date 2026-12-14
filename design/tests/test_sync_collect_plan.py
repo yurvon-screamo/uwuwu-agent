@@ -211,6 +211,35 @@ class BuildJobsTest(unittest.TestCase):
             entry = new_manifest["html/CompactChat190.html"]
             self.assertEqual(entry["png"], "html/CompactChat190.png")
 
+    def test_changed_html_screen_yields_one_render_job_next_to_html(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            html = out / "html" / "CompactChat190.html"
+            html.parent.mkdir(parents=True)
+            html.write_text("<html>compact v2</html>", encoding="utf-8")
+            screens = [{"sourceUri": "html/CompactChat190.html",
+                        "title": "Compact190", "etag": "e1",
+                        "width": 190, "height": 400, "canvasNode": True}]
+            # Old sha is stale and no PNG exists yet: the screen changed.
+            old = {"html/CompactChat190.html": {"htmlSha256": "stale"}}
+            new_manifest = {}
+
+            jobs, skipped = sync.build_jobs(
+                screens, out, old, new_manifest, force=False, no_render=False)
+
+            self.assertEqual(skipped, 0)
+            self.assertEqual(len(jobs), 1)
+            uri, html_path, png_path, width, height = jobs[0]
+            self.assertEqual(uri, "html/CompactChat190.html")
+            self.assertEqual(html_path, html)
+            self.assertEqual(png_path, out / "html" / "CompactChat190.png")
+            self.assertEqual((width, height), (190, 400))
+            entry = new_manifest["html/CompactChat190.html"]
+            self.assertEqual(entry["png"], "html/CompactChat190.png")
+            self.assertEqual(entry["htmlSha256"],
+                             sync.hashlib.sha256(
+                                 html.read_bytes()).hexdigest())
+
 
 if __name__ == "__main__":
     unittest.main()
