@@ -90,7 +90,10 @@ impl App {
                 let count = widgets::plural(n, "устройство", "устройства", "устройств");
                 let mut connect = false;
                 let mut open_settings = false;
-                ui.horizontal(|ui| {
+                // Узкая ширина: кнопки второй строкой под заголовком —
+                // в один ряд с названием и счётчиком не влезают (#2475 тест-фикс).
+                let narrow = ui.available_width() < 560.0;
+                let title = |ui: &mut egui::Ui| {
                     // Глифа ⟐ макета в шрифте UI нет (тофу, урок попапа
                     // #2416): заголовок без него, как у целей.
                     ui.label(
@@ -100,15 +103,31 @@ impl App {
                             .color(theme::TEXT),
                     );
                     widgets::count_chip(ui, &count, theme::SKY);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                };
+                if narrow {
+                    ui.horizontal(|ui| title(ui));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        open_settings = widgets::ghost_button(ui, "Модели спавна");
                         connect = widgets::primary_button_named(
                             ui,
                             "Подключить",
                             "Подключить устройство",
                         );
-                        open_settings = widgets::ghost_button(ui, "Модели спавна");
                     });
-                });
+                } else {
+                    ui.horizontal(|ui| {
+                        title(ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            connect = widgets::primary_button_named(
+                                ui,
+                                "Подключить",
+                                "Подключить устройство",
+                            );
+                            open_settings = widgets::ghost_button(ui, "Модели спавна");
+                        });
+                    });
+                }
                 ui.add_space(10.0);
                 ui.separator();
                 ui.add_space(12.0);

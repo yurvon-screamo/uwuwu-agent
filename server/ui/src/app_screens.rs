@@ -293,20 +293,24 @@ impl App {
                     theme::alpha(theme::SURFACE_LOW, 175),
                 );
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("◈ ")
-                            .monospace()
-                            .size(15.0)
-                            .color(theme::MINT),
-                    );
-                    ui.label(
-                        RichText::new("UWUWU")
-                            .monospace()
-                            .size(15.0)
-                            .strong()
-                            .color(theme::MINT),
-                    );
-                    ui.separator();
+                    // Узкая ширина: логотип прячется, иначе навигация
+                    // налезает на «Выйти» (предсуществующий наезд, #2475).
+                    if ui.available_width() >= 560.0 {
+                        ui.label(
+                            RichText::new("◈ ")
+                                .monospace()
+                                .size(15.0)
+                                .color(theme::MINT),
+                        );
+                        ui.label(
+                            RichText::new("UWUWU")
+                                .monospace()
+                                .size(15.0)
+                                .strong()
+                                .color(theme::MINT),
+                        );
+                        ui.separator();
+                    }
                     let nav = |ui: &mut egui::Ui, text: &str, active: bool| {
                         let (fill, fg) = if active {
                             (theme::SURFACE_HIGHEST, theme::TEXT)
