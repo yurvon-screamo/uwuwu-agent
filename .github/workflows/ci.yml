@@ -236,8 +236,23 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
           vulkaninfo --summary | head -40
+      # Основной контур без снимковых бинарей (#2470, S0а): проброс
+      # `-- --skip snapshot` ломает cucumber-бинарь documentation
+      # («unexpected argument», harness=false), поэтому таргеты
+      # перечислены явно; снимковые бинари идут отдельным шагом ниже.
+      # Полноту списка пинит ci_ui_gate по файлам tests/*.rs.
       - name: cargo test (ui)
-        run: cd server/ui && cargo test
+        run: cd server/ui && cargo test --lib --test audit_2443_regressions --test auto_poll --test card_header_mobile --test card_params_geometry --test ci_ui_gate --test comment_channel_fallback --test connections --test doc_contract --test documentation --test modal_geometry --test reason_modal --test schedule_overflow --test serial_lock --test snapshot_step_contract --test wiki_header_overflow
+      # Стенд повтора снимков (#2470): контракт скрипта доказывается
+      # стабами без GPU до его использования в снимковом шаге ниже.
+      - name: snapshot-retry стенд-тест
+        run: bash server/ui/snapshot-retry.test.sh
+      # Снимковые бинари изолированы (#2470): ровно один повтор только
+      # по сигнатуре SIGSEGV (signal: 11, SIGSEGV), mismatch краснеет
+      # с первого раза; --test-threads=1 — второй рубеж после мьютекса
+      # в run_snapshot_by_id.
+      - name: cargo test (ui snapshots)
+        run: cd server/ui && bash snapshot-retry.sh cargo test --test snapshot_board --test snapshot_screens -- --test-threads=1
       # Стенд wait-live-wasm.sh (#2418): локальный HTTP на python3 раннера,
       # сети наружу не требует; джоба и так только на server/ui/*-изменениях.
       - name: wait-live-wasm стенд-тест

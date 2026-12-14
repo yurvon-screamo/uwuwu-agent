@@ -25,6 +25,7 @@ mod model_aliases;
 mod naming;
 mod pipeline;
 mod ports;
+mod pr_cache;
 mod router;
 #[cfg(test)]
 mod router_tests;
@@ -63,7 +64,7 @@ pub use docs_grep::{
     GrepRequest, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,
 };
 pub use docs_write::{DocsWriteError, DocsWriteUseCase, ExpectedSha, WriteOutcome, WriteRequest};
-pub use error::{UsecaseError, UsecaseResult, ViewError};
+pub use error::{humanize_retry_secs, UsecaseError, UsecaseResult, ViewError};
 pub use goals::{gist_of, Goal, GoalsRepo, GoalsView};
 pub use model_aliases::{ModelAlias, ModelAliases};
 pub use naming::{
@@ -89,6 +90,7 @@ pub use ports::{
     QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery,
     TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
 };
+pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
 pub use router::SessionRouter;
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use secrets::{redact_values, SecretStore, SecretsUseCase};

@@ -394,6 +394,10 @@ struct ToolHubParts {
     search_usecase: Arc<uwuwu_usecase::SearchUseCase>,
     spawn_models: Arc<uwuwu_usecase::SpawnModels>,
     projects_checkout: std::collections::HashMap<String, String>,
+    /// Кэшированный PR-шлюз (#2439): тот же инстанс, что у тика автомержа.
+    prs: Arc<uwuwu_usecase::CachedPrGateway>,
+    /// Карта «проект → repo» для `pr_status` (#2439).
+    project_repos: std::collections::HashMap<String, String>,
     cup: usize,
     state: Arc<dyn uwuwu_usecase::CronStateStore>,
 }
@@ -421,6 +425,8 @@ fn build_tool_hub(
         search_usecase,
         spawn_models,
         projects_checkout,
+        prs,
+        project_repos,
         cup,
         state,
     } = parts;
@@ -450,6 +456,8 @@ fn build_tool_hub(
         sessions: sessions.clone(),
         search: search_usecase.clone(),
         crons: crons_usecase.clone(),
+        prs: Some(prs),
+        project_repos,
     });
     (tool_hub, writer_for_ui, crons_usecase)
 }
@@ -752,11 +760,15 @@ async fn run(
     // Исполнители и роутер «проект → executor» (#1203)
     let clock = Arc::new(clock::SystemClock);
     let sessions = build_sessions(&cfg, &secrets, clock.clone())?;
-    // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269)
-    let prs = Arc::new(prgate::RoutedPrGateway::new(
+    // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269);
+    // кэш проб (#2439) шарится между тиком автомержа и MCP-тулом
+    // pr_status — одна проба на TTL-окно на весь флот.
+    let routed: Arc<dyn uwuwu_usecase::PrGateway> = Arc::new(prgate::RoutedPrGateway::new(
         github::GhPrGateway::new(secrets.gh_token.clone()),
         gitea::GiteaPrGateway::new(secrets.gitea_tokens.clone()),
     ));
+    let prs_cached = Arc::new(uwuwu_usecase::CachedPrGateway::new(routed));
+    let prs: Arc<dyn uwuwu_usecase::PrGateway> = prs_cached.clone();
     let state_path = cfg.state_path(&config_path);
     // Бэкенд состояния (#2347 С4): прод (database_url задан) — PostgreSQL
     // server_state с boot-миграцией файла; memory-стенды — прежний JSON.
@@ -934,6 +946,13 @@ async fn run(
             .boards
             .iter()
             .map(|b| (b.project.clone(), b.checkout.clone()))
+            .collect(),
+        prs: prs_cached.clone(),
+        project_repos: plan
+            .boards
+            .iter()
+            .filter(|b| !b.repo.is_empty())
+            .map(|b| (b.project.clone(), b.repo.clone()))
             .collect(),
         cup: plan.policy.cup,
         state: state.clone() as Arc<dyn uwuwu_usecase::CronStateStore>,

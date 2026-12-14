@@ -1,6 +1,7 @@
 use super::inventory::seed_for_screen;
 use egui_kittest::{kittest::Queryable, Harness, SnapshotOptions};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::{Mutex, MutexGuard};
 use uwuwu_ui::{
     api::{Api, MockHandle, Msg},
     app::App,
@@ -221,10 +222,26 @@ pub fn assert_snapshot(harness: &mut Harness<'static, App>, name: &str) {
     snapshot_attempt(harness, name);
 }
 
+static SNAPSHOT_SERIAL_LOCK: Mutex<()> = Mutex::new(());
+
+/// Сериализация создания wgpu-устройств (#2470): параллельные потоки
+/// снимковых бинарей каждый строят собственный harness, а стоковый
+/// lavapipe под параллельным созданием устройств падает SIGSEGV
+/// (documentation-контур последователен и зелён). Захват толерантен
+/// к отравлению: красный пиксель одного теста не красит остальные
+/// каскадом.
+pub fn snapshot_serial_lock() -> MutexGuard<'static, ()> {
+    match SNAPSHOT_SERIAL_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 /// Регрессионный снимок по записи инвентаря (#2391, S2): имя, размер
 /// и сид — из `inventory.toml`, собственного сидирования в тестах
 /// не остаётся.
 pub fn run_snapshot_by_id(id: &str) {
+    let _serial_guard = snapshot_serial_lock();
     let entry = super::inventory_entries()
         .into_iter()
         .find(|e| e.id == id)

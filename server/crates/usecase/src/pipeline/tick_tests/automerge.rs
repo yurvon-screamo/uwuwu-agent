@@ -226,9 +226,10 @@ async fn automerge_merge_failure_bounces_with_counter() {
 
 /// Гонка мержа (#2440, инстанс #2425): первая проба — зелёный Open,
 /// merge-API отвечает 405 «already in progress», перепроба видит
-/// Merged — bounce нет, строка остаётся в Review.
+/// `second` — bounce нет, строка остаётся в Review.
 struct RaceProbe {
     calls: std::sync::atomic::AtomicUsize,
+    second: PrState,
 }
 
 #[async_trait]
@@ -247,7 +248,7 @@ impl PrGateway for RaceProbe {
                 base_fresh: true,
             }
         } else {
-            PrState::Merged
+            self.second
         };
         Ok(PrProbe {
             state,
@@ -285,6 +286,7 @@ async fn automerge_merge_race_already_merged_no_bounce() {
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         prs: Arc::new(RaceProbe {
             calls: std::sync::atomic::AtomicUsize::new(0),
+            second: PrState::Merged,
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
@@ -298,6 +300,112 @@ async fn automerge_merge_race_already_merged_no_bounce() {
     let log = board.log.lock().unwrap();
     assert!(
         !log.iter().any(|l| l.contains("status#84")),
+        "статус не тронут: {log:?}"
+    );
+}
+
+/// Тик Review-строки с произвольной пробой (пины #2439: Deferred и
+/// перепроба гонки через кэш).
+fn usecase_with_prs(number: u64, prs: Arc<dyn PrGateway>) -> (TickUseCase, Arc<FakeBoard>) {
+    let mut t = task(number, Status::UserReview);
+    carrier(&mut t, number, true);
+    let board = Arc::new(FakeBoard {
+        rows: vec![t].into(),
+        log: Mutex::default(),
+        comments: vec![],
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    });
+    let sessions: Arc<dyn crate::ports::AgentSessionGateway> = Arc::new(FakeSessions::new());
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions)),
+        prs,
+        clock: Arc::new(FixedClock),
+        state: Arc::new(MemState(Mutex::default())),
+        models: Arc::new(crate::spawn_models::models_fixture()),
+        boot_ms: 0,
+        quota: None,
+    };
+    (u, board)
+}
+
+#[tokio::test]
+async fn automerge_deferred_waits_without_bounce() {
+    // #2439 NFT-3: квотный Deferred — как Pending: строка ждёт reset
+    // в Review, статус и комменты не тронуты, bounce счётчик молчит.
+    let (u, board, _, prs) = usecase(
+        {
+            let mut t = task(90, Status::UserReview);
+            carrier(&mut t, 90, true);
+            vec![t]
+        },
+        PrState::Deferred {
+            reset_epoch: Some(1_800_000_000),
+            retry_after_secs: None,
+        },
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_bounced, 0, "Deferred — не bounce (#2439)");
+    assert_eq!(out.automerge_accepted, 0);
+    assert!(
+        prs.merges.lock().unwrap().is_empty(),
+        "merge-API не зовётся"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter()
+            .any(|l| l.contains("status#90") || l.contains("comment#90=")),
+        "статус и лента не тронуты: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_merge_race_reprobe_deferred_no_bounce() {
+    // #2439: перепроба гонки мержа Deferred — как Pending, не bounce.
+    let (u, board) = usecase_with_prs(
+        91,
+        Arc::new(RaceProbe {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            second: PrState::Deferred {
+                reset_epoch: None,
+                retry_after_secs: Some(300),
+            },
+        }),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_bounced, 0, "гонка + Deferred — не bounce");
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("status#91")),
+        "статус не тронут: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_cached_merge_race_reprobe_is_fresh() {
+    // #2439 Common-1: сквозь CachedPrGateway перепроба #2440 после
+    // отказа мержа обязана дойти до фейка (Merged), а не получить
+    // до-мержевый кэш Open — иначе bounce по ложному «merge failed».
+    let inner = Arc::new(RaceProbe {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        second: PrState::Merged,
+    });
+    let cached = Arc::new(crate::CachedPrGateway::new(inner));
+    let (u, board) = usecase_with_prs(92, cached);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 0,
+        "свежая перепроба Merged — не bounce"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("status#92")),
         "статус не тронут: {log:?}"
     );
 }

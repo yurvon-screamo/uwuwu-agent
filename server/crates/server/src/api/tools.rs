@@ -38,6 +38,14 @@ pub struct ToolHub {
     pub goals: Arc<uwuwu_usecase::GoalsView>,
     /// Вопросы агентов роли задачи (#2007): адресация «строка × роль».
     pub questions: Arc<uwuwu_usecase::QuestionsUseCase>,
+    /// Шлюз проб PR с кэшем (#2439): тот же инстанс, что у тика
+    /// автомержа; `None` — хаб без PR-поверхности (тестовые сборки),
+    /// `pr_status` тогда отказывает громко.
+    pub prs: Option<Arc<uwuwu_usecase::CachedPrGateway>>,
+    /// Карта «проект → repo» из `[[project]].repo` конфига (#2439):
+    /// проекты без repo в карту не попадают, `pr_status` по ним
+    /// отказывает громко с подсказкой fallback.
+    pub project_repos: std::collections::HashMap<String, String>,
 }
 
 /// Дефолтный проект для инструментов без явного project — `[api] default_project` config.toml.
@@ -93,6 +101,7 @@ pub(crate) const NUMBER_ADDRESSED_TOOLS: &[&str] = &[
     "task_body",
     "task_body_section",
     "attachment_put",
+    "pr_status",
 ];
 
 /// Читающие тулы: явное дополнение MUTATION_TOOLS до каталога
@@ -117,6 +126,7 @@ const READ_TOOLS: &[&str] = &[
     "attachment_get",
     "secret_get",
     "secret_list",
+    "pr_status",
 ];
 
 /// Legacy-ключи: читаются хендлерами, в схему не рекламируются —
@@ -770,6 +780,31 @@ pub fn tool_descriptors() -> Value {
                 "project": string("project name (required, no default)")
             }))
         ),
+        tool(
+            "pr_status",
+            "Returns a string: compact one-line JSON PR/CI state for the \
+             row (number) from the server probe — no per-session gh \
+             watchers (#2439). Fields: number, project, pr_url, state \
+             (pending|open|merged|closed|missing|foreign|deferred), \
+             vendor (github|gitea|foreign|none), cached, probed_at \
+             (epoch secs), wait_exhausted; open adds mergeable, \
+             ci_green, base_fresh; deferred adds reset_epoch, \
+             retry_after_secs, reset_text and is NOT a verdict — the \
+             GitHub quota is exhausted, the state is unknown until \
+             reset. vendor=gitea with ci_green=true means the forge \
+             holds the required checks — the factory did not read them \
+             (ADR-112); it is not equal to GitHub-green. wait_secs \
+             (integer 0..=300, default 0 = snapshot): re-probe within \
+             the budget; deferred with reset beyond the budget returns \
+             immediately without wait_exhausted. Probes sit behind a \
+             60s server cache and the shared quota defer gate, so \
+             re-asking is cheap and quota-aware",
+            object(json!({
+                "number": integer("task number (row-id)"),
+                "project": string("project; default uwuwu"),
+                "wait_secs": json!({"type":"integer","description":"optional wait budget 0..=300 secs, default 0 (snapshot — one probe, return immediately); outside — refused"})
+            }))
+        ),
     ])
 }
 
@@ -822,6 +857,7 @@ impl ToolHub {
             "docs_delete" => self.docs_delete(&project, args).await,
             "cron_list" => self.cron_list(args).await,
             "search" => self.search(args).await,
+            "pr_status" => self.pr_status(&project, args).await,
             "session_export" => self.session_export(args).await,
             "task_create" => self.task_create(&project, args).await,
             "task_edit" => self.task_edit(&project, args).await,
@@ -877,6 +913,70 @@ impl ToolHub {
         let out =
             serde_json::to_string(&rows).map_err(|e| format!("task_list: rows serialise: {e}"))?;
         ok_text(out)
+    }
+
+    /// Состояние PR/CI строки серверной пробой (#2439): snapshot по
+    /// умолчанию; `wait_secs` — опциональный бюджет перепроб (канон
+    /// его не предписывает до подтверждения клиентского таймаута MCP).
+    /// `Deferred` с reset за бюджетом возвращается немедленно без
+    /// пометки исчерпания; `Pending` переспрашивается по TTL кэша.
+    async fn pr_status(&self, project: &str, args: &Value) -> Result<Value, String> {
+        use uwuwu_usecase::PrState;
+        let number = need_number(args)?;
+        let wait_secs = parse_wait_secs(args)?;
+        let Some(repo) = self.project_repos.get(project).cloned() else {
+            return Err(format!(
+                "pr_status: project «{project}» has no repo in the server config — \
+                 PR state is unavailable on this surface; use the gh/gt fallback from the canon"
+            ));
+        };
+        let Some(prs) = self.prs.clone() else {
+            return Err("pr_status: PR gateway is not wired in this hub".to_string());
+        };
+        let card = self.tasks.card(project, number).await.map_err(view_err)?;
+        let task = &card.issue.task;
+        let pr_url = task.pr().map(|u| u.as_str());
+        let branch = task.branch().map(|b| b.as_str());
+        let has_branch = branch.is_some();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
+        let mut wait_exhausted = false;
+        let (probe, cached, probed_at) = loop {
+            let (result, was_cached, at) = prs.probe_meta(&repo, pr_url, branch).await;
+            let probe = result.map_err(|e| e.to_string())?;
+            let Some(sleep_for) = deferred_or_pending_wait(probe.state, wait_secs, prs.ttl())
+            else {
+                break (probe, was_cached, at);
+            };
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                wait_exhausted = matches!(probe.state, PrState::Pending);
+                break (probe, was_cached, at);
+            }
+            if sleep_for > remaining {
+                // Ревью-раунд 1 Low-2: финальный частичный сон не
+                // употребляется на пользу (перепроба после него всё
+                // равно упирается в дедлайн, а `probed_at` ответа
+                // стареет на время сна) — возвращаем сразу с честным
+                // `wait_exhausted`; Deferred за бюджетом — без пометки.
+                if matches!(probe.state, PrState::Pending) {
+                    wait_exhausted = true;
+                }
+                break (probe, was_cached, at);
+            }
+            tokio::time::sleep(sleep_for).await;
+        };
+        let vendor = pr_vendor(pr_url, probe.url.as_deref(), has_branch);
+        ok_text(render_pr_status(
+            number,
+            project,
+            &probe,
+            vendor,
+            PrStatusMeta {
+                cached,
+                probed_at,
+                wait_exhausted,
+            },
+        ))
     }
 
     async fn task_get(&self, project: &str, args: &Value) -> Result<Value, String> {
@@ -2403,6 +2503,147 @@ fn optional_number(args: &Value) -> Result<Option<u64>, String> {
     }
 }
 
+/// Бюджет ожидания `pr_status` (#2439): целое 0..=300, дефолт 0
+/// (snapshot); вне диапазона или не целое — громкий отказ.
+fn parse_wait_secs(args: &Value) -> Result<u64, String> {
+    match args.get("wait_secs") {
+        None | Some(Value::Null) => Ok(0),
+        Some(v) => v
+            .as_u64()
+            .filter(|w| *w <= 300)
+            .ok_or_else(|| "wait_secs must be an integer in 0..=300".to_string()),
+    }
+}
+
+/// Сколько спать до перепробы внутри бюджета `pr_status` (#2439):
+/// Pending — TTL кэша; Deferred с reset — до reset; Deferred с
+/// retry-after — эти секунды. Snapshot (wait_secs=0) — никогда.
+fn deferred_or_pending_wait(
+    state: uwuwu_usecase::PrState,
+    wait_secs: u64,
+    ttl: std::time::Duration,
+) -> Option<std::time::Duration> {
+    use uwuwu_usecase::PrState;
+    if wait_secs == 0 {
+        return None;
+    }
+    match state {
+        PrState::Pending => Some(ttl),
+        PrState::Deferred {
+            reset_epoch: Some(epoch),
+            ..
+        } => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            let remain = epoch - now;
+            (remain > 0).then(|| std::time::Duration::from_secs(remain as u64))
+        }
+        PrState::Deferred {
+            retry_after_secs: Some(secs),
+            ..
+        } => Some(std::time::Duration::from_secs(secs)),
+        _ => None,
+    }
+}
+
+/// Вендор ответа `pr_status` (#2439): строгий парс probe.url/ячейки
+/// теми же функциями роутера; веточная проба без URL — github,
+/// отсутствие PR — none.
+fn pr_vendor(cell_url: Option<&str>, probe_url: Option<&str>, has_branch: bool) -> &'static str {
+    let url = probe_url.or(cell_url).filter(|u| !u.is_empty());
+    if let Some(u) = url {
+        if crate::gitea::parse_gitea_pr_url(u).is_some() {
+            return "gitea";
+        }
+        if crate::github::parse_pr_url(u).is_some() {
+            return "github";
+        }
+        if uwuwu_domain::PrUrl::parse(u).is_some_and(|x| x.is_pull()) {
+            return "foreign";
+        }
+    }
+    if has_branch {
+        "github"
+    } else {
+        "none"
+    }
+}
+
+/// Метаданные пробы для рендера `pr_status` (#2439).
+struct PrStatusMeta {
+    cached: bool,
+    probed_at: i64,
+    wait_exhausted: bool,
+}
+
+/// Рендер ответа `pr_status` (#2439): компактный JSON одной строкой.
+/// Матрица полей Deferred — по классам отказа; пустой обоих полей
+/// вариант деградирует в текст, а не падает.
+fn render_pr_status(
+    number: u64,
+    project: &str,
+    probe: &uwuwu_usecase::PrProbe,
+    vendor: &str,
+    meta: PrStatusMeta,
+) -> String {
+    let PrStatusMeta {
+        cached,
+        probed_at,
+        wait_exhausted,
+    } = meta;
+    use uwuwu_usecase::PrState;
+    let state_name = match probe.state {
+        PrState::Missing => "missing",
+        PrState::Foreign => "foreign",
+        PrState::Pending => "pending",
+        PrState::Deferred { .. } => "deferred",
+        PrState::Open { .. } => "open",
+        PrState::Merged => "merged",
+        PrState::Closed => "closed",
+    };
+    let mut out = json!({
+        "number": number,
+        "project": project,
+        "pr_url": probe.url,
+        "state": state_name,
+        "vendor": vendor,
+        "cached": cached,
+        "probed_at": probed_at,
+        "wait_exhausted": wait_exhausted,
+    });
+    let obj = out.as_object_mut().expect("object");
+    match probe.state {
+        PrState::Open {
+            mergeable,
+            ci_green,
+            base_fresh,
+        } => {
+            obj.insert("mergeable".into(), json!(mergeable));
+            obj.insert("ci_green".into(), json!(ci_green));
+            obj.insert("base_fresh".into(), json!(base_fresh));
+        }
+        PrState::Deferred {
+            reset_epoch,
+            retry_after_secs,
+        } => {
+            obj.insert("reset_epoch".into(), json!(reset_epoch));
+            obj.insert("retry_after_secs".into(), json!(retry_after_secs));
+            let text = match (reset_epoch, retry_after_secs) {
+                (Some(epoch), _) => crate::gherr::format_reset(epoch, chrono::Utc::now()),
+                (None, Some(secs)) => format!(
+                    "retry after {secs}s ({})",
+                    uwuwu_usecase::humanize_retry_secs(secs)
+                ),
+                (None, None) => "deferred, reset unknown".to_string(),
+            };
+            obj.insert("reset_text".into(), json!(text));
+        }
+        _ => {}
+    }
+    serde_json::to_string(&out).unwrap_or_default()
+}
+
 /// Квитанция секционной правки для агента: исход + длины было/стало по
 /// телу и по секции (#1409: сверка без второго GET) + новое тело
 /// (хэш/размер). Компактно — полное тело не возвращается (сознательное
@@ -2795,7 +3036,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 34, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -2901,7 +3142,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 33, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 34, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);
@@ -2916,6 +3157,106 @@ mod tests {
                 "имя {name} из списков вне каталога дескрипторов"
             );
         }
+    }
+
+    fn meta(cached: bool, wait_exhausted: bool) -> PrStatusMeta {
+        PrStatusMeta {
+            cached,
+            probed_at: 1_700_000_000,
+            wait_exhausted,
+        }
+    }
+
+    #[test]
+    fn pr_status_render_carries_deferred_matrix_and_gitea_vendor() {
+        // #2439: Deferred с reset — epoch в поле и абсолют в тексте;
+        // Deferred с retry — секунды и humanize-форма; пустой вариант
+        // деградирует в текст, а не падает. Open на Gitea-URL несёт
+        // vendor=gitea рядом с ci_green=true (ADR-112, не GitHub-зелёный).
+        use uwuwu_usecase::{PrProbe, PrState};
+        let reset = PrProbe {
+            state: PrState::Deferred {
+                reset_epoch: Some(1_800_000_000),
+                retry_after_secs: None,
+            },
+            url: Some("https://github.com/o/r/pull/5".into()),
+        };
+        let text = render_pr_status(5, "uwuwu", &reset, "github", meta(false, false));
+        let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+        assert_eq!(v["state"], "deferred");
+        assert_eq!(v["reset_epoch"], json!(1_800_000_000));
+        assert!(v["retry_after_secs"].is_null(), "{text}");
+        assert!(v["reset_text"].as_str().unwrap().contains("UTC"), "{text}");
+        assert_eq!(v["vendor"], "github");
+
+        let retry = PrProbe {
+            state: PrState::Deferred {
+                reset_epoch: None,
+                retry_after_secs: Some(7200),
+            },
+            url: None,
+        };
+        let text = render_pr_status(5, "uwuwu", &retry, "github", meta(false, false));
+        let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+        assert!(v["reset_epoch"].is_null(), "{text}");
+        assert_eq!(v["retry_after_secs"], json!(7200));
+        assert!(
+            v["reset_text"]
+                .as_str()
+                .unwrap()
+                .contains("retry after 7200s"),
+            "{text}"
+        );
+
+        let empty = PrProbe {
+            state: PrState::Deferred {
+                reset_epoch: None,
+                retry_after_secs: None,
+            },
+            url: None,
+        };
+        let text = render_pr_status(5, "uwuwu", &empty, "none", meta(true, true));
+        let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+        assert_eq!(v["reset_text"], "deferred, reset unknown");
+        assert_eq!(v["cached"], json!(true));
+        assert_eq!(v["wait_exhausted"], json!(true));
+
+        let gitea = PrProbe {
+            state: PrState::Open {
+                mergeable: true,
+                ci_green: true,
+                base_fresh: true,
+            },
+            url: Some("https://git.example.invalid/o/r/pulls/7".into()),
+        };
+        let vendor = pr_vendor(gitea.url.as_deref(), gitea.url.as_deref(), true);
+        assert_eq!(vendor, "gitea");
+        let text = render_pr_status(7, "p", &gitea, vendor, meta(false, false));
+        let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+        assert_eq!(v["vendor"], "gitea");
+        assert_eq!(v["ci_green"], json!(true));
+        assert_eq!(v["mergeable"], json!(true));
+    }
+
+    #[test]
+    fn pr_status_wait_secs_range_and_vendor_fallbacks() {
+        // #2439: wait_secs 0..=300 дефолт 0; вендор веточной пробы без
+        // URL — github, без PR и ветки — none, чужая PR-форма — foreign.
+        assert_eq!(parse_wait_secs(&json!({})).unwrap(), 0);
+        assert_eq!(parse_wait_secs(&json!({ "wait_secs": 300 })).unwrap(), 300);
+        assert!(parse_wait_secs(&json!({ "wait_secs": 301 })).is_err());
+        assert!(parse_wait_secs(&json!({ "wait_secs": -1 })).is_err());
+        assert!(parse_wait_secs(&json!({ "wait_secs": "32" })).is_err());
+        assert_eq!(pr_vendor(None, None, true), "github");
+        assert_eq!(pr_vendor(None, None, false), "none");
+        assert_eq!(
+            pr_vendor(Some("https://ghe.example.com/o/r/pull/5"), None, false),
+            "foreign"
+        );
+        assert_eq!(
+            pr_vendor(None, Some("https://github.com/o/r/pull/5"), false),
+            "github"
+        );
     }
 
     #[test]
