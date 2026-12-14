@@ -1,12 +1,14 @@
 //! Модалки (#2370): единым chrome `modal_window`, поля — `labelled_by`.
 
 use super::app::{
-    enum_combo_w, App, ComboCfg, SaveKind, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS,
-    PRIORITY_OPTIONS,
+    enum_combo_w, App, ComboCfg, SaveKind, TaskMode, COMPLEXITY_OPTIONS, DEPTH_OPTIONS,
+    KIND_OPTIONS, PRIORITY_OPTIONS,
 };
 use crate::fields::{
     enum_field, field, panel_checkbox, text_combo, text_field, EnumFieldCfg, TextFieldCfg,
 };
+use crate::theme;
+use egui::RichText;
 use crate::widgets;
 
 impl App {
@@ -27,16 +29,15 @@ impl App {
         if !self.new_task.open {
             return;
         }
-        // direct/draft несовместимы с не-полной глубиной (#2372).
-        if self.new_task.direct || self.new_task.draft {
+        // Прямой/черновик режимы несовместимы с не-полной глубиной (#2372).
+        if self.new_task.mode != TaskMode::Normal {
             self.new_task.depth = "full".into();
         }
-        let depth_on = !(self.new_task.direct || self.new_task.draft);
-        // Занятость attach-полей блокирует сабмит (ревью Common-1):
+        let depth_on = self.new_task.mode == TaskMode::Normal;
+        // Занятость attach-поля блокирует сабмит (ревью Common-1):
         // иначе ids ещё пуст, а модалка уже закрылась с потерей вложения.
         let can_create = !self.new_task.title.trim().is_empty()
-            && !self.new_task.attach_statement.is_busy()
-            && !self.new_task.attach_result.is_busy();
+            && !self.new_task.attach_statement.is_busy();
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::NewStatement);
         let outcome = widgets::modal_window(
             ctx,
@@ -99,40 +100,27 @@ impl App {
                         },
                         &mut self.new_task.complexity,
                     );
+                    // Автомерж — чекбокс в строке сложности (S6 #2508).
                     field(&mut cols[1], "Автомерж", |ui, lab| {
-                        let mut am = if self.new_task.automerge {
-                            "да"
-                        } else {
-                            "нет"
-                        }
-                        .to_string();
-                        let w = ui.available_width();
-                        enum_combo_w(
-                            ui,
-                            ComboCfg {
-                                id: "new_task_automerge",
-                                width: w,
-                                label_id: Some(lab),
-                            },
-                            &mut am,
-                            &[("да", "да"), ("нет", "нет")],
-                        );
-                        self.new_task.automerge = am == "да";
+                        let resp = ui
+                            .checkbox(&mut self.new_task.automerge, "")
+                            .labelled_by(lab)
+                            .accessible_name("Автомерж");
+                        resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                     });
                 });
-                ui.columns(2, |cols| {
-                    panel_checkbox(
-                        &mut cols[0],
-                        &mut self.new_task.direct,
-                        "Прямая задача (сразу в работе)",
-                    );
-                    panel_checkbox(
-                        &mut cols[1],
-                        &mut self.new_task.draft,
-                        "Черновик (вне пайплайна до подъёма владельцем)",
-                    );
-                });
+                // Режим постановки — взаимоисключающие радио-карточки (S6 #2508).
+                widgets::field_label(ui, "Режим постановки");
+                ui.add_space(4.0);
+                mode_cards(ui, &mut self.new_task.mode);
                 ui.add_space(12.0);
+                ui.label(
+                    RichText::new("ВЛОЖЕНИЯ К ПОСТАНОВКЕ")
+                        .monospace()
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
+                ui.add_space(4.0);
                 field(ui, "Постановка", |ui, _lab| {
                     crate::attach::attach_field_widget(
                         ui,
@@ -150,23 +138,8 @@ impl App {
                         },
                     );
                 });
-                field(ui, "Итог", |ui, _lab| {
-                    crate::attach::attach_field_widget(
-                        ui,
-                        &mut self.new_task.result,
-                        &mut self.new_task.attach_result,
-                        &mut self.attach_focus,
-                        crate::attach::AttachTarget::NewResult,
-                        &attach_ctx,
-                        crate::attach::AttachFieldCfg {
-                            hint: "Необязательный итог или ожидаемый результат",
-                            rows: 3,
-                            height: Some(90.0),
-                            mono: false,
-                            attach_button: true,
-                        },
-                    );
-                });
+                // Поля «Итог» при создании нет (S6 #2508): создаётся
+                // пустым, заполняется на карточке задачи.
             },
             |ui, out| {
                 widgets::modal_footer(
@@ -184,9 +157,8 @@ impl App {
         );
         if outcome.primary && can_create {
             self.save_pending = Some(SaveKind::NewTask);
-            let mut payload = serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.direct, "draft": self.new_task.draft });
-            let mut ids = self.new_task.attach_statement.ids();
-            ids.extend(self.new_task.attach_result.ids());
+            let mut payload = serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.mode == TaskMode::Direct, "draft": self.new_task.mode == TaskMode::Draft });
+            let ids = self.new_task.attach_statement.ids();
             if !ids.is_empty() {
                 payload["attachment_ids"] = serde_json::json!(ids);
             }
@@ -656,5 +628,74 @@ impl App {
             }
             self.api.spawn_send(self.tx(), "POST".into(), path, payload);
         }
+    }
+}
+
+/// Радио-карточки режима постановки (S6 #2508): выбранная —
+/// мятная точка и рамка, доступные имена прежних чекбоксов
+/// сохранены для сценарных шагов модалки.
+fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
+    let cards: [(TaskMode, &str, &str, &str); 3] = [
+        (TaskMode::Normal, "Обычная", "полный пайплайн", "Обычная задача"),
+        (
+            TaskMode::Direct,
+            "Прямая",
+            "сразу в работу",
+            "Прямая задача (сразу в работе)",
+        ),
+        (
+            TaskMode::Draft,
+            "Черновик",
+            "вне пайплайна до подъёма владельцем",
+            "Черновик (вне пайплайна до подъёма владельцем)",
+        ),
+    ];
+    // На узкой модалке карточки стеком: три в ряд шире клампа окна.
+    let narrow = ui.available_width() < 400.0;
+    let mut render = |ui: &mut egui::Ui, value: &TaskMode, title: &str, subtitle: &str, accessible: &str| {
+            let selected = *mode == *value;
+            let stroke_c = if selected { theme::MINT } else { theme::BORDER };
+            let frame = egui::Frame::new()
+                .fill(theme::alpha(theme::SURFACE_LOW, 190))
+                .stroke(egui::Stroke::new(1.0, stroke_c))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let dot = if selected { "●" } else { "○" };
+                        let dot_c = if selected { theme::MINT } else { theme::TEXT_DIM };
+                        ui.label(RichText::new(dot).color(dot_c));
+                        let resp = ui
+                            .selectable_label(
+                                false,
+                                RichText::new(title).strong().color(theme::TEXT),
+                            )
+                            .accessible_name(accessible);
+                        if resp.clicked() {
+                            *mode = *value;
+                        }
+                    });
+                    // Подзаголовок переносится по ширине карточки:
+                    // иначе длинный текст растягивал окно за кламп (320pt).
+                    crate::widgets::wrap_label(
+                        ui,
+                        RichText::new(subtitle).small().color(theme::TEXT_DIM),
+                    );
+                });
+            if frame.response.interact(egui::Sense::click()).clicked() {
+                *mode = *value;
+            }
+    };
+    if narrow {
+        for (value, title, subtitle, accessible) in &cards {
+            render(ui, value, title, subtitle, accessible);
+            ui.add_space(6.0);
+        }
+    } else {
+        ui.columns(3, |cols| {
+            for (i, (value, title, subtitle, accessible)) in cards.iter().enumerate() {
+                render(&mut cols[i], value, title, subtitle, accessible);
+            }
+        });
     }
 }

@@ -121,6 +121,15 @@ pub(crate) struct ConnectionModal {
     pub(crate) redirect_uris: String,
     pub(crate) scopes: String,
 }
+/// Режим постановки новой задачи (S6 #2508): один enum вместо
+/// пары флагов direct/draft; в payload маппится прежними полями.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum TaskMode {
+    Normal,
+    Direct,
+    Draft,
+}
+
 pub(crate) struct NewTaskModal {
     pub(crate) attach_statement: crate::attach::AttachState,
     pub(crate) attach_result: crate::attach::AttachState,
@@ -133,8 +142,7 @@ pub(crate) struct NewTaskModal {
     pub(crate) priority: String,
     pub(crate) complexity: String,
     pub(crate) automerge: bool,
-    pub(crate) direct: bool,
-    pub(crate) draft: bool,
+    pub(crate) mode: TaskMode,
 }
 
 pub(crate) struct GoalModal {
@@ -395,8 +403,7 @@ impl App {
                 priority: "medium".into(),
                 complexity: "regular".into(),
                 automerge: true,
-                direct: false,
-                draft: false,
+                mode: TaskMode::Normal,
             },
             goal_modal: GoalModal {
                 attach: Default::default(),
