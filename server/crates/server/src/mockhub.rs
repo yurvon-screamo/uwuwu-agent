@@ -833,7 +833,7 @@ impl TaskBoardRepo for MemoryHub {
         number: u64,
         body: &str,
     ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
-        self.post_comment_in_channel(number, body, uwuwu_usecase::CommentChannel::System)
+        self.post_comment_in_channel(number, body, uwuwu_usecase::CommentChannel::System, None)
             .await
     }
 
@@ -842,6 +842,7 @@ impl TaskBoardRepo for MemoryHub {
         number: u64,
         body: &str,
         channel: uwuwu_usecase::CommentChannel,
+        actor: Option<&str>,
     ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
         // Fault-режим phantom-записей (#1331): «успех» со стандартным id,
         // состояние носителя не меняется — контрольное чтение юзкейса
@@ -863,7 +864,7 @@ impl TaskBoardRepo for MemoryHub {
                 .unwrap_or_default()
                 .as_millis() as u64;
             state.comments.entry(number).or_default().push(CommentRef {
-                actor_kind: "agent".to_string(),
+                actor_kind: actor.unwrap_or("agent").to_string(),
                 channel,
 
                 id: id.clone(),

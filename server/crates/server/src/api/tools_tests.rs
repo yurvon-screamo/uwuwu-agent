@@ -2809,6 +2809,42 @@ async fn mock_comments_window_beyond_first_hundred() {
     );
 }
 
+/// #2546: коммент с сессией в dev-слоте штампуется actor_kind роли
+/// слота («developer»), а не абстрактным «agent» — из этого штампа
+/// UI рисует подпись роли автора.
+#[tokio::test]
+async fn task_comment_with_session_stamps_slot_actor() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: actor stamp", "## П\n\nx.\n").await;
+    let session = "ses_actor2546";
+    call(
+        &tools,
+        "task_claim",
+        json!({ "number": number, "session": session }),
+    )
+    .await
+    .expect("заявка dev-слота");
+    call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "по сессии слота", "session": session }),
+    )
+    .await
+    .expect("коммент с сессией");
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_channel": "dev" }),
+    )
+    .await
+    .expect("карточка dev");
+    assert!(card.contains("по сессии слота"), "{card}");
+    assert!(
+        card.contains("actor: developer"),
+        "штамп роли слота: {card}"
+    );
+}
+
 /// #2399 UC-4: каналы комментариев сквозь MCP — явный канал пишется,
 /// ответ наследует канал цели, без канала — пользовательский,
 /// фильтр task_get режет ленту по каналу, мусор/system/чужой парный
@@ -2935,6 +2971,7 @@ async fn task_comment_channels_filter_and_defaults() {
             number,
             "чужой парный коммент",
             uwuwu_usecase::CommentChannel::Test,
+            None,
         )
         .await
         .expect("чужой коммент напрямую в носитель");

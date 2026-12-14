@@ -21,6 +21,24 @@ pub enum Agent {
     AnalystReviewer,
 }
 
+impl Slot {
+    /// actor_kind комментария сессии слота (#2546): строка, которую UI
+    /// показывает ролью автора (actor_label в ui). Design-слот — «design»
+    /// (дизайнерская сессия стадии), не «developer» агента конвейера:
+    /// пара канала Design = дизайнер+план-ревьюер, и штамповка обязана
+    /// различать их для владельца.
+    pub fn actor_kind(self) -> &'static str {
+        match self {
+            Slot::Design => "design",
+            Slot::Dev => "developer",
+            Slot::PlanReview => "plan-reviewer",
+            Slot::ResultReview => "code-quality-reviewer",
+            Slot::Test => "tester",
+            Slot::TestReview => "test-reviewer",
+        }
+    }
+}
+
 impl Agent {
     /// Жёсткая привязка слот стадии → агент (канон конвейера).
     /// #1300: Design/Dev пинятся на явного developer — опора на
