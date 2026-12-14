@@ -49,6 +49,242 @@ pub fn icon_button(ui: &mut egui::Ui, delete: bool, name: &str) -> bool {
     clicked
 }
 
+/// Глаз поля пароля экрана входа (S3 #2508): миндаль + зрачок,
+/// скрытое состояние — диагональ. Клик переключает показ.
+pub fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), Sense::click());
+    let resp = resp.accessible_name("Показать или скрыть пароль");
+    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if resp.hovered() {
+        theme::TEXT
+    } else {
+        theme::TEXT_DIM
+    };
+    let stroke = Stroke::new(1.3, color);
+    let p = ui.painter();
+    let c = rect.center();
+    let w = 9.0;
+    let h = 5.5;
+    p.line_segment(
+        [Pos2::new(c.x - w, c.y), Pos2::new(c.x - w * 0.4, c.y - h)],
+        stroke,
+    );
+    p.line_segment(
+        [
+            Pos2::new(c.x - w * 0.4, c.y - h),
+            Pos2::new(c.x + w * 0.4, c.y - h),
+        ],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(c.x + w * 0.4, c.y - h), Pos2::new(c.x + w, c.y)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(c.x + w, c.y), Pos2::new(c.x + w * 0.4, c.y + h)],
+        stroke,
+    );
+    p.line_segment(
+        [
+            Pos2::new(c.x + w * 0.4, c.y + h),
+            Pos2::new(c.x - w * 0.4, c.y + h),
+        ],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(c.x - w * 0.4, c.y + h), Pos2::new(c.x - w, c.y)],
+        stroke,
+    );
+    p.circle_stroke(c, 2.6, stroke);
+    if !shown {
+        p.line_segment(
+            [
+                Pos2::new(c.x - w - 1.0, c.y + h + 1.0),
+                Pos2::new(c.x + w + 1.0, c.y - h - 1.0),
+            ],
+            stroke,
+        );
+    }
+    resp.clicked()
+}
+
+/// Кнопка выхода эталона (#2508 S2): иконка logout пейтером
+/// (дверь + стрелка наружу) и, на широкой шапке, текст «Выйти»;
+/// компактная форма — только иконка (мобильная первая строка).
+pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
+    // Ширина подписи 14pt ≈ 44px; точный замер шрифта в egui 0.37
+    // требует mutable-доступ к Fonts, которого у Ui нет.
+    let text_w = if compact { 0.0 } else { 44.0 };
+    let w = 18.0 + if compact { 0.0 } else { 6.0 + text_w };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::click());
+    let resp = resp.accessible_name("Выйти");
+    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if resp.hovered() {
+        theme::TEXT
+    } else {
+        theme::TEXT_DIM
+    };
+    let stroke = Stroke::new(1.3, color);
+    let p = ui.painter();
+    let x = rect.left() + 2.0;
+    let y = rect.top() + 4.0;
+    // Дверной проём: левая стойка и верх/низ короче стены справа.
+    p.line_segment([Pos2::new(x, y), Pos2::new(x, y + 14.0)], stroke);
+    p.line_segment([Pos2::new(x, y), Pos2::new(x + 9.0, y)], stroke);
+    p.line_segment(
+        [Pos2::new(x, y + 14.0), Pos2::new(x + 9.0, y + 14.0)],
+        stroke,
+    );
+    // Стрелка наружу: древко и наконечник.
+    p.line_segment(
+        [Pos2::new(x + 5.0, y + 7.0), Pos2::new(x + 16.0, y + 7.0)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(x + 12.0, y + 3.0), Pos2::new(x + 16.0, y + 7.0)],
+        stroke,
+    );
+    p.line_segment(
+        [Pos2::new(x + 12.0, y + 11.0), Pos2::new(x + 16.0, y + 7.0)],
+        stroke,
+    );
+    if !compact {
+        p.text(
+            Pos2::new(x + 22.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "Выйти",
+            egui::FontId::proportional(14.0),
+            color,
+        );
+    }
+    resp.clicked()
+}
+
+/// Шеврон дерева вики (S9 #2508): глифы ▸/▾ в UI-шрифте отсутствуют
+/// (тофу на снимке) — две линии пейтером, клик — Sense::click.
+pub fn chevron_button(ui: &mut egui::Ui, expanded: bool, name: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 16.0), Sense::click());
+    let resp = resp.accessible_name(name);
+    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let stroke = Stroke::new(1.3, theme::TEXT_DIM);
+    let p = ui.painter();
+    let c = rect.center();
+    if expanded {
+        p.line_segment(
+            [Pos2::new(c.x - 4.0, c.y - 2.0), Pos2::new(c.x, c.y + 2.5)],
+            stroke,
+        );
+        p.line_segment(
+            [Pos2::new(c.x, c.y + 2.5), Pos2::new(c.x + 4.0, c.y - 2.0)],
+            stroke,
+        );
+    } else {
+        p.line_segment(
+            [Pos2::new(c.x - 2.0, c.y - 4.0), Pos2::new(c.x + 2.5, c.y)],
+            stroke,
+        );
+        p.line_segment(
+            [Pos2::new(c.x + 2.5, c.y), Pos2::new(c.x - 2.0, c.y + 4.0)],
+            stroke,
+        );
+    }
+    resp.clicked()
+}
+
+/// Иконка ключа OAuth-клиента (S11 #2508): кольцо и стержень с
+/// бородкой тонкими штрихами.
+pub fn key_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.5 * unit.max(0.6), theme::MINT);
+    let p = ui.painter();
+    p.circle_stroke(at(7.5, 7.5), 4.2 * unit, stroke);
+    p.line_segment([at(10.5, 10.5), at(20.0, 20.0)], stroke);
+    p.line_segment([at(16.5, 16.5), at(19.5, 13.5)], stroke);
+    p.line_segment([at(18.5, 18.5), at(21.0, 16.0)], stroke);
+}
+
+/// Шеврон пейтером без клика (L4 раунда 2): декоративная стрелка
+/// рядом с кнопкой; глифы шевронов в пропорциональном шрифте — тофу.
+pub fn chevron_icon(ui: &mut egui::Ui, size: f32, up: bool) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.6 * unit.max(0.6), theme::TEXT_DIM);
+    let p = ui.painter();
+    if up {
+        p.line_segment([at(5.0, 14.0), at(12.0, 8.0)], stroke);
+        p.line_segment([at(12.0, 8.0), at(19.0, 14.0)], stroke);
+    } else {
+        p.line_segment([at(5.0, 10.0), at(12.0, 16.0)], stroke);
+        p.line_segment([at(12.0, 16.0), at(19.0, 10.0)], stroke);
+    }
+}
+
+/// Иконка папки дерева вики (S9 #2508): корпус с язычком сверху
+/// тонкими штрихами, как остальные пейтер-иконки макета.
+pub fn folder_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), theme::SKY);
+    let p = ui.painter();
+    p.line_segment([at(3.0, 11.0), at(21.0, 11.0)], stroke);
+    p.line_segment([at(3.0, 8.0), at(10.0, 8.0)], stroke);
+    p.line_segment([at(10.0, 8.0), at(12.0, 11.0)], stroke);
+    p.line_segment([at(3.0, 8.0), at(3.0, 19.0)], stroke);
+    p.line_segment([at(21.0, 11.0), at(21.0, 19.0)], stroke);
+    p.line_segment([at(3.0, 19.0), at(21.0, 19.0)], stroke);
+}
+
+/// Иконка файла документа дерева вики (S9 #2508): лист с загнутым
+/// уголком тонкими штрихами.
+pub fn file_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), theme::TEXT_DIM);
+    let p = ui.painter();
+    p.line_segment([at(6.0, 3.0), at(15.0, 3.0)], stroke);
+    p.line_segment([at(15.0, 3.0), at(18.0, 6.0)], stroke);
+    p.line_segment([at(18.0, 6.0), at(18.0, 21.0)], stroke);
+    p.line_segment([at(18.0, 21.0), at(6.0, 21.0)], stroke);
+    p.line_segment([at(6.0, 21.0), at(6.0, 3.0)], stroke);
+    p.line_segment([at(15.0, 3.0), at(15.0, 6.0)], stroke);
+    p.line_segment([at(15.0, 6.0), at(18.0, 6.0)], stroke);
+}
+
+/// Галочка активного пункта (S4 #2508): глифа ✓ в UI-шрифте нет —
+/// два штриха пейтером, как остальные пиктограммы макета.
+pub fn check_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.8 * unit.max(0.6), theme::MINT);
+    let p = ui.painter();
+    p.line_segment([at(4.0, 13.0), at(10.0, 19.0)], stroke);
+    p.line_segment([at(10.0, 19.0), at(20.0, 5.0)], stroke);
+}
+
+/// Иконка монитора узла проекта (S4 #2508): экран с подставкой
+/// тонкими штрихами у названия проекта вместо синей пилюли.
+pub fn monitor_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), theme::TEXT_DIM);
+    let p = ui.painter();
+    p.rect_stroke(
+        egui::Rect::from_min_max(at(3.0, 4.0), at(21.0, 16.0)),
+        egui::CornerRadius::same(1),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    p.line_segment([at(12.0, 16.0), at(12.0, 20.0)], stroke);
+    p.line_segment([at(8.0, 20.0), at(16.0, 20.0)], stroke);
+}
+
 /// Иконка устройства макета (#2415): стек серверных блоков тонкими
 /// штрихами (аналог dns в макете); размер — вызывающий (строка/пустое
 /// состояние). Пейтер, а не шрифтовая пиктограмма (гарантии глифа нет).
@@ -130,7 +366,7 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let p = ui.painter();
     p.rect(
         rect,
-        CornerRadius::same(6),
+        CornerRadius::same(4),
         fill,
         Stroke::new(1.0, border_c),
         egui::StrokeKind::Inside,

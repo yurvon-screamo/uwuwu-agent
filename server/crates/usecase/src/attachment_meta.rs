@@ -49,4 +49,13 @@ impl AttachmentMeta {
     pub fn is_free(&self) -> bool {
         self.task_number.is_none() && self.comment_id.is_none()
     }
+
+    /// Кандидат GC (#2484): старше порога И (висячее — без задачи и
+    /// комментария, в любом состоянии — ИЛИ `pending` — резерв без
+    /// confirm, чья строка привязки видимого контента не несёт).
+    /// Готовое связанное вложение не тронуто никогда.
+    pub fn is_gc_candidate(&self, cutoff_ms: i64) -> bool {
+        self.created_ms.is_some_and(|created| created < cutoff_ms)
+            && (self.is_free() || self.state == AttachmentState::Pending)
+    }
 }

@@ -42,7 +42,9 @@ impl PostgresBoard {
     /// только проверка существования, без события (#2415 ревью).
     /// Выключение занятого устройства — отказ DEVICE_IN_USE (#2475).
     pub async fn edit_device(&self, id: i64, edit: &DeviceEdit<'_>) -> UsecaseResult<bool> {
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(self.pool(), "board.fields_device_routes")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let Some((was_default, _)) = device_state(&tx, id).await? else {
@@ -124,7 +126,9 @@ impl PostgresBoard {
     /// Жёсткое отключение (#2415): занятое устройство (привязки или
     /// дефолт) отказом DEVICE_IN_USE — сначала переназначить (#2475).
     pub async fn delete_device(&self, id: i64) -> UsecaseResult<bool> {
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(self.pool(), "board.fields_device_routes")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         if device_state(&tx, id).await?.is_some_and(occupied) {

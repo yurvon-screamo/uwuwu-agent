@@ -188,6 +188,15 @@ pub struct ProjectRow {
     pub description: String,
     #[serde(default)]
     pub device: Option<String>,
+    /// Метрики карточки (S4 #2508, серверный агрегат К4).
+    #[serde(default)]
+    pub needs_attention_count: i64,
+    #[serde(default)]
+    pub in_work_count: i64,
+    #[serde(default)]
+    pub total_count: i64,
+    #[serde(default)]
+    pub last_activity_ms: Option<i64>,
 }
 
 impl ProjectRow {
@@ -196,7 +205,51 @@ impl ProjectRow {
             name: name.to_string(),
             description: String::new(),
             device: None,
+            needs_attention_count: 0,
+            in_work_count: 0,
+            total_count: 0,
+            last_activity_ms: None,
         }
+    }
+}
+
+/// Человекочитаемая давность активности карточки проекта (S4 #2508):
+/// «только что» / «N мин назад» / «N ч назад» / «N дн назад» с
+/// округлением до целой единицы; None при отсутствии метки времени.
+pub fn relative_ru(last_ms: i64, now_ms: i64) -> Option<String> {
+    if last_ms <= 0 {
+        return None;
+    }
+    let diff_s = ((now_ms - last_ms) / 1000).max(0);
+    if diff_s < 45 {
+        return Some("только что".into());
+    }
+    if diff_s < 3599 {
+        let m = ((diff_s + 30) / 60).max(1);
+        return Some(format!("{m} мин назад"));
+    }
+    if diff_s < 86399 {
+        let h = ((diff_s + 1800) / 3600).max(1);
+        return Some(format!("{h} ч назад"));
+    }
+    let d = ((diff_s + 43200) / 86400).max(1);
+    Some(format!("{d} дн назад"))
+}
+
+/// Текущее время в мс эпохи (подпись давности карточки проекта).
+/// #2520: на wasm32-unknown-unknown SystemTime::now() паникует —
+/// время только через JS Date (паттерн dt_parts в widgets.rs).
+pub fn now_ms() -> i64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() as i64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
     }
 }
 
@@ -341,6 +394,11 @@ pub struct CronRow {
     pub name: String,
     pub title: String,
     pub schedule: String,
+    /// Русская подпись расписания сервера (S8 #2508, К5).
+    #[serde(default)]
+    pub schedule_ru: String,
+    #[serde(default)]
+    pub active: bool,
     pub project: String,
     pub agent: Option<String>,
     pub last_fire_ms: Option<i64>,
@@ -585,6 +643,10 @@ pub fn parse_projects(v: &Value) -> Vec<ProjectRow> {
                         name: name.to_string(),
                         description: p["description"].as_str().unwrap_or("").to_string(),
                         device: p["device"].as_str().map(str::to_string),
+                        needs_attention_count: p["needs_attention_count"].as_i64().unwrap_or(0),
+                        in_work_count: p["in_work_count"].as_i64().unwrap_or(0),
+                        total_count: p["total_count"].as_i64().unwrap_or(0),
+                        last_activity_ms: p["last_activity_ms"].as_i64(),
                     })
                 })
                 .collect()
@@ -736,16 +798,41 @@ pub fn connection_error_text(err: &str) -> String {
             .filter(|e| e != "oauth unavailable")
             .unwrap_or_else(|| "Контур OAuth на этом сервере недоступен.".into()),
         0 => err.to_string(),
-        _ => json_error.unwrap_or_else(|| format!("Ошибка подключений (HTTP {status})")),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка OAuth клиентов (HTTP {status})")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        device_mutation_error_text, devices_error_text, login_error_text, parse_devices,
-        parse_projects, projects_error_text, wiki_doc_path,
+        device_mutation_error_text, devices_error_text, login_error_text, now_ms, parse_devices,
+        parse_projects, projects_error_text, relative_ru, wiki_doc_path,
     };
+
+    /// S4 #2508: давность карточки проекта — округление до целой
+    /// единицы, отсутствующая метка — None (подпись пропускается).
+    #[test]
+    fn relative_ru_rounds_and_skips_empty() {
+        let now = 1_800_000_000_000i64;
+        assert_eq!(relative_ru(0, now), None);
+        assert_eq!(
+            relative_ru(now - 10_000, now).as_deref(),
+            Some("только что")
+        );
+        assert_eq!(
+            relative_ru(now - 90_000, now).as_deref(),
+            Some("2 мин назад")
+        );
+        assert_eq!(
+            relative_ru(now - 3 * 3_600_000, now).as_deref(),
+            Some("3 ч назад")
+        );
+        assert_eq!(
+            relative_ru(now - 2 * 86_400_000, now).as_deref(),
+            Some("2 дн назад")
+        );
+        let _ = now_ms();
+    }
 
     /// #2416: форма списка на клиенте — имя обязательно, описание
     /// по умолчанию пустое (конфиг-проекты до реестра #2424).

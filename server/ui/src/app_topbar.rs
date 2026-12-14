@@ -24,7 +24,8 @@ fn project_label(name: &str) -> egui::text::LayoutJob {
         });
     };
     push(&mut job, "◈ ", theme::MINT);
-    push(&mut job, &name.to_uppercase(), theme::MINT);
+    // Имя проекта — как есть, без капса (S2 #2508).
+    push(&mut job, name, theme::MINT);
     // Кастомный попап (#2416) рисует шеврон сам — ComboBox больше нет.
     push(&mut job, " ▾", theme::TEXT_DIM);
     job
@@ -77,7 +78,7 @@ impl App {
                     .fill(theme::SURFACE_HIGH)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
                     .inner_margin(egui::Margin::same(6))
-                    .corner_radius(egui::CornerRadius::same(6))
+                    .corner_radius(egui::CornerRadius::same(4))
                     .show(ui, |ui| {
                         ui.set_width(220.0);
                         ui.vertical(|ui| {
@@ -124,7 +125,7 @@ impl App {
                     egui::Color32::TRANSPARENT
                 })
                 .stroke(egui::Stroke::NONE)
-                .corner_radius(egui::CornerRadius::ZERO);
+                .corner_radius(egui::CornerRadius::same(4));
             if ui.add(btn).clicked() {
                 self.tab = tab;
                 match tab {
@@ -137,13 +138,15 @@ impl App {
         }
     }
 
-    /// Кнопка возврата на общий список проектов (#2416).
+    /// Кнопка возврата на общий список проектов (#2416): рамка и
+    /// стрелка макета «← Проекты» (S2 #2508).
     fn projects_button(&mut self, ui: &mut egui::Ui) {
-        let btn = egui::Button::new(RichText::new("Проекты").color(theme::TEXT_DIM))
-            .fill(egui::Color32::TRANSPARENT)
-            .stroke(egui::Stroke::NONE)
-            .corner_radius(egui::CornerRadius::ZERO);
-        if ui.add(btn).clicked() {
+        let btn = egui::Button::new(RichText::new("← Проекты").color(theme::TEXT))
+            .fill(theme::alpha(theme::FIELD_BG, 235))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(4));
+        // Доступное имя — прежнее «Проекты»: шаги кликают по нему.
+        if ui.add(btn).accessible_name("Проекты").clicked() {
             self.screen = Screen::Projects;
             self.project_selector_open = false;
             self.card = None;
@@ -152,15 +155,35 @@ impl App {
     }
 
     fn new_task_button(&mut self, ui: &mut egui::Ui) {
-        if crate::widgets::primary_button(ui, "+  Новая задача") {
+        // «+ Новая задача» живёт только на вкладке «Доска» (S2 #2508);
+        // статус-строка ошибок уехала в баннер под топбаром.
+        if self.tab == Tab::Board && crate::widgets::primary_button(ui, "+  Новая задача")
+        {
             // Свежая модалка — чистый фокус (ревью раунда 3 Low-2): paste
             // без клика в поле уходит в дефолт «Постановка», не в поле
             // прошлой сессии.
             self.attach_focus = None;
             self.new_task.open = true;
         }
-        if !self.status_line.is_empty() {
+        if !self.status_line.is_empty() && !self.status_line.starts_with("Ошибка") {
             ui.label(RichText::new(&self.status_line).color(theme::TEXT_DIM));
+        }
+    }
+
+    /// Квадратная «[+]» мобильной шапки (S2 #2508): только на «Доске».
+    fn new_task_button_compact(&mut self, ui: &mut egui::Ui) {
+        if self.tab != Tab::Board {
+            return;
+        }
+        let btn = egui::Button::new(RichText::new("+").strong().color(theme::ON_MINT))
+            .fill(theme::MINT)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(egui::CornerRadius::same(4))
+            .min_size(egui::vec2(34.0, 34.0));
+        let resp = ui.add(btn).accessible_name("Новая задача");
+        if resp.clicked() {
+            self.attach_focus = None;
+            self.new_task.open = true;
         }
     }
 
@@ -177,14 +200,8 @@ impl App {
                     )),
             )
             .show(ui, |ui| {
-                // Полупрозрачная подложка поверх фоновой атмосферы:
-                // точки и свечения просвечивают сквозь панель (#2370).
-                crate::backdrop::paint(ui.painter(), ui.max_rect());
-                ui.painter().rect_filled(
-                    ui.max_rect(),
-                    egui::CornerRadius::ZERO,
-                    theme::alpha(theme::SURFACE_LOW, 175),
-                );
+                // Однородная заливка панели (surface-container-low):
+                // орбы сквозь топбар не просвечивают (S1 #2508).
                 let bottom = egui::pos2(ui.max_rect().right(), ui.max_rect().bottom() - 0.5);
                 ui.painter().line_segment(
                     [
@@ -209,20 +226,22 @@ impl App {
                         // иначе вкладка «Расписание» не влезала целиком.
                         st.text_styles
                             .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+                        // Первая строка (S2 #2508): возврат, переключатель
+                        // проекта и квадратная [+] справа.
                         ui.horizontal(|ui| {
                             self.projects_button(ui);
                             self.project_combo(ui);
-                        });
-                        // Вкладки оборачиваются (#2414): «Документация»
-                        // не выталкивает кнопку действия за экран.
-                        ui.horizontal_wrapped(|ui| {
-                            self.tabs_row(ui);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    self.new_task_button(ui);
+                                    self.new_task_button_compact(ui);
                                 },
                             );
+                        });
+                        // Вторая строка — вкладки целиком (#2414): «Документация»
+                        // не выталкивает кнопку действия за экран.
+                        ui.horizontal_wrapped(|ui| {
+                            self.tabs_row(ui);
                         });
                     });
                     return;
@@ -240,19 +259,42 @@ impl App {
     }
 }
 
-/// Пункты попапа переключателя (#2416): выбранный проект, если кликнут.
-/// Глифа ✓ в шрифте UI нет (тофу на снимке) — текущий пункт метит ●.
+/// Пункты попапа переключателя (#2416, S4 #2508): текущий проект —
+/// тёмная подсветка строки и мятная галочка справа пейтером
+/// (глифа ✓ в шрифте UI нет), текст читаем на обоих фонах.
 fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<String> {
     let mut chosen = None;
     for p in names {
         let is_current = p == current;
-        let mark = if is_current { "● " } else { "  " };
-        let item = egui::RichText::new(format!("{mark}◈ {p}"))
-            .monospace()
-            .color(theme::TEXT);
-        if ui.selectable_label(is_current, item).clicked() {
+        let fill = if is_current {
+            theme::SURFACE_HIGHEST
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        let mut label_clicked = false;
+        let frame = egui::Frame::new()
+            .fill(fill)
+            .corner_radius(egui::CornerRadius::same(3))
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                ui.set_width(204.0);
+                ui.horizontal(|ui| {
+                    let item = egui::RichText::new(format!("◈ {p}"))
+                        .monospace()
+                        .color(theme::TEXT);
+                    label_clicked = ui.selectable_label(false, item).clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if is_current {
+                            crate::icons::check_icon(ui, 14.0);
+                        }
+                    });
+                });
+            });
+        let frame_clicked = frame.response.interact(egui::Sense::click()).clicked();
+        if label_clicked || frame_clicked {
             chosen = Some(p.clone());
         }
+        ui.add_space(2.0);
     }
     chosen
 }

@@ -143,7 +143,9 @@ pub(super) fn decode_response(
     context: &str,
 ) -> UsecaseResult<Value> {
     if let Some(fail) = crate::gherr::classify(status, &headers) {
-        return Err(UsecaseError::Pr(format!("{context}: {fail}")));
+        // #2466: rate-limit/permission-отказ — инфраструктурный класс
+        // пробы (PrTransient), состояние PR по ответу неизвестно.
+        return Err(UsecaseError::PrTransient(format!("{context}: {fail}")));
     }
     if text.trim().is_empty() {
         return Ok(Value::Null);

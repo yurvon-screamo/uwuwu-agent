@@ -21,6 +21,17 @@ fn card_mobile_snapshot() {
     run_snapshot_by_id("card-mobile");
 }
 
+/// Объёмный прогон (S7 #2508, L3): тред на 200 комментариев
+/// рендерится без паники, accessibility-дерево полное.
+#[test]
+fn card_volume_200_comments_renders() {
+    let _guard = common::snapshot_serial_lock();
+    let mut ui_test = common::UiTest::new(common::DESKTOP);
+    common::seed_for_screen(ui_test.harness.state_mut(), "card-volume");
+    ui_test.harness.check_accessibility();
+    ui_test.harness.run_steps(5);
+}
+
 #[test]
 fn new_task_modal_snapshot() {
     run_snapshot_by_id("new-task-modal");

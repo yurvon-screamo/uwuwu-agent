@@ -21,7 +21,7 @@ port = 8090
 # миграцией V13. basic-пароль опенкода — env UWUWU_OPENCODE_PASSWORD.
 
 [policy]
-cup = 20
+cup = 10
 # пик-окно провайдера zai-coding-plan (GLM): будни 06:00–10:00 UTC
 # (минуты от полуночи UTC), off = false; этапы других провайдеров не откладываются (#1680)
 peak = { enabled = true, start_min = 360, end_min = 600 }
@@ -200,6 +200,7 @@ presign_ttl_secs = 604800
 presign_put_ttl_secs = 300
 put_sign_ttl_secs = 60
 asset_name_max_bytes = 120
+attachment_gc_ttl_secs = 604800
 
 [quota]
 base_url = "https://api.z.ai"

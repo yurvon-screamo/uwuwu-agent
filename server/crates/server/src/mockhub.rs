@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use uwuwu_domain::{Depth, PrUrl, Priority, Slot, Status, Task, TaskFields};
-use uwuwu_usecase::{CommentRef, IssueView, RowRef};
+use uwuwu_usecase::{CommentRef, IssueView, RowRef, SessionOwner};
 use uwuwu_usecase::{IssueFieldStore, TaskBoardRepo};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
@@ -83,8 +83,78 @@ struct HubState {
     /// канон-набор засеивается при первом обращении.
     status_options: Vec<(String, String)>,
     counter: u64,
+    /// Журнал клеймов сессий (#2496): зеркало task_sessions PG —
+    /// set_session снимает прежнюю строку слота (cleared), clear_session
+    /// метит строку; lookup читает все строки включая cleared.
+    session_owners: Vec<SessionOwner>,
     /// Слэг → markdown (вики стенда; seed UWUWU_MOCK_DOCS — JSON-карта).
     docs: HashMap<String, String>,
+}
+
+/// RFC3339 формата карточки (YYYY-MM-DDTHH:MM:SSZ) для журнала
+/// сессий стенда (#2496) — та же форма, что PG to_char в session_lookup.
+fn iso_utc_ms(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let (y, mo, d) = uwuwu_domain::civil_from_days(secs.div_euclid(86400));
+    let tod = secs.rem_euclid(86400);
+    format!(
+        "{y:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        tod / 3600,
+        (tod % 3600) / 60,
+        tod % 60
+    )
+}
+
+fn now_iso_ms() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    iso_utc_ms(ms)
+}
+
+/// Строка журнала сессий для store-пути (#2496): ключ слота семьи + id.
+fn journal_row(slot: Slot, s: &uwuwu_domain::SessionRef) -> (String, String) {
+    (
+        uwuwu_usecase::slot_key(family_cell(slot)).to_string(),
+        s.as_str().to_string(),
+    )
+}
+
+/// Активные строки журнала слота — cleared с отметкой `now` (#2496):
+/// единая точка зеркала PG-семантики для set/clear/store-путей.
+fn mark_session_cleared(state: &mut HubState, number: u64, key: &str, now: &str) {
+    for owner in state
+        .session_owners
+        .iter_mut()
+        .filter(|o| o.number == number && o.slot == key && o.cleared_at.is_none())
+    {
+        owner.cleared_at = Some(now.to_string());
+    }
+}
+
+/// Снятие слота в журнале (#2496): строки не удаляются — lookup обязан
+/// видеть снятые (очистка clear_session).
+fn clear_session_journal(state: &mut HubState, number: u64, key: &str) {
+    let now = now_iso_ms();
+    mark_session_cleared(state, number, key, &now);
+}
+
+/// Применение журнала (#2496): прежняя активная строка того же слота —
+/// cleared, новая — клейм (зеркало set_session_tx PG). Общий путь
+/// set_session и store-пути IssueFieldStore.
+fn apply_session_journal(state: &mut HubState, number: u64, journal: Vec<(String, String)>) {
+    for (key, session_id) in journal {
+        let now = now_iso_ms();
+        mark_session_cleared(state, number, &key, &now);
+        state.session_owners.push(SessionOwner {
+            number,
+            slot: key,
+            session_id,
+            claimed_at: now,
+            cleared_at: None,
+        });
+    }
 }
 
 /// Seed-строка стенда: доска (опционально), номер, стартовый статус,
@@ -624,7 +694,9 @@ impl TaskBoardRepo for MemoryHub {
                 .fields
                 .entry(number)
                 .or_default()
-                .set_session(family_cell(slot), s);
+                .set_session(family_cell(slot), s.clone());
+            // Журнал (#2496): тот же хелпер, что у store-пути.
+            apply_session_journal(state, number, vec![journal_row(slot, &s)]);
             Ok(())
         })
     }
@@ -723,7 +795,26 @@ impl TaskBoardRepo for MemoryHub {
                 .entry(number)
                 .or_default()
                 .clear_session(family_cell(slot));
+            // Журнал (#2496): снятые строки lookup обязан видеть.
+            clear_session_journal(state, number, uwuwu_usecase::slot_key(family_cell(slot)));
             Ok(())
+        })
+    }
+
+    async fn session_owner_by_id_or_prefix(
+        &self,
+        session: &str,
+    ) -> UsecaseResult<Vec<SessionOwner>> {
+        self.with_state(|state| {
+            // Порядок — новейшая строка первой (PG: ORDER BY id DESC);
+            // журнал pushится по времени клейма, значит reverse.
+            Ok(state
+                .session_owners
+                .iter()
+                .rev()
+                .filter(|o| o.session_id.starts_with(session))
+                .cloned()
+                .collect())
         })
     }
 
@@ -1264,12 +1355,15 @@ impl IssueFieldStore for MemoryHub {
                 task.set_priority(uwuwu_usecase::parse_priority(v));
             }
             let f = state.fields.entry(number).or_default();
+            // Журнал сессий (#2496): применить после цикла (заимствование `f`).
+            let mut journal: Vec<(String, String)> = Vec::new();
             for (name, value) in patch {
                 let legacy = LEGACY_REVIEW_SESSION;
                 let slot = session_field_slot(name)
                     .or_else(|| (*name == legacy.field).then_some(legacy.slot));
                 if let (Some(slot), Some(v)) = (slot, value) {
                     if let Some(s) = uwuwu_domain::SessionRef::parse(v) {
+                        journal.push(journal_row(slot, &s));
                         f.set_session(slot, s);
                     }
                     continue;
@@ -1339,6 +1433,7 @@ impl IssueFieldStore for MemoryHub {
                     _ => {}
                 }
             }
+            apply_session_journal(state, number, journal);
             Ok(())
         })
     }
@@ -1864,6 +1959,49 @@ mod tests {
             .await
             .expect("статус архивной строки");
         assert_eq!(status, Some(Status::Done), "статус не потерян");
+    }
+
+    /// Журнал сессий стенда (#2496): клейм пишет строку, повторный клейм
+    /// того же слота и clear_session метят прежнюю cleared (не удаляют),
+    /// lookup по префиксу отдаёт новейшую первой, точный id не цепляем
+    /// чужих префиксов длиннее запрошенного за точный матч (фильтр
+    /// вызывающего сравнивает строки целиком).
+    #[tokio::test]
+    async fn session_owners_journal_keeps_cleared_and_newest_first() {
+        let hub = MemoryHub::with_seeds(parse_seeds("2049:Design"));
+        hub.read_board("Задачи uwuwu")
+            .await
+            .expect("материализация сида");
+        hub.set_session("Задачи uwuwu", 2049, Slot::Dev, "ses_aaaaaaaa111")
+            .await
+            .expect("клейм 1");
+        hub.set_session("Задачи uwuwu", 2049, Slot::Dev, "ses_aaaaaaaa222")
+            .await
+            .expect("клейм 2 снимает первый");
+        let owners = hub
+            .session_owner_by_id_or_prefix("ses_aaaaaaaa")
+            .await
+            .expect("lookup по префиксу");
+        assert_eq!(owners.len(), 2, "cleared-строка сохранена: {owners:?}");
+        assert_eq!(owners[0].session_id, "ses_aaaaaaaa222", "новейшая первой");
+        assert!(owners[0].cleared_at.is_none(), "активная строка жива");
+        assert!(owners[1].cleared_at.is_some(), "прежняя — cleared");
+        assert_eq!(owners[0].slot, "dev");
+        assert!(!owners[0].claimed_at.is_empty(), "claimed_at — RFC3339");
+        hub.clear_session("Задачи uwuwu", 2049, Slot::Dev)
+            .await
+            .expect("clear");
+        let exact = hub
+            .session_owner_by_id_or_prefix("ses_aaaaaaaa222")
+            .await
+            .expect("lookup по точному id");
+        assert_eq!(exact.len(), 1);
+        assert!(exact[0].cleared_at.is_some(), "снятая строка видна lookup");
+        let none = hub
+            .session_owner_by_id_or_prefix("ses_zzzzzzzz")
+            .await
+            .expect("lookup чужого id");
+        assert!(none.is_empty());
     }
 
     /// Семейная семантика носителя стенда (#1237, mirror github/hub.rs):

@@ -15,6 +15,8 @@ pub mod repo_read;
 pub mod repo_repair;
 pub mod repo_write;
 pub mod repo_write2;
+pub mod review_guard;
+pub mod session_lookup;
 pub mod wakeup;
 
 use crate::db;
