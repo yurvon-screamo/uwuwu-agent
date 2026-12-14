@@ -381,6 +381,52 @@ pub(crate) struct AttachFieldCfg {
     pub header: Option<&'static str>,
 }
 
+/// Шапка блока вложений (подпись + кнопка со скрепкой справа).
+fn attach_header_row(
+    ui: &mut egui::Ui,
+    head: &str,
+    attach_button: bool,
+    focus: &mut Option<AttachTarget>,
+    target: AttachTarget,
+    _ctx: &AttachCtx,
+) {
+    // Заголовок блока вложений эталона (#2531 S6): подпись слева,
+    // кнопка прикрепления со скрепкой справа — между полем и чипами.
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(head)
+                .monospace()
+                .size(11.0)
+                .color(theme::TEXT_DIM),
+        );
+        if attach_button {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let btn = egui::Button::new(
+                    egui::RichText::new("    Прикрепить файл или картинку").color(theme::TEXT_DIM),
+                )
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .min_size(egui::vec2(0.0, 30.0));
+                let resp = ui.add(btn);
+                crate::icons::clip_icon_at(
+                    ui.painter(),
+                    egui::Rect::from_min_size(resp.rect.min, egui::vec2(16.0, 16.0))
+                        .translate(egui::vec2(6.0, 7.0)),
+                    16.0,
+                    theme::TEXT_DIM,
+                );
+                if resp.clicked() {
+                    *focus = Some(target);
+                    #[cfg(target_arch = "wasm32")]
+                    crate::web_transport::open_file_picker(_ctx.tx.clone());
+                }
+            });
+        }
+    });
+}
+
 pub(crate) fn attach_field_widget(
     ui: &mut egui::Ui,
     text: &mut String,
@@ -425,43 +471,9 @@ pub(crate) fn attach_field_widget(
     if resp.has_focus() {
         *focus = Some(target);
     }
-    // Заголовок блока вложений эталона (#2531 S6): подпись слева,
-    // кнопка прикрепления со скрепкой справа — между полем и чипами.
+    // Заголовок блока вложений эталона — отдельным хелпером (Low 3 ревью).
     if let Some(head) = header {
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(head)
-                    .monospace()
-                    .size(11.0)
-                    .color(theme::TEXT_DIM),
-            );
-            if attach_button {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn = egui::Button::new(
-                        egui::RichText::new("    Прикрепить файл или картинку")
-                            .color(theme::TEXT_DIM),
-                    )
-                    .fill(egui::Color32::TRANSPARENT)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .min_size(egui::vec2(0.0, 30.0));
-                    let resp = ui.add(btn);
-                    crate::icons::clip_icon_at(
-                        ui.painter(),
-                        egui::Rect::from_min_size(resp.rect.min, egui::vec2(16.0, 16.0))
-                            .translate(egui::vec2(6.0, 7.0)),
-                        16.0,
-                        theme::TEXT_DIM,
-                    );
-                    if resp.clicked() {
-                        *focus = Some(target);
-                        #[cfg(target_arch = "wasm32")]
-                        crate::web_transport::open_file_picker(ctx.tx.clone());
-                    }
-                });
-            }
-        });
+        attach_header_row(ui, head, attach_button, focus, target, ctx);
     }
     let mut retry: Option<usize> = None;
     let mut remove_ready: Option<usize> = None;

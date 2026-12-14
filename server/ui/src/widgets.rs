@@ -933,6 +933,64 @@ pub fn glitch_title(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) ->
     resp
 }
 
+/// Hover-ореол списковой карточки макета (#2531 S1, Common 4):
+/// левая 2px-градиентная полоса mint→sky, рамка rgba(143,209,181,0.42)
+/// и мягкая тень — единая точка для проектов, целей, расписания,
+/// устройств, OAuth и карточек доски (прежде рельса жила только
+/// в app_board). `id` — egui Id карточки (анимация hover).
+pub fn cyber_hover(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, hovered: bool) {
+    let t = ui.ctx().animate_bool_with_time(id, hovered, 0.15);
+    if t <= 0.01 {
+        return;
+    }
+    let painter = ui.painter();
+    // Двойная тень эталона приближенно: широкая мягкая растушёвка
+    // под карточкой + ближний ореол по периметру.
+    let shadow_rect = rect.translate(egui::vec2(0.0, 6.0 * t));
+    painter.rect_stroke(
+        shadow_rect.expand(6.0),
+        CornerRadius::same(8),
+        Stroke::new(10.0, theme::alpha(theme::MINT, (16.0 * t) as u8)),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        shadow_rect.expand(2.0),
+        CornerRadius::same(6),
+        Stroke::new(5.0, theme::alpha(theme::MINT, (30.0 * t) as u8)),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, theme::alpha(theme::MINT, (107.0 * t) as u8)),
+        egui::StrokeKind::Inside,
+    );
+    // Вертикальный градиент mint→sky у левого края (сегментами).
+    let seg = 10;
+    for i in 0..seg {
+        let y0 = rect.top() + rect.height() * i as f32 / seg as f32;
+        let y1 = rect.top() + rect.height() * (i + 1) as f32 / seg as f32;
+        let c = lerp_mint_sky(i as f32 / (seg - 1) as f32);
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 1.0, y0),
+                egui::pos2(rect.left() + 3.0, y1),
+            ),
+            CornerRadius::ZERO,
+            theme::alpha(c, (220.0 * t) as u8),
+        );
+    }
+}
+
+fn lerp_mint_sky(t: f32) -> Color32 {
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Color32::from_rgb(
+        mix(theme::MINT.r(), theme::SKY.r()),
+        mix(theme::MINT.g(), theme::SKY.g()),
+        mix(theme::MINT.b(), theme::SKY.b()),
+    )
+}
+
 /// Свечение primary-кнопки макета (#2531 S1): постоянный мягкий
 /// мятный ореол по значениям эталона (`0 0 20px rgba(143,209,181,
 /// 0.28)`), не только при hover. CSS box-shadow egui не умеет —

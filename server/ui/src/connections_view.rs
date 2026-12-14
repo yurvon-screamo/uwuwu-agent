@@ -309,7 +309,7 @@ impl App {
     /// scope голубым. Callback в карточку не выводится.
     fn connection_row(&mut self, ui: &mut egui::Ui, c: &ConnectionRow) -> ConnAction {
         let mut action = ConnAction::None;
-        egui::Frame::new()
+        let frame = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 175))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
@@ -338,33 +338,35 @@ impl App {
                     );
                     ui.label(RichText::new("•").size(11.0).color(color));
                     ui.label(RichText::new(label).monospace().size(11.0).color(color));
+                    // Ряд действий фиксированной аллокацией (#2531 S2-ревью):
+                    // время | пауза ✎ | 🗑 слева направо по построению —
+                    // без ручного RTL-порядка следования вызовов.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Порядок ряда: время, пауза, правка, |, корзина
-                        // (визуально слева направо — в RTL добавляем
-                        // от правого края: корзина последней).
-                        if crate::icons::icon_button(
-                            ui,
-                            true,
-                            &format!("Удалить OAuth клиент: {name}"),
-                        ) {
-                            action = ConnAction::Delete;
-                        }
-                        widgets::icon_separator(ui);
-                        if crate::icons::icon_button(
-                            ui,
-                            false,
-                            &format!("Редактировать OAuth клиент: {name}"),
-                        ) {
-                            action = ConnAction::Edit;
-                        }
-                        let pause_name = if c.paused {
-                            format!("Возобновить OAuth клиент: {name}")
-                        } else {
-                            format!("Приостановить OAuth клиент: {name}")
-                        };
-                        if crate::icons::pause_button(ui, c.paused, &pause_name) {
-                            action = ConnAction::TogglePause;
-                        }
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(85.0, 20.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                let pause_name = if c.paused {
+                                    format!("Возобновить OAuth клиент: {name}")
+                                } else {
+                                    format!("Приостановить OAuth клиент: {name}")
+                                };
+                                if crate::icons::pause_button(ui, c.paused, &pause_name) {
+                                    action = ConnAction::TogglePause;
+                                }
+                                let (edit, delete) = widgets::icon_actions(
+                                    ui,
+                                    &format!("Редактировать OAuth клиент: {name}"),
+                                    &format!("Удалить OAuth клиент: {name}"),
+                                );
+                                if edit {
+                                    action = ConnAction::Edit;
+                                } else if delete {
+                                    action = ConnAction::Delete;
+                                }
+                            },
+                        );
                         ui.add_space(10.0);
                         if let Some(rel) =
                             crate::api::relative_ru(c.updated_ms as i64, crate::api::now_ms())
@@ -413,6 +415,12 @@ impl App {
                     }
                 });
             });
+        widgets::cyber_hover(
+            ui,
+            frame.response.rect,
+            frame.response.id,
+            frame.response.hovered(),
+        );
         ui.add_space(10.0);
         action
     }

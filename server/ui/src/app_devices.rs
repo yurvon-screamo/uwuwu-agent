@@ -237,7 +237,7 @@ impl App {
             egui::vec2(w, 0.0),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                egui::Frame::new()
+                let frame = egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_LOW, 175))
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(4))
@@ -253,6 +253,12 @@ impl App {
                             self.device_row_wide(ui, d, now_ms, &mut action);
                         }
                     });
+                widgets::cyber_hover(
+                    ui,
+                    frame.response.rect,
+                    frame.response.id,
+                    frame.response.hovered(),
+                );
             },
         );
         ui.add_space(10.0);

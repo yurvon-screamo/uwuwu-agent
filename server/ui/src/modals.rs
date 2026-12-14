@@ -819,9 +819,17 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
             ui.add_space(6.0);
         }
     } else {
-        ui.columns(3, |cols| {
-            for (i, (value, title, subtitle, accessible)) in cards.iter().enumerate() {
-                render(&mut cols[i], value, title, subtitle, accessible);
+        // Ряд с зазорами эталона (#2531 Low 2): ui.columns(3) без
+        // межколоночного интервала слипал рамки в одну плашку.
+        ui.horizontal(|ui| {
+            let cell = (ui.available_width() - 16.0) / 3.0;
+            for (value, title, subtitle, accessible) in &cards {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(cell, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| render(ui, value, title, subtitle, accessible),
+                );
+                ui.add_space(8.0);
             }
         });
     }

@@ -70,11 +70,6 @@ fn work_toggle_at(columns_data: &[(String, Vec<TaskRow>)], ci: usize, detail: bo
     }
 }
 
-fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
-    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    egui::Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
-}
-
 /// Колонки доски (#2368): обычный вид — шесть групп; детальный вид
 /// раскрывает «В работе» в подколонки по статусам (задачи не прячутся).
 fn board_columns_data(board: &[TaskRow], detail: bool) -> Vec<(String, Vec<TaskRow>)> {
@@ -289,39 +284,21 @@ impl App {
                 });
             })
             .response;
-        // Hover-подсветка карточки с анимацией (#2368): рамка плавно
-        // уходит в мятную, карточка чуть светлеет; курсор — рука.
+        // Hover-подсветка карточки: осветление + общий cyber-ореол
+        // макета (#2531 S1-ревью: единый хелпер для всех списков).
         let hover_t = ui
             .ctx()
             .animate_bool_with_time(resp.id, resp.hovered(), 0.15);
         if hover_t > 0.01 {
-            let stroke = egui::Stroke::new(1.0, lerp_color(theme::BORDER, theme::MINT, hover_t));
             ui.painter().rect(
                 resp.rect,
                 egui::CornerRadius::same(4),
                 egui::Color32::from_rgba_unmultiplied(30, 35, 39, (28.0 * hover_t) as u8),
-                stroke,
+                egui::Stroke::NONE,
                 egui::StrokeKind::Inside,
             );
-            // Кинетическая рельса макета (DESIGN.md): вертикальный
-            // градиент mint→sky у левого края при наведении.
-            let r = resp.rect;
-            let seg = 10;
-            for i in 0..seg {
-                let y0 = r.top() + r.height() * i as f32 / seg as f32;
-                let y1 = r.top() + r.height() * (i + 1) as f32 / seg as f32;
-                let c = lerp_color(theme::MINT, theme::SKY, i as f32 / (seg - 1) as f32);
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_max(
-                        egui::pos2(r.left() + 1.0, y0),
-                        egui::pos2(r.left() + 4.0, y1),
-                    ),
-                    // Hover-рельса карточки: полоса 3px, радиус не применим.
-                    egui::CornerRadius::ZERO,
-                    theme::alpha(c, (220.0 * hover_t) as u8),
-                );
-            }
         }
+        crate::widgets::cyber_hover(ui, resp.rect, resp.id, resp.hovered());
         let frame_clicked = resp.clicked();
         resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         num_clicked || frame_clicked
@@ -455,34 +432,41 @@ impl App {
         in_detail: bool,
     ) -> Option<i64> {
         let mut clicked: Option<i64> = None;
-        ScrollArea::vertical()
-            .id_salt(salt)
-            // Мобильный стек: колонка по контенту, не на весь вьюпорт.
-            .auto_shrink([!fill_height, !fill_height])
-            .show(ui, |ui| {
-                if rows.is_empty() && fill_height {
-                    // Пустая высокая колонка (#2443): приглушённая метка
-                    // вверху, чтобы туннель не читался как сломанный рендер.
-                    ui.add_space(10.0);
-                    ui.label(
-                        RichText::new("Пусто")
-                            .small()
-                            .color(theme::alpha(theme::TEXT_DIM, 160)),
-                    );
-                }
-                if rows.is_empty() && !fill_height {
-                    // Пустая колонка мобильного стека — компактный отступ
-                    // вместо лейбла по центру (C3 #2421: эталон пустые
-                    // колонки оставляет чистыми).
-                    ui.add_space(16.0);
-                }
-                for t in rows {
-                    if Self::board_card(ui, t, in_detail) {
-                        clicked = Some(t.number);
+        // Вертикальные скроллы колонок — тем же тонким тёмным стилем
+        // макета (foreground_color=false, см. board_detail_scroll).
+        ui.scope(|ui| {
+            let st = ui.style_mut();
+            st.spacing.scroll.bar_width = 6.0;
+            st.spacing.scroll.foreground_color = false;
+            ScrollArea::vertical()
+                .id_salt(salt)
+                // Мобильный стек: колонка по контенту, не на весь вьюпорт.
+                .auto_shrink([!fill_height, !fill_height])
+                .show(ui, |ui| {
+                    if rows.is_empty() && fill_height {
+                        // Пустая высокая колонка (#2443): приглушённая метка
+                        // вверху, чтобы туннель не читался как сломанный рендер.
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new("Пусто")
+                                .small()
+                                .color(theme::alpha(theme::TEXT_DIM, 160)),
+                        );
                     }
-                    ui.add_space(8.0);
-                }
-            });
+                    if rows.is_empty() && !fill_height {
+                        // Пустая колонка мобильного стека — компактный отступ
+                        // вместо лейбла по центру (C3 #2421: эталон пустые
+                        // колонки оставляет чистыми).
+                        ui.add_space(16.0);
+                    }
+                    for t in rows {
+                        if Self::board_card(ui, t, in_detail) {
+                            clicked = Some(t.number);
+                        }
+                        ui.add_space(8.0);
+                    }
+                });
+        });
         clicked
     }
 
@@ -505,6 +489,9 @@ impl App {
             let st = ui.style_mut();
             st.spacing.scroll.floating = false;
             // Скроллбар макета (#2531 S1): 6px, тёмная ручка по токену.
+            // foreground_color=false: иначе egui красит ручку светлым
+            // fg_stroke пресета floating() — белая полоса аудита (S1-ревью).
+            st.spacing.scroll.foreground_color = false;
             st.spacing.scroll.bar_width = 6.0;
             st.visuals.widgets.inactive.bg_fill = theme::SURFACE_HIGHEST;
             st.visuals.widgets.hovered.bg_fill = theme::SURFACE_HIGHEST;

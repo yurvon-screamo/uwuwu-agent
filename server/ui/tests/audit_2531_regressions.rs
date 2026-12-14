@@ -272,3 +272,38 @@ fn row_icons_edit_left_of_delete_on_desktop() {
     let del = first_rect(&ui, "Удалить расписание:").center().x;
     assert!(edit < del, "✎ левее 🗑: edit@{edit} del@{del}");
 }
+
+/// S2-ревью (Common 5): ряд OAuth — пауза | ✎ | 🗑 слева направо
+/// по построению (фиксированная аллокация хелпера), с геометрическим пином.
+#[test]
+fn oauth_row_actions_left_to_right_pause_edit_delete() {
+    let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "connections"));
+    ui.settle();
+    let pause = first_rect(&ui, "Приостановить OAuth клиент:").center().x;
+    let edit = first_rect(&ui, "Редактировать OAuth клиент:").center().x;
+    let delete = first_rect(&ui, "Удалить OAuth клиент:").center().x;
+    assert!(
+        pause < edit && edit < delete,
+        "порядок ряда OAuth: пауза@{pause} < ✎@{edit} < 🗑@{delete}"
+    );
+}
+
+/// S1-ревью (Common 2): подписи мобильного топбара одной строкой —
+/// «Документация» не переносится посреди слова ни на 390, ни на 300.
+#[test]
+fn mobile_topbar_tab_labels_stay_one_line() {
+    for width in [390.0, 300.0] {
+        let mut ui = UiTest::new(egui::vec2(width, 900.0));
+        ui.seed(|app| seed_for_screen(app, "board"));
+        ui.settle();
+        let rect = first_rect(&ui, "Документация");
+        // Высота узла кнопки — interact_size 34 в одну строку;
+        // перенос подписи давал ≥38 (две строки текста).
+        assert!(
+            rect.height() <= 35.0,
+            "ширина {width}: подпись вкладки в одну строку, высота {:?}",
+            rect.height()
+        );
+    }
+}

@@ -233,7 +233,7 @@ impl App {
             ("В работе", false, theme::MINT)
         };
         let mut action = RowAction::None;
-        panel_frame(
+        let frame = panel_frame(
             theme::alpha(theme::SURFACE_LOW, 175),
             egui::Stroke::new(1.0, theme::BORDER),
         )
@@ -264,6 +264,12 @@ impl App {
                 );
             }
         });
+        widgets::cyber_hover(
+            ui,
+            frame.response.rect,
+            frame.response.id,
+            frame.response.hovered(),
+        );
         ui.add_space(12.0);
         action
     }
@@ -275,7 +281,7 @@ impl App {
         // человеческая подпись + «активо» справа, ниже прошлый/
         // следующий. Строки «Агент:» в эталоне нет.
         let mut action = RowAction::None;
-        panel_frame(
+        let frame = panel_frame(
             theme::alpha(theme::SURFACE_LOW, 175),
             egui::Stroke::new(1.0, theme::BORDER),
         )
@@ -355,6 +361,12 @@ impl App {
                 );
             });
         });
+        widgets::cyber_hover(
+            ui,
+            frame.response.rect,
+            frame.response.id,
+            frame.response.hovered(),
+        );
         ui.add_space(10.0);
         action
     }

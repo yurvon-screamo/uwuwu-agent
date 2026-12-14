@@ -38,9 +38,15 @@ impl App {
                         let right_w = (total - left_w).max(0.0);
                         let (rect, _resp) =
                             ui.allocate_exact_size(egui::vec2(right_w, h), egui::Sense::hover());
-                        // Орбы клипятся своей областью: на левую панель не лезут.
+                        // Орбы геометрии ПОЛНОГО экрана, клип — по правой
+                        // панели (#2531 S1-ревью): от прямоугольника панели
+                        // радиусы мельче эталонных сфер входа в ~1.5 раза.
                         let painter = ui.painter().with_clip_rect(rect);
-                        crate::backdrop::paint(&painter, rect);
+                        let full = egui::Rect::from_min_size(
+                            egui::pos2(0.0, rect.top()),
+                            egui::vec2(total, h),
+                        );
+                        crate::backdrop::paint_scaled(&painter, full, 3.4, 2.2);
                         // Вертикальный 1px-разделитель панели — поверх
                         // фона (#2531 S3): раньше фон перекрывал кромку.
                         ui.painter().line_segment(
@@ -64,7 +70,13 @@ impl App {
                     let h = ui.available_height().max(160.0);
                     let (rect, _resp) =
                         ui.allocate_exact_size(egui::vec2(total, h), egui::Sense::hover());
-                    crate::backdrop::paint(ui.painter(), rect);
+                    // Геометрия полного окна под клипом нижней области.
+                    let painter = ui.painter().with_clip_rect(rect);
+                    let full = egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(total, rect.bottom()),
+                    );
+                    crate::backdrop::paint_scaled(&painter, full, 3.4, 2.2);
                 }
             });
     }
@@ -73,7 +85,8 @@ impl App {
     fn login_panel(&mut self, ui: &mut egui::Ui, wide: bool) {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("◈").monospace().size(16.0).color(theme::MINT));
+                crate::icons::diamond_icon(ui, 14.0, theme::MINT);
+                ui.add_space(2.0);
                 ui.label(RichText::new("uwuwu").size(16.0).color(theme::MINT));
             });
             if wide {
@@ -490,7 +503,6 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     self.top_bar_logo(ui);
-                    ui.separator();
                     self.top_bar_nav(ui, current);
                     self.top_bar_status(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -501,12 +513,10 @@ impl App {
     }
 
     fn top_bar_logo(&self, ui: &mut egui::Ui) {
-        ui.label(
-            RichText::new("◈ ")
-                .monospace()
-                .size(15.0)
-                .color(theme::MINT),
-        );
+        // Ромб — контурная иконка пейтером (#2531 Low 1): текстовый
+        // глиф ◈ фолбэком шрифта рисуется залитым.
+        crate::icons::diamond_icon(ui, 13.0, theme::MINT);
+        ui.add_space(2.0);
         ui.label(
             RichText::new("uwuwu")
                 .monospace()
@@ -896,5 +906,11 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
             }
             false
         });
+    widgets::cyber_hover(
+        ui,
+        inner.response.rect,
+        inner.response.id,
+        inner.response.hovered(),
+    );
     inner.response.interact(egui::Sense::click()).clicked()
 }
