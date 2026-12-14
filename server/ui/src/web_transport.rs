@@ -6,7 +6,8 @@
 
 use crate::api::{
     login_error_text, parse_board, parse_card, parse_connections, parse_crons, parse_devices,
-    parse_goals, parse_projects, parse_wiki_doc, parse_wiki_list, parse_wiki_saved, wiki_doc_path,
+    parse_goals, parse_projects, parse_secret_reveal, parse_secrets, parse_wiki_doc,
+    parse_wiki_list, parse_wiki_saved, secrets_list_path, secrets_reveal_path, wiki_doc_path,
     wiki_list_path, Api, AttachReceipt, Msg,
 };
 use serde_json::Value;
@@ -179,6 +180,36 @@ impl Api {
                     client_secret: v["client_secret"].as_str().unwrap_or_default().to_string(),
                 },
                 Err(e) => Msg::Done(Err(e)),
+            }
+        });
+    }
+
+    pub fn spawn_secrets(&self, tx: Sender<Msg>, project: String) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", &secrets_list_path(&project), None).await {
+                Ok(v) => match parse_secrets(&v) {
+                    Ok(rows) => Msg::Secrets(rows),
+                    Err(e) => Msg::SecretsFailed(e),
+                },
+                Err(e) => Msg::SecretsFailed(e),
+            }
+        });
+    }
+
+    pub fn spawn_secret_reveal(&self, tx: Sender<Msg>, project: String, key: String) {
+        let api = self.clone();
+        let key_for_msg = key.clone();
+        go(tx, async move {
+            let value = match request(&api, "GET", &secrets_reveal_path(&project, &key), None).await
+            {
+                Ok(v) => parse_secret_reveal(&v),
+                Err(e) => Err(e),
+            };
+            Msg::SecretRevealed {
+                project,
+                key: key_for_msg,
+                value,
             }
         });
     }

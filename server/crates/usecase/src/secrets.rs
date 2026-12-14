@@ -9,7 +9,7 @@ use crate::error::{UsecaseError, UsecaseResult};
 use async_trait::async_trait;
 use std::collections::HashSet;
 use std::sync::Arc;
-use uwuwu_domain::{SecretKey, SecretValue};
+use uwuwu_domain::{SecretEntry, SecretKey, SecretValue};
 
 /// Носитель секретов: одна таблица `secrets_<project>` на проект.
 #[async_trait]
@@ -21,6 +21,21 @@ pub trait SecretStore: Send + Sync {
     /// Удаление: `true` — ключ был и удалён.
     async fn delete(&self, project: &str, key: &SecretKey) -> UsecaseResult<bool>;
     async fn list_keys(&self, project: &str) -> UsecaseResult<Vec<SecretKey>>;
+    /// Ключи с описаниями (#2507), сортировка по ключу; значения нет.
+    async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<SecretEntry>>;
+    /// Частичная запись (#2507): `None` — поле не трогать; описание
+    /// после trim пустое — очистить. Возврат — `(existed, описание
+    /// после записи)`: описание возвращается из записи, без перечтения
+    /// списка (ревью #2507). `value=None` на отсутствующий ключ —
+    /// `SecretAbsent` внутри транзакции носителя (атомарно с записью
+    /// meta — призрак описания при конкурентном удалении невозможен).
+    async fn put_entry(
+        &self,
+        project: &str,
+        key: &SecretKey,
+        value: Option<&SecretValue>,
+        description: Option<&str>,
+    ) -> UsecaseResult<(bool, Option<String>)>;
     /// Текущие значения всех бакетов — только для редакции экспорта.
     async fn values_snapshot(&self) -> UsecaseResult<Vec<SecretValue>>;
 }
@@ -70,7 +85,7 @@ impl SecretsUseCase {
             SecretsBackend::Missing => Err(UsecaseError::SecretsNotConfigured(
                 "нет секции [secrets] в конфиге сервера".into(),
             )),
-            SecretsBackend::Broken(reason) => Err(UsecaseError::SecretIo(format!(
+            SecretsBackend::Broken(reason) => Err(UsecaseError::SecretsBroken(format!(
                 "store unavailable: {reason}"
             ))),
         }
@@ -98,6 +113,29 @@ impl SecretsUseCase {
     ) -> UsecaseResult<bool> {
         self.project(project)?;
         self.store()?.put(project.trim(), key, value).await
+    }
+
+    /// Записи списка с описаниями (#2507): значений в ответе нет
+    /// по типу `SecretEntry`.
+    pub async fn list_entries(&self, project: &str) -> UsecaseResult<Vec<SecretEntry>> {
+        self.project(project)?;
+        self.store()?.list_entries(project.trim()).await
+    }
+
+    /// Частичная запись (#2507): существование при `value=None`
+    /// проверяет носитель в своей транзакции (`SecretAbsent`);
+    /// описание возвращается из записи.
+    pub async fn put_entry(
+        &self,
+        project: &str,
+        key: &SecretKey,
+        value: Option<&SecretValue>,
+        description: Option<&str>,
+    ) -> UsecaseResult<(bool, Option<String>)> {
+        self.project(project)?;
+        self.store()?
+            .put_entry(project.trim(), key, value, description)
+            .await
     }
 
     pub async fn get(&self, project: &str, key: &SecretKey) -> UsecaseResult<Option<SecretValue>> {
@@ -213,52 +251,6 @@ pub fn redact_values(text: &str, values: &[SecretValue]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct MemStore {
-        data: Mutex<HashMap<(String, String), String>>,
-    }
-
-    #[async_trait]
-    impl SecretStore for MemStore {
-        async fn put(
-            &self,
-            project: &str,
-            key: &SecretKey,
-            value: &SecretValue,
-        ) -> UsecaseResult<bool> {
-            let mut map = self.data.lock().expect("mem lock");
-            let existed = map.contains_key(&(project.into(), key.as_str().into()));
-            map.insert((project.into(), key.as_str().into()), value.as_str().into());
-            Ok(existed)
-        }
-        async fn get(&self, project: &str, key: &SecretKey) -> UsecaseResult<Option<SecretValue>> {
-            let map = self.data.lock().expect("mem lock");
-            Ok(map
-                .get(&(project.into(), key.as_str().into()))
-                .map(|v| SecretValue::new(v.clone())))
-        }
-        async fn delete(&self, project: &str, key: &SecretKey) -> UsecaseResult<bool> {
-            let mut map = self.data.lock().expect("mem lock");
-            Ok(map.remove(&(project.into(), key.as_str().into())).is_some())
-        }
-        async fn list_keys(&self, project: &str) -> UsecaseResult<Vec<SecretKey>> {
-            let map = self.data.lock().expect("mem lock");
-            let mut keys: Vec<SecretKey> = map
-                .keys()
-                .filter(|(p, _)| p == project)
-                .filter_map(|(_, k)| SecretKey::parse(k))
-                .collect();
-            keys.sort();
-            Ok(keys)
-        }
-        async fn values_snapshot(&self) -> UsecaseResult<Vec<SecretValue>> {
-            let map = self.data.lock().expect("mem lock");
-            Ok(map.values().map(|v| SecretValue::new(v.clone())).collect())
-        }
-    }
 
     fn key(s: &str) -> SecretKey {
         SecretKey::parse(s).expect("fixture key")
@@ -266,7 +258,10 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_and_empty_project_refused_before_store() {
-        let uc = SecretsUseCase::ready(Arc::new(MemStore::default()), vec!["uwuwu".to_string()]);
+        let uc = SecretsUseCase::ready(
+            Arc::new(crate::MemSecretStore::default()),
+            vec!["uwuwu".to_string()],
+        );
         let v = SecretValue::new("x".into());
         assert!(matches!(
             uc.put("nope", &key("k"), &v).await,
@@ -292,7 +287,7 @@ mod tests {
     #[tokio::test]
     async fn projects_are_isolated() {
         let uc = SecretsUseCase::ready(
-            Arc::new(MemStore::default()),
+            Arc::new(crate::MemSecretStore::default()),
             vec!["a".to_string(), "b".to_string()],
         );
         assert!(!uc
@@ -308,6 +303,61 @@ mod tests {
             uc.get("a", &key("k")).await.unwrap().unwrap().as_str(),
             "va2"
         );
+    }
+
+    /// #2507 срез 1: частичная запись — `value=None` на отсутствующий
+    /// ключ это `SecretAbsent`; на существующий меняет только описание.
+    #[tokio::test]
+    async fn put_entry_partial_semantics() {
+        let uc = SecretsUseCase::ready(
+            Arc::new(crate::MemSecretStore::default()),
+            vec!["uwuwu".into()],
+        );
+        assert!(matches!(
+            uc.put_entry("uwuwu", &key("k"), None, Some("описание"))
+                .await,
+            Err(UsecaseError::SecretAbsent(_))
+        ));
+        let v = SecretValue::new("значение-ловушка".into());
+        let (existed, desc) = uc
+            .put_entry("uwuwu", &key("k"), Some(&v), Some(" описание "))
+            .await
+            .unwrap();
+        assert!(!existed);
+        assert_eq!(desc.as_deref(), Some("описание"));
+        let (existed, desc) = uc
+            .put_entry("uwuwu", &key("k"), None, Some("новое"))
+            .await
+            .unwrap();
+        assert!(existed);
+        assert_eq!(desc.as_deref(), Some("новое"));
+        assert_eq!(
+            uc.get("uwuwu", &key("k")).await.unwrap().unwrap().as_str(),
+            "значение-ловушка"
+        );
+        let entries = uc.list_entries("uwuwu").await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].description.as_deref(), Some("новое"));
+        // Пустое описание после trim очищает meta.
+        uc.put_entry("uwuwu", &key("k"), None, Some("  "))
+            .await
+            .unwrap();
+        assert_eq!(uc.list_entries("uwuwu").await.unwrap()[0].description, None);
+    }
+
+    /// #2507: битый бэкенд — отдельный класс `SecretsBroken` (REST 503),
+    /// а не общий `SecretIo`.
+    #[tokio::test]
+    async fn broken_backend_is_secrets_broken() {
+        let uc = SecretsUseCase::broken("redb open: не redb".into(), vec!["uwuwu".into()]);
+        assert!(matches!(
+            uc.get("uwuwu", &key("k")).await,
+            Err(UsecaseError::SecretsBroken(_))
+        ));
+        assert!(matches!(
+            uc.list_entries("uwuwu").await,
+            Err(UsecaseError::SecretsBroken(_))
+        ));
     }
 
     #[test]

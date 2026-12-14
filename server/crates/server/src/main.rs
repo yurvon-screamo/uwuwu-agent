@@ -1059,7 +1059,7 @@ async fn run(
         task_writer,
         blobs_usecase: blobs_usecase.clone(),
         attachments_usecase: attachments_usecase.clone(),
-        secrets_usecase,
+        secrets_usecase: secrets_usecase.clone(),
         task_view,
         goals_view,
         wiki: wiki.clone(),
@@ -1093,6 +1093,7 @@ async fn run(
             crons: crons_usecase.clone(),
             attachments: attachments_usecase.clone(),
             blobs: blobs_usecase.clone(),
+            secrets: secrets_usecase.clone(),
             boards: boards_cfg.clone(),
         })
     });

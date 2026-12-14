@@ -71,6 +71,14 @@ pub enum UsecaseError {
     SecretUnknownProject(String),
     /// Ключ секрета не прошёл доменный гард `SecretKey` (#1892).
     SecretBadKey(String),
+    /// Файл хранилища секретов не открылся (#2507): стор недоступен
+    /// целиком — отдельный класс отказа для REST-маппинга (503),
+    /// деталь без значения.
+    SecretsBroken(String),
+    /// Ключ отсутствует в проекте (#2507): запись «не менять значение»
+    /// и reveal несуществующего секрета — клиентская ошибка 404,
+    /// текст несёт project/key, не значение.
+    SecretAbsent(String),
     /// Носитель хранилища секретов отказал (#1892): деталь без значения.
     SecretIo(String),
     /// Эмбеддинг-маршрут упёрся в лимиты провайдера (HTTP 429, #1363):
@@ -107,6 +115,8 @@ impl fmt::Display for UsecaseError {
             Self::SecretsNotConfigured(m) => write!(f, "secrets are not configured: {m}"),
             Self::SecretUnknownProject(m) => write!(f, "secret unknown project: {m}"),
             Self::SecretBadKey(m) => write!(f, "secret bad key: {m}"),
+            Self::SecretsBroken(m) => write!(f, "secrets store unavailable: {m}"),
+            Self::SecretAbsent(m) => write!(f, "secret absent: {m}"),
             Self::SecretIo(m) => write!(f, "secret store: {m}"),
             Self::RateLimited {
                 service,

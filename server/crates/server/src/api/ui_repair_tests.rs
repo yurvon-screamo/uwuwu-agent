@@ -115,6 +115,7 @@ async fn delete_with_attachment_links_to_task_and_reason_comment() {
             crons,
             attachments: att.clone(),
             blobs: crate::api::test_support::blob_usecase(),
+            secrets: crate::api::test_support::secrets_usecase(),
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
         });
         let state = Arc::new(crate::api::http::AppState {
@@ -259,6 +260,7 @@ async fn owner_comment_channel_system_refused_valid_written() {
             crons,
             attachments: att.clone(),
             blobs: crate::api::test_support::blob_usecase(),
+            secrets: crate::api::test_support::secrets_usecase(),
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
         });
         let state = Arc::new(crate::api::http::AppState {
@@ -405,6 +407,7 @@ async fn review_composite_edit_and_rest_refusal_on_pg() {
             crons,
             attachments: att.clone(),
             blobs: crate::api::test_support::blob_usecase(),
+            secrets: crate::api::test_support::secrets_usecase(),
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
         });
         let state = Arc::new(crate::api::http::AppState {

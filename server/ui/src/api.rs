@@ -114,6 +114,16 @@ pub enum Msg {
     WikiDeleted(crate::wiki::WikiCtx, String, Result<String, String>),
     /// Выход выполнен (#2416): экран логина, поля очищены.
     LoggedOut,
+    /// Список секретов проекта (#2507): только ключи и описания.
+    Secrets(Vec<SecretRow>),
+    /// Ошибка чтения списка секретов: отдельный канал, как DevicesFailed.
+    SecretsFailed(String),
+    /// Reveal значения по явному действию (#2507): ключ + результат.
+    SecretRevealed {
+        project: String,
+        key: String,
+        value: Result<String, String>,
+    },
 }
 
 /// Итог сохранения документа вики (#2414).
@@ -127,6 +137,32 @@ pub struct WikiSaveOutcome {
 /// соседних спавнов; префикс списка — percent-encoded query.
 pub fn wiki_list_path(prefix: &str) -> String {
     format!("/api/wiki/docs?prefix={}", percent_encode(prefix))
+}
+
+/// Пути эндпоинтов секретов (#2507): проект и ключ — сегменты,
+/// percent-encoded по отдельности (ключи с `?`/`%`/кириллицей).
+pub fn secrets_list_path(project: &str) -> String {
+    format!("/api/projects/{}/secrets", percent_encode(project))
+}
+
+pub fn secrets_key_path(project: &str, key: &str) -> String {
+    format!(
+        "/api/projects/{}/secrets/{}",
+        percent_encode(project),
+        percent_encode(key)
+    )
+}
+
+pub fn secrets_reveal_path(project: &str, key: &str) -> String {
+    format!("{}/reveal", secrets_key_path(project, key))
+}
+
+/// Строка списка секретов (#2507): значения в типе нет по построению.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SecretRow {
+    pub key: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 pub fn wiki_doc_path(slug: &str) -> String {
@@ -629,6 +665,28 @@ impl Api {
             Self::stub(tx);
         }
     }
+
+    /// Список секретов (#2507): мок записывает GET, ответ — каналом.
+    pub fn spawn_secrets(&self, tx: Sender<Msg>, project: String) {
+        if !self.record("GET", secrets_list_path(&project), Value::Null) {
+            let _ = tx.send(Msg::SecretsFailed(
+                "native transport removed (#2363): интерфейс работает только в браузере".into(),
+            ));
+        }
+    }
+
+    /// Reveal секрета (#2507): мок записывает GET reveal.
+    pub fn spawn_secret_reveal(&self, tx: Sender<Msg>, project: String, key: String) {
+        if !self.record("GET", secrets_reveal_path(&project, &key), Value::Null) {
+            let _ = tx.send(Msg::SecretRevealed {
+                project,
+                key,
+                value: Err(
+                    "native transport removed (#2363): интерфейс работает только в браузере".into(),
+                ),
+            });
+        }
+    }
 }
 
 /// Разборы ответов REST: единственный потребитель — wasm-транспорт.
@@ -788,6 +846,44 @@ pub fn parse_connections(v: &Value) -> Result<Vec<ConnectionRow>, String> {
     serde_json::from_value(v["clients"].clone()).map_err(|e| format!("connections: {e}"))
 }
 
+pub fn parse_secrets(v: &Value) -> Result<Vec<SecretRow>, String> {
+    serde_json::from_value(v["secrets"].clone()).map_err(|e| format!("secrets: {e}"))
+}
+
+/// Значение reveal-ответа (#2507): поле `value` обязательно строкой.
+pub fn parse_secret_reveal(v: &Value) -> Result<String, String> {
+    v["value"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "secrets: в ответе reveal нет value".to_string())
+}
+
+/// Человеческий текст ошибки чтения списка секретов (#2507):
+/// тем же приёмом, что список устройств.
+pub fn secrets_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        503 => "Список секретов временно недоступен.".into(),
+        404 if err.contains("ui unavailable") => "Секреты на этом сервере недоступны.".into(),
+        404 => json_error.unwrap_or_else(|| "Проект не найден.".into()),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка загрузки списка (HTTP {status})")),
+    }
+}
+
+/// Человеческий текст ошибки мутации секрета (#2507): модалка
+/// показывает его внутри окна; серверные тексты 400/404 — как пришли.
+pub fn secret_mutation_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        400 => json_error.unwrap_or_else(|| "Проверьте имя и значение секрета.".into()),
+        404 => json_error.unwrap_or_else(|| "Секрет уже не в списке.".into()),
+        503 => "Хранилище секретов временно недоступно.".into(),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка сохранения (HTTP {status})")),
+    }
+}
+
 /// Человеческий текст ошибок контура подключений (#2375): тело
 /// сервера уже человеческое (таблица отказов S1), транспортная
 /// строка — запасной вариант для не-HTTP сбоев.
@@ -806,7 +902,8 @@ pub fn connection_error_text(err: &str) -> String {
 mod tests {
     use super::{
         device_mutation_error_text, devices_error_text, login_error_text, now_ms, parse_devices,
-        parse_projects, projects_error_text, relative_ru, wiki_doc_path,
+        parse_projects, parse_secret_reveal, parse_secrets, projects_error_text, relative_ru,
+        secret_mutation_error_text, secrets_error_text, secrets_key_path, wiki_doc_path,
     };
 
     /// S4 #2508: давность карточки проекта — округление до целой
@@ -863,6 +960,35 @@ mod tests {
         assert_eq!(
             wiki_doc_path("Projects/uwuwu/Что? #1"),
             "/api/wiki/docs/Projects/uwuwu/%D0%A7%D1%82%D0%BE%3F%20%231"
+        );
+    }
+
+    /// #2507: пути секретов кодируют ключ сегментом, список без
+    /// значений по форме, тексты ошибок — по статусам.
+    #[test]
+    fn secrets_paths_parse_and_error_texts() {
+        assert_eq!(
+            secrets_key_path("uwuwu", "пароль-стенда"),
+            "/api/projects/uwuwu/secrets/%D0%BF%D0%B0%D1%80%D0%BE%D0%BB%D1%8C-%D1%81%D1%82%D0%B5%D0%BD%D0%B4%D0%B0"
+        );
+        let rows = parse_secrets(&serde_json::json!({
+            "secrets": [{"key": "k1", "description": "d"}, {"key": "k2", "description": null}]
+        }))
+        .expect("форма списка");
+        assert_eq!(rows[0].description.as_deref(), Some("d"));
+        assert_eq!(rows[1].description, None);
+        assert_eq!(
+            parse_secret_reveal(&serde_json::json!({ "value": "v" })).unwrap(),
+            "v"
+        );
+        assert!(parse_secret_reveal(&serde_json::json!({})).is_err());
+        assert_eq!(
+            secrets_error_text("HTTP 503: {}"),
+            "Список секретов временно недоступен."
+        );
+        assert_eq!(
+            secret_mutation_error_text("HTTP 400: {\"error\":\"плохой ключ\"}"),
+            "плохой ключ"
         );
     }
 

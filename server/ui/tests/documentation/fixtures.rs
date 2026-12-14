@@ -133,6 +133,16 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "connection-registered" => ui.seed(|app| seed_for_screen(app, "connection-registered")),
         "connection-delete" => ui.seed(|app| seed_for_screen(app, "connection-delete")),
         "board-detail" => ui.seed(|app| seed_for_screen(app, "board-detail")),
+        "secrets" => ui.seed(|app| seed_for_screen(app, "secrets")),
+        "secrets-empty" => ui.seed(|app| seed_for_screen(app, "secrets-empty")),
+        "secrets-loading" => ui.seed(|app| seed_for_screen(app, "secrets-loading")),
+        "secrets-error" => ui.seed(|app| seed_for_screen(app, "secrets-error")),
+        "secrets-mobile" => ui.seed(|app| seed_for_screen(app, "secrets-mobile")),
+        "secrets-revealed" => ui.seed(|app| seed_for_screen(app, "secrets-revealed")),
+        "secrets-modal-create" => ui.seed(|app| seed_for_screen(app, "secrets-modal-create")),
+        "secrets-modal-edit" => ui.seed(|app| seed_for_screen(app, "secrets-modal-edit")),
+        "secrets-delete" => ui.seed(|app| seed_for_screen(app, "secrets-delete")),
+        "secrets-volume" => ui.seed(|app| seed_for_screen(app, "secrets-volume")),
         "goals-board" => ui.seed(|app| {
             app.debug_seed_goals(vec![
                 goal_row(1, "Довести UI до тестового контура", "open"),
