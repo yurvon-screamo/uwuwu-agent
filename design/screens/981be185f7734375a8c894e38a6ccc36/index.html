@@ -7,6 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
   <style>
+    :root { color-scheme: dark; }
     html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
     body { overscroll-behavior: none; }
     ::-webkit-scrollbar { display: none; }
@@ -116,35 +117,35 @@
   <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
     <div class="h-full w-full px-6 flex items-center justify-between">
       <div class="flex items-center gap-6">
-        <div class="relative" id="project-switcher-wrap">
-          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer" type="button">
+        <a href="../projects/index.html" aria-label="Все проекты" class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 text-on-surface-variant hover:text-on-surface font-body text-xs font-medium transition-colors rounded shrink-0">
+        <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+        <span class="hidden sm:inline">Проекты</span>
+      </a>
+      <div class="relative" id="project-switcher-wrap">
+          <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded" type="button">
             <span class="font-label text-label-sm text-primary">◈</span>
             <span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span>
             <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
           </button>
-          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-52 bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl z-50 py-1" role="listbox" aria-label="Выбор проекта">
-            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer">
+          <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-56 bg-surface-container border border-outline-variant shadow-2xl z-50 py-1 rounded" role="listbox" aria-label="Выбор проекта">
+            <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer rounded">
               <span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span>
               <span class="material-symbols-outlined text-[15px]">check</span>
             </button>
-            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+            <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
               <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span>
             </button>
-            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+            <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
               <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
             </button>
-            <div class="my-1 border-t border-outline-variant"></div>
-            <a href="../projects/index.html" class="w-full px-3 py-2 flex items-center gap-2 text-left font-body text-body-sm text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors">
-              <span class="material-symbols-outlined text-[15px]">arrow_back</span>
-              <span>Все проекты</span>
-            </a>
           </div>
         </div>
         <nav class="flex items-center gap-1">
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
-          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../docs/index.html">Документация</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium rounded" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../docs/index.html">Документация</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../secrets/index.html">Секреты</a>
         </nav>
       </div>
     </div>
@@ -152,21 +153,16 @@
 
   <main class="w-full pt-12 min-h-screen relative z-10">
     <div class="w-full max-w-5xl mx-auto px-6 py-8">
-      <div class="relative flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+      <div class="relative flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
         <div class="flex flex-col gap-1">
-          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
-            <span class="text-primary">⌘</span>
-            <span>CRON // ПЛАНИРОВЩИК ЗАДАЧ</span>
-            <span class="text-secondary">⟐</span>
-          </div>
           <div class="flex items-baseline gap-3">
-            <h1 class="glitch-title font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Расписание">Расписание</h1>
-            <span id="crons-count" class="font-label text-label-md text-secondary px-2 py-0.5 bg-surface-container/80 border border-outline-variant">8 задач</span>
+            <h1 class="font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Расписание">Расписание</h1>
+            <span id="crons-count" class="font-label text-label-md text-on-surface-variant">8 задач</span>
           </div>
         </div>
-        <button onclick="openCronModal()" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+        <button onclick="openCronModal()" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 rounded">
           <span class="material-symbols-outlined text-[18px]">add</span>
-          <span>Добавить</span>
+          <span>Новое расписание</span>
         </button>
       </div>
 
@@ -176,10 +172,10 @@
 
   <!-- Модалка создания / редактирования -->
   <div id="cron-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="cron-modal-heading">
-    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
-      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h2 id="cron-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Новая задача по расписанию</h2>
-        <button onclick="closeCronModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <button onclick="closeCronModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
           <span class="material-symbols-outlined text-[20px]">close</span>
         </button>
       </div>
@@ -187,24 +183,24 @@
       <form id="cron-form" onsubmit="submitCron(event)" class="p-6 flex flex-col gap-4">
         <div class="flex flex-col gap-1.5">
           <label for="cron-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
-          <input id="cron-title-input" type="text" required placeholder="Например: Ночной аудит логов" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+          <input id="cron-title-input" type="text" required placeholder="Например: Ночной аудит логов" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
         <div class="flex flex-col gap-1.5">
           <label for="cron-expr-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Крон</label>
-          <input id="cron-expr-input" type="text" required placeholder="0 3 * * *" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+          <input id="cron-expr-input" type="text" required placeholder="0 3 * * *" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
-        <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5">
-          <button id="cron-delete-btn" onclick="deleteCurrentCron()" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-2 bg-error/10 border border-error/40 text-body-sm text-error hover:bg-error/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5 rounded">
+          <button id="cron-delete-btn" onclick="deleteCurrentCron()" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-2 bg-error/10 border border-error/40 text-body-sm text-error hover:bg-error/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
             <span class="material-symbols-outlined text-[16px]">delete</span>
             <span>Удалить</span>
           </button>
           <div class="flex items-center gap-2.5 ml-auto">
-            <button onclick="closeCronModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <button onclick="closeCronModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
               Отмена
             </button>
-            <button id="cron-submit-btn" type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+            <button id="cron-submit-btn" type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
               Добавить
             </button>
           </div>
@@ -235,6 +231,20 @@
       return `${n} задач`;
     }
 
+        function describeCron(expr) {
+      const map = {
+        '*/15 * * * *': 'Каждые 15 мин',
+        '0 * * * *': 'Каждый час',
+        '0 3 * * *': 'Ежедневно в 03:00',
+        '0 6 * * 6,0': 'Выходные в 06:00',
+        '30 2 * * 0': 'Воскресенье в 02:30',
+        '0 9 * * 1-5': 'Будни в 09:00',
+        '0 */4 * * *': 'Каждые 4 часа',
+        '0 0 1 * *': '1-го числа в 00:00'
+      };
+      return map[expr] || 'По расписанию';
+    }
+
     function escapeHtml(str) {
       return String(str)
         .replace(/&/g, '&amp;')
@@ -250,7 +260,7 @@
 
       if (CRONS.length === 0) {
         list.innerHTML = `
-          <div class="bg-surface-container/80 backdrop-blur-md border border-outline-variant p-8 text-center text-body-sm text-outline">
+          <div class="bg-surface-container/80 backdrop-blur-md border border-outline-variant p-8 text-center text-body-sm text-outline rounded">
             Запланированных задач пока нет
           </div>
         `;
@@ -258,7 +268,7 @@
       }
 
       list.innerHTML = CRONS.map((item, idx) => `
-        <article style="animation-delay: ${idx * 40}ms" class="cyber-card group bg-surface-container/80 backdrop-blur-md border border-outline-variant px-4 py-3 transition-all duration-200 hover:border-primary/45 hover:bg-surface-container-high/85">
+        <article style="animation-delay: ${idx * 40}ms" class="cyber-card group bg-surface-container/80 backdrop-blur-md border border-outline-variant px-4 py-3 transition-all duration-200 hover:border-primary/45 hover:bg-surface-container-high/85 rounded">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0 flex flex-col gap-1.5">
               <div class="flex items-center gap-2">
@@ -268,16 +278,16 @@
                 </h2>
               </div>
               <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-label-sm font-label text-outline pl-5">
-                <code class="px-1.5 py-0.5 bg-surface-container-low/90 border border-outline-variant group-hover:border-primary/40 text-primary transition-colors">${escapeHtml(item.cron)}</code>
+                <span class="inline-flex items-center gap-1.5"><code class="px-1.5 py-0.5 bg-surface-container-low/90 border border-outline-variant group-hover:border-primary/40 text-primary transition-colors rounded">${escapeHtml(item.cron)}</code><span class="text-on-surface-variant">(${describeCron(item.cron)})</span><span class="text-primary text-[11px] font-medium">активно</span></span>
                 <span>Прошлый: <span class="text-on-surface-variant">${escapeHtml(item.lastRun)}</span></span>
                 <span>Следующий: <span class="text-on-surface">${escapeHtml(item.nextRun)}</span></span>
               </div>
             </div>
             <div class="flex items-center gap-1 shrink-0">
-              <button onclick="openCronModal(${item.id})" type="button" title="Редактировать" aria-label="Редактировать задачу" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              <button onclick="openCronModal(${item.id})" type="button" title="Редактировать" aria-label="Редактировать задачу" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
                 <span class="material-symbols-outlined text-[17px]">edit</span>
               </button>
-              <button onclick="deleteCron(${item.id})" type="button" title="Удалить" aria-label="Удалить задачу" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+              <button onclick="deleteCron(${item.id})" type="button" title="Удалить" aria-label="Удалить задачу" class="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
                 <span class="material-symbols-outlined text-[17px]">delete</span>
               </button>
             </div>

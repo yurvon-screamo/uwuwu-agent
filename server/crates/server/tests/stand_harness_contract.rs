@@ -324,7 +324,7 @@ fn gated_stand_scenes_remain_registered() {
         (
             "alias",
             ALIAS_SRC,
-            &["alias_layers_reach_live_spawns_and_one_edit_moves_whole_group"][..],
+            &["alias_layers_reach_live_spawns_from_memory_fixture"][..],
         ),
     ] {
         for scene in scenes {

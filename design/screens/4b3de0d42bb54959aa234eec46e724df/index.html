@@ -9,6 +9,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script id="tailwind-config" src="../../tailwind.config.js"></script>
   <style>
+    :root { color-scheme: dark; }
     html, body {
       background-color: #0b0d0e;
       color: #edf0f3;
@@ -43,7 +44,7 @@
     }
   </style>
 </head>
-<body class="h-screen w-screen flex flex-col bg-surface font-body text-on-surface antialiased selection:bg-primary/20 selection:text-primary relative">
+<body class="h-screen w-screen flex flex-col bg-surface font-body text-on-surface antialiased selection:bg-primary/20 selection:text-primary relative rounded">
 
     <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
     <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
@@ -55,42 +56,47 @@
   </div>
 
   <!-- Единая верхняя панель -->
-  <header class="h-12 flex-none bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant px-3 sm:px-6 flex items-center justify-between gap-2 select-none z-40 relative">
+  <header class="h-12 flex-none bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant px-3 sm:px-6 flex items-center justify-between gap-2 select-none z-40 relative rounded">
     <div class="flex items-center gap-2.5 sm:gap-6 min-w-0 flex-1">
+      <a href="../projects/index.html" aria-label="Все проекты" class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container border border-outline-variant hover:border-primary/50 text-on-surface-variant hover:text-on-surface font-body text-xs font-medium transition-colors rounded shrink-0">
+        <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+        <span class="hidden sm:inline">Проекты</span>
+      </a>
       <div class="relative shrink-0" id="project-switcher-wrap">
-        <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer" type="button">
+        <button id="project-switcher-btn" onclick="toggleProjectMenu(event)" aria-expanded="false" aria-haspopup="listbox" class="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 bg-surface-container/90 border border-outline-variant hover:border-primary/50 text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded" type="button">
           <span class="font-label text-label-sm text-primary">◈</span>
           <span id="active-project-name" class="font-label text-label-lg text-primary font-medium">uwuwu</span>
           <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
         </button>
-        <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-52 bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl z-50 py-1" role="listbox" aria-label="Выбор проекта">
-          <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer">
+        <div id="project-switcher-menu" class="hidden absolute left-0 top-full mt-1.5 w-56 bg-surface-container border border-outline-variant shadow-2xl z-50 py-1 rounded" role="listbox" aria-label="Выбор проекта">
+          <button type="button" onclick="selectProject('uwuwu')" data-project="uwuwu" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-primary bg-surface-container-high/60 hover:bg-surface-container-high transition-colors cursor-pointer rounded">
             <span class="flex items-center gap-2"><span>◈</span><span>uwuwu</span></span>
             <span class="material-symbols-outlined text-[15px]">check</span>
           </button>
-          <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+          <button type="button" onclick="selectProject('ai-toolbox')" data-project="ai-toolbox" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
             <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>ai-toolbox</span></span>
           </button>
-          <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer">
+          <button type="button" onclick="selectProject('true-washing')" data-project="true-washing" class="w-full px-3 py-2 flex items-center justify-between text-left font-label text-label-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
             <span class="flex items-center gap-2"><span class="text-outline">◈</span><span>true-washing</span></span>
           </button>
         </div>
       </div>
       <nav class="flex items-center gap-1 overflow-x-auto min-w-0">
-        <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
-        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
-        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
-        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../docs/index.html">Документация</a>
+        <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0 rounded" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../docs/index.html">Документация</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../secrets/index.html">Секреты</a>
       </nav>
     </div>
-    <button onclick="openCreateModal()" type="button" aria-label="Новая задача" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+    <button onclick="openCreateModal()" type="button" aria-label="Новая задача" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 rounded">
       <span class="material-symbols-outlined text-[16px]">add</span>
       <span class="hidden sm:inline">Новая задача</span>
     </button>
   </header>
 
   <!-- Board Area: Fills entire viewport below top bar -->
-  <main id="board-root" class="flex-1 flex overflow-x-auto p-4 gap-3 select-none relative z-10"></main>
+  <main id="board-root" class="flex-1 flex overflow-x-auto p-5 sm:p-6 gap-5 sm:gap-6 select-none relative z-10"></main>
 
   <script>
     const TASKS = [
@@ -132,28 +138,34 @@
 
     let activeExpanded = false;
 
-    function priorityPillClass(priority) {
-      if (priority === 'высокий') return 'bg-error/5 border-error/45 text-error';
-      if (priority === 'средний') return 'bg-surface-container-highest/60 border-outline-variant text-on-surface';
-      return 'bg-surface-container/80 border-outline-variant/80 text-on-surface-variant';
+    function priorityDotClass(priority) {
+      if (priority === 'высокий') return 'bg-error';
+      if (priority === 'средний') return 'bg-secondary';
+      return 'bg-outline';
+    }
+
+    function priorityTextClass(priority) {
+      if (priority === 'высокий') return 'text-error';
+      if (priority === 'средний') return 'text-on-surface';
+      return 'text-on-surface-variant';
     }
 
     function typePillClass(type) {
-      if (type === 'баг') return 'bg-error/5 border-error/45 text-error';
-      if (type === 'фича') return 'bg-primary/15 border-primary/40 text-primary';
-      if (type === 'инфра') return 'bg-tertiary/15 border-tertiary/40 text-tertiary';
-      if (type === 'док') return 'bg-secondary/15 border-secondary/40 text-secondary';
-      return 'bg-surface-container-highest/50 border-outline-variant text-on-surface-variant';
+      if (type === 'баг') return 'text-error';
+      if (type === 'фича') return 'text-primary';
+      if (type === 'инфра') return 'text-tertiary';
+      if (type === 'док') return 'text-secondary';
+      return 'text-on-surface-variant';
     }
 
     function renderTaskCard(task, isAlert = false, showStage = false) {
       const cardBorder = isAlert
         ? 'border-error/40 hover:border-error/70 bg-error/[0.04]'
-        : 'border-outline-variant/90 hover:border-primary/45 bg-surface-container/75';
+        : 'border-outline-variant/90 hover:border-primary/45 bg-surface-container/85 backdrop-blur-sm';
 
-      const pillBase = 'inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium leading-tight border';
-      const stagePill = showStage
-        ? `<span class="${pillBase} bg-secondary-container border-secondary/40 text-secondary">${task.stage}</span>`
+      const pillBase = 'inline-flex items-center text-[10px] font-label uppercase tracking-wide leading-none font-semibold shrink-0';
+      const stageRow = showStage
+        ? `<div class="mt-2"><span class="inline-flex items-center text-secondary font-label text-[10px] leading-tight">${task.stage}</span></div>`
         : '';
 
       return `
@@ -162,15 +174,24 @@
           ondragstart="onTaskDragStart(event, ${task.id})"
           ondragend="onTaskDragEnd(event)"
           onclick="window.location.href='../38a5a34f182140f9b2c8da7ce9acce08/index.html'"
-          class="p-2.5 border ${cardBorder} transition-colors shadow-sm cursor-pointer">
-          <div class="text-xs font-normal leading-snug text-on-surface">
-            <span class="font-label text-[11px] text-on-surface-variant mr-1">#${task.id}</span>${task.title}
-          </div>
-          <div class="mt-2 flex flex-wrap items-center gap-1">
-            <span class="${pillBase} ${priorityPillClass(task.priority)}">${task.priority}</span>
+          class="p-3 border ${cardBorder} transition-colors shadow-sm cursor-pointer rounded">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span class="font-label text-[11px] text-on-surface-variant">#${task.id}</span>
             <span class="${pillBase} ${typePillClass(task.type)}">${task.type}</span>
-            <span class="${pillBase} bg-surface-container-highest/50 border-outline-variant text-on-surface-variant">${task.complexity}</span>
-            ${stagePill}
+          </div>
+          <div class="text-xs font-normal leading-snug text-on-surface break-words">
+            ${task.title}
+          </div>
+          ${stageRow}
+          <div class="mt-2.5 pt-2 border-t border-outline-variant/40 flex flex-col gap-1 text-[11px] leading-tight">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-on-surface-variant">Приоритет</span>
+              <span class="inline-flex items-center gap-1.5 font-medium ${priorityTextClass(task.priority)}"><span class="w-1.5 h-1.5 rounded-full ${priorityDotClass(task.priority)}"></span>${task.priority}</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-on-surface-variant">Сложность</span>
+              <span class="font-medium text-on-surface">${task.complexity}</span>
+            </div>
           </div>
         </article>
       `;
@@ -224,17 +245,15 @@
           ? 'text-on-surface font-medium'
           : 'text-on-surface-variant font-medium';
       const countBadgeClass = isAlert
-        ? 'bg-error/5 border-error/40 text-error font-medium'
+        ? 'text-error font-medium'
         : tasks.length > 0
-          ? 'bg-surface-container/80 border-outline-variant text-on-surface'
-          : 'bg-surface-container/80 border-outline-variant text-on-surface-variant';
-      const colWrapperClass = isAlert
-        ? 'bg-error/[0.03] px-2 pt-2 pb-1 border border-error/25'
-        : 'bg-surface-container-low/40 px-2 pt-2 pb-1 border border-outline-variant/75';
+          ? 'text-on-surface-variant'
+          : 'text-outline';
+      const colWrapperClass = 'px-1 pt-1 pb-2';
 
       const body = tasks.length > 0
-        ? `<div class="flex-1 mt-2.5 overflow-y-auto space-y-2 pr-0.5">${tasks.map(t => renderTaskCard(t, isAlert, showStage)).join('')}</div>`
-        : `<div class="flex-1 mt-2.5 flex items-center justify-center border border-dashed border-outline-variant/50">
+        ? `<div class="flex-1 mt-3 overflow-y-auto space-y-3 pr-1">${tasks.map(t => renderTaskCard(t, isAlert, showStage)).join('')}</div>`
+        : `<div class="flex-1 mt-3 py-6 flex items-start justify-center">
              <span class="text-xs text-on-surface-variant font-label">пусто</span>
            </div>`;
 
@@ -251,7 +270,7 @@
               <span class="${titleColor} tracking-wide truncate">${title}</span>
               ${extraHeader}
             </div>
-            <span class="font-label text-[11px] px-1.5 py-0.5 border shrink-0 ${countBadgeClass}">${count}</span>
+            <span class="font-label text-[11px] shrink-0 ${countBadgeClass}">${count}</span>
           </div>
           ${body}
         </section>
@@ -308,7 +327,7 @@
             type="button"
             onclick="toggleActiveStatuses()"
             title="Развернуть: Проработка плана, Проверка плана, Разработка, Проверка кода, Тестирование, Проверка тестирования"
-            class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-surface-container border border-outline-variant hover:border-primary/60 text-[10px] font-label text-on-surface-variant hover:text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+            class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-surface-container border border-outline-variant hover:border-primary/60 text-[11px] font-label text-on-surface-variant hover:text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 rounded">
             <span>6</span>
             <span class="material-symbols-outlined text-[13px] text-primary">unfold_more</span>
           </button>
@@ -332,7 +351,7 @@
                 type="button"
                 onclick="toggleActiveStatuses()"
                 title="Свернуть этапы работы в одну колонку"
-                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-surface-container border border-outline-variant hover:border-primary/60 text-[10px] font-label text-primary hover:text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0">
+                class="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-surface-container border border-outline-variant hover:border-primary/60 text-[11px] font-label text-primary hover:text-on-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 rounded">
                 <span>Свернуть</span>
                 <span class="material-symbols-outlined text-[13px]">unfold_less</span>
               </button>
@@ -453,10 +472,10 @@
 
   <!-- Модальное окно создания задачи -->
   <div id="create-task-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="create-task-heading">
-    <div class="w-full max-w-2xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
-      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+    <div class="w-full max-w-2xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h2 class="font-headline text-headline-md text-on-surface font-medium" id="create-task-heading">Новая задача</h2>
-        <button onclick="closeCreateModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <button onclick="closeCreateModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
           <span class="material-symbols-outlined text-[20px]">close</span>
         </button>
       </div>
@@ -464,13 +483,13 @@
       <form id="create-task-form" onsubmit="submitCreateTask(event)" class="p-6 flex flex-col gap-4">
         <div class="flex flex-col gap-1.5">
           <label for="task-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
-          <input id="task-title-input" type="text" required placeholder="Короткая суть задачи..." class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+          <input id="task-title-input" type="text" required placeholder="Короткая суть задачи..." class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
-        <div class="grid grid-cols-3 gap-3">
+        <div class="grid grid-cols-3 gap-5">
           <div class="flex flex-col gap-1.5">
             <label for="task-priority-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Приоритет</label>
-            <select id="task-priority-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+            <select id="task-priority-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
               <option value="средний" selected>средний</option>
               <option value="высокий">высокий</option>
               <option value="низкий">низкий</option>
@@ -478,7 +497,7 @@
           </div>
           <div class="flex flex-col gap-1.5">
             <label for="task-complexity-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Сложность</label>
-            <select id="task-complexity-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+            <select id="task-complexity-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
               <option value="простая">простая</option>
               <option value="обычная" selected>обычная</option>
               <option value="сложная">сложная</option>
@@ -486,7 +505,7 @@
           </div>
           <div class="flex flex-col gap-1.5">
             <label for="task-automerge-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Автомерж</label>
-            <select id="task-automerge-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+            <select id="task-automerge-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
               <option value="да" selected>да</option>
               <option value="нет">нет</option>
             </select>
@@ -495,14 +514,14 @@
 
         <div class="flex flex-col gap-1.5">
           <label for="task-spec-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Постановка</label>
-          <textarea id="task-spec-input" rows="6" placeholder="## Контекст&#10;Опишите проблему или цель задачи...&#10;&#10;## Критерии приёмки&#10;- ..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none"></textarea>
+          <textarea id="task-spec-input" rows="6" placeholder="## Контекст&#10;Опишите проблему или цель задачи...&#10;&#10;## Критерии приёмки&#10;- ..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none rounded"></textarea>
         </div>
 
-        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5">
-          <button onclick="closeCreateModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5 rounded">
+          <button onclick="closeCreateModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
             Отмена
           </button>
-          <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
             Создать задачу
           </button>
         </div>

@@ -7,6 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
   <style>
+    :root { color-scheme: dark; }
     html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
     body { overscroll-behavior: none; }
     .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20; }
@@ -36,7 +37,7 @@
 
   <main class="min-h-screen w-full grid grid-cols-1 lg:grid-cols-3">
     <!-- Левая колонка (1/3): состояние ошибки входа -->
-    <section class="lg:col-span-1 bg-surface-container-low border-b lg:border-b-0 lg:border-r border-outline-variant px-8 sm:px-10 py-8 flex flex-col justify-between relative z-10">
+    <section class="lg:col-span-1 bg-surface-container-low border-b lg:border-b-0 lg:border-r border-outline-variant px-8 sm:px-10 py-8 flex flex-col justify-between relative z-10 rounded">
       <div class="flex items-center gap-2">
         <span class="font-label text-label-sm text-primary">◈</span>
         <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
@@ -44,35 +45,31 @@
 
       <div class="my-auto py-10 w-full max-w-[320px] mx-auto flex flex-col gap-6">
         <div class="flex flex-col gap-1.5">
-          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
-            <span class="text-primary">⌘</span>
-            <span>ДОСТУП В КОНТУР</span>
-          </div>
           <h1 class="font-headline text-headline-lg text-on-surface tracking-tight font-semibold">Вход</h1>
         </div>
 
         <form id="login-form" onsubmit="handleLogin(event)" class="flex flex-col gap-4">
           <div class="flex flex-col gap-1.5">
             <label for="login-email" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Логин</label>
-            <input id="login-email" type="text" required value="operator@uwuwu.dev" autocomplete="username" class="w-full px-3.5 py-2.5 bg-surface border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+            <input id="login-email" type="text" required value="operator@uwuwu.dev" autocomplete="username" class="w-full px-3.5 py-2.5 bg-surface border border-error text-body-md text-on-surface focus:outline-none focus:border-error focus-visible:ring-2 focus-visible:ring-error transition-colors rounded">
           </div>
 
           <div class="flex flex-col gap-1.5">
             <label for="login-password" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Пароль</label>
             <div class="relative flex items-center">
-              <input id="login-password" type="text" required value="wrong-pass-42" autocomplete="current-password" class="w-full pl-3.5 pr-10 py-2.5 bg-surface border border-error text-body-md text-on-surface focus:outline-none focus:border-error focus-visible:ring-2 focus-visible:ring-error transition-colors">
-              <button type="button" onclick="togglePasswordVisibility()" aria-label="Показать или скрыть пароль" class="absolute right-2.5 p-1 text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
-                <span id="password-eye-icon" class="material-symbols-outlined text-[18px] block">visibility_off</span>
+              <input id="login-password" type="password" required value="wrong-pass-42" autocomplete="current-password" class="w-full pl-3.5 pr-10 py-2.5 bg-surface border border-error text-body-md text-on-surface focus:outline-none focus:border-error focus-visible:ring-2 focus-visible:ring-error transition-colors rounded">
+              <button type="button" onclick="togglePasswordVisibility()" aria-label="Показать или скрыть пароль" class="absolute right-2.5 p-1 text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer rounded">
+                <span id="password-eye-icon" class="material-symbols-outlined text-[18px] block">visibility</span>
               </button>
             </div>
           </div>
 
-          <div id="login-feedback" class="px-3 py-2.5 border border-error/40 bg-error/10 text-error text-body-sm flex items-center gap-2">
+          <div id="login-feedback" class="px-3 py-2.5 border border-error/40 bg-error/10 text-error text-body-sm flex items-center gap-2 rounded">
             <span class="material-symbols-outlined text-[16px] shrink-0">error</span>
             <span>Неверный логин или пароль. Осталось 2 попытки.</span>
           </div>
 
-          <button type="submit" class="mt-1 w-full py-2.5 px-4 bg-primary text-on-primary font-body text-body-md font-medium hover:opacity-90 transition-all hover:shadow-[0_0_24px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer flex items-center justify-center gap-2">
+          <button type="submit" class="mt-1 w-full py-2.5 px-4 bg-primary text-on-primary font-body text-body-md font-medium hover:opacity-90 transition-all hover:shadow-[0_0_24px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer flex items-center justify-center gap-2 rounded">
             <span>Повторить вход</span>
             <span class="material-symbols-outlined text-[18px]">arrow_forward</span>
           </button>

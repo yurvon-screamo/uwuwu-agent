@@ -69,45 +69,11 @@ fn default_list_limit() -> usize {
     10
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExecutorCfg {
-    pub name: String,
-    pub url: String,
-    /// Пагинация списка сессий и HTTP-таймаут гейта опенкода (#2318 S1:
-    /// переехали из [bots] — потребитель executor-клиент). Дефолты —
-    /// продовые величины; в канон-конфигах значения заданы явно.
-    #[serde(default = "default_session_page_limit")]
-    pub session_page_limit: usize,
-    #[serde(default = "default_session_max_pages")]
-    pub session_max_pages: usize,
-    #[serde(default = "default_gate_http_timeout_secs")]
-    pub gate_http_timeout_secs: u64,
-    /// Свежесть sighting'а union-скана (executor-клиент, #2318 S1).
-    #[serde(default = "default_stale_update_ms")]
-    pub stale_update_ms: u64,
-    /// Поллинг passive-сессий и лимиты листингов (executor-клиент, #2318 S1).
-    #[serde(default = "default_poll_limit")]
-    pub poll_limit: usize,
-    #[serde(default = "default_user_msg_poll_ms")]
-    pub user_msg_poll_ms: u64,
-    #[serde(default = "default_list_limit")]
-    pub list_limit: usize,
-    /// Назначение алиасов агентам: имя агента (+ "default" для bootstrap)
-    /// → имя алиаса flash/common/smart. Единственный носитель — [executor].
-    pub models: HashMap<String, String>,
-    /// Алиасы flash/common/smart → raw-модель. Единственный носитель — [executor].
-    pub model_aliases: HashMap<String, String>,
-}
-
-/// Дополнительный именованный исполнитель ([[executors]]): подмножество
-/// полей дефолтного — карта моделей у именованных не вводится: сервер
-/// кладёт модель в тело спавна из карты `[executor.models]` (#1154).
-#[derive(Debug, Clone, Deserialize)]
-pub struct NamedExecutorCfg {
-    pub name: String,
-    pub url: String,
-}
+/// Клиентские величины executor-клиента (#2475): секции `[executor]`
+/// в конфиге больше нет — маршруты и карты моделей живут в реестре
+/// устройств и `spawn_settings` (UI + DB). Пагинация сессий, таймауты
+/// гейта и лимиты листингов — константы кода: их прежние serde-дефолты
+/// и так совпадали с продовыми значениями канон-конфигов.
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct PeakCfg {
@@ -238,6 +204,7 @@ fn default_compact_cooldown_min() -> u64 {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectCfg {
     pub name: String,
     /// Репозиторий/чекаут/env — все три либо заданы (проект
@@ -252,12 +219,12 @@ pub struct ProjectCfg {
     /// Корень env задач на исполнителе (~/agents-env).
     #[serde(default)]
     pub env_root: Option<String>,
-    /// Исполнитель проекта: имя из [[executors]] или дефолтного
-    /// [executor]; None/пусто — дефолтный (#1203).
-    pub executor: Option<String>,
+    // Привязка проекта к устройству-исполнителю живёт в реестре
+    // устройств (`device_projects`, #2475), не в конфиге.
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub mode: ModeCfg,
     #[serde(default = "default_poll")]
@@ -274,11 +241,6 @@ pub struct Config {
     pub env_gc_observe: bool,
     #[serde(default = "default_port")]
     port: u16,
-    pub executor: ExecutorCfg,
-    /// Дополнительные именованные исполнители (#1203); пусто — один
-    /// дефолтный исполнитель, как раньше.
-    #[serde(default)]
-    pub executors: Vec<NamedExecutorCfg>,
     pub policy: PolicyCfg,
     pub project: Vec<ProjectCfg>,
     /// Автокомпакт вечных сессий ботов (#1221); нет секции — off.
@@ -579,9 +541,9 @@ impl Config {
             page_size: self.github.page_size,
             max_pages: self.github.max_pages,
             gql_budget_low: self.github.gql_budget_low,
-            session_page_limit: self.executor.session_page_limit,
-            session_max_pages: self.executor.session_max_pages,
-            gate_http_timeout_secs: self.executor.gate_http_timeout_secs,
+            session_page_limit: default_session_page_limit(),
+            session_max_pages: default_session_max_pages(),
+            gate_http_timeout_secs: default_gate_http_timeout_secs(),
             semantic_sync_budget: self.search.semantic_sync_budget,
             embed_model: self.search.embed_model.clone(),
             embed_dims: self.search.embed_dims,
@@ -649,10 +611,10 @@ impl Config {
             docs_grep_docs_cap: self.github.docs_grep_docs_cap,
             docs_grep_text_cap_bytes: self.github.docs_grep_text_cap_bytes,
             asset_name_max_bytes: self.blob.asset_name_max_bytes,
-            user_msg_poll_ms: self.executor.user_msg_poll_ms,
-            stale_update_ms: self.executor.stale_update_ms,
-            poll_limit: self.executor.poll_limit,
-            list_limit: self.executor.list_limit,
+            user_msg_poll_ms: default_user_msg_poll_ms(),
+            stale_update_ms: default_stale_update_ms(),
+            poll_limit: default_poll_limit(),
+            list_limit: default_list_limit(),
             questions_enabled: self.pipeline.questions_enabled,
             questions_round_cap: self.pipeline.questions_round_cap,
             questions_ttl_ms: self.pipeline.questions_ttl_ms,
@@ -664,108 +626,12 @@ impl Config {
     /// Здесь проверяются состав карт, нуль-семантика и коридоры.
     /// Старт-проверки по секциям конфига; отказ называет ключ и секцию.
     fn validate_runtime(&self) -> Result<(), ConfigError> {
-        self.validate_executor()?;
         self.validate_pipeline()?;
         self.validate_search()?;
         self.validate_db()?;
         self.validate_api()?;
         self.validate_github()?;
         self.validate_blob()?;
-        Ok(())
-    }
-
-    fn validate_executor(&self) -> Result<(), ConfigError> {
-        // (#2318 S1): переехавшие из [bots] величины executor-клиента —
-        // ноль здесь не легален ни в одной.
-        for (name, ok) in [
-            ("session_page_limit", self.executor.session_page_limit > 0),
-            ("session_max_pages", self.executor.session_max_pages > 0),
-            (
-                "gate_http_timeout_secs",
-                self.executor.gate_http_timeout_secs > 0,
-            ),
-            ("stale_update_ms", self.executor.stale_update_ms > 0),
-            ("poll_limit", self.executor.poll_limit > 0),
-            ("user_msg_poll_ms", self.executor.user_msg_poll_ms > 0),
-            ("list_limit", self.executor.list_limit > 0),
-        ] {
-            if !ok {
-                return Err(ConfigError::Validation(format!(
-                    "[executor] {name} должен быть > 0"
-                )));
-            }
-        }
-        // Карты моделей: единственный носитель — [executor]. Полнота по
-        // алиасам/агентам и отказ на лишние ключи — здесь, с именем ключа.
-        let aliases = &self.executor.model_aliases;
-        let mut extra_aliases: Vec<&str> = aliases
-            .keys()
-            .map(String::as_str)
-            .filter(|k| !["flash", "common", "smart"].contains(k))
-            .collect();
-        extra_aliases.sort_unstable();
-        if let Some(key) = extra_aliases.first() {
-            return Err(ConfigError::Validation(format!(
-                "[executor.model_aliases].{key}: лишний алиас"
-            )));
-        }
-        for key in ["flash", "common", "smart"] {
-            if !aliases.contains_key(key) {
-                return Err(ConfigError::Validation(format!(
-                    "[executor.model_aliases].{key}: нет алиаса"
-                )));
-            }
-        }
-        let models = &self.executor.models;
-        let mut allowed: Vec<&str> = [
-            uwuwu_usecase::agent_name(uwuwu_domain::Agent::Developer),
-            uwuwu_usecase::agent_name(uwuwu_domain::Agent::PlanReviewer),
-            uwuwu_usecase::agent_name(uwuwu_domain::Agent::CodeQualityReviewer),
-            uwuwu_usecase::agent_name(uwuwu_domain::Agent::Tester),
-            uwuwu_usecase::agent_name(uwuwu_domain::Agent::TestReviewer),
-            uwuwu_usecase::agent_name(uwuwu_domain::Agent::Analyst),
-            uwuwu_usecase::agent_name(uwuwu_domain::Agent::AnalystReviewer),
-            uwuwu_usecase::agent_name(uwuwu_domain::Agent::Dreamer),
-            "default",
-        ]
-        .to_vec();
-        allowed.sort_unstable();
-        let mut extra_models: Vec<&str> = models
-            .keys()
-            .map(String::as_str)
-            .filter(|k| !allowed.iter().any(|a| a == k))
-            .collect();
-        extra_models.sort_unstable();
-        if let Some(key) = extra_models.first() {
-            return Err(ConfigError::Validation(format!(
-                "[executor.models].{key}: лишний агент"
-            )));
-        }
-        // uwuwu#1726: имена агентов выводим из доменного Agent через
-        // канонический agent_name — строковый дрейф теперь ловится компилятором.
-        for agent in [
-            uwuwu_domain::Agent::Developer,
-            uwuwu_domain::Agent::PlanReviewer,
-            uwuwu_domain::Agent::CodeQualityReviewer,
-            uwuwu_domain::Agent::Tester,
-            uwuwu_domain::Agent::TestReviewer,
-            uwuwu_domain::Agent::Analyst,
-            uwuwu_domain::Agent::AnalystReviewer,
-            uwuwu_domain::Agent::Dreamer,
-        ] {
-            let name = uwuwu_usecase::agent_name(agent);
-            if !models.contains_key(name) {
-                return Err(ConfigError::Validation(format!(
-                    "[executor.models].{name}: нет назначения"
-                )));
-            }
-        }
-        // "default" — базовый слот, не вариант Agent.
-        if !models.contains_key("default") {
-            return Err(ConfigError::Validation(
-                "[executor.models].default: нет назначения".into(),
-            ));
-        }
         Ok(())
     }
 
@@ -1034,9 +900,6 @@ impl Config {
             }
         }
         self.validate_oauth()?;
-        if !self.executor.url.starts_with("http") {
-            return Err(ConfigError::Validation("executor.url не http(s)".into()));
-        }
         // [compact] (#1221, ревью L4): нулевые пороги легальны (стенды),
         // но nan/минус — конфиг-опечатка, меняющая семантику на «стрелять
         // при каждом проходе» — громкий старт вместо тихой миссемантики.
@@ -1047,7 +910,6 @@ impl Config {
                 ));
             }
         }
-        self.validate_executors()?;
         // [secrets] (#1892): включённая секция с нулевым кэшем — опечатка
         // конфига; громкий старт вместо тихого «кэш 0» у redb.
         if let Some(s) = &self.secrets {
@@ -1076,16 +938,6 @@ impl Config {
                     "проект «{}»: поля {{repo,checkout,env_root}} либо все заданы, либо все пусты (запись-владелец бакета, #1892)",
                     p.name
                 )));
-            }
-            if let Some(target) = p.executor.as_deref().map(str::trim) {
-                let known =
-                    target == self.executor.name || self.executors.iter().any(|e| e.name == target);
-                if !known {
-                    return Err(ConfigError::Validation(format!(
-                        "проект «{}»: executor «{}» не найден ([executor] или [[executors]])",
-                        p.name, target
-                    )));
-                }
             }
         }
         Ok(())
@@ -1156,36 +1008,6 @@ impl Config {
             if v == 0 {
                 return Err(ConfigError::Validation(format!(
                     "[oauth] {name} обязан быть > 0"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    /// Именованные исполнители (#1203): имена уникальны и не равны
-    /// дефолтному, url http(s) — битый конфиг громко падает на старте.
-    fn validate_executors(&self) -> Result<(), ConfigError> {
-        let mut names = std::collections::BTreeSet::new();
-        for e in &self.executors {
-            if e.name.trim().is_empty() {
-                return Err(ConfigError::Validation("executors[].name пуст".into()));
-            }
-            if !e.url.starts_with("http") {
-                return Err(ConfigError::Validation(format!(
-                    "executor «{}»: url не http(s)",
-                    e.name
-                )));
-            }
-            if e.name == self.executor.name {
-                return Err(ConfigError::Validation(format!(
-                    "executor «{}» дублирует имя дефолтного [executor]",
-                    e.name
-                )));
-            }
-            if !names.insert(e.name.as_str()) {
-                return Err(ConfigError::Validation(format!(
-                    "executor «{}» уже в конфиге",
-                    e.name
                 )));
             }
         }
@@ -1393,20 +1215,6 @@ pub(crate) mod tests {
             toml::from_str(&committed_config()).expect("committed config валиден");
         let mut value: toml::Value = toml::from_str(src)?;
         let table = value.as_table_mut().expect("корень TOML — таблица");
-        if let Some(executor) = table
-            .get_mut("executor")
-            .and_then(toml::Value::as_table_mut)
-        {
-            if let Some(base_executor) = base.get("executor") {
-                for key in ["model_aliases", "models"] {
-                    if !executor.contains_key(key) {
-                        if let Some(v) = base_executor.get(key) {
-                            executor.insert(key.to_string(), v.clone());
-                        }
-                    }
-                }
-            }
-        }
         for section in ["search", "pipeline", "api", "github", "blob", "db"] {
             if !table.contains_key(section) {
                 if let Some(v) = base.get(section) {
@@ -1469,9 +1277,6 @@ pub(crate) mod tests {
     fn rejects_empty_projects() {
         let raw = r#"
             mode = "observe"
-            [executor]
-            name = "node-a"
-            url = "http://127.0.0.1:1"
             [policy]
             cup = 7
             peak = { enabled = false, start_min = 0, end_min = 0 }
@@ -1485,9 +1290,6 @@ pub(crate) mod tests {
         // repo без owner/ — домен отклоняет при сборке плана (не в рантайме)
         let raw = r#"
             mode = "observe"
-            [executor]
-            name = "node-a"
-            url = "http://127.0.0.1:1"
             [policy]
             cup = 7
             peak = { enabled = false, start_min = 0, end_min = 0 }
@@ -1505,9 +1307,6 @@ pub(crate) mod tests {
     fn base_two_projects() -> String {
         r#"
             mode = "observe"
-            [executor]
-            name = "node-a"
-            url = "http://127.0.0.1:1"
             [policy]
             cup = 7
             peak = { enabled = false, start_min = 0, end_min = 0 }
@@ -1520,46 +1319,23 @@ pub(crate) mod tests {
         .to_string()
     }
 
+    /// #2475: executor-окружение окончательно уехало в реестр
+    /// устройств (UI + DB). Старый конфиг с секциями `[executor]` /
+    /// `[[executors]]` обязан отклоняться громко с именем поля —
+    /// третьего «молча проигнорировал» не бывает (NFT-1).
     #[test]
-    fn parses_named_executors_and_project_reference() {
-        let raw = format!(
-            "{}\n[[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:2\"\n\
-             [[project]]\nname = \"game-project\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
-             checkout = \"D:/game-project\"\nenv_root = \"D:/e\"\nexecutor = \"node-b\"\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        assert_eq!(cfg.executors.len(), 1);
-        assert_eq!(cfg.executors[0].name, "node-b");
-        assert_eq!(
-            cfg.project[1].executor.as_deref(),
-            Some("node-b"),
-            "ссылка проекта на именованный исполнитель"
-        );
-        cfg.validate().expect("конфиг валиден");
-    }
-
-    #[test]
-    fn project_without_executor_defaults_silently() {
-        let raw = base_two_projects();
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        assert!(
-            cfg.project[0].executor.is_none(),
-            "нет поля — дефолтный исполнитель (обратная совместимость)"
-        );
-        cfg.validate().expect("конфиг валиден");
-    }
-
-    #[test]
-    fn rejects_duplicate_executor_names() {
-        let raw = format!(
-            "{}\n[[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:2\"\n\
-             [[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:3\"\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let err = cfg.validate().expect_err("дубль имени должен падать");
-        assert!(err.to_string().contains("уже в конфиге"), "{err}");
+    fn legacy_executor_sections_are_refused_loudly() {
+        for extra in [
+            "[executor]\nname = \"node-a\"\nurl = \"http://127.0.0.1:1\"\n",
+            "[[executors]]\nname = \"node-b\"\nurl = \"http://127.0.0.1:2\"\n",
+        ] {
+            let raw = format!("{}{}", base_two_projects(), extra);
+            let err = parse_test_config(&raw).expect_err("старая секция должна падать");
+            assert!(
+                err.to_string().contains("executor"),
+                "отказ называет поле: {err}"
+            );
+        }
     }
 
     #[test]
@@ -1584,38 +1360,10 @@ pub(crate) mod tests {
         cfg.validate().expect("нулевые пороги легальны");
     }
 
-    #[test]
-    fn rejects_executor_named_as_default() {
-        let raw = format!(
-            "{}\n[[executors]]\nname = \"node-a\"\nurl = \"http://127.0.0.1:2\"\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let err = cfg.validate().expect_err("имя дефолта должно падать");
-        assert!(
-            err.to_string().contains("дублирует имя дефолтного"),
-            "{err}"
-        );
-    }
-
-    #[test]
-    fn rejects_non_http_named_executor_url() {
-        let raw = format!(
-            "{}\n[[executors]]\nname = \"node-b\"\nurl = \"127.0.0.1:2\"\n",
-            base_two_projects()
-        );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let err = cfg.validate().expect_err("не-http url должен падать");
-        assert!(err.to_string().contains("не http(s)"), "{err}");
-    }
-
     fn minimal() -> String {
         // минимально валидный конфиг для кейсов загрузки
         r#"
 mode = "observe"
-[executor]
-name = "node-a"
-url = "http://127.0.0.1:1"
 [policy]
 cup = 7
 peak = { enabled = false, start_min = 0, end_min = 0 }
@@ -1703,18 +1451,17 @@ env_root = "/tmp/env"
         // шаблона заменена бесконтактной загрузкой в защите конфигов.
     }
 
+    /// #2475: поле `executor` у проекта уехало в реестр устройств;
+    /// старый ключ в конфиге — громкий отказ парсинга, а не тихий игнор.
     #[test]
-    fn rejects_unknown_executor_reference() {
+    fn legacy_project_executor_key_is_refused_loudly() {
         let raw = format!(
-            "{}\n[[project]]\nname = \"game-project\"\nboard = \"B2\"\nrepo = \"o/r\"\n\
-             checkout = \"D:/game-project\"\nenv_root = \"D:/e\"\nexecutor = \"нет-такого\"\n",
+            "{}\n[[project]]\nname = \"game-project\"\nrepo = \"o/r\"\n\
+             checkout = \"D:/game-project\"\nenv_root = \"D:/e\"\nexecutor = \"redmi\"\n",
             base_two_projects()
         );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        let err = cfg
-            .validate()
-            .expect_err("неизвестный executor должен падать");
-        assert!(err.to_string().contains("не найден"), "{err}");
+        let err = parse_test_config(&raw).expect_err("старый ключ должен падать");
+        assert!(err.to_string().contains("executor"), "{err}");
     }
 
     #[test]
@@ -1820,15 +1567,13 @@ env_root = "/tmp/env"
             .unwrap_or_else(|e| panic!("конфиг читается ({}): {e}", path.display()));
         let cfg = parse_test_config(&raw).expect("конфиг парсится");
         assert!(!cfg.project.is_empty(), "в конфиге есть проекты");
-        // Проба живёт на ноде дефолтного экзекьютора: проекты, привязанные к
-        // именованному экзекьютору за релеем (checkout — путь той ноды),
-        // с этой машины непроверяемы — скип.
-        let default_name = cfg.executor.name.as_str();
-        let local = cfg
-            .project
-            .iter()
-            .filter(|p| p.executor.as_deref().is_none_or(|e| e == default_name))
-            .filter(|p| p.checkout.is_some());
+        // Проба живёт на этой машине: проекты удалённой ноды (checkout —
+        // Windows-путь вида `D:/...`) с неё непроверяемы — скип.
+        let local = cfg.project.iter().filter(|p| {
+            p.checkout
+                .as_deref()
+                .is_some_and(|c| !c.as_bytes().get(1).is_some_and(|b| *b == b':'))
+        });
         for p in local {
             let checkout = p.checkout.as_deref().unwrap_or_default();
             let meta = std::fs::metadata(checkout).unwrap_or_else(|e| {
@@ -1937,10 +1682,11 @@ env_root = "/tmp/env"
         load_text(&toml::to_string(&table).expect("toml сериализуется"))
     }
 
-    /// uwuwu#1798: лишний ключ секции или карты — отказ старта с именем
-    /// ключа (deny_unknown_fields), тихого дефолта нет.
+    /// uwuwu#1798: лишний ключ секции — отказ старта с именем
+    /// ключа (deny_unknown_fields), тихого дефолта нет. Карты моделей
+    /// с #2475 живут в spawn_settings и валидируются там же.
     #[test]
-    fn extra_keys_in_sections_and_model_maps_are_named_on_load() {
+    fn extra_keys_in_sections_are_named_on_load() {
         let base = committed_config();
         for section in ["search", "pipeline", "api", "github", "blob"] {
             let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
@@ -1953,22 +1699,6 @@ env_root = "/tmp/env"
             assert!(
                 err.to_string().contains("uwuwu_probe_extra_key"),
                 "[{section}]: {err}"
-            );
-        }
-        for map in ["models", "model_aliases"] {
-            let mut table: toml::Value = toml::from_str(&base).expect("toml валиден");
-            table["executor"][map]
-                .as_table_mut()
-                .expect("карта")
-                .insert(
-                    "uwuwu_probe_extra_key".into(),
-                    toml::Value::String("flash".into()),
-                );
-            let err = load_text(&toml::to_string(&table).expect("toml"))
-                .expect_err("лишний ключ карты отклоняет загрузку");
-            assert!(
-                err.to_string().contains("uwuwu_probe_extra_key"),
-                "[executor.{map}]: {err}"
             );
         }
     }
@@ -2016,7 +1746,6 @@ env_root = "/tmp/env"
             ("executor_unavailable_cooldown_ms", "pipeline"),
             ("executor_unavailable_threshold", "pipeline"),
             ("executor_unavailable_window_ms", "pipeline"),
-            ("gate_http_timeout_secs", "executor"),
             ("goal_gist_glyphs", "api"),
             ("gql_backoff_secs", "github"),
             ("gql_budget_low", "github"),
@@ -2028,12 +1757,10 @@ env_root = "/tmp/env"
             ("items_ttl_secs", "github"),
             ("limit_signal_cooldown_ms", "pipeline"),
             ("limit_signal_threshold", "pipeline"),
-            ("list_limit", "executor"),
             ("max_pages", "github"),
             ("memory_snapshot_period_ms", "pipeline"),
             ("meta_ttl_secs", "github"),
             ("page_size", "github"),
-            ("poll_limit", "executor"),
             ("post_retention_days", "api"),
             ("probe_degrade_min_rows", "pipeline"),
             ("query_overfetch_factor", "search"),
@@ -2044,14 +1771,11 @@ env_root = "/tmp/env"
             ("section_guard_floor", "api"),
             ("semantic_sync_budget", "search"),
             ("session_lost_escalate_after", "pipeline"),
-            ("session_max_pages", "executor"),
-            ("session_page_limit", "executor"),
             ("sidecar_timeout_ms", "pipeline"),
             ("slot_session_live_ms", "pipeline"),
             ("snap_cache_ttl_secs", "github"),
             ("spawn_budget_window_ms", "pipeline"),
             ("spawn_cooldown_ms", "pipeline"),
-            ("stale_update_ms", "executor"),
             ("stall_job_horizon_ms", "pipeline"),
             ("stall_max_pings", "pipeline"),
             ("stall_ping_every_ms", "pipeline"),
@@ -2066,7 +1790,6 @@ env_root = "/tmp/env"
             ("title_max_chars", "api"),
             ("transport_retry_attempts", "github"),
             ("transport_retry_pause_ms", "github"),
-            ("user_msg_poll_ms", "executor"),
             ("verify_attempts", "pipeline"),
             ("verify_gql_attempts", "github"),
             ("verify_gql_pause_ms", "github"),
@@ -2176,37 +1899,6 @@ env_root = "/tmp/env"
             assert_ne!(edited, base, "[{section}] {key} не найден в носителе");
             let err = load_text(&edited).expect_err("пропущенный ключ отклоняет загрузку");
             assert!(err.to_string().contains(key), "[{section}] {key}: {err}");
-        }
-    }
-
-    /// Старт-проверка полноты карт заменила снятый verbatim-канон: пропущенное
-    /// назначение любого агента/алиаса называет ключ, а не падает позже в
-    /// спавне. Ключи берутся из самого носителя — новый агент или алиас
-    /// попадает под проверку без правки теста.
-    #[test]
-    fn missing_model_or_alias_assignment_is_named_on_load() {
-        let base = committed_config();
-        let table: toml::Value = toml::from_str(&base).expect("toml валиден");
-        for (path, label) in [
-            (["executor", "models"], "executor.models"),
-            (["executor", "model_aliases"], "executor.model_aliases"),
-        ] {
-            let keys = table[path[0]][path[1]]
-                .as_table()
-                .unwrap_or_else(|| panic!("[{label}] — таблица"))
-                .keys()
-                .cloned()
-                .collect::<Vec<_>>();
-            assert!(!keys.is_empty(), "[{label}] пустая карта");
-            for key in keys {
-                let edited = without_assignment(&base, label, &key);
-                assert_ne!(edited, base, "[{label}] {key} не найден в носителе");
-                let err = load_text(&edited).expect_err("пропущенный ключ отклоняет загрузку");
-                assert!(
-                    err.to_string().contains(&format!("[{label}].{key}")),
-                    "{label}.{key}: {err}"
-                );
-            }
         }
     }
 

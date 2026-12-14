@@ -13,41 +13,11 @@ env_gc_hours = 0
 env_gc_observe = true
 port = 8090
 
-[executor]
-name = "node-a"
-url = "https://opencode.uwuwu.net"
-session_page_limit = 1000
-session_max_pages = 100
-gate_http_timeout_secs = 20
-stale_update_ms = 1800000
-poll_limit = 5
-user_msg_poll_ms = 3000
-list_limit = 10
-# basic-пароль опенкода: env UWUWU_OPENCODE_PASSWORD
-
-# Карта моделей спавнов — единственный механизм конфигурации моделей
-# (#1154, решение владельца 17.11): модель кладётся сервером в тело
-# спавна; деф-файлы агентов (agents/*.md) моделей не несут.
-# Алиасы (#1684): raw-модель — на алиасе, агент ссылается на алиас.
-# Формат raw: "provider/id[#variant]". Отсутствие секции — канон владельца.
-# Раскладка: все три алиаса — meta muse-ember-1.1 (#2330,
-# решение владельца 11.12): flash/common — #high, smart — #max.
-[executor.model_aliases]
-flash = "meta/muse-ember-1.1#high"
-common = "meta/muse-ember-1.1#high"
-smart = "meta/muse-ember-1.1#max"
-
-# Ключ "default" — bootstrap-сессии; рабочие Design/Dev пишут "developer".
-[executor.models]
-default = "common"
-developer = "flash"
-plan-reviewer = "smart"
-code-quality-reviewer = "smart"
-tester = "flash"
-test-reviewer = "smart"
-analyst = "common"
-analyst-reviewer = "common"
-dreamer = "smart"
+# Исполнители (устройства) и карты моделей живут в реестре устройств
+# (UI «Устройства» + PostgreSQL, #2475): секции [executor]/[[executors]]
+# в конфиге больше нет, старый конфиг с ними отклоняется на старте.
+# basic-пароль опенкода — env UWUWU_OPENCODE_PASSWORD (общий на все
+# устройства); кука гейта — env UWUWU_OPENCODE_GATE.
 
 [policy]
 cup = 20
@@ -126,19 +96,9 @@ repo = "yurvon-screamo/tool-project"
 checkout = "/home/operator/tool-project"
 env_root = "/home/operator/agents-env"
 
-# Мульти-экзекьютор (#1203): дополнительные именованные исполнители и
-# ссылка проекта на них. Проект без executor — дефолтный [executor].
-# [[executors]]
-# name = "node-b"
-# url = "http://relay.railway.internal:2336"
-#
-# [[project]]
-# name = "game-project"
-# board = "Задачи game-project"
-# repo = "yurvon-screamo/game-project"
-# checkout = "D:/game-project/game-app"
-# env_root = "D:/agents-env"
-# executor = "node-b"
+# Мультиустройство (#2475): проект спавнится на устройство по умолчанию
+# из реестра, либо на привязанное к нему в экране «Устройства»
+# (привязка — таблица device_projects, не этот файл).
 
 # Операционные значения (uwuwu#1726): шаблон, все ключи обязательны при загрузке.
 [search]

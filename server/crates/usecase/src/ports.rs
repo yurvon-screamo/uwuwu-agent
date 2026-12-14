@@ -590,6 +590,24 @@ pub struct AssistantReply {
     pub finish: Option<String>,
 }
 
+/// Устройство-исполнитель из реестра (#2475): маршрут спавна живёт
+/// в реестре, не в конфиге сервера. Источник — `DeviceRouteSource`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceRoute {
+    pub name: String,
+    pub url: String,
+    pub is_default: bool,
+    pub enabled: bool,
+    pub projects: Vec<String>,
+}
+
+/// Источник маршрутов реестра устройств для роутера сессий (#2475):
+/// PG-реализация — в сервере, стендовая — одна зашитая запись.
+#[async_trait]
+pub trait DeviceRouteSource: Send + Sync {
+    async fn device_routes(&self) -> UsecaseResult<Vec<DeviceRoute>>;
+}
+
 #[async_trait]
 pub trait AgentSessionGateway: Send + Sync {
     async fn create_session(&self, spec: &SessionSpec) -> UsecaseResult<String>;
@@ -754,6 +772,17 @@ pub enum PrState {
     Foreign,
     /// GitHub считает (mergeable=null / чеки бегут): вердикт следующего тика.
     Pending,
+    /// Квота GitHub исчерпана (defer-гейт адаптера, #2439): состояние
+    /// неизвестно до reset/backoff. Матрица полей по классам отказа:
+    /// Core с reset — `reset_epoch=Some`, `retry_after_secs=None`;
+    /// Core без reset и GraphQL-лимит — `retry_after_secs=Some`
+    /// (применённый backoff); Secondary — `retry_after_secs=Some`
+    /// (эффективная задержка гейта). Пустой обоих полей вариант
+    /// конструкторы не производят.
+    Deferred {
+        reset_epoch: Option<i64>,
+        retry_after_secs: Option<u64>,
+    },
     Open {
         mergeable: bool,
         ci_green: bool,

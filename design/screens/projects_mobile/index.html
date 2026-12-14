@@ -7,6 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
   <style>
+    :root { color-scheme: dark; }
     html, body { margin: 0; padding: 0; background-color: #0b0d0e; color: #edf0f3; }
     body { overscroll-behavior: none; }
     ::-webkit-scrollbar { width: 5px; height: 6px; }
@@ -118,42 +119,41 @@
   </div>
 
   <!-- Верхняя панель уровня аккаунта -->
-  <header class="fixed top-0 left-0 right-0 z-40 h-12 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
-    <div class="h-full w-full px-4 sm:px-6 flex items-center justify-between gap-2">
+  <header class="fixed top-0 left-0 right-0 z-40 bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant">
+    <div class="h-12 w-full px-4 sm:px-6 flex items-center justify-between gap-2">
       <div class="flex items-center gap-3 sm:gap-6 min-w-0 flex-1">
         <div class="flex items-center gap-2 shrink-0">
           <span class="font-label text-label-sm text-primary">◈</span>
           <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
         </div>
-        <nav class="flex items-center gap-1 overflow-x-auto min-w-0">
-          <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0" href="../projects/index.html">Проекты</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../devices/index.html">Устройства</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../experience/index.html">Опыт</a>
-          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0" href="../oauth_clients/index.html">OAuth клиенты</a>
-        </nav>
+        <nav class="hidden sm:flex items-center gap-1"><a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0 rounded" href="../projects/index.html">Проекты</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../devices/index.html">Устройства</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../experience/index.html">Опыт</a>
+          <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../oauth_clients/index.html">OAuth клиенты</a></nav>
       </div>
-      <a href="../login/index.html" aria-label="Выйти" class="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+      <a href="../login/index.html" aria-label="Выйти" class="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 rounded">
         <span class="material-symbols-outlined text-[16px]">logout</span>
         <span class="hidden sm:inline">Выйти</span>
       </a>
     </div>
+    <nav class="sm:hidden border-t border-outline-variant/60 px-2 py-1 flex items-center justify-between gap-1 rounded" aria-label="Мобильная навигация">
+      <a aria-current="page" class="px-2 text-[12px] py-1 font-body  bg-surface-container-highest text-on-surface border border-outline-variant font-medium whitespace-nowrap shrink-0 rounded" href="../projects/index.html">Проекты</a>
+          <a class="px-2 text-[12px] py-1 font-body  text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../devices/index.html">Устройства</a>
+          <a class="px-2 text-[12px] py-1 font-body  text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../experience/index.html">Опыт</a>
+          <a class="px-2 text-[12px] py-1 font-body  text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0 rounded" href="../oauth_clients/index.html">OAuth клиенты</a>
+    </nav>
   </header>
 
-  <main class="w-full pt-12 min-h-screen relative z-10">
+  <main class="w-full pt-[88px] sm:pt-12 min-h-screen relative z-10">
     <div class="w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
-      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
         <div class="flex flex-col gap-1">
-          <div class="flex items-center gap-2 font-label text-[11px] text-on-surface-variant tracking-widest uppercase">
-            <span class="text-primary">⌘</span>
-            <span>WORKSPACES // КОНТУР ПРОЕКТОВ</span>
-            <span class="text-secondary">⟐</span>
-          </div>
           <div class="flex items-center gap-3 flex-wrap">
-            <h1 class="glitch-title font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Проекты">Проекты</h1>
-            <span id="projects-count" class="px-2.5 py-0.5 rounded-full bg-surface-container border border-outline-variant font-label text-label-md text-on-surface-variant whitespace-nowrap">3 проекта</span>
+            <h1 class="font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Проекты">Проекты</h1>
+            <span id="projects-count" class="font-label text-label-md text-on-surface-variant whitespace-nowrap">3 проекта</span>
           </div>
         </div>
-        <button onclick="openProjectModal()" type="button" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 self-start sm:self-auto">
+        <button onclick="openProjectModal()" type="button" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 self-start sm:self-auto rounded">
           <span class="material-symbols-outlined text-[18px]">add</span>
           <span>Новый проект</span>
         </button>
@@ -165,10 +165,10 @@
 
   <!-- Модалка создания проекта -->
   <div id="project-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="project-modal-heading">
-    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden">
-      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
+    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+      <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h2 id="project-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Новый проект</h2>
-        <button onclick="closeProjectModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <button onclick="closeProjectModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
           <span class="material-symbols-outlined text-[20px]">close</span>
         </button>
       </div>
@@ -176,19 +176,19 @@
       <form onsubmit="submitProject(event)" class="p-6 flex flex-col gap-4">
         <div class="flex flex-col gap-1.5">
           <label for="project-name-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
-          <input id="project-name-input" type="text" required placeholder="Например: billing-core" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+          <input id="project-name-input" type="text" required placeholder="Например: billing-core" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
         <div class="flex flex-col gap-1.5">
           <label for="project-desc-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Описание</label>
-          <textarea id="project-desc-input" rows="3" required placeholder="Краткое назначение контура и репозитория..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none"></textarea>
+          <textarea id="project-desc-input" rows="3" required placeholder="Краткое назначение контура и репозитория..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none rounded"></textarea>
         </div>
 
-        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5">
-          <button onclick="closeProjectModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+        <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5 rounded">
+          <button onclick="closeProjectModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
             Отмена
           </button>
-          <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
+          <button type="submit" class="px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
             Создать
           </button>
         </div>
@@ -205,7 +205,7 @@
         attentionCount: 2,
         inWorkCount: 4,
         updated: '2 мин назад',
-        status: 'активен'
+        device: 'mac-studio-01'
       },
       {
         name: 'ai-toolbox',
@@ -214,7 +214,7 @@
         attentionCount: 0,
         inWorkCount: 2,
         updated: '1 ч назад',
-        status: 'активен'
+        device: 'linux-runner-eu'
       },
       {
         name: 'true-washing',
@@ -223,7 +223,7 @@
         attentionCount: 0,
         inWorkCount: 1,
         updated: '3 ч назад',
-        status: 'активен'
+        device: 'dev-thinkpad'
       }
     ];
 
@@ -246,27 +246,31 @@
 
       list.innerHTML = PROJECTS.map(p => {
         const attentionBadge = p.attentionCount > 0
-          ? `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full border border-error/40 bg-error/5 font-label text-label-sm text-error">${p.attentionCount} требуют внимания</span>`
+          ? `<span class="inline-flex items-center font-label text-label-sm text-error">${p.attentionCount} требуют внимания</span>`
           : '';
         return `
-          <a href="../4b3de0d42bb54959aa234eec46e724df/index.html" class="group cyber-card bg-surface-container/80 backdrop-blur-md border border-outline-variant px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <a href="../4b3de0d42bb54959aa234eec46e724df/index.html" class="group cyber-card bg-surface-container/80 backdrop-blur-md border border-outline-variant px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded">
             <div class="min-w-0 flex flex-col gap-1">
               <div class="flex items-center gap-2.5">
                 <span class="font-label text-label-md text-primary">◈</span>
                 <h2 class="font-headline text-headline-md text-on-surface font-medium group-hover:text-primary transition-colors">${escapeHtml(p.name)}</h2>
-                <span class="inline-flex items-center px-2 py-0.5 rounded-full border border-primary/40 bg-primary/10 font-label text-label-sm text-primary">${escapeHtml(p.status)}</span>
+                <span class="inline-flex items-center gap-1 font-label text-label-sm text-secondary"><span class="material-symbols-outlined text-[13px] text-outline">computer</span>${escapeHtml(p.device)}</span>
               </div>
               <p class="text-body-sm text-on-surface-variant leading-relaxed">${escapeHtml(p.description)}</p>
             </div>
-            <div class="flex items-center gap-2 flex-wrap shrink-0">
-              ${attentionBadge}
-              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full border border-secondary/40 bg-secondary/10 font-label text-label-sm text-secondary whitespace-nowrap">${p.inWorkCount} в работе</span>
-              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full border border-outline-variant bg-surface-container-low font-label text-label-sm text-on-surface-variant whitespace-nowrap">${p.tasksCount} задач</span>
-              <span class="hidden md:inline font-label text-label-sm text-on-surface-variant pl-1 whitespace-nowrap">${escapeHtml(p.updated)}</span>
-              <button type="button" onclick="event.preventDefault(); event.stopPropagation(); openProjectModal('${escapeHtml(p.name)}')" title="Настроить проект" aria-label="Настроить ${escapeHtml(p.name)}" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer">
-                <span class="material-symbols-outlined text-[18px]">edit</span>
-              </button>
-              <span class="material-symbols-outlined text-[18px] text-on-surface-variant group-hover:text-primary group-hover:translate-x-0.5 transition-all">arrow_forward</span>
+            <div class="flex items-center justify-between gap-2 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-outline-variant/50 rounded">
+              <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                ${attentionBadge}
+                <span class="inline-flex items-center font-label text-[11px] text-secondary whitespace-nowrap">${p.inWorkCount} в работе</span>
+                <span class="inline-flex items-center font-label text-[11px] text-on-surface-variant whitespace-nowrap">${p.tasksCount} задач</span>
+                <span class="font-label text-[11px] text-on-surface-variant whitespace-nowrap">· ${escapeHtml(p.updated)}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="event.preventDefault(); event.stopPropagation(); openProjectModal('${escapeHtml(p.name)}')" title="Настроить проект" aria-label="Настроить ${escapeHtml(p.name)}" class="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
+                  <span class="material-symbols-outlined text-[18px]">edit</span>
+                </button>
+                <span class="material-symbols-outlined text-[18px] text-on-surface-variant group-hover:text-primary group-hover:translate-x-0.5 transition-all">arrow_forward</span>
+              </div>
             </div>
           </a>
         `;
@@ -329,7 +333,7 @@
           attentionCount: 0,
           inWorkCount: 0,
           updated: 'только что',
-          status: 'активен'
+          device: 'mac-studio-01'
         });
       }
       closeProjectModal();

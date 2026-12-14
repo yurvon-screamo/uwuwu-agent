@@ -1,0 +1,200 @@
+//! Пины общего пути записи (#2414): MCP-семантика FromSnapshot и
+//! UI-семантика ожидаемого sha/absence на одном in-memory носителе.
+use super::*;
+use crate::{DocSnapshot, UsecaseResult};
+use std::collections::HashMap;
+use std::sync::Mutex;
+struct MemoryWiki {
+    docs: Mutex<HashMap<String, (String, String)>>,
+    writes: Mutex<Vec<(String, String, Option<String>)>>,
+}
+impl MemoryWiki {
+    fn seeded() -> Self {
+        let mut docs = HashMap::new();
+        docs.insert(
+            "Projects/uwuwu/Guide".to_string(),
+            (
+                "---\ntitle: Старое\ncustom: keep\ndate: D\nlastmod: L\n---\n\nтело\n".to_string(),
+                "sha-1".to_string(),
+            ),
+        );
+        Self {
+            docs: Mutex::new(docs),
+            writes: Mutex::new(Vec::new()),
+        }
+    }
+    fn content(&self, slug: &str) -> Option<String> {
+        self.docs
+            .lock()
+            .expect("docs")
+            .get(slug)
+            .map(|d| d.0.clone())
+    }
+}
+#[async_trait::async_trait]
+impl WikiRepo for MemoryWiki {
+    async fn read_doc(&self, slug: &str) -> UsecaseResult<Option<String>> {
+        Ok(self.content(slug))
+    }
+    async fn read_doc_snapshot(&self, slug: &str) -> UsecaseResult<Option<DocSnapshot>> {
+        Ok(self
+            .docs
+            .lock()
+            .expect("docs")
+            .get(slug)
+            .map(|(c, s)| DocSnapshot {
+                content: c.clone(),
+                blob_sha: s.clone(),
+            }))
+    }
+    async fn list_docs(&self, prefix: &str) -> UsecaseResult<Vec<String>> {
+        Ok(self
+            .docs
+            .lock()
+            .expect("docs")
+            .keys()
+            .filter(|s| {
+                prefix.is_empty() || s.as_str() == prefix || s.starts_with(&format!("{prefix}/"))
+            })
+            .cloned()
+            .collect())
+    }
+    async fn doc_shas(&self) -> UsecaseResult<Vec<(String, String)>> {
+        Ok(self
+            .docs
+            .lock()
+            .expect("docs")
+            .iter()
+            .map(|(s, (_, sh))| (s.clone(), sh.clone()))
+            .collect())
+    }
+    async fn write_doc_checked(
+        &self,
+        slug: &str,
+        content: &str,
+        _message: &str,
+        expected_sha: Option<&str>,
+    ) -> UsecaseResult<()> {
+        self.writes.lock().expect("writes").push((
+            slug.to_string(),
+            content.to_string(),
+            expected_sha.map(str::to_string),
+        ));
+        self.docs
+            .lock()
+            .expect("docs")
+            .insert(slug.to_string(), (content.to_string(), "sha-2".to_string()));
+        Ok(())
+    }
+    async fn write_doc(&self, slug: &str, content: &str, _m: &str) -> UsecaseResult<()> {
+        self.write_doc_checked(slug, content, _m, None).await
+    }
+    async fn append_doc(
+        &self,
+        _slug: &str,
+        _line: &str,
+        _message: &str,
+        _now: &str,
+    ) -> UsecaseResult<crate::AppendOutcome> {
+        Ok(crate::AppendOutcome {
+            lines: 0,
+            fm: crate::fm_guard::AppendFm::NoHeader,
+        })
+    }
+}
+fn request(slug: &str, content: &str, expected: ExpectedSha) -> WriteRequest {
+    WriteRequest {
+        slug: slug.to_string(),
+        content: content.to_string(),
+        message: format!("write: {slug}"),
+        expected,
+    }
+}
+#[tokio::test]
+async fn snapshot_semantics_carry_fm_and_use_snapshot_sha() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let uc = DocsWriteUseCase::new(wiki.clone());
+    let out = uc
+        .write(
+            request(
+                "Projects/uwuwu/Guide",
+                "# новое\n",
+                ExpectedSha::FromSnapshot,
+            ),
+            "N",
+        )
+        .await
+        .expect("write ok");
+    assert_eq!(out.verdict, fm_guard::FmGuard::Carried);
+    let written = wiki.content("Projects/uwuwu/Guide").expect("doc");
+    assert!(
+        written.contains("custom: keep") && written.contains("lastmod: N"),
+        "{written}"
+    );
+    let writes = wiki.writes.lock().expect("writes");
+    assert_eq!(writes[0].2.as_deref(), Some("sha-1"));
+}
+#[tokio::test]
+async fn client_sha_mismatch_conflicts_before_write() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let uc = DocsWriteUseCase::new(wiki.clone());
+    let err = uc
+        .write(
+            request(
+                "Projects/uwuwu/Guide",
+                "# новое\n",
+                ExpectedSha::Sha("stale".into()),
+            ),
+            "N",
+        )
+        .await
+        .expect_err("conflict");
+    assert!(matches!(err, DocsWriteError::Conflict { .. }), "{err:?}");
+    assert!(wiki.writes.lock().expect("writes").is_empty());
+}
+#[tokio::test]
+async fn absent_expected_conflicts_when_doc_appeared() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let uc = DocsWriteUseCase::new(wiki.clone());
+    let err = uc
+        .write(
+            request("Projects/uwuwu/Guide", "x\n", ExpectedSha::Absent),
+            "N",
+        )
+        .await
+        .expect_err("conflict");
+    assert!(matches!(err, DocsWriteError::Conflict { .. }), "{err:?}");
+}
+#[tokio::test]
+async fn create_new_doc_gets_canonical_header() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let uc = DocsWriteUseCase::new(wiki.clone());
+    let out = uc
+        .write(
+            request("Projects/uwuwu/New", "# тело\n", ExpectedSha::Absent),
+            "N",
+        )
+        .await
+        .expect("write ok");
+    assert_eq!(out.verdict, fm_guard::FmGuard::Created);
+    let written = wiki.content("Projects/uwuwu/New").expect("doc");
+    assert!(
+        written.starts_with("---\ntitle: New\ndate: N\nlastmod: N\n---\n"),
+        "{written}"
+    );
+}
+#[tokio::test]
+async fn empty_slug_and_root_prefix_refused() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let uc = DocsWriteUseCase::new(wiki.clone());
+    let err = uc
+        .write(request("  ", "x", ExpectedSha::Absent), "N")
+        .await
+        .expect_err("empty");
+    assert!(matches!(err, DocsWriteError::EmptySlug), "{err:?}");
+    let err = uc
+        .write(request("Guide", "x\n", ExpectedSha::Absent), "N")
+        .await
+        .expect_err("root");
+    assert!(matches!(err, DocsWriteError::RootPrefix { .. }), "{err:?}");
+}

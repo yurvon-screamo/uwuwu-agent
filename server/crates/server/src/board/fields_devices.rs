@@ -15,15 +15,54 @@ pub const DEVICE_ONLINE_WINDOW_MS: i64 = 120_000;
 /// обработчик маппит его в HTTP 409 с человеческим текстом.
 pub const DEVICE_NAME_DUPLICATE: &str = "device_name_duplicate";
 
+/// Маркер гарда «устройство занято» (#2475, NFT-3): удаление или
+/// выключение устройства с привязанными проектами либо в роли
+/// дефолтного запрещено с причиной, а не молчаливый фолбэк.
+pub const DEVICE_IN_USE: &str = "device_in_use";
+
 #[derive(Debug, Clone)]
 pub struct DeviceRow {
     pub id: i64,
     pub name: String,
     pub spec: String,
     pub last_seen_ms: i64,
+    /// Адрес гейтвея исполнителя (#2475); пустой — устройство не исполнитель.
+    pub url: String,
+    pub is_default: bool,
+    pub enabled: bool,
+    /// Проекты, привязанные к устройству (device_projects).
+    pub projects: Vec<String>,
 }
 
-fn is_unique_violation(e: &tokio_postgres::error::Error) -> bool {
+/// Правка устройства (#2475): все поля опциональны, пустой патч —
+/// без события, как прежде. `projects` — полная замена привязок
+/// устройства в той же транзакции.
+pub struct DeviceEdit<'a> {
+    pub name: Option<&'a str>,
+    pub spec: Option<&'a str>,
+    pub url: Option<&'a str>,
+    pub is_default: Option<bool>,
+    pub enabled: Option<bool>,
+    pub projects: Option<Vec<String>>,
+}
+
+impl DeviceEdit<'_> {
+    pub fn is_empty(&self) -> bool {
+        matches!(
+            (
+                self.name,
+                self.spec,
+                self.url,
+                self.is_default,
+                self.enabled,
+                self.projects.as_deref()
+            ),
+            (None, None, None, None, None, None)
+        )
+    }
+}
+
+pub(crate) fn is_unique_violation(e: &tokio_postgres::error::Error) -> bool {
     e.as_db_error()
         .map(|d| d.code().code() == "23505")
         .unwrap_or(false)
@@ -36,32 +75,67 @@ impl PostgresBoard {
         let client = self.pool().get().await.map_err(db::map_err)?;
         let rows = client
             .query(
-                "SELECT id, name, spec, last_seen_ms FROM devices ORDER BY id DESC",
+                "SELECT id, name, spec, last_seen_ms, url, is_default, enabled \
+                 FROM devices ORDER BY id DESC",
                 &[],
             )
             .await
             .map_err(db::map_err)?;
-        Ok(rows
+        let mut devices: Vec<DeviceRow> = rows
             .iter()
             .map(|r| DeviceRow {
                 id: r.get("id"),
                 name: r.get("name"),
                 spec: r.get("spec"),
                 last_seen_ms: r.get("last_seen_ms"),
+                url: r.get("url"),
+                is_default: r.get("is_default"),
+                enabled: r.get("enabled"),
+                projects: Vec::new(),
             })
-            .collect())
+            .collect();
+        let links = client
+            .query(
+                "SELECT project, device_id FROM device_projects ORDER BY project",
+                &[],
+            )
+            .await
+            .map_err(db::map_err)?;
+        for link in &links {
+            let device_id: i64 = link.get("device_id");
+            if let Some(d) = devices.iter_mut().find(|d| d.id == device_id) {
+                d.projects.push(link.get("project"));
+            }
+        }
+        Ok(devices)
     }
 
     /// Регистрация устройства: `last_seen_ms` — момент подключения
     /// (новое устройство сразу «только что» и онлайн, как в моке).
-    pub async fn create_device(&self, name: &str, spec: &str, now_ms: i64) -> UsecaseResult<i64> {
+    pub async fn create_device(
+        &self,
+        name: &str,
+        spec: &str,
+        url: &str,
+        is_default: bool,
+        now_ms: i64,
+    ) -> UsecaseResult<i64> {
         let mut client = self.pool().get().await.map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
+        if is_default {
+            tx.execute(
+                "UPDATE devices SET is_default = false WHERE is_default",
+                &[],
+            )
+            .await
+            .map_err(db::map_err)?;
+        }
         let row = tx
             .query_one(
-                "INSERT INTO devices (name, spec, last_seen_ms) VALUES ($1, $2, $3) RETURNING id",
-                &[&name, &spec, &now_ms],
+                "INSERT INTO devices (name, spec, last_seen_ms, url, is_default, enabled) \
+                 VALUES ($1, $2, $3, $4, $5, true) RETURNING id",
+                &[&name, &spec, &now_ms, &url, &is_default],
             )
             .await
             .map_err(|e| {
@@ -83,84 +157,6 @@ impl PostgresBoard {
         .await?;
         tx.commit().await.map_err(db::map_err)?;
         Ok(id)
-    }
-
-    /// Правка имени/конфигурации; `last_seen_ms` не трогается (как
-    /// в моке). Затронутый ряд обязателен, журнал — в той же транзакции.
-    /// Пустой патч (оба поля None) — существования достаточно:
-    /// событие без изменений не пишем (#2415 ревью).
-    pub async fn edit_device(
-        &self,
-        id: i64,
-        name: Option<&str>,
-        spec: Option<&str>,
-    ) -> UsecaseResult<bool> {
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
-        let tx = client.transaction().await.map_err(db::map_err)?;
-        db::set_local_timeouts(&tx).await?;
-        let exists = tx
-            .query_opt("SELECT 1 FROM devices WHERE id = $1", &[&id])
-            .await
-            .map_err(db::map_err)?;
-        if exists.is_none() {
-            return Ok(false);
-        }
-        if name.is_none() && spec.is_none() {
-            return Ok(true);
-        }
-        if let Some(n) = name {
-            tx.execute("UPDATE devices SET name = $1 WHERE id = $2", &[&n, &id])
-                .await
-                .map_err(|e| {
-                    if is_unique_violation(&e) {
-                        db::err(DEVICE_NAME_DUPLICATE.to_string())
-                    } else {
-                        db::map_err(e)
-                    }
-                })?;
-        }
-        if let Some(s) = spec {
-            tx.execute("UPDATE devices SET spec = $1 WHERE id = $2", &[&s, &id])
-                .await
-                .map_err(db::map_err)?;
-        }
-        super::event_as(
-            &tx,
-            None,
-            "owner",
-            None,
-            "device_edit",
-            &format!("{{\"device\":{id}}}"),
-        )
-        .await?;
-        tx.commit().await.map_err(db::map_err)?;
-        Ok(true)
-    }
-
-    /// Жёсткое отключение устройства (#2415, решение владельца 4):
-    /// строка реестра удаляется целиком.
-    pub async fn delete_device(&self, id: i64) -> UsecaseResult<bool> {
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
-        let tx = client.transaction().await.map_err(db::map_err)?;
-        db::set_local_timeouts(&tx).await?;
-        let n = tx
-            .execute("DELETE FROM devices WHERE id = $1", &[&id])
-            .await
-            .map_err(db::map_err)?;
-        if n == 0 {
-            return Ok(false);
-        }
-        super::event_as(
-            &tx,
-            None,
-            "owner",
-            None,
-            "device_delete",
-            &format!("{{\"device\":{id}}}"),
-        )
-        .await?;
-        tx.commit().await.map_err(db::map_err)?;
-        Ok(true)
     }
 
     /// Heartbeat продюсера узла (#2415 контракт 1а): обновляет метку

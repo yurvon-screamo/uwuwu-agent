@@ -14,6 +14,7 @@ pub mod cron_journal;
 mod crons;
 pub mod docs_delete;
 pub mod docs_grep;
+pub mod docs_write;
 mod error;
 pub mod fm_guard;
 mod fm_lite;
@@ -24,6 +25,7 @@ mod model_aliases;
 mod naming;
 mod pipeline;
 mod ports;
+mod pr_cache;
 mod router;
 #[cfg(test)]
 mod router_tests;
@@ -61,7 +63,8 @@ pub use docs_grep::{
     format_report, prefix_matches, BulkDoc, DocsGrepUseCase, GrepError, GrepHit, GrepReport,
     GrepRequest, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,
 };
-pub use error::{UsecaseError, UsecaseResult, ViewError};
+pub use docs_write::{DocsWriteError, DocsWriteUseCase, ExpectedSha, WriteOutcome, WriteRequest};
+pub use error::{humanize_retry_secs, UsecaseError, UsecaseResult, ViewError};
 pub use goals::{gist_of, Goal, GoalsRepo, GoalsView};
 pub use model_aliases::{ModelAlias, ModelAliases};
 pub use naming::{
@@ -81,13 +84,15 @@ pub use pipeline::{
 };
 pub use ports::{
     AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentChannel,
-    CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DocDeleteCommit,
-    DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest, IssueDigest, IssueFieldStore,
-    IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment, PrGateway, PrProbe, PrState,
-    QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionSpec, StatusDelivery,
-    TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
+    CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
+    DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
+    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment,
+    PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
+    SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore,
+    WikiRepo,
 };
-pub use router::SessionRouter;
+pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
+pub use router::{Gateway, GatewayFactory, SessionRouter};
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use secrets::{redact_values, SecretStore, SecretsUseCase};
 pub use spawn_models::SpawnModels;

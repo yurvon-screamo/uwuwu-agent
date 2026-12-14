@@ -3,8 +3,7 @@
 //! снимать другой экран под чужим именем (контракт foilcap).
 
 use crate::common::{
-    board_rows, comment_row, cron_row, device_rows, goal_row, seed_for_screen, task_card, task_row,
-    UiTest,
+    board_rows, comment_row, cron_row, goal_row, seed_for_screen, task_card, task_row, UiTest,
 };
 pub const LONG_TITLE: &str = "env-gc: окружения закрытых строк с untracked-грязью молча копятся \
 до ENOSPC хоста (инстанс #2355) — эскалация DIRTY/FOREIGN-остатков и страж диска";
@@ -96,6 +95,14 @@ pub fn build(name: &str, ui: &mut UiTest) {
             ]);
         }),
         "projects" => ui.seed(|app| seed_for_screen(app, "projects")),
+        "docs-read" => ui.seed(|app| seed_for_screen(app, "docs-read")),
+        "docs-edit" => ui.seed(|app| seed_for_screen(app, "docs-edit")),
+        "docs-new" => ui.seed(|app| seed_for_screen(app, "docs-new")),
+        "docs-empty" => ui.seed(|app| seed_for_screen(app, "docs-empty")),
+        "docs-error" => ui.seed(|app| seed_for_screen(app, "docs-error")),
+        "experience-read" => ui.seed(|app| seed_for_screen(app, "experience-read")),
+        "experience-edit" => ui.seed(|app| seed_for_screen(app, "experience-edit")),
+        "experience-new" => ui.seed(|app| seed_for_screen(app, "experience-new")),
         "projects-empty" => ui.seed(|app| seed_for_screen(app, "projects-empty")),
         "projects-error" => ui.seed(|app| seed_for_screen(app, "projects-error")),
         "login" => ui.seed(|app| seed_for_screen(app, "login")),
@@ -109,11 +116,9 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "devices-empty" => ui.seed(|app| seed_for_screen(app, "devices-empty")),
         "devices-error" => ui.seed(|app| seed_for_screen(app, "devices-error")),
         "device-new" => ui.seed(|app| seed_for_screen(app, "device-new")),
-        "device-edit" => ui.seed(|app| {
-            app.debug_seed_devices(device_rows());
-            app.debug_open_device(device_rows()[0].clone());
-        }),
+        "device-edit" => ui.seed(|app| seed_for_screen(app, "device-edit")),
         "device-disconnect" => ui.seed(|app| seed_for_screen(app, "device-disconnect")),
+        "spawn-settings" => ui.seed(|app| seed_for_screen(app, "spawn-settings")),
         "new-task" => ui.seed(|app| app.debug_open_new_task("Название новой задачи")),
         "new-task-empty" => ui.seed(|app| app.debug_open_new_task("")),
         "goals" => ui.seed(|app| seed_for_screen(app, "goals")),

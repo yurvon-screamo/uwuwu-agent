@@ -9,6 +9,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script id="tailwind-config" src="../../tailwind.config.js"></script>
   <style>
+    :root { color-scheme: dark; }
     html, body {
       background-color: #0b0d0e;
       color: #edf0f3;
@@ -39,7 +40,7 @@
     }
   </style>
 </head>
-<body class="h-screen w-screen flex flex-col bg-surface font-body text-on-surface antialiased selection:bg-primary/20 selection:text-primary relative">
+<body class="h-screen w-screen flex flex-col bg-surface font-body text-on-surface antialiased selection:bg-primary/20 selection:text-primary relative rounded">
 
   <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
     <div class="absolute -top-32 left-[8%] w-[520px] h-[520px] rounded-full bg-primary/10 blur-[120px]"></div>
@@ -51,21 +52,21 @@
   </div>
 
   <!-- Единая верхняя панель -->
-  <header class="h-12 flex-none bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant px-6 flex items-center justify-between select-none z-40 relative">
+  <header class="h-12 flex-none bg-surface-container-low/85 backdrop-blur-md border-b border-outline-variant px-6 flex items-center justify-between select-none z-40 relative rounded">
     <div class="flex items-center gap-6">
-      <div class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant text-on-surface">
+      <div class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-container/90 border border-outline-variant text-on-surface rounded">
         <span class="font-label text-label-sm text-primary">◈</span>
         <span class="font-label text-label-lg text-primary font-medium">uwuwu</span>
         <span class="material-symbols-outlined text-[15px] text-outline">expand_more</span>
       </div>
       <nav class="flex items-center gap-1">
-        <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
-        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
-        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
-        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors" href="../docs/index.html">Документация</a>
+        <a aria-current="page" class="px-2.5 py-1 font-body text-body-sm bg-surface-container-highest text-on-surface border border-outline-variant font-medium rounded" href="../4b3de0d42bb54959aa234eec46e724df/index.html">Доска</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../749eadc1a04a4963adaebe674f3ee699/index.html">Цели</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../981be185f7734375a8c894e38a6ccc36/index.html">Расписание</a>
+        <a class="px-2.5 py-1 font-body text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors rounded" href="../docs/index.html">Документация</a>
       </nav>
     </div>
-    <a href="../create_task_modal/index.html" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity">
+    <a href="../create_task_modal/index.html" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity rounded">
       <span class="material-symbols-outlined text-[16px]">add</span>
       <span>Новая задача</span>
     </a>
@@ -73,49 +74,49 @@
 
   <!-- Пустая 6-колоночная доска -->
   <main class="flex-1 flex flex-col p-4 gap-3 relative z-10 overflow-hidden">
-    <div class="grid grid-cols-6 gap-3 flex-1 min-h-0">
-      <section class="flex flex-col bg-surface-container-low/75 backdrop-blur-sm border border-outline-variant/60">
-        <div class="h-10 px-3 flex items-center justify-between border-b border-outline-variant/60">
+    <div class="grid grid-cols-6 gap-5 flex-1 min-h-0">
+      <section class="flex flex-col">
+        <div class="h-10 px-1 flex items-center justify-between border-b border-outline-variant/60 rounded">
           <span class="text-xs font-medium text-on-surface-variant">Аналитика</span>
-          <span class="font-label text-[11px] px-2 py-0.5 rounded-full bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
+          <span class="font-label text-[11px] px-2 py-0.5 rounded bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
         </div>
       </section>
-      <section class="flex flex-col bg-surface-container-low/75 backdrop-blur-sm border border-outline-variant/60">
-        <div class="h-10 px-3 flex items-center justify-between border-b border-outline-variant/60">
+      <section class="flex flex-col">
+        <div class="h-10 px-1 flex items-center justify-between border-b border-outline-variant/60 rounded">
           <span class="text-xs font-medium text-on-surface-variant">На паузе</span>
-          <span class="font-label text-[11px] px-2 py-0.5 rounded-full bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
+          <span class="font-label text-[11px] px-2 py-0.5 rounded bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
         </div>
       </section>
-      <section class="flex flex-col bg-surface-container-low/75 backdrop-blur-sm border border-outline-variant/60">
-        <div class="h-10 px-3 flex items-center justify-between border-b border-outline-variant/60">
+      <section class="flex flex-col">
+        <div class="h-10 px-1 flex items-center justify-between border-b border-outline-variant/60 rounded">
           <span class="text-xs font-medium text-on-surface-variant">К выполнению</span>
-          <span class="font-label text-[11px] px-2 py-0.5 rounded-full bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
+          <span class="font-label text-[11px] px-2 py-0.5 rounded bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
         </div>
       </section>
-      <section class="flex flex-col bg-surface-container-low/75 backdrop-blur-sm border border-outline-variant/60">
-        <div class="h-10 px-3 flex items-center justify-between border-b border-outline-variant/60">
+      <section class="flex flex-col">
+        <div class="h-10 px-1 flex items-center justify-between border-b border-outline-variant/60 rounded">
           <span class="text-xs font-medium text-on-surface-variant">В работе</span>
-          <span class="font-label text-[11px] px-2 py-0.5 rounded-full bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
+          <span class="font-label text-[11px] px-2 py-0.5 rounded bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
         </div>
       </section>
-      <section class="flex flex-col bg-surface-container-low/75 backdrop-blur-sm border border-error/40">
-        <div class="h-10 px-3 flex items-center justify-between border-b border-error/40">
+      <section class="flex flex-col">
+        <div class="h-10 px-1 flex items-center justify-between border-b border-error/40 rounded">
           <span class="text-xs font-semibold text-error">Требует внимания</span>
-          <span class="font-label text-[11px] px-2 py-0.5 rounded-full bg-error/5 border border-error/40 text-error">0</span>
+          <span class="font-label text-[11px] px-2 py-0.5 rounded bg-error/5 border border-error/40 text-error">0</span>
         </div>
       </section>
-      <section class="flex flex-col bg-surface-container-low/75 backdrop-blur-sm border border-outline-variant/60">
-        <div class="h-10 px-3 flex items-center justify-between border-b border-outline-variant/60">
+      <section class="flex flex-col">
+        <div class="h-10 px-1 flex items-center justify-between border-b border-outline-variant/60 rounded">
           <span class="text-xs font-medium text-on-surface-variant">Готово</span>
-          <span class="font-label text-[11px] px-2 py-0.5 rounded-full bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
+          <span class="font-label text-[11px] px-2 py-0.5 rounded bg-surface-container/80 border border-outline-variant text-on-surface-variant">0</span>
         </div>
       </section>
     </div>
 
     <!-- Центрированный блок пустого состояния -->
     <div class="absolute inset-0 pointer-events-none flex items-center justify-center p-6">
-      <div class="pointer-events-auto bg-surface-container/90 backdrop-blur-md border border-outline-variant px-8 py-8 flex flex-col items-center text-center gap-4 max-w-md shadow-2xl">
-        <div class="w-11 h-11 bg-surface-container-low border border-outline-variant flex items-center justify-center text-primary">
+      <div class="pointer-events-auto bg-surface-container/90 backdrop-blur-md border border-outline-variant px-8 py-8 flex flex-col items-center text-center gap-4 max-w-md shadow-2xl rounded">
+        <div class="w-11 h-11 bg-surface-container-low border border-outline-variant flex items-center justify-center text-primary rounded">
           <span class="material-symbols-outlined text-[24px]">view_kanban</span>
         </div>
         <div class="flex flex-col gap-1">
@@ -124,7 +125,7 @@
             Поставьте первую задачу в контур, чтобы запустить аналитику и воркеров проекта.
           </p>
         </div>
-        <a href="../create_task_modal/index.html" class="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity">
+        <a href="../create_task_modal/index.html" class="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-opacity rounded">
           <span class="material-symbols-outlined text-[18px]">add</span>
           <span>Новая задача</span>
         </a>

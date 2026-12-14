@@ -51,6 +51,9 @@ pub enum UsecaseError {
     DocReadFailed(String),
     /// Удаление дока: бэкап не состоялся — мутация запрещена.
     BackupFailed(String),
+    /// Ожидаемый sha клиента не совпал с живым снимком (#2414): мутация
+    /// не начата — ни бэкапа, ни записи.
+    DocConflict(String),
     /// Удаление дока: ref изменился между чтением и коммитом (#1653).
     RaceRef(String),
     /// Удаление дока (#1697): файла уже нет в дереве коммита, с которым
@@ -96,6 +99,7 @@ impl fmt::Display for UsecaseError {
             Self::AppendMissing(m) => write!(f, "append target missing: {m}"),
             Self::DocAbsent(m) => write!(f, "doc absent: {m}"),
             Self::DocReadFailed(m) => write!(f, "doc read failed: {m}"),
+            Self::DocConflict(m) => write!(f, "doc conflict: {m}"),
             Self::BackupFailed(m) => write!(f, "backup failed: {m}"),
             Self::RaceRef(m) => write!(f, "competing ref: {m}"),
             Self::DocAbsentAtRef(m) => write!(f, "doc absent at ref: {m}"),
@@ -122,7 +126,7 @@ impl fmt::Display for UsecaseError {
 /// Человекочитаемая длительность retry-after (#1473, срез В): сырые секунды
 /// остаются машинным контрактом, добавка — чтобы агент видел масштаб отказа
 /// («суточный, не мгновенный») без календарной математики и clock-проводки.
-fn humanize_retry_secs(secs: u64) -> String {
+pub fn humanize_retry_secs(secs: u64) -> String {
     let mins = secs / 60;
     if mins < 60 {
         format!("≈{mins} мин")

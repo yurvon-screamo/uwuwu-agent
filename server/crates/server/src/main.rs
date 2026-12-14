@@ -76,21 +76,12 @@ fn main() -> Result<(), BootError> {
     let config_path = std::env::var(ENV_CONFIG)
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("config.toml"));
-    let mut cfg = Config::load(&config_path)?;
-    // env-оверрайды прод-окружения (Railway): executor через внутренний
-    // rathole-релей (relay.railway.internal:2335) — без публичного домена,
-    // Caddy-прокси и внешних куки (снимает класс «гейт недоступен»).
-    if let Ok(url) = std::env::var("UWUWU_EXECUTOR_URL") {
-        if !url.is_empty() {
-            cfg.executor.url = url;
-        }
-    }
+    let cfg = Config::load(&config_path)?;
     let secrets = cfg.secrets()?;
     let plan = Arc::new(cfg.to_tick_plan().map_err(BootError::Runtime)?);
     tracing::info!(
         event = "server.started",
         mode = ?cfg.mode(),
-        executor = %cfg.executor.name,
         projects = plan.boards.len(),
         poll_sec = uwuwu_usecase::runtime_values::poll_sec(),
         config = %config_path.display(),
@@ -117,22 +108,102 @@ fn main() -> Result<(), BootError> {
         .map_err(BootError::Runtime)
 }
 
-/// Композиция исполнителей и роутера «проект → executor» (#1203):
-/// дефолтный [executor]/UWUWU_EXECUTOR_URL + клиенты именованных
-/// [[executors]]; basic-пароль и гейт-кука общие (именованный исполнитель использует тот же
-/// UWUWU_OPENCODE_PASSWORD). Спавн-бюджет — один на все per-project
-/// хэндлы; UWUWU_SPAWNS_MAX_PER_HOUR=0 — kill-switch (деф. 10).
-fn build_sessions(
-    cfg: &Config,
+/// Источник маршрутов из реестра устройств PG (#2475).
+struct PgDeviceRoutes {
+    board: Arc<board::PostgresBoard>,
+}
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::DeviceRouteSource for PgDeviceRoutes {
+    async fn device_routes(&self) -> uwuwu_usecase::UsecaseResult<Vec<uwuwu_usecase::DeviceRoute>> {
+        self.board.list_device_routes().await
+    }
+}
+
+/// Memory-источник маршрутов стендов (#2475, UC-3): по умолчанию одна
+/// зашитая запись `mock`, адрес — env `UWUWU_EXECUTOR_URL` (без него
+/// мёртвый loopback-плейсхолдер — observe стартует без спавнов).
+/// Мультистенды задают полный набор маршрутов env
+/// `UWUWU_MEMORY_ROUTES_JSON` — JSON-массив
+/// {name,url,is_default,enabled,projects}; битый JSON — громкий warn
+/// и фолбэк на одиночную запись (стенд покраснеет на ассертах).
+struct MemoryDeviceRoute {
+    routes: Vec<uwuwu_usecase::DeviceRoute>,
+}
+
+#[derive(serde::Deserialize)]
+struct MemoryRouteJson {
+    name: String,
+    url: String,
+    #[serde(default)]
+    is_default: bool,
+    #[serde(default = "default_true_json")]
+    enabled: bool,
+    #[serde(default)]
+    projects: Vec<String>,
+}
+
+fn default_true_json() -> bool {
+    true
+}
+
+fn memory_routes() -> Vec<uwuwu_usecase::DeviceRoute> {
+    if let Some(raw) = config::non_empty_env("UWUWU_MEMORY_ROUTES_JSON") {
+        match serde_json::from_str::<Vec<MemoryRouteJson>>(&raw) {
+            Ok(parsed) if !parsed.is_empty() => {
+                return parsed
+                    .into_iter()
+                    .map(|r| uwuwu_usecase::DeviceRoute {
+                        name: r.name,
+                        url: r.url,
+                        is_default: r.is_default,
+                        enabled: r.enabled,
+                        projects: r.projects,
+                    })
+                    .collect();
+            }
+            Ok(_) => tracing::error!(
+                event = "devices.memory_routes_empty",
+                "UWUWU_MEMORY_ROUTES_JSON пуст — фолбэк на одиночную запись mock"
+            ),
+            Err(e) => tracing::error!(
+                event = "devices.memory_routes_invalid",
+                error = %e,
+                "UWUWU_MEMORY_ROUTES_JSON не парсится — фолбэк на одиночную запись mock"
+            ),
+        }
+    }
+    vec![uwuwu_usecase::DeviceRoute {
+        name: "mock".to_string(),
+        url: config::non_empty_env("UWUWU_EXECUTOR_URL")
+            .unwrap_or_else(|| "http://127.0.0.1:1".to_string()),
+        is_default: true,
+        enabled: true,
+        projects: Vec::new(),
+    }]
+}
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::DeviceRouteSource for MemoryDeviceRoute {
+    async fn device_routes(&self) -> uwuwu_usecase::UsecaseResult<Vec<uwuwu_usecase::DeviceRoute>> {
+        Ok(self.routes.clone())
+    }
+}
+
+/// Интервал поллинга реестра устройств динамическим роутером (#2475):
+/// правка устройства в UI вступает в силу без рестарта за ≤15 с.
+const DEVICE_REFRESH_SECS: u64 = 15;
+
+/// Композиция роутера «проект → устройство» (#1203, #2475):
+/// маршруты — реестр устройств (PG: фоновый поллинг; memory: одна
+/// стендовая запись), конфиг маршрутов не несёт. Basic-пароль и
+/// гейт-кука общие из env (UWUWU_OPENCODE_PASSWORD); спавн-бюджет —
+/// один на все гейтвеи; UWUWU_SPAWNS_MAX_PER_HOUR=0 — kill-switch.
+async fn build_sessions(
     secrets: &config::Secrets,
     clock: Arc<dyn uwuwu_usecase::Clock>,
+    pg_hub: Option<Arc<board::PostgresBoard>>,
 ) -> Result<Arc<uwuwu_usecase::SessionRouter>, String> {
-    let raw_default: Arc<dyn uwuwu_usecase::AgentSessionGateway> =
-        Arc::new(executor::OpencodeClient::new(
-            cfg.executor.url.clone(),
-            secrets.opencode_password.clone().unwrap_or_default(),
-            secrets.opencode_gate_cookie.clone(),
-        ));
     let spawn_cap = spawn_cap_from(
         std::env::var("UWUWU_SPAWNS_MAX_PER_HOUR").ok(),
         uwuwu_usecase::runtime_values::spawns_max_per_hour(),
@@ -141,67 +212,104 @@ fn build_sessions(
         spawn_cap,
         uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
     )));
-    let budgeted_default: Arc<dyn uwuwu_usecase::AgentSessionGateway> =
-        Arc::new(executor::BudgetedSessions::with_shared(
-            raw_default.clone(),
-            shared_budget.clone(),
-            clock.clone(),
-        ));
-    let mut named_gateways: HashMap<String, Arc<dyn uwuwu_usecase::AgentSessionGateway>> =
-        HashMap::new();
-    for e in &cfg.executors {
-        let raw: Arc<dyn uwuwu_usecase::AgentSessionGateway> =
-            Arc::new(executor::OpencodeClient::new(
-                e.url.clone(),
-                secrets.opencode_password.clone().unwrap_or_default(),
-                secrets.opencode_gate_cookie.clone(),
-            ));
-        named_gateways.insert(
-            e.name.clone(),
+    let password = secrets.opencode_password.clone().unwrap_or_default();
+    let gate_cookie = secrets.opencode_gate_cookie.clone();
+    let factory: uwuwu_usecase::GatewayFactory =
+        Arc::new(move |_name: &str, url: &str| -> uwuwu_usecase::Gateway {
+            let raw: Arc<dyn uwuwu_usecase::AgentSessionGateway> =
+                Arc::new(executor::OpencodeClient::new(
+                    url.to_string(),
+                    password.clone(),
+                    gate_cookie.clone(),
+                ));
             Arc::new(executor::BudgetedSessions::with_shared(
                 raw,
                 shared_budget.clone(),
                 clock.clone(),
-            )),
+            ))
+        });
+    let (source, dynamic_pg): (Arc<dyn uwuwu_usecase::DeviceRouteSource>, bool) = match &pg_hub {
+        Some(pg) => (Arc::new(PgDeviceRoutes { board: pg.clone() }), true),
+        None => (
+            Arc::new(MemoryDeviceRoute {
+                routes: memory_routes(),
+            }),
+            false,
+        ),
+    };
+    let router = Arc::new(uwuwu_usecase::SessionRouter::dynamic(source, factory));
+    if let Err(e) = router.refresh().await {
+        tracing::warn!(
+            event = "devices.first_refresh_failed",
+            error = %e,
+            "первый снимок реестра устройств не собран — спавны заглушены до следующего поллинга"
         );
     }
-    let mut by_project: HashMap<String, Arc<dyn uwuwu_usecase::AgentSessionGateway>> =
-        HashMap::new();
-    for p in &cfg.project {
-        // именованный маршрут — только явная ссылка на НЕ дефолтного
-        // исполнителя (None/дефолт/пусто → бюджетный дефолт-хэндл)
-        let handle = match p.executor.as_deref().map(str::trim) {
-            Some(target) if !target.is_empty() && target != cfg.executor.name => {
-                let gateway = named_gateways.get(target).ok_or_else(|| {
-                    format!(
-                        "конфиг: проект «{}»: executor «{}» не собран (валидация пропустила?)",
-                        p.name, target
-                    )
-                })?;
-                gateway.clone()
+    tracing::info!(
+        event = "devices.router_ready",
+        devices = router.executors_total(),
+        "роутер устройств собран"
+    );
+    if dynamic_pg {
+        let refresher = router.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(DEVICE_REFRESH_SECS));
+            loop {
+                tick.tick().await;
+                if let Err(e) = refresher.refresh().await {
+                    tracing::warn!(
+                        event = "devices.refresh_failed",
+                        error = %e,
+                        "пересборка снимка реестра не удалась — прежний снимок сохранён"
+                    );
+                }
             }
-            _ => budgeted_default.clone(),
-        };
-        by_project.insert(p.name.trim().to_string(), handle);
+        });
     }
-    let named: Vec<(String, Arc<dyn uwuwu_usecase::AgentSessionGateway>)> = cfg
-        .executors
-        .iter()
-        .map(|e| match named_gateways.get(&e.name) {
-            Some(gateway) => Ok((e.name.clone(), gateway.clone())),
-            None => Err(format!(
-                "конфиг: executor «{}» не собран (валидация пропустила?)",
-                e.name
-            )),
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let router = Arc::new(uwuwu_usecase::SessionRouter::new(
-        &cfg.executor.name,
-        budgeted_default,
-        named,
-        by_project,
-    ));
     Ok(router)
+}
+
+/// Карты моделей memory-режима (#2475): стендовый источник — env
+/// `UWUWU_MEMORY_MODELS_JSON` {aliases,assignments}, иначе синтетические
+/// значения тестовой фикстуры usecase. Битый env — отказ старта.
+fn memory_spawn_models(peak_provider: &str) -> Result<uwuwu_usecase::SpawnModels, String> {
+    #[derive(serde::Deserialize)]
+    struct MemoryModelsJson {
+        aliases: HashMap<String, String>,
+        assignments: HashMap<String, String>,
+    }
+    if let Some(raw) = config::non_empty_env("UWUWU_MEMORY_MODELS_JSON") {
+        let parsed: MemoryModelsJson =
+            serde_json::from_str(&raw).map_err(|e| format!("UWUWU_MEMORY_MODELS_JSON: {e}"))?;
+        return uwuwu_usecase::SpawnModels::from_config(
+            &parsed.aliases,
+            &parsed.assignments,
+            peak_provider,
+        );
+    }
+    let aliases: HashMap<String, String> = [
+        ("flash", "test/flash-model#high"),
+        ("common", "test/common-model#high"),
+        ("smart", "test/smart-model#max"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let assignments: HashMap<String, String> = [
+        ("default", "common"),
+        ("developer", "flash"),
+        ("plan-reviewer", "smart"),
+        ("code-quality-reviewer", "smart"),
+        ("tester", "flash"),
+        ("test-reviewer", "smart"),
+        ("analyst", "common"),
+        ("analyst-reviewer", "common"),
+        ("dreamer", "smart"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    uwuwu_usecase::SpawnModels::from_config(&aliases, &assignments, peak_provider)
 }
 
 /// Blob-канал (#1292): приватный бакет Tigris через env UWUWU_S3_*.
@@ -394,6 +502,10 @@ struct ToolHubParts {
     search_usecase: Arc<uwuwu_usecase::SearchUseCase>,
     spawn_models: Arc<uwuwu_usecase::SpawnModels>,
     projects_checkout: std::collections::HashMap<String, String>,
+    /// Кэшированный PR-шлюз (#2439): тот же инстанс, что у тика автомержа.
+    prs: Arc<uwuwu_usecase::CachedPrGateway>,
+    /// Карта «проект → repo» для `pr_status` (#2439).
+    project_repos: std::collections::HashMap<String, String>,
     cup: usize,
     state: Arc<dyn uwuwu_usecase::CronStateStore>,
 }
@@ -421,6 +533,8 @@ fn build_tool_hub(
         search_usecase,
         spawn_models,
         projects_checkout,
+        prs,
+        project_repos,
         cup,
         state,
     } = parts;
@@ -450,6 +564,8 @@ fn build_tool_hub(
         sessions: sessions.clone(),
         search: search_usecase.clone(),
         crons: crons_usecase.clone(),
+        prs: Some(prs),
+        project_repos,
     });
     (tool_hub, writer_for_ui, crons_usecase)
 }
@@ -751,12 +867,16 @@ async fn run(
     let wake = wiring.wake;
     // Исполнители и роутер «проект → executor» (#1203)
     let clock = Arc::new(clock::SystemClock);
-    let sessions = build_sessions(&cfg, &secrets, clock.clone())?;
-    // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269)
-    let prs = Arc::new(prgate::RoutedPrGateway::new(
+    let sessions = build_sessions(&secrets, clock.clone(), pg_hub.clone()).await?;
+    // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269);
+    // кэш проб (#2439) шарится между тиком автомержа и MCP-тулом
+    // pr_status — одна проба на TTL-окно на весь флот.
+    let routed: Arc<dyn uwuwu_usecase::PrGateway> = Arc::new(prgate::RoutedPrGateway::new(
         github::GhPrGateway::new(secrets.gh_token.clone()),
         gitea::GiteaPrGateway::new(secrets.gitea_tokens.clone()),
     ));
+    let prs_cached = Arc::new(uwuwu_usecase::CachedPrGateway::new(routed));
+    let prs: Arc<dyn uwuwu_usecase::PrGateway> = prs_cached.clone();
     let state_path = cfg.state_path(&config_path);
     // Бэкенд состояния (#2347 С4): прод (database_url задан) — PostgreSQL
     // server_state с boot-миграцией файла; memory-стенды — прежний JSON.
@@ -767,13 +887,28 @@ async fn run(
             .map_err(|e| format!("state pg load: {e}"))?
     };
     let state = Arc::new(state_store);
-    // Два слоя карты моделей (#1684): алиасы несут raw, агенты ссылаются
-    // на алиас. Ошибка любого слоя — отказ старта, не тихий фоллбэк.
-    let spawn_models = Arc::new(uwuwu_usecase::SpawnModels::from_config(
-        &cfg.executor.model_aliases,
-        &cfg.executor.models,
-        &cfg.pipeline.peak_provider,
-    )?);
+    // Два слоя карты моделей (#1684, #2475 спавн-settings в реестре):
+    // алиасы несут raw, агенты ссылаются на алиас. PG-режим — из
+    // spawn_settings; memory — стендовая фикстура. Ошибка любого
+    // слоя — отказ старта, не тихий фоллбэк.
+    let spawn_models = Arc::new(match &pg_hub {
+        Some(pg) => {
+            let (aliases, assignments) = pg
+                .get_spawn_settings()
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| {
+                    "spawn_settings: строка не найдена (миграция V13 не применена?)".to_string()
+                })?;
+            uwuwu_usecase::SpawnModels::from_config(
+                &aliases,
+                &assignments,
+                &cfg.pipeline.peak_provider,
+            )
+            .map_err(|e| e.to_string())?
+        }
+        None => memory_spawn_models(&cfg.pipeline.peak_provider).map_err(|e| e.to_string())?,
+    });
     // Проба квоты подписки провайдера (#1477): opt-in владельца ([quota]).
     // Секция без ключа-env — громкий старт-отказ (прецедент по секции):
     // включённая секция молча без ключа — «док врёт»).
@@ -919,7 +1054,7 @@ async fn run(
 
     let (tool_hub, writer_for_ui, crons_usecase) = build_tool_hub(ToolHubParts {
         task_writer,
-        blobs_usecase,
+        blobs_usecase: blobs_usecase.clone(),
         attachments_usecase: attachments_usecase.clone(),
         secrets_usecase,
         task_view,
@@ -935,6 +1070,13 @@ async fn run(
             .iter()
             .map(|b| (b.project.clone(), b.checkout.clone()))
             .collect(),
+        prs: prs_cached.clone(),
+        project_repos: plan
+            .boards
+            .iter()
+            .filter(|b| !b.repo.is_empty())
+            .map(|b| (b.project.clone(), b.repo.clone()))
+            .collect(),
         cup: plan.policy.cup,
         state: state.clone() as Arc<dyn uwuwu_usecase::CronStateStore>,
     });
@@ -947,6 +1089,7 @@ async fn run(
             wiki: wiki.clone(),
             crons: crons_usecase.clone(),
             attachments: attachments_usecase.clone(),
+            blobs: blobs_usecase.clone(),
             boards: boards_cfg.clone(),
         })
     });
@@ -1103,7 +1246,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
                 checkout: &b.checkout,
                 env_root: &b.env_root,
                 tasks: &tasks,
-                sessions,
+                sessions: &sessions,
                 models: &usecase.models,
                 board: usecase.board.as_ref(),
                 task_dreams: task_dreams.as_ref(),
