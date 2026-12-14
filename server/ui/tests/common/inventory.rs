@@ -170,14 +170,26 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             "Needs attention",
         )]),
         // Экраны #2416: общий список проектов, вход, попап переключателя.
-        "projects" => app.debug_open_projects(vec![
-            ProjectRow::new("uwuwu"),
-            ProjectRow {
+        "projects" => {
+            // Метрики сида — от «сейчас» теста: подписи давности
+            // («2 мин назад», «3 ч назад») не дрейфуют между прогонами.
+            let now = uwuwu_ui::api::now_ms();
+            let mut uwuwu = ProjectRow::new("uwuwu");
+            uwuwu.needs_attention_count = 2;
+            uwuwu.in_work_count = 4;
+            uwuwu.total_count = 17;
+            uwuwu.last_activity_ms = Some(now - 90_000);
+            let foilcap = ProjectRow {
                 name: "foilcap".into(),
                 description: "Второй контур фабрики".into(),
                 device: Some("redmi".into()),
-            },
-        ]),
+                needs_attention_count: 0,
+                in_work_count: 2,
+                total_count: 9,
+                last_activity_ms: Some(now - 3 * 3_600_000),
+            };
+            app.debug_open_projects(vec![uwuwu, foilcap])
+        }
         "projects-empty" => app.debug_open_projects(vec![]),
         "projects-error" => {
             app.debug_open_projects_error("HTTP 503: ui unavailable in memory mode")

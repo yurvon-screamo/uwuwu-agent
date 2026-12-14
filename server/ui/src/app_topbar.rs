@@ -259,19 +259,42 @@ impl App {
     }
 }
 
-/// Пункты попапа переключателя (#2416): выбранный проект, если кликнут.
-/// Глифа ✓ в шрифте UI нет (тофу на снимке) — текущий пункт метит ●.
+/// Пункты попапа переключателя (#2416, S4 #2508): текущий проект —
+/// тёмная подсветка строки и мятная галочка справа пейтером
+/// (глифа ✓ в шрифте UI нет), текст читаем на обоих фонах.
 fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<String> {
     let mut chosen = None;
     for p in names {
         let is_current = p == current;
-        let mark = if is_current { "● " } else { "  " };
-        let item = egui::RichText::new(format!("{mark}◈ {p}"))
-            .monospace()
-            .color(theme::TEXT);
-        if ui.selectable_label(is_current, item).clicked() {
+        let fill = if is_current {
+            theme::SURFACE_HIGHEST
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        let mut label_clicked = false;
+        let frame = egui::Frame::new()
+            .fill(fill)
+            .corner_radius(egui::CornerRadius::same(3))
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                ui.set_width(204.0);
+                ui.horizontal(|ui| {
+                    let item = egui::RichText::new(format!("◈ {p}"))
+                        .monospace()
+                        .color(theme::TEXT);
+                    label_clicked = ui.selectable_label(false, item).clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if is_current {
+                            crate::icons::check_icon(ui, 14.0);
+                        }
+                    });
+                });
+            });
+        let frame_clicked = frame.response.interact(egui::Sense::click()).clicked();
+        if label_clicked || frame_clicked {
             chosen = Some(p.clone());
         }
+        ui.add_space(2.0);
     }
     chosen
 }

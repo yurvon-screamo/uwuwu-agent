@@ -569,7 +569,8 @@ impl App {
                     .id_salt("projects_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let w = content_width(ui.available_width());
+                        // Контейнер max-w-5xl эталона (S4 #2508).
+                        let w = ui.available_width().min(1024.0);
                         let side = ((ui.available_width() - w) / 2.0).max(0.0);
                         ui.horizontal_top(|ui| {
                             ui.add_space(side);
@@ -583,22 +584,8 @@ impl App {
     }
 
     fn projects_body(&mut self, ui: &mut egui::Ui) {
-        // Вертикальное центрирование блока при малом числе проектов
-        // (#2443 L4): блок (шапка ~110px + сетка по строкам ~84px)
-        // ставится в середину доступной высоты; длинный список —
-        // без сдвига (кламп снизу в 20px базового отступа).
-        let center_pad =
-            if matches!(self.projects_load, ProjectsLoad::Loaded) && !self.projects.is_empty() {
-                let cols = if ui.available_width() >= 900.0 { 2 } else { 1 } as f32;
-                let rows = (self.projects.len() as f32 / cols).ceil();
-                let block_h = 110.0 + rows * 84.0;
-                ((ui.available_height() - block_h) / 2.0).clamp(0.0, 320.0)
-            } else {
-                0.0
-            };
-        ui.add_space(20.0 + center_pad);
-        widgets::eyebrow(ui, "◈", "ПРОЕКТЫ");
-        ui.add_space(6.0);
+        // Привязка к верху (S4 #2508): вертикального центрирования нет.
+        ui.add_space(20.0);
         match &self.projects_load {
             ProjectsLoad::Loading => {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
@@ -615,17 +602,21 @@ impl App {
             }
             ProjectsLoad::Loaded => {
                 let n = self.projects.len();
-                ui.label(
-                    RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
-                        .size(24.0)
-                        .strong()
-                        .color(theme::TEXT),
-                );
+                // Заголовок макета: название + серый счётчик plain-текстом.
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Проекты").size(22.0).strong().color(theme::TEXT),
+                    );
+                    ui.label(
+                        RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
+                            .color(theme::TEXT_DIM),
+                    );
+                });
                 ui.add_space(16.0);
                 if n == 0 {
                     self.projects_empty(ui);
                 } else {
-                    self.projects_grid(ui);
+                    self.projects_list(ui);
                 }
             }
         }
@@ -643,71 +634,112 @@ impl App {
         );
     }
 
-    fn projects_grid(&mut self, ui: &mut egui::Ui) {
-        let cols = if ui.available_width() >= 900.0 { 2 } else { 1 };
-        let cell_w = (ui.available_width() - 16.0 * (cols as f32 - 1.0)) / cols as f32;
+    /// Список проектов одной колонкой (S4 #2508): карточка с именем,
+    /// устройством моно-подписью слева и метриками из DTO справа.
+    fn projects_list(&mut self, ui: &mut egui::Ui) {
         let projects = self.projects.clone();
         let mut opened: Option<String> = None;
-        egui::Grid::new("projects_grid")
-            .num_columns(cols)
-            .spacing([16.0, 16.0])
-            .show(ui, |ui| {
-                for (i, p) in projects.iter().enumerate() {
-                    // Карточка — Frame на всю ячейку с левой подписью и
-                    // паддингом макета (#2416 Low-раунд): egui Button
-                    // центрирует текст, а клик по всей площади карточки
-                    // даёт interact по rect фрейма поверх подписи.
-                    let label = RichText::new(projects_card_label(p))
-                        .monospace()
-                        .color(theme::TEXT);
-                    let inner = egui::Frame::new()
-                        .fill(theme::SURFACE)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .inner_margin(egui::Margin::same(16))
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .show(ui, |ui| {
-                            ui.set_width(cell_w - 32.0);
-                            ui.set_min_height(20.0);
-                            let clicked = ui.selectable_label(false, label).clicked();
-                            // Плашка ноды проекта (#2475): устройство из
-                            // реестра, на котором спавнится проект.
-                            // Вложенная вертикаль: иначе пилюля в ряду
-                            // грида тянется по высоте подписи.
-                            if let Some(device) = &p.device {
-                                ui.vertical(|ui| {
-                                    ui.add_space(2.0);
-                                    widgets::pill(
-                                        ui,
-                                        device,
-                                        &crate::theme::pill(crate::theme::SKY),
-                                    );
-                                });
-                            }
-                            clicked
-                        });
-                    let frame_clicked = inner.response.interact(egui::Sense::click()).clicked();
-                    if inner.inner || frame_clicked {
-                        opened = Some(p.name.clone());
-                    }
-                    // end_row безусловен по последней колонке: в одноколоночной
-                    // сетке Grid сам строку не переносит (H1 ревью #2416).
-                    if (i + 1) % cols == 0 {
-                        ui.end_row();
-                    }
-                }
-            });
+        for p in &projects {
+            if project_card(ui, p) {
+                opened = Some(p.name.clone());
+            }
+            ui.add_space(12.0);
+        }
         if let Some(name) = opened {
             self.open_project(name);
         }
     }
 }
 
-/// Подпись карточки проекта: ◈ + имя моношириной, описание — строкой
-/// ниже приглушённым (пустое у конфиг-проектов не рендерится в текст).
-fn projects_card_label(p: &crate::api::ProjectRow) -> String {
-    if p.description.is_empty() {
-        format!("◈ {}", p.name)
-    } else {
-        format!("◈ {}\n{}", p.name, p.description)
-    }
+/// Карточка проекта: клик по всей площади открывает проект.
+fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
+    let inner = egui::Frame::new()
+        .fill(theme::SURFACE)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .inner_margin(egui::Margin::same(16))
+        .corner_radius(egui::CornerRadius::same(4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("◈").monospace().color(theme::MINT),
+                        );
+                        ui.label(
+                            RichText::new(&p.name).strong().color(theme::TEXT),
+                        );
+                        if let Some(device) = &p.device {
+                            crate::icons::monitor_icon(ui, 16.0);
+                            ui.label(
+                                RichText::new(device.clone())
+                                    .monospace()
+                                    .size(12.0)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                    });
+                    if !p.description.is_empty() {
+                        ui.label(
+                            RichText::new(&p.description).color(theme::TEXT_DIM),
+                        );
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new("→").color(theme::TEXT_DIM));
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| {
+                        let right = egui::Layout::right_to_left(egui::Align::Min);
+                        if p.needs_attention_count > 0 {
+                            ui.with_layout(right, |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} требуют внимания",
+                                        p.needs_attention_count
+                                    ))
+                                    .size(12.0)
+                                    .color(theme::ERROR),
+                                );
+                            });
+                        }
+                        ui.with_layout(right, |ui| {
+                            ui.label(
+                                RichText::new(format!("{} в работе", p.in_work_count))
+                                    .size(12.0)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        });
+                        ui.with_layout(right, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} {}",
+                                    p.total_count,
+                                    widgets::plural(
+                                        p.total_count.max(0) as usize,
+                                        "задача",
+                                        "задачи",
+                                        "задач"
+                                    )
+                                ))
+                                .size(12.0)
+                                .color(theme::TEXT_DIM),
+                            );
+                        });
+                        if let Some(rel) = p
+                            .last_activity_ms
+                            .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
+                        {
+                            ui.with_layout(right, |ui| {
+                                ui.label(
+                                    RichText::new(rel).size(12.0).color(theme::TEXT_DIM),
+                                );
+                            });
+                        }
+                    });
+                });
+            });
+            false
+        });
+    inner.response.interact(egui::Sense::click()).clicked()
 }
+

@@ -131,6 +131,36 @@ pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
     resp.clicked()
 }
 
+/// Галочка активного пункта (S4 #2508): глифа ✓ в UI-шрифте нет —
+/// два штриха пейтером, как остальные пиктограммы макета.
+pub fn check_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.8 * unit.max(0.6), theme::MINT);
+    let p = ui.painter();
+    p.line_segment([at(4.0, 13.0), at(10.0, 19.0)], stroke);
+    p.line_segment([at(10.0, 19.0), at(20.0, 5.0)], stroke);
+}
+
+/// Иконка монитора узла проекта (S4 #2508): экран с подставкой
+/// тонкими штрихами у названия проекта вместо синей пилюли.
+pub fn monitor_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), theme::TEXT_DIM);
+    let p = ui.painter();
+    p.rect_stroke(
+        egui::Rect::from_min_max(at(3.0, 4.0), at(21.0, 16.0)),
+        egui::CornerRadius::same(1),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    p.line_segment([at(12.0, 16.0), at(12.0, 20.0)], stroke);
+    p.line_segment([at(8.0, 20.0), at(16.0, 20.0)], stroke);
+}
+
 /// Иконка устройства макета (#2415): стек серверных блоков тонкими
 /// штрихами (аналог dns в макете); размер — вызывающий (строка/пустое
 /// состояние). Пейтер, а не шрифтовая пиктограмма (гарантии глифа нет).
