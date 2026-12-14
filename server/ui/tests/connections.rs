@@ -207,6 +207,36 @@ fn register_failure_keeps_modal_and_input() {
     );
 }
 
+/// C3 #2508: load-ошибка идёт баннером под топбаром, а не заменой
+/// страницы красным текстом: шапка и содержимое остаются, баннер
+/// несёт текст, «Повторить» и крестик.
+#[test]
+fn load_error_banner_keeps_content_and_retries() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| {
+        app.debug_open_connections_error("Контур OAuth на этом сервере недоступен.");
+    });
+    ui.settle();
+    assert!(
+        ui.has_label_contains("недоступен"),
+        "текст ошибки виден в баннере"
+    );
+    assert!(
+        ui.has_label_contains("OAuth клиенты"),
+        "шапка экрана поверх баннера не стёрта"
+    );
+    assert!(ui.has_label_contains("(!)"), "баннер несёт иконку «(!)»");
+    ui.clear_requests();
+    ui.click_label("Повторить");
+    assert!(
+        ui.request_paths()
+            .iter()
+            .any(|p| p == "GET /api/oauth-clients"),
+        "повтор из баннера читает список заново: {:?}",
+        ui.request_paths()
+    );
+}
+
 /// Экран ошибки загрузки (#2375): «Повторить» заново читает список.
 #[test]
 fn failed_list_retry_reloads() {

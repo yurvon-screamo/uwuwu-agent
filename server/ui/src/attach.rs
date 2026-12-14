@@ -484,11 +484,97 @@ pub(crate) fn attach_field_widget(
     }
 }
 
+/// Вложения, привязанные к markdown-тексту блока (C4 #2508):
+/// сниппет вложения живёт в тексте постановки/итога/комментария
+/// ссылкой `/attachments/<id>` — по ней и строится привязка.
+pub(crate) fn attachments_linked_to<'a>(
+    attachments: &'a [crate::api::AttachmentRow],
+    md: &str,
+) -> Vec<&'a crate::api::AttachmentRow> {
+    attachments.iter().filter(|a| md.contains(&a.id)).collect()
+}
+
+/// Карточка вложения с рамкой (S7 #2508): бокс типа файла слева,
+/// имя и мета, «↓ Скачать» справа. Крестика нет: DELETE-вложения
+/// на сервере нет, мёртвый контрол не вводим.
+pub(crate) fn attachment_card(ui: &mut egui::Ui, att: &crate::api::AttachmentRow) {
+    // Карточка вложения с рамкой (S7 #2508): бокс типа
+    // файла слева, имя и мета, «↓ Скачать» справа.
+    // Крестика нет: DELETE-вложения на сервере нет,
+    // мёртвый контрол не вводим.
+    egui::Frame::new()
+        .fill(theme::alpha(theme::SURFACE, 200))
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let ext = att
+                    .filename
+                    .rsplit('.')
+                    .next()
+                    .filter(|e| e.len() <= 4 && *e != att.filename)
+                    .unwrap_or("file")
+                    .to_uppercase();
+                egui::Frame::new()
+                    .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(ext).monospace().size(11.0).color(theme::MINT));
+                    });
+                ui.vertical(|ui| {
+                    let name = crate::widgets::soft_breaks(&att.filename);
+                    ui.label(RichText::new(name).color(theme::TEXT));
+                    let mut meta = String::new();
+                    if let Some(size) = att.size {
+                        meta.push_str(&format_size(size));
+                    }
+                    if let Some(cid) = att.comment_id {
+                        if !meta.is_empty() {
+                            meta.push_str(" · ");
+                        }
+                        meta.push_str(&format!("к комментарию #{cid}"));
+                    }
+                    if !meta.is_empty() {
+                        ui.label(
+                            RichText::new(meta)
+                                .monospace()
+                                .size(12.0)
+                                .color(theme::TEXT_DIM),
+                        );
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let url = absolute_url(&format!("/attachments/{}", att.id));
+                    if crate::widgets::text_button(
+                        ui,
+                        RichText::new("↓ Скачать").color(theme::MINT),
+                    ) {
+                        ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
+                    }
+                });
+            });
+        });
+    ui.add_space(8.0);
+}
+
 impl App {
-    /// Полоса вложений карточки (#2374 UC-2): имя, размер, привязка к
-    /// комментарию, скачивание одним действием. Пустой список — ничего.
+    /// Полоса непривязанных вложений карточки (C4 #2508): привязанные
+    /// к блокам «Итог»/«Постановка» и комментариям рендерятся в своих
+    /// блоках; здесь остаются только не имеющие привязки. Пусто — ничего.
     pub(crate) fn attachments_strip(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        if card.attachments.is_empty() {
+        let rest: Vec<&crate::api::AttachmentRow> = card
+            .attachments
+            .iter()
+            .filter(|a| {
+                a.comment_id.is_none()
+                    && !card.statement.contains(&a.id)
+                    && !card.result.contains(&a.id)
+            })
+            .collect();
+        if rest.is_empty() {
             return;
         }
         ui.add_space(4.0);
@@ -500,82 +586,11 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Вложения").size(15.0).strong());
-                    crate::widgets::count_chip(
-                        ui,
-                        &card.attachments.len().to_string(),
-                        theme::TEXT,
-                    );
+                    crate::widgets::count_chip(ui, &rest.len().to_string(), theme::TEXT);
                 });
                 ui.separator();
-                for att in &card.attachments {
-                    // Карточка вложения с рамкой (S7 #2508): бокс типа
-                    // файла слева, имя и мета, «↓ Скачать» справа.
-                    // Крестика нет: DELETE-вложения на сервере нет,
-                    // мёртвый контрол не вводим.
-                    egui::Frame::new()
-                        .fill(theme::alpha(theme::SURFACE, 200))
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let ext = att
-                                    .filename
-                                    .rsplit('.')
-                                    .next()
-                                    .filter(|e| e.len() <= 4 && *e != att.filename)
-                                    .unwrap_or("file")
-                                    .to_uppercase();
-                                egui::Frame::new()
-                                    .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                                    .corner_radius(egui::CornerRadius::same(4))
-                                    .inner_margin(egui::Margin::same(6))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            RichText::new(ext)
-                                                .monospace()
-                                                .size(11.0)
-                                                .color(theme::MINT),
-                                        );
-                                    });
-                                ui.vertical(|ui| {
-                                    let name = crate::widgets::soft_breaks(&att.filename);
-                                    ui.label(RichText::new(name).color(theme::TEXT));
-                                    let mut meta = String::new();
-                                    if let Some(size) = att.size {
-                                        meta.push_str(&format_size(size));
-                                    }
-                                    if let Some(cid) = att.comment_id {
-                                        if !meta.is_empty() {
-                                            meta.push_str(" · ");
-                                        }
-                                        meta.push_str(&format!("к комментарию #{cid}"));
-                                    }
-                                    if !meta.is_empty() {
-                                        ui.label(
-                                            RichText::new(meta)
-                                                .monospace()
-                                                .size(12.0)
-                                                .color(theme::TEXT_DIM),
-                                        );
-                                    }
-                                });
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let url = absolute_url(&format!("/attachments/{}", att.id));
-                                        if crate::widgets::text_button(
-                                            ui,
-                                            RichText::new("↓ Скачать").color(theme::MINT),
-                                        ) {
-                                            ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
-                                        }
-                                    },
-                                );
-                            });
-                        });
-                    ui.add_space(8.0);
+                for att in &rest {
+                    attachment_card(ui, att);
                 }
             });
         ui.add_space(12.0);

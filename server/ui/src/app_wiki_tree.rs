@@ -51,16 +51,8 @@ impl App {
             0 => {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            1 => {
-                let e = match &self.wiki_state(ctx).load {
-                    WikiLoad::Failed(e) => e.clone(),
-                    _ => String::new(),
-                };
-                ui.label(RichText::new(crate::api::wiki_error_text(&e)).color(theme::ERROR));
-                if widgets::ghost_button(ui, "Повторить") {
-                    self.ensure_wiki_loaded(ctx, true);
-                }
-            }
+            // Load-ошибка дерева — баннер под топбаром (C3 #2508).
+            1 => {}
             _ => {
                 if st.slugs.is_empty() && st.editing.is_none() {
                     ui.label(RichText::new("Документов пока нет").color(theme::TEXT_DIM));

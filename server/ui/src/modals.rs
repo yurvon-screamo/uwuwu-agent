@@ -98,26 +98,39 @@ impl App {
                         },
                         &mut self.new_task.complexity,
                     );
-                    // Автомерж — чекбокс в строке сложности (S6 #2508).
-                    field(&mut cols[1], "Автомерж", |ui, lab| {
-                        let resp = ui
-                            .checkbox(&mut self.new_task.automerge, "")
-                            .labelled_by(lab)
-                            .accessible_name("Автомерж");
-                        resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    });
+                    // Автомерж — чекбокс с текстом в строке сложности (S6 #2508,
+                    // Low #2508-ревью): текст у чекбокса, не отдельной подписью.
+                    cols[1].add_space(18.0);
+                    let resp = cols[1]
+                        .checkbox(
+                            &mut self.new_task.automerge,
+                            "Автомерж после прохождения гейтов",
+                        )
+                        .accessible_name("Автомерж");
+                    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 });
                 // Режим постановки — взаимоисключающие радио-карточки (S6 #2508).
                 widgets::field_label(ui, "Режим постановки");
                 ui.add_space(4.0);
                 mode_cards(ui, &mut self.new_task.mode);
                 ui.add_space(12.0);
-                ui.label(
-                    RichText::new("ВЛОЖЕНИЯ К ПОСТАНОВКЕ")
-                        .monospace()
-                        .size(11.0)
-                        .color(theme::TEXT_DIM),
-                );
+                // Кнопка вложения — в шапке секции, не под полем (Low #2508-ревью).
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("ВЛОЖЕНИЯ К ПОСТАНОВКЕ")
+                            .monospace()
+                            .size(11.0)
+                            .color(theme::TEXT_DIM),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::ghost_button(ui, "Прикрепить файл или картинку")
+                        {
+                            self.attach_focus = Some(crate::attach::AttachTarget::NewStatement);
+                            #[cfg(target_arch = "wasm32")]
+                            crate::web_transport::open_file_picker(self.tx());
+                        }
+                    });
+                });
                 ui.add_space(4.0);
                 field(ui, "Постановка", |ui, _lab| {
                     crate::attach::attach_field_widget(
@@ -132,7 +145,8 @@ impl App {
                             rows: 5,
                             height: Some(180.0),
                             mono: false,
-                            attach_button: true,
+                            // Кнопка — в шапке секции выше; здесь только поле и чипы.
+                            attach_button: false,
                         },
                     );
                 });
@@ -569,7 +583,7 @@ impl App {
             let mut open = ui
                 .ctx()
                 .data_mut(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
-            let btn = egui::Button::new(egui::RichText::new(format!("{selected} ▾")))
+            let btn = egui::Button::new(egui::RichText::new(selected))
                 .fill(crate::theme::alpha(crate::theme::FIELD_BG, 242))
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
                 .corner_radius(egui::CornerRadius::same(4))

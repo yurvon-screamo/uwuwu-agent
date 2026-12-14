@@ -158,14 +158,8 @@ impl App {
                 ui.add_space(48.0);
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            ConnectionsLoad::Failed(e) => {
-                ui.add_space(48.0);
-                ui.label(RichText::new(e.clone()).color(theme::ERROR));
-                ui.add_space(10.0);
-                if widgets::ghost_button(ui, "Повторить") {
-                    self.load_connections();
-                }
-            }
+            // Load-ошибка — баннер под топбаром (C3 #2508), не инлайн-текст.
+            ConnectionsLoad::Failed(_) => {}
             ConnectionsLoad::Loaded => {
                 if self.connections.is_empty() {
                     ui.add_space(24.0);

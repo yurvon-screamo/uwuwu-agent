@@ -18,6 +18,7 @@ pub(crate) mod ui_dates;
 pub(crate) mod ui_devices;
 pub(crate) mod ui_devices_edit;
 pub(crate) mod ui_goals;
+pub(crate) mod ui_projects;
 pub(crate) mod ui_repair;
 pub(crate) mod ui_spawn_settings;
 pub(crate) mod ui_wiki;

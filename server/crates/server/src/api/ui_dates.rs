@@ -5,19 +5,27 @@
 /// пересчитывается в UTC+9; наивные значения трактуются как UTC.
 /// Пустое/непарсимое — без изменений (UI показывает как есть).
 pub(crate) fn format_updated_ru(raw: &str) -> String {
-    use chrono::TimeZone;
     let raw = raw.trim();
     if raw.is_empty() {
         return String::new();
     }
-    let plus9 = chrono::FixedOffset::east_opt(9 * 3600).expect("UTC+9 offset");
+    // UTC+9 наивной арифметикой: смещение константно, недостижимые
+    // ветки FixedOffset не нужны и expect в проде не нужен.
+    let shift = |naive: chrono::NaiveDateTime| {
+        naive
+            .checked_add_signed(chrono::Duration::hours(9))
+            .map(|n| n.format("%d.%m %H:%M").to_string())
+    };
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return dt.with_timezone(&plus9).format("%d.%m %H:%M").to_string();
+        if let Some(s) = shift(dt.naive_utc()) {
+            return s;
+        }
     }
     for fmt in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S"] {
         if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, fmt) {
-            let utc = chrono::Utc.from_utc_datetime(&naive);
-            return utc.with_timezone(&plus9).format("%d.%m %H:%M").to_string();
+            if let Some(s) = shift(naive) {
+                return s;
+            }
         }
     }
     if let Ok(date) = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {

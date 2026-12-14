@@ -461,7 +461,15 @@ impl App {
 
     /// Панель секции тела (#2370): моноширинный заголовок в цвете
     /// секции (Итог — mint, Постановка — sky) + hairline + markdown.
-    fn section_panel(&mut self, ui: &mut egui::Ui, title: &str, md: &str) -> egui::Rect {
+    /// Вложения, привязанные к тексту секции ссылкой на файл,
+    /// рендерятся карточками в самом блоке (C4 #2508).
+    fn section_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        title: &str,
+        md: &str,
+    ) -> egui::Rect {
         let resp = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 175))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -488,6 +496,14 @@ impl App {
                     ui.separator();
                 }
                 crate::widgets::markdown(ui, &mut self.commonmark, md);
+                let linked = crate::attach::attachments_linked_to(&card.attachments, md);
+                if !linked.is_empty() {
+                    ui.add_space(10.0);
+                    ui.separator();
+                    for att in linked {
+                        crate::attach::attachment_card(ui, att);
+                    }
+                }
             });
         let rect = resp.response.rect;
         ui.add_space(12.0);
@@ -640,9 +656,9 @@ impl App {
                 self.card_params(ui, &card);
             }
             ui.add_space(12.0);
-            self.section_panel(ui, "Итог", &result_md);
+            self.section_panel(ui, &card, "Итог", &result_md);
             ui.add_space(4.0);
-            self.section_panel(ui, "Постановка", &card.statement.clone());
+            self.section_panel(ui, &card, "Постановка", &card.statement.clone());
             self.attachments_strip(ui, &card);
         });
     }

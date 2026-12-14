@@ -107,21 +107,31 @@ impl App {
     fn login_form(&mut self, ui: &mut egui::Ui) {
         let lab = widgets::field_label(ui, "Пароль");
         let has_error = self.login_error.is_some();
-        let resp = ui
-            .scope(|ui| {
+        // Поле с глазом внутри рамки (L2 #2508-ревью): рамка окрашена
+        // в красный макета при ошибке всегда, не только в фокусе;
+        // глаз — внутри поля справа, не снаружи.
+        let resp = egui::Frame::new()
+            .fill(theme::FIELD_BG)
+            .stroke(egui::Stroke::new(
+                1.0,
                 if has_error {
-                    // Focus-рамка поля = красная макета (#f87171).
-                    ui.style_mut().visuals.selection.stroke = egui::Stroke::new(1.0, theme::ERROR);
-                }
+                    theme::ERROR
+                } else {
+                    theme::BORDER
+                },
+            ))
+            .corner_radius(egui::CornerRadius::same(3))
+            .inner_margin(egui::Margin::symmetric(6, 2))
+            .show(ui, |ui| {
                 let w = ui.available_width();
                 ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().item_spacing.x = 2.0;
                     let edit = egui::TextEdit::singleline(&mut self.login_password)
                         .password(!self.login_show_password)
                         // Приглушённая подсказка (#2443), иначе hint совпадает с
                         // введённым текстом по цвету и читается как значение.
                         .hint_text(egui::RichText::new("Пароль").color(theme::TEXT_DIM))
-                        .desired_width((w - 34.0).max(40.0));
+                        .desired_width((w - 36.0).max(40.0));
                     let resp = ui.add(edit).labelled_by(lab.id);
                     if crate::icons::eye_button(ui, self.login_show_password) {
                         self.login_show_password = !self.login_show_password;
@@ -134,17 +144,26 @@ impl App {
         let enter = resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
         if let Some(err) = &self.login_error {
             ui.add_space(12.0);
-            egui::Frame::new()
-                .fill(theme::alpha(theme::ERROR, 26))
-                .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 160)))
-                .corner_radius(egui::CornerRadius::same(3))
-                .inner_margin(egui::Margin::same(10))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("(!)").strong().color(theme::ERROR));
-                        ui.label(RichText::new(err.clone()).color(theme::TEXT));
-                    });
-                });
+            // Алерт-бокс во всю ширину формы (L2 #2508-ревью).
+            let alert_w = ui.available_width();
+            ui.allocate_ui_with_layout(
+                egui::vec2(alert_w, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::Frame::new()
+                        .fill(theme::alpha(theme::ERROR, 26))
+                        .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 160)))
+                        .corner_radius(egui::CornerRadius::same(3))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("(!)").strong().color(theme::ERROR));
+                                ui.label(RichText::new(err.clone()).color(theme::TEXT));
+                            });
+                        });
+                },
+            );
         }
         ui.add_space(12.0);
         let can = !self.login_password.is_empty() && !self.login_pending;
@@ -501,13 +520,54 @@ impl App {
     /// error/10, иконка «(!)», «Повторить» перечитывает текущий
     /// экран, крестик прячет этот текст до следующей ошибки.
     /// Содержимое экрана под баннером не стирается.
+    /// Текущая load-ошибка экрана (C3 #2508): баннер S2 покрывает и
+    /// ошибки чтения списков, а не только мутационные (status_line).
+    /// Возвращает человеческий текст; повтор — `retry_current`.
+    fn load_error_text(&self) -> Option<String> {
+        use super::app::{ConnectionsLoad, DevicesLoad, Tab};
+        use crate::wiki::{WikiCtx, WikiLoad};
+        let wiki_failed = |ctx: WikiCtx| match &self.wiki_state(ctx).load {
+            WikiLoad::Failed(e) => Some(crate::api::wiki_error_text(e)),
+            _ => None,
+        };
+        match self.screen {
+            Screen::Projects => match &self.projects_load {
+                ProjectsLoad::Failed(e) => Some(crate::api::projects_error_text(e)),
+                _ => None,
+            },
+            Screen::Devices => match &self.devices_load {
+                DevicesLoad::Failed(e) => Some(crate::api::devices_error_text(e)),
+                _ => None,
+            },
+            Screen::Connections => match &self.connections_load {
+                ConnectionsLoad::Failed(e) => Some(e.clone()),
+                _ => None,
+            },
+            Screen::Experience => wiki_failed(WikiCtx::Experience),
+            Screen::Workspace => {
+                if self.tab == Tab::Docs {
+                    wiki_failed(WikiCtx::Docs)
+                } else {
+                    None
+                }
+            }
+            Screen::Login => None,
+        }
+    }
+
     pub(crate) fn error_banner(&mut self, ui: &mut egui::Ui) {
-        if !self.status_line.starts_with("Ошибка")
-            || self.error_banner_dismissed == self.status_line
-        {
+        // Мутационная ошибка (status_line) приоритетнее load-ошибки.
+        let text = if self.status_line.starts_with("Ошибка") {
+            self.status_line.clone()
+        } else {
+            match self.load_error_text() {
+                Some(t) => t,
+                None => return,
+            }
+        };
+        if self.error_banner_dismissed == text {
             return;
         }
-        let text = self.status_line.clone();
         let mut retry = false;
         let mut dismiss = false;
         egui::Panel::top("error_banner")
@@ -550,14 +610,18 @@ impl App {
                 self.projects_load = ProjectsLoad::Loading;
                 self.refresh_projects();
             }
-            Screen::Devices => self.refresh_devices(),
+            Screen::Devices => {
+                self.devices_load = super::app::DevicesLoad::Loading;
+                self.refresh_devices();
+            }
             Screen::Connections => self.refresh_connections(),
-            Screen::Experience | Screen::Login => {}
+            Screen::Experience => self.ensure_wiki_loaded(crate::wiki::WikiCtx::Experience, true),
+            Screen::Login => {}
             Screen::Workspace => match self.tab {
                 Tab::Board => self.refresh_board(),
                 Tab::Goals => self.refresh_goals(),
                 Tab::Schedule => self.refresh_crons(),
-                Tab::Docs => {}
+                Tab::Docs => self.ensure_wiki_loaded(crate::wiki::WikiCtx::Docs, true),
             },
         }
     }
@@ -594,16 +658,8 @@ impl App {
             ProjectsLoad::Loading => {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            ProjectsLoad::Failed(e) => {
-                // Человеческий текст, не сырая транспортная строка (ревью #2416).
-                let err = crate::api::projects_error_text(e);
-                ui.label(RichText::new(err).color(theme::ERROR));
-                ui.add_space(10.0);
-                if widgets::ghost_button(ui, "Повторить") {
-                    self.projects_load = ProjectsLoad::Loading;
-                    self.refresh_projects();
-                }
-            }
+            // Load-ошибка — баннер под топбаром (C3 #2508), не инлайн-текст.
+            ProjectsLoad::Failed(_) => {}
             ProjectsLoad::Loaded => {
                 let n = self.projects.len();
                 // Заголовок макета: название + серый счётчик plain-текстом.
@@ -711,16 +767,13 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                             );
                         });
                         ui.with_layout(right, |ui| {
+                            // plural уже возвращает «N задач» целиком.
                             ui.label(
-                                RichText::new(format!(
-                                    "{} {}",
-                                    p.total_count,
-                                    widgets::plural(
-                                        p.total_count.max(0) as usize,
-                                        "задача",
-                                        "задачи",
-                                        "задач"
-                                    )
+                                RichText::new(widgets::plural(
+                                    p.total_count.max(0) as usize,
+                                    "задача",
+                                    "задачи",
+                                    "задач",
                                 ))
                                 .size(12.0)
                                 .color(theme::TEXT_DIM),

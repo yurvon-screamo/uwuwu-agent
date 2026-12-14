@@ -82,7 +82,7 @@ impl App {
                 continue;
             }
             shown += 1;
-            self.comment_item(ui, c);
+            self.comment_item(ui, card, c);
         }
         if shown == 0 {
             ui.label(RichText::new("Комментариев пока нет").color(theme::TEXT_DIM));
@@ -181,8 +181,14 @@ impl App {
             });
     }
 
-    /// Карточка одного комментария: иконка-глиф актора, автор, дата, тело.
-    fn comment_item(&mut self, ui: &mut egui::Ui, c: &crate::api::CommentRow) {
+    /// Карточка одного комментария: иконка-глиф актора, автор, дата,
+    /// тело и привязанные к комментарию вложения (C4 #2508).
+    fn comment_item(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        c: &crate::api::CommentRow,
+    ) {
         let (glyph, tint) = actor_glyph(&c.actor_kind);
         let mut reply = false;
         egui::Frame::new()
@@ -241,6 +247,14 @@ impl App {
                             );
                         });
                         crate::widgets::markdown(ui, &mut self.commonmark, &c.body);
+                        for att in card
+                            .attachments
+                            .iter()
+                            .filter(|a| a.comment_id == Some(c.id))
+                        {
+                            ui.add_space(6.0);
+                            crate::attach::attachment_card(ui, att);
+                        }
                         if crate::widgets::text_button(
                             ui,
                             RichText::new("Ответить").small().color(theme::TEXT_DIM),

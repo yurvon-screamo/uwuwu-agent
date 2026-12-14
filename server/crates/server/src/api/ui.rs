@@ -196,52 +196,17 @@ async fn list_projects(
             );
         }
     }
-    // Метрики карточек проектов (S4 #2508, контракт К4): одним
-    // агрегатным запросом по всем проектам, без N+1 из UI.
-    // needs_attention_count — статус «Needs attention»; in_work_count —
-    // группа «В работе» (GROUPS доски); total_count — все не Deleted;
-    // last_activity_ms — MAX(updated_at) в мс, null без задач.
-    let mut metrics: std::collections::HashMap<String, (i64, i64, i64, Option<i64>)> =
-        std::collections::HashMap::new();
-    if let Ok(client) = ui.pg.pool().get().await {
-        let rows = client
-            .query(
-                "SELECT project, \
-                 count(*) FILTER (WHERE status = 'Needs attention'), \
-                 count(*) FILTER (WHERE status IN ('Design', 'Plan review', \
-                     'In Progress', 'Result review', 'Testing', 'Testing review')), \
-                 count(*), \
-                 floor(extract(epoch from max(updated_at)) * 1000)::bigint \
-                 FROM tasks WHERE status <> 'Deleted' GROUP BY project",
-                &[],
-            )
-            .await;
-        match rows {
-            Ok(rows) => {
-                for r in &rows {
-                    metrics.insert(
-                        r.get::<_, String>(0),
-                        (r.get(1), r.get(2), r.get(3), r.get(4)),
-                    );
-                }
-            }
-            Err(e) => {
-                tracing::warn!(
-                    event = "projects.metrics_failed",
-                    error = %e,
-                    "метрики карточек проектов не посчитались; UI покажет нули"
-                );
-            }
-        }
-    }
+    // Метрики карточек проектов (S4 #2508, К4) — агрегат вынесен в
+    // ui_projects (канон размера файла).
+    let metrics = super::ui_projects::project_metrics(&ui.pg).await;
     let mut projects = project_rows(&ui.boards, &device_of);
     for row in &mut projects {
         let name = row["name"].as_str().unwrap_or_default().to_string();
-        let (na, iw, total, last) = metrics.get(&name).copied().unwrap_or((0, 0, 0, None));
-        row["needs_attention_count"] = json!(na);
-        row["in_work_count"] = json!(iw);
-        row["total_count"] = json!(total);
-        row["last_activity_ms"] = json!(last);
+        let m = metrics.get(&name).copied().unwrap_or_default();
+        row["needs_attention_count"] = json!(m.needs_attention);
+        row["in_work_count"] = json!(m.in_work);
+        row["total_count"] = json!(m.total);
+        row["last_activity_ms"] = json!(m.last_activity_ms);
     }
     ok(json!({ "projects": projects }))
 }

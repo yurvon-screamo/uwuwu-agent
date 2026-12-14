@@ -74,15 +74,8 @@ impl App {
             DevicesLoad::Loading => {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            DevicesLoad::Failed(e) => {
-                let err = crate::api::devices_error_text(e);
-                ui.label(RichText::new(err).color(theme::ERROR));
-                ui.add_space(10.0);
-                if widgets::ghost_button(ui, "Повторить") {
-                    self.devices_load = DevicesLoad::Loading;
-                    self.refresh_devices();
-                }
-            }
+            // Load-ошибка — баннер под топбаром (C3 #2508), не инлайн-текст.
+            DevicesLoad::Failed(_) => {}
             DevicesLoad::Loaded => {
                 let n = self.devices.len();
                 let count = widgets::plural(n, "устройство", "устройства", "устройств");
