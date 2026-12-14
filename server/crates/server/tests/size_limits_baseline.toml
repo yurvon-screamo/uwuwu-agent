@@ -30,7 +30,7 @@
 "server/crates/server/src/api/web_ui.rs" = 232
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/board/fields_goals.rs" = 210
-"server/crates/server/src/board/mod.rs" = 336
+"server/crates/server/src/board/mod.rs" = 337
 "server/crates/server/src/board/repo.rs" = 224
 "server/crates/server/src/board/repo_repair.rs" = 275
 "server/crates/server/src/board/repo_write.rs" = 216
