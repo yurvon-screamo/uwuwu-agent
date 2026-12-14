@@ -23,10 +23,10 @@ impl App {
         let prefix = ctx.prefix(&self.project.clone());
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Структура")
-                    .size(15.0)
-                    .strong()
-                    .color(theme::TEXT),
+                RichText::new("СТРУКТУРА")
+                    .monospace()
+                    .size(12.0)
+                    .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::text_button_named(
@@ -100,19 +100,16 @@ impl App {
     ) {
         ui.horizontal(|ui| {
             ui.add_space(depth as f32 * 14.0);
-            let mark = if render.collapsed.contains(&node.path) {
-                "▸"
-            } else {
-                "▾"
-            };
-            if widgets::text_button_named(
+            let expanded = !render.collapsed.contains(&node.path);
+            if crate::icons::chevron_button(
                 ui,
-                RichText::new(mark).color(theme::TEXT_DIM),
+                expanded,
                 &format!("Папка {}", node.name),
             ) {
                 out.toggled = Some(node.path.clone());
             }
-            ui.label(RichText::new(&node.name).color(theme::TEXT_DIM));
+            crate::icons::folder_icon(ui, 16.0);
+            ui.label(RichText::new(&node.name).color(theme::TEXT));
             if widgets::text_button_named(
                 ui,
                 RichText::new("+").color(theme::MINT),
@@ -135,17 +132,22 @@ impl App {
         let is_active = render.active == Some(slug) || render.draft == Some(slug);
         ui.horizontal(|ui| {
             ui.add_space(depth as f32 * 14.0);
+            // Активный файл — левая мятная полоса 2px (S9 #2508).
+            if is_active {
+                let (bar, _) =
+                    ui.allocate_exact_size(egui::vec2(2.0, 16.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(bar, egui::CornerRadius::ZERO, theme::MINT);
+                ui.add_space(4.0);
+            }
+            crate::icons::file_icon(ui, 15.0);
             let label = RichText::new(&node.name).color(if is_active {
                 theme::TEXT
             } else {
                 theme::TEXT_DIM
             });
             let btn = egui::Button::new(label)
-                .fill(if is_active {
-                    theme::SURFACE_HIGHEST
-                } else {
-                    egui::Color32::TRANSPARENT
-                })
+                .fill(egui::Color32::TRANSPARENT)
                 .stroke(egui::Stroke::NONE)
                 .corner_radius(egui::CornerRadius::same(4));
             if ui.add(btn).clicked() && !is_active {

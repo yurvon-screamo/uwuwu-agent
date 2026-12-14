@@ -456,7 +456,15 @@ impl App {
                 .fill(fill)
                 .stroke(egui::Stroke::NONE)
                 .corner_radius(egui::CornerRadius::same(4));
-            ui.add(btn).clicked()
+            // «Опыт» навигации отличается от заголовка страницы «Опыт»
+            // префиксом: дереву доступности нужны разные имена (S9 #2508).
+            let resp = ui.add(btn);
+            let resp = if text == "Опыт" {
+                resp.accessible_name("Навигация: Опыт")
+            } else {
+                resp
+            };
+            resp.clicked()
         };
         if nav(ui, "Проекты", current == Screen::Projects) && current != Screen::Projects {
             self.screen = Screen::Projects;

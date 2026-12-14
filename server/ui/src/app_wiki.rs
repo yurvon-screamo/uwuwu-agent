@@ -71,29 +71,95 @@ impl App {
 
     pub(crate) fn experience_view(&mut self, ui: &mut egui::Ui) {
         self.ensure_wiki_loaded(WikiCtx::Experience, false);
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
-            .show(ui, |ui| self.wiki_browser(ui, WikiCtx::Experience));
+        self.wiki_browser(ui, WikiCtx::Experience);
     }
 
-    /// Общий браузер контекста: десктоп — SidePanel дерева, узкая
-    /// ширина (<620, точка доски app.rs) — стек дерева над просмотром.
+    /// Карточка-оболочка вики-панели (S9 #2508): полупрозрачная
+    /// поверхность с рамкой поверх орб, не глухая полноэкранная сетка.
+    fn wiki_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+        egui::Frame::new()
+            .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 175))
+            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, add);
+    }
+
+    /// Общий браузер контекста (S9 #2508): контейнер max-w-5xl по
+    /// центру, заголовок страницы, дерево и документ — две отдельные
+    /// карточки с зазором. Узкая ширина (<620) — стек карточек.
     pub(crate) fn wiki_browser(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
-        if ui.available_width() < 620.0 {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let tree_h = (ui.available_height() * 0.35).max(120.0);
-                let w = ui.available_width();
-                ui.allocate_ui(egui::vec2(w, tree_h), |ui| {
-                    self.wiki_tree_pane(ui, ctx);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
+            .show(ui, |ui| {
+                crate::backdrop::paint(ui.painter(), ui.max_rect());
+                let avail_w = ui.available_width();
+                let avail_h = ui.available_height();
+                let w = avail_w.min(1024.0);
+                let side = ((avail_w - w) / 2.0).max(0.0);
+                let title = match ctx {
+                    WikiCtx::Docs => "Документация",
+                    WikiCtx::Experience => "Опыт",
+                };
+                ui.horizontal_top(|ui| {
+                    ui.add_space(side);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(w);
+                        ui.label(
+                            egui::RichText::new(title)
+                                .size(22.0)
+                                .strong()
+                                .color(crate::theme::TEXT),
+                        );
+                        ui.add_space(12.0);
+                        if avail_w < 620.0 {
+                            let tree_h = ((avail_h - 80.0) * 0.35).max(120.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, tree_h),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
+                                },
+                            );
+                            ui.add_space(12.0);
+                            let main_h = (avail_h - 80.0 - tree_h - 12.0).max(120.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, main_h),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    Self::wiki_card(ui, |ui| self.wiki_main_pane(ui, ctx));
+                                },
+                            );
+                        } else {
+                            let body_h = (avail_h - 64.0).max(160.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, body_h),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(280.0, body_h),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            Self::wiki_card(ui, |ui| {
+                                                self.wiki_tree_pane(ui, ctx)
+                                            });
+                                        },
+                                    );
+                                    ui.add_space(16.0);
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2((w - 296.0).max(160.0), body_h),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            Self::wiki_card(ui, |ui| {
+                                                self.wiki_main_pane(ui, ctx)
+                                            });
+                                        },
+                                    );
+                                },
+                            );
+                        }
+                    });
                 });
-                ui.separator();
-                self.wiki_main_pane(ui, ctx);
             });
-        } else {
-            egui::Panel::left("wiki_tree")
-                .default_size(280.0)
-                .show(ui, |ui| self.wiki_tree_pane(ui, ctx));
-            egui::CentralPanel::default().show(ui, |ui| self.wiki_main_pane(ui, ctx));
-        }
     }
 }

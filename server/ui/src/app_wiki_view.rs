@@ -12,18 +12,12 @@ use std::collections::BTreeSet;
 
 impl App {
     fn wiki_header_actions(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
-        if widgets::text_button_named(
-            ui,
-            RichText::new("Удалить").color(theme::ERROR),
-            "Удалить документ",
-        ) {
+        // Иконки карандаша/корзины справа вверху, порядок — на всех
+        // ширинах одинаковый (S9 #2508); доступные имена прежние.
+        if crate::icons::icon_button(ui, true, "Удалить документ") {
             self.wiki_state_mut(ctx).confirm_delete = true;
         }
-        if widgets::text_button_named(
-            ui,
-            RichText::new("Изменить").color(theme::MINT),
-            "Редактировать документ",
-        ) {
+        if crate::icons::icon_button(ui, false, "Редактировать документ") {
             self.wiki_start_edit(ctx);
         }
     }
@@ -58,15 +52,20 @@ impl App {
             }
             return;
         };
-        // Шапка просмотра по моку: путь · обновлён <дата из DTO> (Low-2);
-        // на узкой ширине действия — отдельной строкой, без наезда.
+        // Шапка просмотра: короткий относительный путь + читаемая
+        // дата из DTO (DD.MM HH:MM, UTC+9 на сервере, S9 #2508);
+        // действия-иконки справа вверху на любой ширине.
         let narrow = ui.available_width() < 620.0;
-        // Путь и дата — отдельными подписями в оборачивающемся ряду:
-        // на 390pt длинный слаг переносится, дата остаётся видимой.
+        let prefix = ctx.prefix(&self.project.clone());
+        let rel_path = doc
+            .slug
+            .strip_prefix(&format!("{prefix}/"))
+            .unwrap_or(&doc.slug)
+            .to_string();
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::Label::new(
-                    RichText::new(&doc.slug)
+                    RichText::new(rel_path)
                         .size(12.0)
                         .monospace()
                         .color(theme::TEXT_DIM),
@@ -99,7 +98,13 @@ impl App {
         );
         ui.add_space(12.0);
         if doc.body.trim().is_empty() {
-            ui.label(RichText::new("Пустой документ").color(theme::TEXT_DIM));
+            // Пустой документ — карточка пустого состояния (S9 #2508).
+            widgets::empty_state(
+                ui,
+                "◈",
+                "Пустой документ",
+                "Нажмите карандаш, чтобы написать содержимое.",
+            );
         } else {
             widgets::markdown(ui, &mut self.commonmark, &doc.body);
         }

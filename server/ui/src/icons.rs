@@ -131,6 +131,58 @@ pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
     resp.clicked()
 }
 
+/// Шеврон дерева вики (S9 #2508): глифы ▸/▾ в UI-шрифте отсутствуют
+/// (тофу на снимке) — две линии пейтером, клик — Sense::click.
+pub fn chevron_button(ui: &mut egui::Ui, expanded: bool, name: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 16.0), Sense::click());
+    let resp = resp.accessible_name(name);
+    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let stroke = Stroke::new(1.3, theme::TEXT_DIM);
+    let p = ui.painter();
+    let c = rect.center();
+    if expanded {
+        p.line_segment([Pos2::new(c.x - 4.0, c.y - 2.0), Pos2::new(c.x, c.y + 2.5)], stroke);
+        p.line_segment([Pos2::new(c.x, c.y + 2.5), Pos2::new(c.x + 4.0, c.y - 2.0)], stroke);
+    } else {
+        p.line_segment([Pos2::new(c.x - 2.0, c.y - 4.0), Pos2::new(c.x + 2.5, c.y)], stroke);
+        p.line_segment([Pos2::new(c.x + 2.5, c.y), Pos2::new(c.x - 2.0, c.y + 4.0)], stroke);
+    }
+    resp.clicked()
+}
+
+/// Иконка папки дерева вики (S9 #2508): корпус с язычком сверху
+/// тонкими штрихами, как остальные пейтер-иконки макета.
+pub fn folder_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), theme::SKY);
+    let p = ui.painter();
+    p.line_segment([at(3.0, 11.0), at(21.0, 11.0)], stroke);
+    p.line_segment([at(3.0, 8.0), at(10.0, 8.0)], stroke);
+    p.line_segment([at(10.0, 8.0), at(12.0, 11.0)], stroke);
+    p.line_segment([at(3.0, 8.0), at(3.0, 19.0)], stroke);
+    p.line_segment([at(21.0, 11.0), at(21.0, 19.0)], stroke);
+    p.line_segment([at(3.0, 19.0), at(21.0, 19.0)], stroke);
+}
+
+/// Иконка файла документа дерева вики (S9 #2508): лист с загнутым
+/// уголком тонкими штрихами.
+pub fn file_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let unit = size / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
+    let stroke = Stroke::new(1.4 * unit.max(0.6), theme::TEXT_DIM);
+    let p = ui.painter();
+    p.line_segment([at(6.0, 3.0), at(15.0, 3.0)], stroke);
+    p.line_segment([at(15.0, 3.0), at(18.0, 6.0)], stroke);
+    p.line_segment([at(18.0, 6.0), at(18.0, 21.0)], stroke);
+    p.line_segment([at(18.0, 21.0), at(6.0, 21.0)], stroke);
+    p.line_segment([at(6.0, 21.0), at(6.0, 3.0)], stroke);
+    p.line_segment([at(15.0, 3.0), at(15.0, 6.0)], stroke);
+    p.line_segment([at(15.0, 6.0), at(18.0, 6.0)], stroke);
+}
+
 /// Галочка активного пункта (S4 #2508): глифа ✓ в UI-шрифте нет —
 /// два штриха пейтером, как остальные пиктограммы макета.
 pub fn check_icon(ui: &mut egui::Ui, size: f32) {
