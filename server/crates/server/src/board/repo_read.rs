@@ -141,11 +141,20 @@ impl PostgresBoard {
             .map_err(db::map_err)?,
     };
         Ok(row.map(|r| {
-            if r.get::<_, bool>("is_closed") {
-                Status::Done
-            } else {
-                uwuwu_usecase::parse_status(&r.get::<_, String>("status"))
+            // Канонична колонка status (#2495); warn — страховка
+            // до-миграционного окна (на V14+ расхождение гасит CHECK).
+            let column = uwuwu_usecase::parse_status(&r.get::<_, String>("status"));
+            let closed = r.get::<_, bool>("is_closed");
+            if closed != (column == Status::Done) {
+                tracing::warn!(
+                    event = "board.status_divergent",
+                    number,
+                    column = %uwuwu_usecase::status_name(column),
+                    closed,
+                    "колонка status расходится с closed_at; канонична колонка"
+                );
             }
+            column
         }))
     }
 

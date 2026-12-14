@@ -183,7 +183,7 @@ impl PostgresBoard {
         db::set_local_timeouts(&tx).await?;
         let n = tx
             .execute(
-                "UPDATE tasks SET prev_status = status, status = 'Deleted', updated_at = now() WHERE number = $1 AND status <> 'Deleted'",
+                "UPDATE tasks SET prev_status = status, status = 'Deleted', closed_at = NULL, updated_at = now() WHERE number = $1 AND status <> 'Deleted'",
                 &[&(number as i64)],
             )
             .await

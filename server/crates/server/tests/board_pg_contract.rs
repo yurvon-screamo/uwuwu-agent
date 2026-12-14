@@ -11,7 +11,7 @@ mod db;
 use uwuwu_domain::{Depth, Slot, Status};
 use uwuwu_usecase::{CommentChannel, GoalsRepo, IssueFieldStore, IssueIndexSource, TaskBoardRepo};
 
-use board::{cleanup, pg_board};
+use board::{cleanup, pg_board, pg_board_at};
 
 #[tokio::test]
 async fn board_crud_sessions_comments_body_goals() {
@@ -662,6 +662,10 @@ async fn closed_at_tracks_done_transitions() {
         .await
         .expect("done again");
     board.soft_delete(n, "owner").await.expect("soft delete");
+    assert!(
+        !has_closed(&pool, n).await,
+        "soft_delete Done → Deleted чистит closed_at (инвариант #2495)"
+    );
     board.restore_row_repair(n, "owner").await.expect("restore");
     assert!(
         has_closed(&pool, n).await,
@@ -804,5 +808,285 @@ async fn owner_comment_channel_resolution_on_pg() {
         .expect("окно test");
     assert_eq!(win.total, 1);
     assert_eq!(win.comments[0].body, "явный test поверх dev-цели");
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Фикстура расщеплённой строки (#2495): колонка — Needs attention с
+/// resume-валидным источником, closed_at заполнен мимо писателей.
+async fn seed_split_row(client: &deadpool_postgres::Object, number: i64, node: &str) {
+    client
+        .execute(
+            "INSERT INTO tasks (number, project, title, status, prev_status, closed_at, statement, result) \
+             VALUES ($1, 'uwuwu', $2, 'Needs attention', 'In Progress', now(), 'Тело фантомной строки', '')",
+            &[&number, &format!("Фантом {number}")],
+        )
+        .await
+        .expect("seed расщеплённой строки");
+    client
+        .execute(
+            "INSERT INTO task_comments (node_id, number, actor_kind, body) VALUES ($1, $2, 'agent', 'Комментарий фантома')",
+            &[&node, &number],
+        )
+        .await
+        .expect("seed комментария");
+}
+
+/// Дорожка (а) #2495 на схеме V13: список и гард читают одну правду —
+/// колонку status. До фикса w_row_status видел Done по дате и тест
+/// краснел на row_status.
+#[tokio::test]
+async fn split_row_on_v13_board_and_guard_read_the_column() {
+    let Some((board, pool, dbname, admin)) = pg_board_at("split-v13", Some(13)).await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    seed_split_row(&client, 2495101, "split-v13-c1").await;
+
+    let rows = board.read_board("Задачи uwuwu").await.expect("board");
+    assert_eq!(
+        rows[0].status(),
+        Status::NeedsAttention,
+        "список показывает колонку"
+    );
+    assert_eq!(
+        board
+            .row_status("Задачи uwuwu", 2495101)
+            .await
+            .expect("guard read"),
+        Some(Status::NeedsAttention),
+        "гард читает ту же колонку, а не Done по дате"
+    );
+
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Дорожка (б) #2495 на свежей V14: та же вставка отклоняется CHECK
+/// по имени constraint — расщепление невозможно конструкцией носителя.
+#[tokio::test]
+async fn split_row_insert_is_rejected_by_check_on_fresh_v14() {
+    let Some((_, pool, dbname, admin)) = pg_board("split-v14").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    let err = client
+        .execute(
+            "INSERT INTO tasks (number, project, title, status, prev_status, closed_at, statement, result) \
+             VALUES (2495102, 'uwuwu', 'Фантом 2495102', 'Needs attention', 'In Progress', now(), 'Тело', '')",
+            &[],
+        )
+        .await
+        .expect_err("CHECK обязан отклонить расщеплённую вставку");
+    let message = err
+        .as_db_error()
+        .map(|e| e.message().to_string())
+        .unwrap_or_else(|| err.to_string());
+    assert!(
+        message.contains("tasks_done_closed_at_invariant"),
+        "отказ называет constraint: {message}"
+    );
+
+    cleanup(pool, dbname, admin).await;
+}
+
+/// No-op состояние тика для писателя канона на PG-доске (дорожка в):
+/// гарду выхода из NA нужен только факт owner_answer, не стор.
+struct NoopTickState;
+
+impl uwuwu_usecase::TickStateStore for NoopTickState {
+    fn last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str) -> Option<String> {
+        None
+    }
+    fn set_last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str, _: &str) {}
+    fn last_seen_status(&self, _: &str, _: u64) -> Option<Status> {
+        None
+    }
+    fn set_last_seen_status(&self, _: &str, _: u64, _: Status) {}
+    fn dreamer_mark(&self, _: &str) -> Option<uwuwu_usecase::DreamerMark> {
+        None
+    }
+    fn mark_dreamer(&self, _: &str, _: uwuwu_usecase::DreamerMark) {}
+    fn dreamer_session(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn link_dreamer_session(&self, _: &str, _: &str) {}
+    fn prune_dreamer(&self, _: &std::collections::HashSet<String>, _: u64) {}
+    fn last_spawn_ms(&self, _: &str, _: u64, _: Slot) -> Option<u64> {
+        None
+    }
+    fn mark_spawn(&self, _: &str, _: u64, _: Slot, _: u64) {}
+    fn clear_spawn_ms(&self, _: &str, _: u64, _: Slot) {}
+    fn stall_ping(&self, _: &str, _: u64) -> Option<(Status, u64, u32)> {
+        None
+    }
+    fn mark_stall_ping(&self, _: &str, _: u64, _: Status, _: u64) {}
+    fn clear_stall(&self, _: &str, _: u64) {}
+    fn lost_session(&self, _: &str, _: u64) -> Option<(Status, u32)> {
+        None
+    }
+    fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
+    fn clear_lost_session(&self, _: &str, _: u64) {}
+    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
+        false
+    }
+    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
+    fn round_reentry_pending(&self, _: &str, _: u64) -> bool {
+        false
+    }
+    fn set_round_reentry_pending(&self, _: &str, _: u64) {}
+    fn clear_round_reentry_pending(&self, _: &str, _: u64) {}
+    fn dev_boundary(&self, _: &str, _: u64) -> Option<(u32, bool)> {
+        None
+    }
+    fn set_dev_boundary(&self, _: &str, _: u64, _: Option<(u32, bool)>) {}
+    fn dev_resume(&self, _: &str, _: u64) -> Option<u32> {
+        None
+    }
+    fn set_dev_resume(&self, _: &str, _: u64, _: Option<u32>) {}
+    fn last_analys_ms(&self, _: &str, _: u64) -> Option<u64> {
+        None
+    }
+    fn mark_analys_spawn(&self, _: &str, _: u64, _: u64) {}
+    fn last_analys_review_ms(&self, _: &str, _: u64) -> Option<u64> {
+        None
+    }
+    fn mark_analys_review_spawn(&self, _: &str, _: u64, _: u64) {}
+    fn analys_loop(&self, _: &str, _: u64) -> Option<(Status, u32)> {
+        None
+    }
+    fn set_analys_loop(&self, _: &str, _: u64, _: Status, _: u32) {}
+    fn clear_analys_loop(&self, _: &str, _: u64) {}
+    fn analys_review_loop(&self, _: &str, _: u64) -> Option<(Status, u32)> {
+        None
+    }
+    fn set_analys_review_loop(&self, _: &str, _: u64, _: Status, _: u32) {}
+    fn clear_analys_review_loop(&self, _: &str, _: u64) {}
+    fn prune_analys_guards(&self, _: &std::collections::HashSet<String>) {}
+    fn spawn_loop(&self, _: &str, _: u64, _: Slot) -> Option<(Status, u32)> {
+        None
+    }
+    fn set_spawn_loop(&self, _: &str, _: u64, _: Slot, _: Status, _: u32) {}
+    fn clear_spawn_loop(&self, _: &str, _: u64, _: Slot) {}
+    fn reset_stale_spawn_loops(&self, _: &str, _: u64, _: Status) {}
+    fn review_rounds(&self, _: &str, _: u64) -> u32 {
+        0
+    }
+    fn set_review_rounds(&self, _: &str, _: u64, _: u32) {}
+    fn review_verdict(&self, _: &str, _: u64) -> Option<uwuwu_domain::ReviewVerdict> {
+        None
+    }
+    fn set_review_verdict(&self, _: &str, _: u64, _: Option<uwuwu_domain::ReviewVerdict>) {}
+    fn own_comment(&self, _: &str) -> bool {
+        false
+    }
+    fn mark_own_comment(&self, _: &str, _: u64) {}
+    fn master_binding(&self, _: &str, _: &str) -> Option<(String, String, String)> {
+        None
+    }
+    fn set_master_binding(&self, _: &str, _: &str, _: &str, _: &str, _: &str) {}
+    fn master_compact_ms(&self, _: &str, _: &str) -> u64 {
+        0
+    }
+    fn set_master_compact_ms(&self, _: &str, _: &str, _: u64) {}
+    fn prune_master_role(&self, _: &str, _: &std::collections::HashSet<String>) -> bool {
+        false
+    }
+    fn save(&self) -> uwuwu_usecase::UsecaseResult<()> {
+        Ok(())
+    }
+}
+
+/// Фиксированные часы писателя канона: минуты эпохи достаточно гарду.
+struct FixedClock;
+
+impl uwuwu_usecase::Clock for FixedClock {
+    fn utc_minute(&self) -> uwuwu_domain::UtcMinute {
+        uwuwu_domain::UtcMinute {
+            minute_of_day: 0,
+            weekday: 1,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        0
+    }
+}
+
+/// Дорожка (в) #2495: заполненный апгрейд V13 → голова свипает
+/// расщеплённую строку в колонку, выход из NA по owner_answer
+/// проходит, тело и комментарии целы (NFT-1 без пересоздания).
+#[tokio::test]
+async fn filled_upgrade_to_v14_sweeps_split_row_and_owner_answer_exits() {
+    let Some((board, pool, dbname, admin)) = pg_board_at("split-upgrade", Some(13)).await else {
+        return;
+    };
+    let number = 2495103u64;
+    {
+        let client = pool.get().await.expect("client");
+        seed_split_row(&client, number as i64, "split-upgrade-c1").await;
+    }
+    let test_url = board::replace_dbname(&admin, &dbname);
+    db::migrations::migrate(&test_url)
+        .await
+        .expect("апгрейд до головы");
+
+    let client = pool.get().await.expect("client");
+    let row = client
+        .query_one(
+            "SELECT status, prev_status, (closed_at IS NOT NULL) AS h, statement FROM tasks WHERE number = $1",
+            &[&(number as i64)],
+        )
+        .await
+        .expect("строка после свипа");
+    assert_eq!(row.get::<_, String>("status"), "Needs attention");
+    assert_eq!(
+        row.get::<_, Option<String>>("prev_status").as_deref(),
+        Some("In Progress")
+    );
+    assert!(!row.get::<_, bool>("h"), "свип чистит дату у не-Done");
+    assert_eq!(row.get::<_, String>("statement"), "Тело фантомной строки");
+    let comments: i64 = client
+        .query_one(
+            "SELECT count(*) FROM task_comments WHERE number = $1",
+            &[&(number as i64)],
+        )
+        .await
+        .expect("комментарии")
+        .get(0);
+    assert_eq!(comments, 1, "комментарии целы");
+    drop(client);
+
+    let writer = uwuwu_usecase::TaskWriteUseCase {
+        board: std::sync::Arc::new(board) as std::sync::Arc<dyn TaskBoardRepo>,
+        fields: std::sync::Arc::new(board::inner::PostgresBoard::new(
+            pool.clone(),
+            vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        )) as std::sync::Arc<dyn IssueFieldStore>,
+        boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        clock: std::sync::Arc::new(FixedClock),
+        state: std::sync::Arc::new(NoopTickState),
+    };
+    use uwuwu_usecase::TaskWriter;
+    writer
+        .edit(
+            "uwuwu",
+            number,
+            uwuwu_usecase::TaskPatch {
+                status: Some(Status::InProgress),
+                owner_answer: Some("слово владельца: продолжать".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("выход из NA по owner_answer проходит");
+    let client = pool.get().await.expect("client");
+    let status: String = client
+        .query_one(
+            "SELECT status FROM tasks WHERE number = $1",
+            &[&(number as i64)],
+        )
+        .await
+        .expect("статус после выхода")
+        .get(0);
+    assert_eq!(status, "In Progress");
+
     cleanup(pool, dbname, admin).await;
 }

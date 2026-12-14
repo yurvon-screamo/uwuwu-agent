@@ -73,8 +73,6 @@ struct HubState {
     body_history: HashMap<u64, Vec<uwuwu_usecase::BodyEdit>>,
     /// number → комменты
     comments: HashMap<u64, Vec<CommentRef>>,
-    /// number → issue closed
-    closed: HashMap<u64, bool>,
     /// number → архивация строки (клин холодного ящика #1293):
     /// архивная строка покидает read_board, но задачи/тела живут
     archived: HashMap<u64, bool>,
@@ -577,15 +575,22 @@ impl TaskBoardRepo for MemoryHub {
                     None => true,
                 })
                 .map(|t| {
-                    // Терминальная резолюция (#1403, паритет GitHubHub):
-                    // закрытый мимо task_close issue терминален независимо
-                    // от отставшего поля (UC-07) — гард edit() режет
-                    // фантомные переходы громкой канон-ошибкой
-                    if state.closed.contains_key(&number) {
-                        Status::Done
-                    } else {
-                        t.status()
+                    // Канонична колонка статуса (#2495): внешний
+                    // закрыватель в PG-эпоху отсутствует, close_issue_ext
+                    // ставит Done в поле (прод-зеркало w_close_issue_ext);
+                    // закрытость по дате поверх колонки не читается.
+                    let column = t.status();
+                    let closed = t.closed_at().is_some();
+                    if closed != (column == Status::Done) {
+                        tracing::warn!(
+                            event = "board.status_divergent",
+                            number,
+                            column = %uwuwu_usecase::status_name(column),
+                            closed,
+                            "колонка status расходится с closed_at; канонична колонка"
+                        );
                     }
+                    column
                 }))
         })
     }
@@ -893,8 +898,17 @@ impl TaskBoardRepo for MemoryHub {
                 .tasks
                 .get_mut(&number)
                 .ok_or_else(|| UsecaseError::Board(format!("mockhub: #{number} нет")))?;
-            let _ = task.transition(Status::Done);
-            state.closed.insert(number, true);
+            // Прод-зеркало w_close_issue_ext (#2495): Done ставится в
+            // колонку прямым UPDATE мимо transition-канона (ребро в Done
+            // домену запрещено — закрытие идёт только через close).
+            task.override_status(Status::Done);
+            if task.closed_at().is_none() {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                task.set_closed_at(now_ms);
+            }
             Ok(())
         })
     }
@@ -1382,10 +1396,10 @@ mod tests {
         );
     }
 
-    /// Расщеплённая строка стенда (#1403, инцидент tool-project #1332): issue
-    /// закрыт мимо task_close — close_issue_ext молча блокирует transition
-    /// (канон: Done — только через close), поле остаётся «Ревью результата»,
-    /// закрытие фиксируется. Живой пример расщепления «поле против state».
+    /// Закрытая строка стенда (#1403 в новой семантике #2495): issue
+    /// закрыт мимо task_close — close_issue_ext стенда зеркалит прод
+    /// (w_close_issue_ext): Done ставится в колонку статуса, внешнего
+    /// закрывателя «поле против state» в PG-эпоху нет.
     async fn split_row() -> (MemoryHub, u64) {
         let hub = MemoryHub::with_seeds(vec![SeedRow {
             board: Some("Задачи uwuwu".into()),
@@ -1408,7 +1422,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn row_status_resolves_closed_issue_over_stale_field() {
+    async fn close_issue_ext_puts_done_in_the_column() {
         let (hub, n) = split_row().await;
         let current = hub
             .row_status("Задачи uwuwu", n)
@@ -1417,8 +1431,34 @@ mod tests {
         assert_eq!(
             current,
             Some(Status::Done),
-            "закрытый issue терминален (UC-07) — гард не должен валидировать \
-             фантомный статус отставшего поля"
+            "Done стоит в колонке: гард и карточка читают одно"
+        );
+        let issue = hub.read_issue("Задачи uwuwu", n).await.expect("карточка");
+        assert_eq!(issue.task.status(), Status::Done);
+    }
+
+    /// Расщеплённый сид (#2495): статус колонки — Needs attention при
+    /// заполненной дате закрытия (days_closed) — row_status возвращает
+    /// колонку, а не Done по дате, как прод после фикса w_row_status.
+    #[tokio::test]
+    async fn row_status_reads_column_over_stale_closed_at() {
+        let hub = MemoryHub::with_seeds(vec![SeedRow {
+            board: Some("Задачи uwuwu".into()),
+            number: 22,
+            status: Status::NeedsAttention,
+            priority: Priority::Empty,
+            days_closed: 1,
+            direct: false,
+            depth: Depth::Full,
+        }]);
+        let current = hub
+            .row_status("Задачи uwuwu", 22)
+            .await
+            .expect("чтение носителя");
+        assert_eq!(
+            current,
+            Some(Status::NeedsAttention),
+            "канонична колонка: дата поверх статуса не подменяет Done"
         );
     }
 

@@ -42,11 +42,11 @@ async fn empty_schema_gets_tables_and_repeat_is_idempotent() {
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(
         tables, 16,
-        "V1-V13 применились на пустой БД (V11 каналы — ренамбер V9 в ea0aa411, V10 вложения, V12 устройства, V13 маршруты устройств)"
+        "V1-V14 применились на пустой БД (V11 каналы — ренамбер V9 в ea0aa411, V10 вложения, V12 устройства, V13 маршруты устройств, V14 CHECK closed_at ⇔ Done #2495)"
     );
     assert_eq!(
-        version, 13,
-        "версия схемы V13 (device_projects + spawn_settings, #2475; V12 devices #2415)"
+        version, 14,
+        "версия схемы V14 (CHECK tasks_done_closed_at_invariant, #2495; V13 device_projects + spawn_settings, #2475)"
     );
 
     db::migrations::migrate(&pg.url)
@@ -151,7 +151,7 @@ async fn parallel_migrations_converge() {
     b.expect("второй прогон под тем же lock");
     let (tables, version) = tables_and_version(&pg.pool).await;
     assert_eq!(tables, 16);
-    assert_eq!(version, 13);
+    assert_eq!(version, 14);
     pg.cleanup().await;
 }
 
@@ -181,6 +181,15 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
             )
             .await
             .expect("снять таблицы вложений и устройств (состояние V8)");
+        // V14 сидит на tasks: состояние V8 — без CHECK инварианта (#2495),
+        // иначе повторное применение V14 упадёт дубликатом constraint.
+        client
+            .execute(
+                "ALTER TABLE tasks DROP CONSTRAINT tasks_done_closed_at_invariant",
+                &[],
+            )
+            .await
+            .expect("снять CHECK инварианта (состояние V8)");
         client
             .execute(
                 "DELETE FROM refinery_schema_history WHERE version >= 9",
