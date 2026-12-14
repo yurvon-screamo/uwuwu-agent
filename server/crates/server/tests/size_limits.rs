@@ -736,6 +736,20 @@ mod unit {
             ]
         );
         assert!(git_bash_candidates(None, Some(String::new()), None).is_empty());
+        // Порядок контракта: PF → PF(x86) → LOCALAPPDATA (все три заданы).
+        let all = git_bash_candidates(
+            Some("C:\\PF".into()),
+            Some("C:\\PF86".into()),
+            Some("C:\\LA".into()),
+        );
+        assert_eq!(
+            all,
+            vec![
+                "C:\\PF\\Git\\bin\\bash.exe".to_string(),
+                "C:\\PF86\\Git\\bin\\bash.exe".to_string(),
+                "C:\\LA\\Programs\\Git\\bin\\bash.exe".to_string()
+            ]
+        );
     }
 
     // Merge-driver снимка (uwuwu#2465): матрица 3-way merge по ключам.
