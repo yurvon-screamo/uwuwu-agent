@@ -237,11 +237,20 @@ pub fn relative_ru(last_ms: i64, now_ms: i64) -> Option<String> {
 }
 
 /// Текущее время в мс эпохи (подпись давности карточки проекта).
+/// #2520: на wasm32-unknown-unknown SystemTime::now() паникует —
+/// время только через JS Date (паттерн dt_parts в widgets.rs).
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() as i64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
