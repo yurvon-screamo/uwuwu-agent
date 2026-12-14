@@ -842,7 +842,12 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         // детерминированно в любом харнессе, без temp-проходки.
         ui.horizontal_top(|ui| {
             let cell = (ui.available_width() - 16.0) / 3.0;
-            let inner_w = (cell - 42.0).max(40.0);
+            // Доступная ширина подписи: ячейка минус поля фрейма (20),
+            // точка со spacing (~18) и горизонтальные паддинги кнопки
+            // подписи (2×button_padding.x) — без последних оценка
+            // считала «Прямую» одностраничной (delta-fail тестера №2).
+            let pad_x = ui.spacing().button_padding.x;
+            let inner_w = (cell - 38.0 - 2.0 * pad_x).max(40.0);
             let font = egui::FontId::proportional(12.5);
             let lines = |t: &str| {
                 let w = ui.ctx().fonts_mut(|f| {
