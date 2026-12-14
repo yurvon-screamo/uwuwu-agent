@@ -766,6 +766,47 @@ impl AgentSessionGateway for ExportStubSessions {
     }
 }
 
+/// Гейтвей «сессии нет нигде» (#2496): экспорт любого id — typed
+/// SessionNotFound, список жив и пуст (prefix-скан полон, кандидатов
+/// нет). Пин вердикта session_gone в tools_pins_tests.
+pub(crate) struct NotFoundStubSessions;
+
+#[async_trait]
+impl AgentSessionGateway for NotFoundStubSessions {
+    async fn create_session(&self, _: &SessionSpec) -> UsecaseResult<String> {
+        Ok("ses_stub".into())
+    }
+    async fn prompt(&self, _: &str, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn run_command(&self, _: &str, _: &str, _: &str, _: u64) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn liveness(&self, _: &str) -> Liveness {
+        Liveness::Unknown
+    }
+    async fn delete_session(&self, _: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
+    async fn last_activity_ms(&self, _: &str) -> UsecaseResult<Option<u64>> {
+        Ok(None)
+    }
+    async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {
+        Ok(vec![])
+    }
+    async fn export_session(&self, s: &str) -> UsecaseResult<String> {
+        Err(uwuwu_usecase::UsecaseError::SessionNotFound(format!(
+            "export {s}: HTTP 404"
+        )))
+    }
+    async fn last_assistant_reply(
+        &self,
+        _: &str,
+    ) -> UsecaseResult<Option<uwuwu_usecase::AssistantReply>> {
+        Ok(None)
+    }
+}
+
 /// No-op TickStateStore: писателю нужен факт вызова mark_own_comment,
 /// состояние в пробах не проверяется.
 pub(crate) struct StubState;
