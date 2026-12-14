@@ -1,5 +1,4 @@
-//! Публичная документация гостю (#2446): юзер-гайд из репозитория
-//! встроен в бинарь; вики-стор контур не читает, состояния не требует.
+//! Публичная документация гостю (#2446): гайд встроен в бинарь, вики-стор не читается.
 
 use super::public_docs_assets::ASSETS;
 use axum::{extract::Path, http::StatusCode, response::IntoResponse, routing::get, Router};
@@ -9,7 +8,6 @@ use std::sync::{Arc, OnceLock};
 
 const GUIDE: &str = include_str!("../../../../ui/tests/documentation/user-guide.md");
 
-/// Одна статья гайда: слаг `<группа>/<статья>`, тело — markdown раздела.
 struct Article {
     slug: String,
     title: String,
@@ -17,14 +15,12 @@ struct Article {
     body: String,
 }
 
-/// Нарезанный гайд: заголовок справочника и статьи в порядке файла.
 struct Guide {
     title: String,
     articles: Vec<Article>,
 }
 
-/// Сегмент слага: нижний регистр, прогон не-буквенно-цифровых — `-`
-/// (`#2446`); пустой результат даёт `statya`.
+/// Сегмент слага (#2446): прогон не-буквенно-цифровых — `-`; пустой — `statya`.
 fn slug_segment(title: &str) -> String {
     let mut seg = String::new();
     for ch in title.to_lowercase().chars() {
@@ -42,8 +38,7 @@ fn slug_segment(title: &str) -> String {
     }
 }
 
-/// Перепись медиа одной строки: известная картинка — публичный URL,
-/// неизвестная — подпись `*alt*` (пустой alt удаляется) (#2446).
+/// Перепись медиа строки (#2446): известная — публичный URL, неизвестная — `*alt*`.
 fn rewrite_line_images(line: &str, out: &mut String) {
     let mut rest = line;
     while let Some(open) = rest.find("![") {
@@ -67,7 +62,6 @@ fn rewrite_line_images(line: &str, out: &mut String) {
     out.push_str(rest);
 }
 
-/// Перепись медиа всего тела; внутри ограждённых блоков — как есть.
 fn rewrite_images(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut in_fence = false;
@@ -85,6 +79,19 @@ fn rewrite_images(body: &str) -> String {
         }
     }
     out
+}
+
+/// Уникальный сегмент статьи внутри группы: дубль получает `-2`, `-3`.
+fn unique_segment(seen: &mut HashSet<String>, title: &str) -> String {
+    let base = slug_segment(title);
+    let mut seg = base.clone();
+    let mut n = 2;
+    while seen.contains(&seg) {
+        seg = format!("{base}-{n}");
+        n += 1;
+    }
+    seen.insert(seg.clone());
+    seg
 }
 
 /// Нарезка: H1 — заголовок, `##` — группа, `###` — статья; преамбула
@@ -120,14 +127,7 @@ fn split_guide(text: &str) -> Guide {
             }
             if let Some(h3) = line.strip_prefix("### ") {
                 let title = h3.trim().to_string();
-                let base = slug_segment(&title);
-                let mut seg = base.clone();
-                let mut n = 2;
-                while seen.contains(&seg) {
-                    seg = format!("{base}-{n}");
-                    n += 1;
-                }
-                seen.insert(seg.clone());
+                let seg = unique_segment(&mut seen, &title);
                 guide.articles.push(Article {
                     slug: format!("{group_seg}/{seg}"),
                     title,
