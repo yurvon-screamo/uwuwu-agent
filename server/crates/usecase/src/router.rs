@@ -321,17 +321,15 @@ impl SessionRouter {
         self.snapshot().all.len()
     }
 
-    /// Имена исполнителей снимка (#2496): вердикт session_gone называет
-    /// всех, кто ответил not-found классом.
-    pub fn executor_names(&self) -> Vec<String> {
-        self.snapshot()
-            .all
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect()
+    /// Экспорт сессии с веером по исполнителям; префиксная ветка (#2429).
+    pub async fn export_session_any(&self, session: &str) -> UsecaseResult<String> {
+        self.export_session_any_tracked(session).await.0
     }
 
-    /// Экспорт сессии с веером по исполнителям; префиксная ветка (#2429).
+    /// Тот же веер плюс имена исполнителей снимка, по которому веер
+    /// прошёл (#2496 Low): вердикт session_gone называет именно их, а не
+    /// снимок на момент сборки вердикта (фоновый refresh реестра между
+    /// веером и lookup мог бы назвать непробованного).
     ///
     /// Typed SessionNotFound (#2496) — только когда ВЕСЬ веер ответил
     /// not-found классом, снимок исполнителей непуст, а префиксный скан
@@ -340,13 +338,17 @@ impl SessionRouter {
     /// (хоть один транспортный отказ), ноль исполнителей и отказы
     /// резолва (короткий/неоднозначный префикс, неполный скан) — прежний
     /// громкий Session: сессия может жить на недоступном исполнителе.
-    pub async fn export_session_any(&self, session: &str) -> UsecaseResult<String> {
+    pub async fn export_session_any_tracked(
+        &self,
+        session: &str,
+    ) -> (UsecaseResult<String>, Vec<String>) {
         let all = self.snapshot().all;
+        let names: Vec<String> = all.iter().map(|(name, _)| name.clone()).collect();
         let mut failures: Vec<String> = Vec::new();
         let mut all_not_found = !all.is_empty();
         for (name, gateway) in &all {
             match gateway.export_session(session).await {
-                Ok(text) => return Ok(text),
+                Ok(text) => return (Ok(text), names),
                 Err(e) => {
                     all_not_found &= matches!(e, UsecaseError::SessionNotFound(_));
                     failures.push(format!("«{name}»: {e}"));
@@ -364,14 +366,14 @@ impl SessionRouter {
         };
         let full_id = match self.resolve_unique_prefix(session).await {
             Ok(Some(full_id)) => full_id,
-            Ok(None) => return Err(exact_err),
-            Err(e) => return Err(e),
+            Ok(None) => return (Err(exact_err), names),
+            Err(e) => return (Err(e), names),
         };
         let mut failures: Vec<String> = Vec::new();
         let mut all_not_found = !all.is_empty();
         for (name, gateway) in &all {
             match gateway.export_session(&full_id).await {
-                Ok(text) => return Ok(text),
+                Ok(text) => return (Ok(text), names),
                 Err(e) => {
                     all_not_found &= matches!(e, UsecaseError::SessionNotFound(_));
                     failures.push(format!("«{name}»: {e}"));
@@ -382,11 +384,14 @@ impl SessionRouter {
             "export_session {full_id} — executors: {}",
             failures.join("; ")
         );
-        Err(if all_not_found {
-            UsecaseError::SessionNotFound(aggregate)
-        } else {
-            UsecaseError::Session(aggregate)
-        })
+        (
+            Err(if all_not_found {
+                UsecaseError::SessionNotFound(aggregate)
+            } else {
+                UsecaseError::Session(aggregate)
+            }),
+            names,
+        )
     }
 
     /// Префиксный резолв после отказа точного веера (#2429).

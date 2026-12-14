@@ -123,18 +123,32 @@ fn journal_row(slot: Slot, s: &uwuwu_domain::SessionRef) -> (String, String) {
     )
 }
 
-/// Применение журнала store-пути (#2496) после цикла: прежняя активная
-/// строка того же слота — cleared, новая — клейм (зеркало set_session_tx).
+/// Активные строки журнала слота — cleared с отметкой `now` (#2496):
+/// единая точка зеркала PG-семантики для set/clear/store-путей.
+fn mark_session_cleared(state: &mut HubState, number: u64, key: &str, now: &str) {
+    for owner in state
+        .session_owners
+        .iter_mut()
+        .filter(|o| o.number == number && o.slot == key && o.cleared_at.is_none())
+    {
+        owner.cleared_at = Some(now.to_string());
+    }
+}
+
+/// Снятие слота в журнале (#2496): строки не удаляются — lookup обязан
+/// видеть снятые (очистка clear_session).
+fn clear_session_journal(state: &mut HubState, number: u64, key: &str) {
+    let now = now_iso_ms();
+    mark_session_cleared(state, number, key, &now);
+}
+
+/// Применение журнала (#2496): прежняя активная строка того же слота —
+/// cleared, новая — клейм (зеркало set_session_tx PG). Общий путь
+/// set_session и store-пути IssueFieldStore.
 fn apply_session_journal(state: &mut HubState, number: u64, journal: Vec<(String, String)>) {
     for (key, session_id) in journal {
         let now = now_iso_ms();
-        for owner in state
-            .session_owners
-            .iter_mut()
-            .filter(|o| o.number == number && o.slot == key && o.cleared_at.is_none())
-        {
-            owner.cleared_at = Some(now.clone());
-        }
+        mark_session_cleared(state, number, &key, &now);
         state.session_owners.push(SessionOwner {
             number,
             slot: key,
@@ -676,24 +690,8 @@ impl TaskBoardRepo for MemoryHub {
                 .entry(number)
                 .or_default()
                 .set_session(family_cell(slot), s.clone());
-            // Журнал (#2496): прежняя активная строка слота — cleared,
-            // новая строка — клейм; зеркало set_session_tx PG.
-            let key = uwuwu_usecase::slot_key(family_cell(slot)).to_string();
-            let now = now_iso_ms();
-            for owner in state
-                .session_owners
-                .iter_mut()
-                .filter(|o| o.number == number && o.slot == key && o.cleared_at.is_none())
-            {
-                owner.cleared_at = Some(now.clone());
-            }
-            state.session_owners.push(SessionOwner {
-                number,
-                slot: key,
-                session_id: s.as_str().to_string(),
-                claimed_at: now,
-                cleared_at: None,
-            });
+            // Журнал (#2496): тот же хелпер, что у store-пути.
+            apply_session_journal(state, number, vec![journal_row(slot, &s)]);
             Ok(())
         })
     }
@@ -792,17 +790,8 @@ impl TaskBoardRepo for MemoryHub {
                 .entry(number)
                 .or_default()
                 .clear_session(family_cell(slot));
-            // Журнал (#2496): строка слота помечается cleared, не
-            // удаляется — lookup обязан видеть снятые строки.
-            let key = uwuwu_usecase::slot_key(family_cell(slot));
-            let now = now_iso_ms();
-            for owner in state
-                .session_owners
-                .iter_mut()
-                .filter(|o| o.number == number && o.slot == key && o.cleared_at.is_none())
-            {
-                owner.cleared_at = Some(now.clone());
-            }
+            // Журнал (#2496): снятые строки lookup обязан видеть.
+            clear_session_journal(state, number, uwuwu_usecase::slot_key(family_cell(slot)));
             Ok(())
         })
     }

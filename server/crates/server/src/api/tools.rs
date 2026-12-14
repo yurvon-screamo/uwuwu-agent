@@ -1474,15 +1474,19 @@ impl ToolHub {
                 ));
             }
         };
-        let export = match self.sessions.export_session_any(&session).await {
+        let (result, executors_404) = self.sessions.export_session_any_tracked(&session).await;
+        let export = match result {
             Ok(text) => text,
             // #2496: весь веер ответил not-found классом — источник
             // различения в task_sessions: известна задаче = вердикт
             // session_gone успешным JSON (Err провоцировал бы пробы
             // дримера по исполнителям), неизвестна = прежний отказ.
+            // executors_404 — имена снимка именно этого веера (Low
+            // ревью-раунда: повторный снимок после lookup мог бы назвать
+            // непробованного исполнителя при refresh реестра).
             Err(e) if matches!(e, UsecaseError::SessionNotFound(_)) => {
                 return self
-                    .session_gone_verdict(&session)
+                    .session_gone_verdict(&session, &executors_404)
                     .await
                     .map_or_else(Err, |verdict| {
                         verdict.map_or_else(|| Err(e.to_string()), ok_text)
@@ -1510,10 +1514,25 @@ impl ToolHub {
     /// префикс в журнале (громкий отказ со списком кандидатов, зеркало
     /// #2429). Точный матч или уникальный префиксный session_id →
     /// новейшая строка (порт отдаёт id DESC; Low-2 резюме плана).
-    async fn session_gone_verdict(&self, requested: &str) -> Result<Option<String>, String> {
+    async fn session_gone_verdict(
+        &self,
+        requested: &str,
+        executors_404: &[String],
+    ) -> Result<Option<String>, String> {
         let owners = match self.tasks.session_owner_by_id_or_prefix(requested).await {
             Ok(owners) => owners,
-            Err(_) => return Ok(None),
+            // Деградация источника видна в логах (Low ревью-раунда):
+            // вердикт не выдумывается, исходный отказ уходит пользователю,
+            // но поломка журнала не маскируется под «неизвестна задаче».
+            Err(e) => {
+                tracing::warn!(
+                    event = "session_export.owner_lookup_failed",
+                    session = %requested,
+                    error = %e,
+                    "lookup владельца сессии в task_sessions отказал — вердикт не строится"
+                );
+                return Ok(None);
+            }
         };
         let owner = match owners.iter().find(|o| o.session_id == requested) {
             Some(exact) => exact,
@@ -1547,7 +1566,7 @@ impl ToolHub {
                 "claimed_at": owner.claimed_at.clone(),
                 "cleared_at": owner.cleared_at.clone(),
                 "snapshot": Value::Null,
-                "executors_404": self.sessions.executor_names(),
+                "executors_404": executors_404,
             })
             .to_string(),
         ))

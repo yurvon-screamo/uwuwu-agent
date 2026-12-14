@@ -231,18 +231,18 @@ async fn export_fails_when_session_nowhere_found() {
     );
 }
 
-/// #2496 срез 1: весь веер ответил SessionNotFound — typed возврат с
-/// прежним исполнительским агрегатом в тексте (API-слой делает lookup).
+/// #2496 срез 1 + Low ревью-раунда: весь веер ответил SessionNotFound —
+/// typed возврат с прежним исполнительским агрегатом в тексте, а tracked-
+/// вариант отдаёт имена снимка именно этого веера (вердикт не переснимает
+/// роутер после lookup).
 #[tokio::test]
 async fn export_all_not_found_is_typed_session_not_found() {
     let router = two(
         FakeGw::missing("node-a", MissKind::NotFound),
         FakeGw::missing("node-b", MissKind::NotFound),
     );
-    let err = router
-        .export_session_any("ses_zzzzzzzz")
-        .await
-        .expect_err("all-404 — typed");
+    let (result, names) = router.export_session_any_tracked("ses_zzzzzzzz").await;
+    let err = result.expect_err("all-404 — typed");
     assert!(
         matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
         "{err:?}"
@@ -252,9 +252,15 @@ async fn export_all_not_found_is_typed_session_not_found() {
         text.contains("«node-a»") && text.contains("«node-b»"),
         "{text}"
     );
-    assert_eq!(
-        router.executor_names(),
-        vec!["node-a".to_string(), "node-b".to_string()]
+    assert_eq!(names, vec!["node-a".to_string(), "node-b".to_string()]);
+    // Плоский API — та же семантика без tracked-кортежа.
+    let err = router
+        .export_session_any("ses_zzzzzzzz")
+        .await
+        .expect_err("all-404 — typed");
+    assert!(
+        matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
+        "{err:?}"
     );
 }
 
