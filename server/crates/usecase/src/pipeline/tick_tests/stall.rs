@@ -397,6 +397,7 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         // молчание 16 мин, ход завершён (idle)
         activity_ms: Some(100_000_000 - 16 * 60_000),
         idle_reply: true,
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
@@ -1297,6 +1298,7 @@ async fn busy_session_not_pinged_early() {
         live: Mutex::default(),
         busy_ids: Mutex::default(),
         extra: Mutex::default(),
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,

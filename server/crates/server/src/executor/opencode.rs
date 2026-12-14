@@ -33,6 +33,7 @@ const SESSION_DOC_TTL: Duration = Duration::from_secs(2);
 mod export;
 mod gateway;
 mod liveness;
+mod mcp;
 mod parse;
 mod prompt;
 mod sessions;

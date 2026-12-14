@@ -129,6 +129,7 @@ async fn main() {
         prompt_ok: AtomicU64::new(0),
         turn_stream_ms,
         turn_trap_ms,
+        mcp_status: Mutex::new(cfg("MOCK_MCP_STATUS", "connected")),
         ..Store::default()
     });
     let verdicts_left = store.verdicts.lock().expect("verdicts").len();

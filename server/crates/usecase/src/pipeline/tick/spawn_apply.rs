@@ -121,6 +121,19 @@ impl TickUseCase {
                 self.record_spawn(view, effects, task, attempt, session)
                     .await
             }
+            Err(e) if e.is_mcp_preflight() => {
+                // Hold префлайта (#2519): сессия не создана, хода не было —
+                // не провал действия: без actions_failed и без зарядки
+                // луп-гварда/кулдауна; следующий тик повторит спавн.
+                effects.out.held_mcp_preflight += 1;
+                tracing::warn!(
+                    event = "spawn.held_mcp_preflight",
+                    number = task.number(),
+                    slot = naming::slot_key(attempt.slot),
+                    error = %e,
+                    "Spawn held: префлайт MCP-авторизации отказал — сессия не создана, ретрай следующим тиком"
+                );
+            }
             Err(e) => {
                 effects.out.actions_failed += 1;
                 self.log_action_failed(effects.out, view.task_ref, e);

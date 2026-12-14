@@ -33,6 +33,9 @@ const CLIENT_SRCS: &[&str] = &[
     include_str!("../src/executor/opencode/prompt.rs"),
     include_str!("../src/executor/opencode/export.rs"),
     include_str!("../src/executor/opencode/gateway.rs"),
+    // Префлайт спавна (#2519): литерал /mcp обязан светиться здесь,
+    // иначе направление «литералы клиента ⊆ манифест» молчит
+    include_str!("../src/executor/opencode/mcp.rs"),
 ];
 
 /// Impl-часть: до первого `#[cfg(test)]` — литералы тест-модуля
