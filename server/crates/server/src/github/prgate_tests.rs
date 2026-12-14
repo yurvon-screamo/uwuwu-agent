@@ -74,6 +74,29 @@ fn probe_outcome_maps_instance_2391_path_to_pr_transient() {
 }
 
 #[test]
+fn probe_outcome_other_non_2xx_non_404_are_transient_both_templates() {
+    // #2466 (тестер, дельта-раунд): граница варианта 1 владельца —
+    // «и прочие не-2xx не-404»: 400/418/422/502 на обоих шаблонах
+    // пробы обязаны быть PrTransient. Пин разработчика покрывает
+    // поименованные 401/403/429/500; мутант «transient только для
+    // поименованных кодов, прочие — Pr» его не краснит, этот — да.
+    use reqwest::StatusCode;
+    for code in [400, 418, 422, 502] {
+        let status = StatusCode::from_u16(code).unwrap();
+        for (ctx, definitive) in [
+            ("probe pulls/748", false),
+            ("probe by branch work/task-1", true),
+        ] {
+            assert_eq!(
+                probe_outcome(status, ctx, definitive),
+                ProbeOutcome::Failed(UsecaseError::PrTransient(format!("{ctx}: HTTP {status}"))),
+                "code={code} ctx={ctx}"
+            );
+        }
+    }
+}
+
+#[test]
 fn base_fresh_transient_statuses_are_infrastructure_only() {
     // #2466: 401/403/429/5xx на GET свежести — transient; прочие
     // не-success (404 и подобные) остаются fail-closed false
