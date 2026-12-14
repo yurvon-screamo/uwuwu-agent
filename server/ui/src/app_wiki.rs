@@ -139,10 +139,12 @@ impl App {
                                 egui::vec2(w, body_h),
                                 egui::Layout::left_to_right(egui::Align::Min),
                                 |ui| {
-                                    // Дерево — по высоте контента (#2531 S7),
-                                    // не на весь экран.
+                                    // Дерево — на всю высоту тела (#2548):
+                                    // карточка обязана совпадать по высоте
+                                    // с документом; высота 0 из #2531 S7
+                                    // схлопывала её под контент.
                                     ui.allocate_ui_with_layout(
-                                        egui::vec2(220.0, 0.0),
+                                        egui::vec2(220.0, body_h),
                                         egui::Layout::top_down(egui::Align::Min),
                                         |ui| {
                                             Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
