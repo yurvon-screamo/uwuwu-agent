@@ -363,6 +363,30 @@ references = ["screens/experience_edit/index.png"]
 id = "experience-new"
 references = ["screens/experience_new_empty/index.png"]
 
+[[state]]
+id = "public-list"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-read"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-image"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-search"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-error"
+references = ["screens/public_docs/index.png"]
+
+[[state]]
+id = "public-mobile"
+references = ["screens/public_docs/index.png"]
+
 [[design_only]]
 png = "screens/secrets/index.png"
 reason = "состояния контура нет: экран секретов в UI ещё не реализован (дизайн впереди кода; учтён синком #2504)"
@@ -391,6 +415,3 @@ reason = "состояния контура нет: подтверждение �
 png = "screens/secrets_revealed/index.png"
 reason = "состояния контура нет: показ секрета не реализован в UI (учтён синком #2504)"
 
-[[design_only]]
-png = "screens/public_docs/index.png"
-reason = "состояния контура нет: публичный вид доков не реализован в UI (учтён синком #2504)"

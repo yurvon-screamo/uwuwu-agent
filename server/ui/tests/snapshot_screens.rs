@@ -226,3 +226,28 @@ fn experience_edit_snapshot() {
 fn experience_new_snapshot() {
     run_snapshot_by_id("experience-new");
 }
+// Публичная документация гостя (#2446) по инвентарю.
+#[test]
+fn public_list_snapshot() {
+    run_snapshot_by_id("public-list");
+}
+#[test]
+fn public_read_snapshot() {
+    run_snapshot_by_id("public-read");
+}
+#[test]
+fn public_image_snapshot() {
+    run_snapshot_by_id("public-image");
+}
+#[test]
+fn public_search_snapshot() {
+    run_snapshot_by_id("public-search");
+}
+#[test]
+fn public_error_snapshot() {
+    run_snapshot_by_id("public-error");
+}
+#[test]
+fn public_mobile_snapshot() {
+    run_snapshot_by_id("public-mobile");
+}
