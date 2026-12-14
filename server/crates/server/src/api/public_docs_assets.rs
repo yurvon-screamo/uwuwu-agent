@@ -1,0 +1,44 @@
+//! Снимки UI публичного гайда (#2446): таблица встраивания в бинарь
+//! по одному имени файла; маршрут отдачи — `public_docs`.
+pub(crate) const ASSETS: &[(&str, &[u8])] = &[
+    (
+        "board-empty.png",
+        include_bytes!("../../../../ui/tests/snapshots/board-empty.png"),
+    ),
+    (
+        "board-mobile.png",
+        include_bytes!("../../../../ui/tests/snapshots/board-mobile.png"),
+    ),
+    (
+        "card-desktop.png",
+        include_bytes!("../../../../ui/tests/snapshots/card-desktop.png"),
+    ),
+    (
+        "card-na-picker.png",
+        include_bytes!("../../../../ui/tests/snapshots/card-na-picker.png"),
+    ),
+    (
+        "reason-delete-modal.png",
+        include_bytes!("../../../../ui/tests/snapshots/reason-delete-modal.png"),
+    ),
+    (
+        "new-task-modal.png",
+        include_bytes!("../../../../ui/tests/snapshots/new-task-modal.png"),
+    ),
+    (
+        "goals-desktop.png",
+        include_bytes!("../../../../ui/tests/snapshots/goals-desktop.png"),
+    ),
+    (
+        "goal-new-modal.png",
+        include_bytes!("../../../../ui/tests/snapshots/goal-new-modal.png"),
+    ),
+    (
+        "schedule-desktop.png",
+        include_bytes!("../../../../ui/tests/snapshots/schedule-desktop.png"),
+    ),
+    (
+        "cron-new-modal.png",
+        include_bytes!("../../../../ui/tests/snapshots/cron-new-modal.png"),
+    ),
+];

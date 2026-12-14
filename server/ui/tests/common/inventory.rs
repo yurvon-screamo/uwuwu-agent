@@ -246,6 +246,12 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
         "docs-empty" => app.debug_open_wiki_empty(),
         "docs-error" => app.debug_open_wiki_error(),
         "experience-read" => app.debug_open_experience(),
+        // Публичная документация гостя (#2446).
+        "public-list" => app.debug_open_public_docs_list(),
+        "public-read" => app.debug_open_public_docs(),
+        "public-image" => app.debug_open_public_docs_image(),
+        "public-search" => app.debug_open_public_docs_search(),
+        "public-error" => app.debug_open_public_docs_error(),
         "experience-edit" => app.debug_open_experience_edit(),
         "experience-new" => app.debug_open_experience_new(),
         "login" => app.debug_open_login(""),

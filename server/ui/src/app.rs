@@ -85,6 +85,8 @@ pub(crate) enum Screen {
     Devices,
     Connections,
     Experience,
+    /// Публичная документация гостя без авторизации (#2446).
+    PublicDocs,
 }
 
 /// Состояние загрузки общего списка проектов (#2416, C3): ошибка
@@ -333,6 +335,9 @@ pub struct App {
     /// Вики-контексты (#2414): Документация проекта и глобальный Опыт.
     pub(crate) wiki_docs: crate::wiki::WikiState,
     pub(crate) wiki_exp: crate::wiki::WikiState,
+    /// Публичная документация гостя (#2446): отдельное состояние,
+    /// авторизованной вики не касается.
+    pub(crate) public: crate::public::PublicState,
     /// Вкладка секретов (#2507): список без значений, карта показанных
     /// значений (снимок момента reveal, решение 2 плана).
     pub(crate) secrets: Vec<crate::api::SecretRow>,
@@ -480,6 +485,7 @@ impl App {
             poll_in_flight: false,
             wiki_docs: crate::wiki::WikiState::default(),
             wiki_exp: crate::wiki::WikiState::default(),
+            public: crate::public::PublicState::default(),
             secrets: Vec::new(),
             secrets_load: SecretsLoad::Loading,
             secrets_in_flight: false,
@@ -733,6 +739,8 @@ impl App {
             }
             // Опыт (#2414): глобальный экран доску не опрашивает.
             Screen::Experience => return,
+            // Публичные доки (#2446): гость опросов не делает вовсе.
+            Screen::PublicDocs => return,
             Screen::Workspace => {}
         }
         self.poll_in_flight = true;
@@ -792,6 +800,8 @@ impl App {
                 Msg::WikiDoc(ctx, prefix, slug, r) => self.on_wiki_doc(ctx, prefix, slug, r),
                 Msg::WikiSaved(ctx, prefix, r) => self.on_wiki_saved(ctx, prefix, r),
                 Msg::WikiDeleted(ctx, prefix, r) => self.on_wiki_deleted(ctx, prefix, r),
+                Msg::PublicList(r) => self.on_public_list(r),
+                Msg::PublicDoc(slug, r) => self.on_public_doc(slug, r),
                 Msg::Secrets(list) => self.on_secrets_list(list),
                 Msg::SecretsFailed(e) => self.on_secrets_failed(e),
                 Msg::SecretRevealed {
@@ -981,6 +991,7 @@ impl eframe::App for App {
                 // подтверждения Опыта не рендерятся вовсе.
                 self.modals(ui.ctx());
             }
+            Screen::PublicDocs => self.public_view(ui),
             Screen::Workspace => {
                 // Открытая карточка задачи несёт контекстный топбар
                 // вместо проектного (S7 #2508, card_view).
