@@ -80,7 +80,7 @@ async fn boot(
     seed: Option<PgSnapshot>,
     own_since_ms: i64,
 ) -> Result<BootOut, String> {
-    let mut client = crate::db::checkout(&pool, "state_pg_worker")
+    let mut client = crate::db::checkout(pool, "state_pg_worker")
         .await
         .map_err(|e| e.to_string())?;
     client
@@ -158,7 +158,7 @@ async fn apply_save(
     upserts: Vec<Upsert>,
     deletes: Vec<RowKey>,
 ) -> Result<(), String> {
-    let mut client = crate::db::checkout(&pool, "state_pg_worker")
+    let mut client = crate::db::checkout(pool, "state_pg_worker")
         .await
         .map_err(|e| e.to_string())?;
     let tx = client.transaction().await.map_err(|e| e.to_string())?;
