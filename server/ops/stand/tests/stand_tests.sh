@@ -50,14 +50,24 @@ STAND_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER_DIR="$STAND_DIR/../.."
 SCRIPTS=(e2e.sh e2e_crons.sh e2e_peak.sh e2e_cup.sh)
 
-PASS=0; FAIL=0
+PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); echo "ok: $1"; }
 bad()  { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
+skip() { SKIP=$((SKIP+1)); echo "SKIP: $1 — $2"; }
 finish() {
   echo "----"
-  echo "итог: $PASS ok, $FAIL FAIL"
+  echo "итог: $PASS ok, $FAIL FAIL, $SKIP SKIP"
   [ "$FAIL" -eq 0 ]
 }
+
+# Детект Windows-оболочки (#2511): MSYS/MINGW/CYGWIN меняют семантику
+# бинарей (копии вместо линков, суффикс .exe) — пробы ниже либо работают
+# через врапперы/суффикс, либо скипаются с причиной в строке SKIP.
+OS_UNAME="$(uname -s 2>/dev/null || echo unknown)"
+case "$OS_UNAME" in
+  MSYS*|MINGW*|CYGWIN*) BIN_SUFFIX=".exe" ;;
+  *) BIN_SUFFIX="" ;;
+esac
 
 # PATH-шим: утилиты, которые скрипты зовут в шапке до подбора и между
 # подбором и первой say-строкой; python3 НЕТ — единственная точка отказа
@@ -65,9 +75,51 @@ finish() {
 SHIM="$(mktemp -d)"
 OUT_DIR="$(mktemp -d)"
 trap 'rm -rf "$SHIM" "$OUT_DIR"' EXIT
+# Врапперы абсолютными путями вместо ln -s (#2511): в MSYS Git Bash
+# ln -s вне дерева MSYS делает копию бинаря — копия не стартует без
+# msys-2.0.dll (exit 127) при урезанном PATH. Враппер-скрипт зовёт
+# настоящий бинарь по абсолютному пути (пути — в одинарных кавычках,
+# пробелы в Windows-путях не рвут команду). Единый механизм на обеих
+# платформах: Linux CI упражняет те же врапперы.
+BASH_BIN="$(command -v bash)"
 for util in dirname mktemp mkdir sed date; do
-  ln -s "$(command -v "$util")" "$SHIM/$util"
+  util_bin="$(command -v "$util")"
+  {
+    printf '#!%s\n' "$BASH_BIN"
+    printf "exec '%s' \"\$@\"\n" "$util_bin"
+  } > "$SHIM/$util"
+  chmod +x "$SHIM/$util"
 done
+
+# Санити-проба шима до секций (#2511): каждая утилита враппера обязана
+# стартовать при PATH=шим и дать осмысленный вывод; отказ — громкий bad
+# с именем утилиты здесь, а не downstream-смерть проб (cd: null directory).
+shim_probe_dir=""
+shim_ok=1
+[ "$(PATH="$SHIM" dirname /a/b 2>/dev/null)" = "/a" ] || { shim_ok=0; shim_bad_util="dirname"; }
+if [ "$shim_ok" = 1 ]; then
+  shim_probe_dir="$(PATH="$SHIM" mktemp -d 2>/dev/null)" && [ -d "$shim_probe_dir" ] \
+    || { shim_ok=0; shim_bad_util="mktemp"; }
+fi
+if [ "$shim_ok" = 1 ]; then
+  PATH="$SHIM" mkdir -p "$SHIM/.probe" 2>/dev/null && [ -d "$SHIM/.probe" ] \
+    || { shim_ok=0; shim_bad_util="mkdir"; }
+  rmdir "$SHIM/.probe" 2>/dev/null
+fi
+if [ "$shim_ok" = 1 ]; then
+  [ "$(printf 'a\n' | PATH="$SHIM" sed 's/a/b/' 2>/dev/null)" = "b" ] \
+    || { shim_ok=0; shim_bad_util="sed"; }
+fi
+if [ "$shim_ok" = 1 ]; then
+  [[ "$(PATH="$SHIM" date +%s 2>/dev/null)" =~ ^[0-9]+$ ]] \
+    || { shim_ok=0; shim_bad_util="date"; }
+fi
+[ -n "$shim_probe_dir" ] && rm -rf "$shim_probe_dir"
+if [ "$shim_ok" = 1 ]; then
+  ok "шим (врапперы): все утилиты стартуют при PATH=шим ($OS_UNAME)"
+else
+  bad "шим (врапперы): утилита ${shim_bad_util:-?} не стартует при PATH=шим ($OS_UNAME)"
+fi
 
 # ---- 1. юнит: stand_pick_ports -------------------------------------------
 # shellcheck disable=SC1091
@@ -99,7 +151,7 @@ fi
 # он относительный, абсолютный путь исполняется как есть — скрипт реально
 # стартует. Здоровый скрипт умирает на подборе: rc≠0, в stderr отказ
 # python3, say-прогресса в stdout нет (подбор до первой say-строки).
-BASH_BIN="$(command -v bash)"
+# BASH_BIN задан один раз при сборке шима выше (#2511).
 for f in "${SCRIPTS[@]}"; do
   timeout 15 env PATH="$SHIM" "$BASH_BIN" "$STAND_DIR/$f" \
     >"$OUT_DIR/$f.out" 2>"$OUT_DIR/$f.err"
@@ -114,7 +166,13 @@ for f in "${SCRIPTS[@]}"; do
 done
 
 # ---- 3. интеграция: mock.started строго за биндом -------------------------
-MOCK_BIN="$SERVER_DIR/target/debug/mock_opencode"
+# На Windows-оболочке бинарь собран cargo как .exe (#2511); слушатель
+# секции — python3: нет python3 в окружении сьюта — доказанный рантаймом
+# скип секции целиком, а не downstream-смерть на слушателе.
+if ! command -v python3 >/dev/null 2>&1; then
+  skip "секция 3 (mock.started): нет python3 в окружении сьюта" "слушатель занятого порта не поднять без python3"
+else
+MOCK_BIN="$SERVER_DIR/target/debug/mock_opencode$BIN_SUFFIX"
 if [ ! -x "$MOCK_BIN" ]; then
   (cd "$SERVER_DIR" && cargo build -q --bin mock_opencode) || { bad "сборка mock_opencode"; finish; exit 1; }
 fi
@@ -159,6 +217,7 @@ else
 fi
 kill "$MOCK_PID" 2>/dev/null
 kill "$OCC_PID" 2>/dev/null
+fi # python3 есть — секция 3 выполнена; нет — SKIP выше (#2511)
 
 # ---- 4. порт-блок e2e.sh на контракте --------------------------------------
 # Порт-блок e2e.sh (подбор + присваивания) исполняется в песочнице как
@@ -373,7 +432,7 @@ fi
 unset UWUWU_MEMORY_ROUTES_JSON UWUWU_MEMORY_MODELS_JSON DATABASE_URL \
       UWUWU_SERVER_CONFIG UWUWU_HUB_DRIVER UWUWU_EXECUTOR_URL
 
-SRV_BIN="$SERVER_DIR/target/debug/uwuwu-server"
+SRV_BIN="$SERVER_DIR/target/debug/uwuwu-server$BIN_SUFFIX"
 (cd "$SERVER_DIR" && cargo build -q --bin uwuwu-server) \
   || { bad "boundary-смоук: безусловная сборка uwuwu-server упала"; finish; exit 1; }
 
