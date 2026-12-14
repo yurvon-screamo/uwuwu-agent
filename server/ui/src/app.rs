@@ -69,6 +69,7 @@ pub(crate) enum Tab {
     Board,
     Goals,
     Schedule,
+    Docs,
 }
 
 /// Экран приложения (#2416): вход, общий список проектов, workspace
@@ -81,6 +82,7 @@ pub(crate) enum Screen {
     Workspace,
     Devices,
     Connections,
+    Experience,
 }
 
 /// Состояние загрузки общего списка проектов (#2416, C3): ошибка
@@ -254,6 +256,9 @@ pub struct App {
     pub(crate) last_poll_at: Option<f64>,
     /// Автоопрос уже в полёте: второй не запускаем, его ошибку не шумим.
     pub(crate) poll_in_flight: bool,
+    /// Вики-контексты (#2414): Документация проекта и глобальный Опыт.
+    pub(crate) wiki_docs: crate::wiki::WikiState,
+    pub(crate) wiki_exp: crate::wiki::WikiState,
 }
 
 impl App {
@@ -371,6 +376,8 @@ impl App {
             detail_work: false,
             last_poll_at: None,
             poll_in_flight: false,
+            wiki_docs: crate::wiki::WikiState::default(),
+            wiki_exp: crate::wiki::WikiState::default(),
         };
         app.refresh_projects();
         app
@@ -438,6 +445,8 @@ impl App {
         self.registered_secret = None;
         self.delete_confirm = None;
         self.connection_modal.open = false;
+        self.wiki_docs = crate::wiki::WikiState::default();
+        self.wiki_exp = crate::wiki::WikiState::default();
         self.connection_error = None;
         self.connections_load = ConnectionsLoad::Loading;
     }
@@ -527,6 +536,8 @@ impl App {
             self.save_pending.is_some(),
             self.awaiting_comment,
             self.login_pending,
+            self.wiki_docs.editing.is_some(),
+            self.wiki_exp.editing.is_some(),
         ]
         .contains(&true)
     }
@@ -561,6 +572,8 @@ impl App {
                 self.refresh_connections();
                 return;
             }
+            // Опыт (#2414): глобальный экран доску не опрашивает.
+            Screen::Experience => return,
             Screen::Workspace => {}
         }
         self.poll_in_flight = true;
@@ -574,6 +587,9 @@ impl App {
             }
             Tab::Goals => self.refresh_goals(),
             Tab::Schedule => self.refresh_crons(),
+            // Вики (#2414): автоопрос не перечитывает дерево — черновик
+            // и открытый снимок живут до явного перечитывания/сохранения.
+            Tab::Docs => {}
         }
     }
 
@@ -606,6 +622,10 @@ impl App {
                 }
                 Msg::Devices(d) => self.on_devices_list(d),
                 Msg::DevicesFailed(e) => self.on_devices_failed(e),
+                Msg::WikiList(ctx, prefix, r) => self.on_wiki_list(ctx, prefix, r),
+                Msg::WikiDoc(ctx, prefix, slug, r) => self.on_wiki_doc(ctx, prefix, slug, r),
+                Msg::WikiSaved(ctx, prefix, r) => self.on_wiki_saved(ctx, prefix, r),
+                Msg::WikiDeleted(ctx, prefix, r) => self.on_wiki_deleted(ctx, prefix, r),
                 // Варианты подключений разобраны take_connection_msg выше.
                 Msg::Connections(_) | Msg::ConnectionsFailed(_) | Msg::Registered { .. } => {}
                 Msg::AttachFile { name, bytes } => {
@@ -777,12 +797,20 @@ impl eframe::App for App {
                 self.connections_view(ui);
                 self.modals(ui.ctx());
             }
+            Screen::Experience => {
+                self.projects_top_bar(ui, Screen::Experience);
+                self.experience_view(ui);
+                // Модалки вики (#2414 ревью High-1): без этого вызова
+                // подтверждения Опыта не рендерятся вовсе.
+                self.modals(ui.ctx());
+            }
             Screen::Workspace => {
                 self.top_bar(ui);
                 match self.tab {
                     Tab::Board => self.board_view(ui),
                     Tab::Goals => self.goals_view(ui),
                     Tab::Schedule => self.schedule_view(ui),
+                    Tab::Docs => self.wiki_docs_view(ui),
                 }
                 self.modals(ui.ctx());
             }

@@ -6,7 +6,8 @@
 
 use crate::api::{
     login_error_text, parse_board, parse_card, parse_connections, parse_crons, parse_devices,
-    parse_goals, parse_projects, Api, AttachReceipt, Msg,
+    parse_goals, parse_projects, parse_wiki_doc, parse_wiki_list, parse_wiki_saved, wiki_doc_path,
+    wiki_list_path, Api, AttachReceipt, Msg,
 };
 use serde_json::Value;
 use std::future::Future;
@@ -228,6 +229,71 @@ impl Api {
         go(tx, async move {
             let _ = request(&api, "POST", "/logout", Some(serde_json::json!({}))).await;
             Msg::LoggedOut
+        });
+    }
+
+    /// Список слагов префикса вики (#2414).
+    pub fn spawn_wiki_list(&self, tx: Sender<Msg>, ctx: crate::wiki::WikiCtx, prefix: String) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", &wiki_list_path(&prefix), None).await {
+                Ok(v) => Msg::WikiList(ctx, prefix.clone(), Ok(parse_wiki_list(&v))),
+                Err(e) => Msg::WikiList(ctx, prefix.clone(), Err(e)),
+            }
+        });
+    }
+
+    pub fn spawn_wiki_doc(
+        &self,
+        tx: Sender<Msg>,
+        ctx: crate::wiki::WikiCtx,
+        prefix: String,
+        slug: String,
+    ) {
+        let api = self.clone();
+        go(tx, async move {
+            match request(&api, "GET", &wiki_doc_path(&slug), None).await {
+                Ok(v) => Msg::WikiDoc(ctx, prefix.clone(), slug.clone(), parse_wiki_doc(&v)),
+                Err(e) => Msg::WikiDoc(ctx, prefix.clone(), slug.clone(), Err(e)),
+            }
+        });
+    }
+
+    pub fn spawn_wiki_save(
+        &self,
+        tx: Sender<Msg>,
+        ctx: crate::wiki::WikiCtx,
+        prefix: String,
+        slug: String,
+        body: Value,
+    ) {
+        let api = self.clone();
+        go(tx, async move {
+            let path = wiki_doc_path(&slug);
+            match request(&api, "PUT", &path, Some(body)).await {
+                Ok(v) => Msg::WikiSaved(ctx, prefix.clone(), Ok(parse_wiki_saved(&v))),
+                Err(e) => Msg::WikiSaved(ctx, prefix.clone(), Err(e)),
+            }
+        });
+    }
+
+    /// Удаление: DELETE с телом {expected_sha} (Low-2 плана #2414).
+    pub fn spawn_wiki_delete(
+        &self,
+        tx: Sender<Msg>,
+        ctx: crate::wiki::WikiCtx,
+        prefix: String,
+        slug: String,
+        expected_sha: String,
+    ) {
+        let api = self.clone();
+        go(tx, async move {
+            let path = wiki_doc_path(&slug);
+            let body = serde_json::json!({ "expected_sha": expected_sha });
+            match request(&api, "DELETE", &path, Some(body)).await {
+                Ok(_) => Msg::WikiDeleted(ctx, prefix.clone(), Ok(slug)),
+                Err(e) => Msg::WikiDeleted(ctx, prefix.clone(), Err(e)),
+            }
         });
     }
 }

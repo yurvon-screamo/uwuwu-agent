@@ -181,6 +181,15 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
         "projects-error" => {
             app.debug_open_projects_error("HTTP 503: ui unavailable in memory mode")
         }
+        // Вики (#2414): Документация и Опыт.
+        "docs-read" => app.debug_seed_wiki_docs(),
+        "docs-edit" => app.debug_open_wiki_edit(),
+        "docs-new" => app.debug_open_wiki_new(),
+        "docs-empty" => app.debug_open_wiki_empty(),
+        "docs-error" => app.debug_open_wiki_error(),
+        "experience-read" => app.debug_open_experience(),
+        "experience-edit" => app.debug_open_experience_edit(),
+        "experience-new" => app.debug_open_experience_new(),
         "login" => app.debug_open_login(""),
         "login-filled" => {
             app.debug_open_login("");

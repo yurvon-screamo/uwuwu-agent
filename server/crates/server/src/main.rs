@@ -931,7 +931,7 @@ async fn run(
 
     let (tool_hub, writer_for_ui, crons_usecase) = build_tool_hub(ToolHubParts {
         task_writer,
-        blobs_usecase,
+        blobs_usecase: blobs_usecase.clone(),
         attachments_usecase: attachments_usecase.clone(),
         secrets_usecase,
         task_view,
@@ -966,6 +966,7 @@ async fn run(
             wiki: wiki.clone(),
             crons: crons_usecase.clone(),
             attachments: attachments_usecase.clone(),
+            blobs: blobs_usecase.clone(),
             boards: boards_cfg.clone(),
         })
     });
