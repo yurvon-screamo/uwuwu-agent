@@ -35,6 +35,12 @@ Per-session run: the compact dump from the prompt — the `session_export` tool 
 The task run: the body (`uwuwu_task_get`) as the chronology frame + one dump command per session from
 the prompt — read them all (statement/plan, review, testing, fixes). Everything below — from those outputs.
 No attributed dumps (empty package): the task run still goes by the body, the PR cell and git state (steps 2 and 8).
+A `session_export` answer of `{verdict: "session_gone", ...}` (#2496) is the dump-unavailable branch read
+straight from the tool: the session was known to the named task, every executor answered not-found, and no
+dump snapshot exists (`snapshot: null`). Record «дамп недоступен: сессия снесена, снимка нет» in the run
+outcome and continue by the body, the PR cell and git state — no repeat exports, no per-executor probes per
+id. `cleared_at` in the verdict is the slot-clear fact, not the deletion time; the verdict names neither the
+deletion time nor the contour.
 
 ### 2. Git state and PR (mandatory)
 
