@@ -211,7 +211,7 @@ async fn board_view(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    let client = match ui.pg.pool().get().await {
+    let client = match crate::db::checkout(ui.pg.pool(), "api.ui").await {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
@@ -339,7 +339,7 @@ async fn create_task(
 }
 
 pub(crate) async fn project_of(ui: &UiState, number: i64) -> Option<String> {
-    let client = ui.pg.pool().get().await.ok()?;
+    let client = crate::db::checkout(ui.pg.pool(), "api.ui").await.ok()?;
     let row = client
         .query_opt("SELECT project FROM tasks WHERE number = $1", &[&number])
         .await

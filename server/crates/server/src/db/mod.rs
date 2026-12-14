@@ -89,10 +89,7 @@ pub fn pool_error_kind(e: &PoolError) -> &'static str {
 /// в одиночном ожидании `waiting` == 0 в обеих ветках и равенство нулю
 /// очередь не отрицает; различители — `wait_ms`, вариант исхода,
 /// `size`/`max_size`, `available`. `ctx` — статический лейбл модуля.
-pub async fn checkout(
-    pool: &Pool,
-    ctx: &'static str,
-) -> Result<Object, PoolError> {
+pub async fn checkout(pool: &Pool, ctx: &'static str) -> Result<Object, PoolError> {
     let started = Instant::now();
     let result = pool.get().await;
     let wait_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;

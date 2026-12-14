@@ -182,7 +182,9 @@ impl TaskBoardRepo for PostgresBoard {
 
 impl PostgresBoard {
     pub(crate) async fn task_row(&self, number: u64) -> UsecaseResult<Option<tokio_postgres::Row>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.repo")
+            .await
+            .map_err(db::map_err)?;
         client
             .query_opt(
                 &format!("SELECT {COLS}, statement, result FROM tasks WHERE number = $1"),
@@ -193,7 +195,9 @@ impl PostgresBoard {
     }
 
     pub(crate) async fn comments_of(&self, number: u64) -> UsecaseResult<Vec<CommentRef>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.repo")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query(
                 "SELECT id, node_id, actor_kind, channel, (extract(epoch from created_at)*1000)::bigint AS created_at, body \

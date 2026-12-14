@@ -39,7 +39,9 @@ fn row_meta(row: &tokio_postgres::Row) -> UsecaseResult<AttachmentMeta> {
 #[async_trait]
 impl AttachmentRepo for PostgresBoard {
     async fn insert(&self, meta: &AttachmentMeta) -> UsecaseResult<()> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.attachments")
+            .await
+            .map_err(db::map_err)?;
         client
             .execute(
                 "INSERT INTO attachments (id, blob_key, project, task_number, comment_id, \
@@ -65,7 +67,9 @@ impl AttachmentRepo for PostgresBoard {
     }
 
     async fn get(&self, id: &AttachmentId) -> UsecaseResult<Option<AttachmentMeta>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.attachments")
+            .await
+            .map_err(db::map_err)?;
         let row = client
             .query_opt(
                 &format!("SELECT {COLS} FROM attachments WHERE id = $1::text::uuid"),
@@ -77,7 +81,9 @@ impl AttachmentRepo for PostgresBoard {
     }
 
     async fn mark_ready(&self, id: &AttachmentId, size: u64, sha256: &str) -> UsecaseResult<()> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.attachments")
+            .await
+            .map_err(db::map_err)?;
         let done = client
             .execute(
                 "UPDATE attachments SET state = 'ready', size = $2, sha256 = $3 WHERE id = $1::text::uuid",
@@ -105,7 +111,9 @@ impl AttachmentRepo for PostgresBoard {
         comment: Option<i64>,
         project: &str,
     ) -> UsecaseResult<()> {
-        let mut client = self.pool().get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(self.pool(), "board.attachments")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         for id in ids {
             let row = tx
@@ -152,7 +160,9 @@ impl AttachmentRepo for PostgresBoard {
     }
 
     async fn list_for_task(&self, task: i64) -> UsecaseResult<Vec<AttachmentMeta>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.attachments")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query(
                 &format!(

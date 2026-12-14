@@ -113,7 +113,9 @@ enum RevContent {
 
 /// Контент по ревизии: пост-образ строки ревизии (rev — колонка rev).
 async fn content_at_rev(pool: &Pool, slug: &str, rev: &str) -> Result<RevContent, String> {
-    let client = pool.get().await.map_err(|e| e.to_string())?;
+    let client = crate::db::checkout(&pool, "api.http")
+        .await
+        .map_err(|e| e.to_string())?;
     let row = client
         .query_opt(
             "SELECT content FROM wiki_doc_revisions WHERE slug = $1 AND rev = $2",
@@ -310,7 +312,7 @@ async fn wiki_artifact(
             Err(e) => text_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}\n")),
         };
     }
-    match pool.get().await {
+    match crate::db::checkout(&pool, "api.http").await {
         Ok(client) => match client
             .query_opt("SELECT content FROM wiki_docs WHERE slug = $1", &[&slug])
             .await

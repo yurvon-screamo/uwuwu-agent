@@ -264,7 +264,7 @@ pub(crate) async fn abort_task(
     let Some(project) = project_of(&ui, n).await else {
         return err(StatusCode::NOT_FOUND, &format!("task #{n}"));
     };
-    let client = match ui.pg.pool().get().await {
+    let client = match crate::db::checkout(ui.pg.pool(), "api.ui_repair").await {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
