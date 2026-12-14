@@ -135,6 +135,9 @@ impl PostgresBoard {
             .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
+        // Предохранитель Review (#2482): override судит тот же предикат,
+        // что основной путь; выход — PR-ячейка или automerge off в PATCH.
+        self.guard_review_entry(&tx, number, status).await?;
         tx.execute(
             "UPDATE tasks SET status = $1, prev_status = CASE WHEN $1 = 'Needs attention' THEN status WHEN status = 'Needs attention' THEN NULL ELSE prev_status END, closed_at = CASE WHEN $1 = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, updated_at = now() WHERE number = $2",
             &[&name, &(number as i64)],
@@ -227,6 +230,24 @@ impl PostgresBoard {
             .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
+        // Предохранитель Review (#2482): восстановление воскрешает
+        // prev-статус; если он Review при automerge без PR-ячейки —
+        // отказ до UPDATE, строка остаётся Deleted (лечится заполнением
+        // PR-ячейки или automerge off обычным PATCH, затем повтор).
+        let prev: Option<String> = tx
+            .query_opt(
+                "SELECT prev_status FROM tasks WHERE number = $1",
+                &[&(number as i64)],
+            )
+            .await
+            .map_err(db::map_err)?
+            .and_then(|r| r.get::<_, Option<String>>("prev_status"));
+        let restored = prev
+            .as_deref()
+            .map(uwuwu_usecase::parse_status)
+            .filter(|s| *s != Status::Empty)
+            .unwrap_or(Status::Todo);
+        self.guard_review_entry(&tx, number, restored).await?;
         tx.execute(
             "UPDATE tasks SET status = COALESCE(prev_status, 'Todo'), closed_at = CASE WHEN COALESCE(prev_status, 'Todo') = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, prev_status = NULL, updated_at = now() WHERE number = $1 AND status = 'Deleted'",
             &[&(number as i64)],

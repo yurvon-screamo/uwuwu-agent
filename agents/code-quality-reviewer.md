@@ -104,6 +104,7 @@ Check the relevant files against the stated criteria, including the machine laye
    - **Failures and idempotency**: what happens on a mid-operation failure or a repeat call (retry)? Will the system be left in an inconsistent state?
    - **Rollback safety**: can this code be rolled back safely without data loss (especially with DB migrations or state changes)?
    - **Related unchanged files**: which existing project files depend on the changed code but were skipped by the author in the diff? (Check them via `Grep`/`Read`).
+3. **Stack gate (direct `Cargo.toml` dependencies)**: if the delta adds a direct dependency to any manifest (any section: `dependencies` / `dev-dependencies` / `build-dependencies` / `target.*` / `workspace.dependencies`), run the reverse pass manifest → the «Стек» section of the affected contour's Design Spec over the names added by this delta: each new name is either named in «Стек» (a docs edit in the same PR) or flagged explicitly in the engineer's report («стек не поименовывает X»); a recorded owner agreement for a library outside the stack also passes. Neither present = **Low** finding in this round, not a separate task later. Pre-existing unnamed dependencies untouched by the delta are out of scope here (the night audit is the backstop).
 
 ### Step 3: Research when needed
 

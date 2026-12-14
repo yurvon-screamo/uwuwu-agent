@@ -24,15 +24,16 @@
 "server/crates/server/src/api/ui.rs" = 374
 "server/crates/server/src/api/ui_attachments_tests.rs" = 319
 "server/crates/server/src/api/ui_crons.rs" = 273
-"server/crates/server/src/api/ui_repair.rs" = 319
-"server/crates/server/src/api/ui_repair_tests.rs" = 326
+"server/crates/server/src/api/ui_repair.rs" = 326
+"server/crates/server/src/api/ui_repair_tests.rs" = 564
+"server/crates/server/src/api/ui_write.rs" = 205
 "server/crates/server/src/api/web_ui.rs" = 232
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/board/fields_goals.rs" = 222
-"server/crates/server/src/board/mod.rs" = 335
+"server/crates/server/src/board/mod.rs" = 336
 "server/crates/server/src/board/repo.rs" = 221
 "server/crates/server/src/board/repo_read.rs" = 203
-"server/crates/server/src/board/repo_repair.rs" = 268
+"server/crates/server/src/board/repo_repair.rs" = 289
 "server/crates/server/src/board/repo_write.rs" = 224
 "server/crates/server/src/board/repo_write2.rs" = 230
 "server/crates/server/src/config.rs" = 2004
@@ -42,10 +43,10 @@
 "server/crates/server/src/executor/opencode_tests.rs" = 1304
 "server/crates/server/src/gherr.rs" = 239
 "server/crates/server/src/gherr_tests.rs" = 376
-"server/crates/server/src/gitea.rs" = 300
+"server/crates/server/src/gitea.rs" = 303
 "server/crates/server/src/gitea_tests.rs" = 271
-"server/crates/server/src/github/prgate.rs" = 501
-"server/crates/server/src/github/prgate_tests.rs" = 501
+"server/crates/server/src/github/prgate.rs" = 583
+"server/crates/server/src/github/prgate_tests.rs" = 695
 "server/crates/server/src/main.rs" = 1684
 "server/crates/server/src/mockhub.rs" = 2104
 "server/crates/server/src/prgate.rs" = 323
@@ -93,11 +94,11 @@
 "server/crates/usecase/src/crons.rs" = 2242
 "server/crates/usecase/src/docs_delete_tests.rs" = 287
 "server/crates/usecase/src/docs_grep.rs" = 573
-"server/crates/usecase/src/error.rs" = 215
+"server/crates/usecase/src/error.rs" = 230
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 320
 "server/crates/usecase/src/naming.rs" = 628
-"server/crates/usecase/src/pipeline/actions.rs" = 1493
+"server/crates/usecase/src/pipeline/actions.rs" = 1500
 "server/crates/usecase/src/pipeline/analyst.rs" = 422
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 337
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
@@ -115,7 +116,7 @@
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 299
 "server/crates/usecase/src/pipeline/stall_action.rs" = 271
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
-"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 753
+"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1254
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 347
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1248
@@ -219,7 +220,7 @@ lines = 123
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "automerge"
 ordinal = 1
-lines = 225
+lines = 232
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/actions.rs"
