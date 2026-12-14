@@ -7,6 +7,8 @@ pub(crate) mod login;
 mod login_tests;
 mod mcp;
 pub(crate) mod oauth;
+pub(crate) mod public_docs;
+pub(crate) mod public_docs_assets;
 mod text_input;
 mod tools;
 pub mod ui;

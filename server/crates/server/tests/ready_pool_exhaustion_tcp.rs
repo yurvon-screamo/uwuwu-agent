@@ -71,6 +71,13 @@ mod login {
         axum::Router::new()
     }
 }
+/// Заглушка зеркала публичных роутов (#2446): стенд их не трогает.
+#[allow(dead_code)]
+mod public_docs {
+    pub fn router() -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
+        axum::Router::new()
+    }
+}
 #[allow(dead_code)]
 #[path = "../src/api/http.rs"]
 mod http_api;
