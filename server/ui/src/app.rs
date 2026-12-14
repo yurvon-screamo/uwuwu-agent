@@ -563,12 +563,23 @@ impl App {
     /// «Сейчас» для относительного времени устройств (#2415):
     /// сид-оверрайд у снапшотов, иначе системное время.
     pub(crate) fn devices_now(&self) -> i64 {
-        self.devices_now_ms.unwrap_or_else(|| {
+        if let Some(ms) = self.devices_now_ms {
+            return ms;
+        }
+        // #2502: на wasm32-unknown-unknown SystemTime::now() паникует
+        // («time not implemented») — время только через JS Date
+        // (паттерн dt_parts в widgets.rs). Нативный путь — как раньше.
+        #[cfg(target_arch = "wasm32")]
+        {
+            js_sys::Date::now() as i64
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or_default()
-        })
+        }
     }
     pub(crate) fn refresh_connections(&self) {
         self.api.spawn_connections(self.tx());
