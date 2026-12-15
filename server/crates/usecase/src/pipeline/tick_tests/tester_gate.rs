@@ -1,6 +1,6 @@
 //! Гейт повторного тестирования (#2526).
 use super::*;
-fn tester_row(n: u64) -> Task {
+pub(super) fn tester_row(n: u64) -> Task {
     let mut t = task(n, Status::Testing);
     let mut f = TaskFields::default();
     f.set_session(
@@ -10,15 +10,15 @@ fn tester_row(n: u64) -> Task {
     t.apply_fields(f);
     t
 }
-fn replace_row(board: &FakeBoard, t: Task) {
+pub(super) fn replace_row(board: &FakeBoard, t: Task) {
     let mut rows = board.rows.lock().unwrap();
     rows.clear();
     rows.push(t);
 }
-fn set_head(prs: &FakePrs, head: Option<&str>) {
+pub(super) fn set_head(prs: &FakePrs, head: Option<&str>) {
     *prs.head_sha.lock().unwrap() = head.map(str::to_string);
 }
-fn gate_digests(board: &FakeBoard, n: u64) -> usize {
+pub(super) fn gate_digests(board: &FakeBoard, n: u64) -> usize {
     board
         .log
         .lock()
@@ -27,10 +27,10 @@ fn gate_digests(board: &FakeBoard, n: u64) -> usize {
         .filter(|l| l.starts_with(&format!("comment#{n}=")) && l.contains("Tester gate"))
         .count()
 }
-fn logged(board: &FakeBoard, needle: &str) -> bool {
+pub(super) fn logged(board: &FakeBoard, needle: &str) -> bool {
     board.log.lock().unwrap().iter().any(|l| l == needle)
 }
-fn seeded(n: u64, prev: Status, state: Option<(&str, u32)>) -> Arc<MemState> {
+pub(super) fn seeded(n: u64, prev: Status, state: Option<(&str, u32)>) -> Arc<MemState> {
     let s = Arc::new(MemState(Mutex::default()));
     if let Some((head, holds)) = state {
         s.set_tester_fail_state("B", n, Some((head.into(), holds)));
@@ -38,7 +38,7 @@ fn seeded(n: u64, prev: Status, state: Option<(&str, u32)>) -> Arc<MemState> {
     s.0.lock().unwrap().statuses.push((n, prev));
     s
 }
-fn fx(
+pub(super) fn fx(
     rows: Vec<Task>,
     state: Arc<MemState>,
 ) -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>, Arc<FakePrs>) {
@@ -46,7 +46,7 @@ fn fx(
     fake.idle_reply = true;
     fixture_usecase(rows, vec![], state, Arc::new(FixedClock), fake)
 }
-fn fs(s: &MemState, n: u64) -> Option<(String, u32)> {
+pub(super) fn fs(s: &MemState, n: u64) -> Option<(String, u32)> {
     s.tester_fail_state("B", n)
 }
 #[tokio::test]
