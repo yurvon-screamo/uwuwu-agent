@@ -194,6 +194,31 @@ fn git_bash_candidates_shape() {
     );
 }
 
+// Пин подключения (uwuwu#2561, фаза тестера): пины чистой логики выше зелёны
+// даже при возврате bare-спавна в точку спавна — на Linux такой откат
+// невидим, краснеет только Windows-нода (класс #2511). Этот пин держит
+// приёмку платы дословно: греп bare-спавна bash по файлу пуст, а спавн идёт
+// через разрешённый путь. Игла собрана из кусочков, чтобы пин не ловил сам себя.
+#[test]
+fn task_env_tests_have_no_bare_bash_spawn() {
+    // Arrange
+    let src_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/task_env_sh_tests.rs");
+    let src = std::fs::read_to_string(&src_path)
+        .unwrap_or_else(|e| panic!("не читается {}: {e}", src_path.display()));
+    let q = '"';
+    let needle = format!("Command::new({q}bash{q})");
+
+    // Act + Assert
+    assert!(
+        !src.contains(&needle),
+        "найден bare-спавн bash по голому имени: точки спавна обязаны идти через bash_cmd()/resolve_bash (#2511)"
+    );
+    assert!(
+        src.contains("Command::new(&p)"),
+        "спавн через разрешённый путь потерян: ожидается Command::new(&p) в bash_cmd()"
+    );
+}
+
 fn script_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/task-env.sh")
 }

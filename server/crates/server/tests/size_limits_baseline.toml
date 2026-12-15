@@ -59,7 +59,7 @@
 "server/crates/server/src/secrets.rs" = 658
 "server/crates/server/src/state.rs" = 2681
 "server/crates/server/src/state_pg.rs" = 237
-"server/crates/server/src/task_env_sh_tests.rs" = 1079
+"server/crates/server/src/task_env_sh_tests.rs" = 1104
 "server/crates/server/src/wiki/postgres_wiki.rs" = 303
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
 "server/crates/server/tests/board_pg_close_guard.rs" = 204
