@@ -948,21 +948,49 @@ mod tests {
         let prev = card.prev_status.as_deref();
         let prev_status = prev_of(card);
         if from == Status::NeedsAttention && prev_status.is_none() {
-            assert!(
-                !resume_targets_for(card.direct, &card.depth).is_empty(),
-                "пикер пуст: direct={direct} depth={depth_name}"
+            // Полнота пикера (#2608, тест-ревью): точное множество
+            // вариантов выводится доменным судьёй по resume-набору —
+            // пропавший вариант пикера непустотой не ловится.
+            let expected: Vec<Status> = Status::ALL
+                .into_iter()
+                .filter(|to| {
+                    Status::can_resume_after_answer(*to)
+                        && Status::can_transition_with_answer(
+                            from,
+                            *to,
+                            direct,
+                            depth,
+                            Some("ответ"),
+                            None,
+                        )
+                })
+                .collect();
+            assert_eq!(
+                resume_targets_for(card.direct, &card.depth),
+                expected,
+                "пикер неполон: direct={direct} depth={depth_name}"
             );
         } else if from == Status::NeedsAttention {
-            let banned = prev_status.is_some_and(|p| {
-                matches!(p, Status::Design | Status::ReviewPlan) && (direct || depth == Depth::Fast)
-            });
-            let mut expected: Vec<Status> = if banned {
-                Vec::new()
-            } else {
-                prev_status.into_iter().collect()
-            };
-            if !expected.contains(&Status::UserReview) {
-                expected.push(Status::UserReview);
+            // NA с источником: кандидаты — источник и дверь
+            // UserReview; оставляет их тот же доменный судья
+            // (запрещённый источник Design/ReviewPlan отсекается).
+            let mut expected: Vec<Status> = Vec::new();
+            for to in [prev_status, Some(Status::UserReview)]
+                .into_iter()
+                .flatten()
+            {
+                let allowed = !expected.contains(&to)
+                    && Status::can_transition_with_answer(
+                        from,
+                        to,
+                        direct,
+                        depth,
+                        Some("ответ"),
+                        prev_status,
+                    );
+                if allowed {
+                    expected.push(to);
+                }
             }
             assert_eq!(
                 targets,
