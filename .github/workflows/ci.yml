@@ -81,7 +81,11 @@ jobs:
                 server/crates/*|server/Cargo.toml|server/Cargo.lock) rust=true ;;
                 # Пины prompt_carrier читают эти доки — без rust-области
                 # на docs-PR они в CI не бегают (#2314, хвост #1359).
-                AGENTS.md|agents/*|TASK-TEMPLATE.md|opencode.json) rust=true ;;
+                # Те же носители читают lib/*-contract тесты (plugins-джоба):
+                # без plugins-области расхождение пина видно только на
+                # master-push (#2641: PR #828 смержился при skipping plugins).
+                AGENTS.md|agents/*|TASK-TEMPLATE.md) rust=true; plugins=true ;;
+                opencode.json) rust=true ;;
                 skills/rules-qlty/SKILL.md) rust=true; scripts=true ;;
                 plugins/*|lib/*) plugins=true ;;
                 server/ops/stand/*) stand=true ;;
