@@ -1121,7 +1121,13 @@ fn second_repo(root: &Path, name: &str) -> (PathBuf, PathBuf) {
     let bare = root.join(format!("{name}.git"));
     git_out(
         root,
-        &["init", "--bare", "-b", "master", bare.to_str().expect("utf8")],
+        &[
+            "init",
+            "--bare",
+            "-b",
+            "master",
+            bare.to_str().expect("utf8"),
+        ],
     );
     let clone = root.join(name);
     git_out(
@@ -1152,7 +1158,10 @@ fn task_env_reuse_from_foreign_repo_refuses_without_touching_env() {
     let env_root = fx.root.join("env");
     let first = run_task_env(&env_root, &fx.carrier, "2636fx");
     let stderr_first = String::from_utf8_lossy(&first.stderr);
-    assert!(first.status.success(), "первый вызов создал env: {stderr_first}");
+    assert!(
+        first.status.success(),
+        "первый вызов создал env: {stderr_first}"
+    );
     let repo = env_root.join("2636fx").join("repo");
     std::fs::write(repo.join("local-edit.txt"), "working state\n").expect("правка записана");
     // Двигаем origin A отдельным клоном: если бы отказный вызов успел
@@ -1193,7 +1202,10 @@ fn task_env_reuse_from_foreign_repo_refuses_without_touching_env() {
         fx.carrier.to_str().expect("utf8"),
         foreign.to_str().expect("utf8"),
     ] {
-        assert!(stderr.contains(needle), "stderr называет {needle}: {stderr}");
+        assert!(
+            stderr.contains(needle),
+            "stderr называет {needle}: {stderr}"
+        );
     }
     let (head_after, _) = git_out(&repo, &["rev-parse", "HEAD"]);
     assert_eq!(head_after, head_before, "HEAD env не сдвинулся при отказе");
@@ -1221,14 +1233,8 @@ fn task_env_final_line_names_source_on_create_and_reuse() {
     let env_root = fx.root.join("env");
     let bare = fx.root.join("origin.git");
     for (label, out) in [
-        (
-            "создание",
-            run_task_env(&env_root, &fx.carrier, "2636fx"),
-        ),
-        (
-            "reuse",
-            run_task_env(&env_root, &fx.carrier, "2636fx"),
-        ),
+        ("создание", run_task_env(&env_root, &fx.carrier, "2636fx")),
+        ("reuse", run_task_env(&env_root, &fx.carrier, "2636fx")),
     ] {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{label}: скрипт зелёный: {stderr}");
@@ -1255,7 +1261,10 @@ fn task_env_reuse_from_non_git_cwd_refuses_naming_env_source() {
     let env_root = fx.root.join("env");
     let first = run_task_env(&env_root, &fx.carrier, "2636fx");
     let stderr_first = String::from_utf8_lossy(&first.stderr);
-    assert!(first.status.success(), "первый вызов создал env: {stderr_first}");
+    assert!(
+        first.status.success(),
+        "первый вызов создал env: {stderr_first}"
+    );
 
     let out = run_task_env(&env_root, &fx.root, "2636fx");
     let stdout = String::from_utf8_lossy(&out.stdout);
