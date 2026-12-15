@@ -1706,12 +1706,16 @@ async fn fast_path_survives_on_wait_and_deleted_targets() {
     // #2608: вход в Wait теперь только из Todo/Draft, а удаление без
     // причины запрещено — отказная ветка платит одну свежую сверку,
     // мутации нет.
-    assert_cache_edge_fresh_reads(Arc::new(FilledFields), Status::Todo, Status::Wait, None, 0).await;
+    assert_cache_edge_fresh_reads(Arc::new(FilledFields), Status::Todo, Status::Wait, None, 0)
+        .await;
     let board = board(Status::Todo, Status::Todo, Some(Status::Todo), false);
     let err = edit_status_answer(&board, Status::Deleted, None)
         .await
         .expect_err("удаление без причины запрещено (#2608)");
-    assert!(err.to_string().contains("outside the pipeline canon"), "{err}");
+    assert!(
+        err.to_string().contains("outside the pipeline canon"),
+        "{err}"
+    );
     assert!(board.writes().is_empty());
     assert_eq!(board.fresh_reads(), 1);
 }

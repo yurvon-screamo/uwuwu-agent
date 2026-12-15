@@ -5309,9 +5309,13 @@ async fn needs_attention_task(tools: &ToolHub) -> u64 {
 async fn needs_attention_named(tools: &ToolHub, title: &str) -> u64 {
     // #2608: Todo → In Progress только Fast/Direct — фикстура быстрой
     // глубины идёт легальной цепочкой Analys→Review Analys→Todo→IP.
-    let created = call(tools, "task_create", json!({ "title": title, "body": "б", "depth": "fast" }))
-        .await
-        .expect("create ок");
+    let created = call(
+        tools,
+        "task_create",
+        json!({ "title": title, "body": "б", "depth": "fast" }),
+    )
+    .await
+    .expect("create ок");
     let n = receipt_number(&created);
     call(
         tools,

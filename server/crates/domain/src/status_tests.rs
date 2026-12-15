@@ -149,24 +149,99 @@ fn needs_attention_exits() {
     let a = Some("владелец: продолжай");
     // NA→UserReview всегда, без ответа и с любым prev
     for prev in [None, Some(S::Testing), Some(S::Done)] {
-        assert!(S::can_transition_with_answer(S::NeedsAttention, S::UserReview, false, Depth::Full, None, prev));
+        assert!(S::can_transition_with_answer(
+            S::NeedsAttention,
+            S::UserReview,
+            false,
+            Depth::Full,
+            None,
+            prev
+        ));
         assert!(!S::reason_required(S::NeedsAttention, S::UserReview, prev));
     }
     // известный источник: только в него и только с ответом
     for src in [S::Testing, S::InProgress, S::UserReview, S::Analys] {
-        assert!(S::can_transition_with_answer(S::NeedsAttention, src, false, Depth::Full, a, Some(src)));
+        assert!(S::can_transition_with_answer(
+            S::NeedsAttention,
+            src,
+            false,
+            Depth::Full,
+            a,
+            Some(src)
+        ));
         // UserReview-источник: дверь без окна поглощает цель-источник
-        assert_eq!(S::reason_required(S::NeedsAttention, src, Some(src)), src != S::UserReview);
-        assert_eq!(S::can_transition_with_answer(S::NeedsAttention, src, false, Depth::Full, None, Some(src)), src == S::UserReview);
-        assert_eq!(S::can_transition_with_answer(S::NeedsAttention, src, false, Depth::Full, Some("  "), Some(src)), src == S::UserReview);
+        assert_eq!(
+            S::reason_required(S::NeedsAttention, src, Some(src)),
+            src != S::UserReview
+        );
+        assert_eq!(
+            S::can_transition_with_answer(
+                S::NeedsAttention,
+                src,
+                false,
+                Depth::Full,
+                None,
+                Some(src)
+            ),
+            src == S::UserReview
+        );
+        assert_eq!(
+            S::can_transition_with_answer(
+                S::NeedsAttention,
+                src,
+                false,
+                Depth::Full,
+                Some("  "),
+                Some(src)
+            ),
+            src == S::UserReview
+        );
     }
-    assert!(!S::can_transition_with_answer(S::NeedsAttention, S::InProgress, false, Depth::Full, a, Some(S::Testing)));
+    assert!(!S::can_transition_with_answer(
+        S::NeedsAttention,
+        S::InProgress,
+        false,
+        Depth::Full,
+        a,
+        Some(S::Testing)
+    ));
     // неизвестный/невалидный источник: resume-набор с ответом
     for prev in [None, Some(S::Done), Some(S::Deleted), Some(S::Empty)] {
-        assert!(S::can_transition_with_answer(S::NeedsAttention, S::Testing, false, Depth::Full, a, prev), "prev={prev:?}");
-        assert!(!S::can_transition_with_answer(S::NeedsAttention, S::Testing, false, Depth::Full, None, prev));
-        assert!(!S::can_transition_with_answer(S::NeedsAttention, S::Todo, false, Depth::Full, a, prev));
-        assert!(!S::can_transition_with_answer(S::NeedsAttention, S::Done, false, Depth::Full, a, prev));
+        assert!(
+            S::can_transition_with_answer(
+                S::NeedsAttention,
+                S::Testing,
+                false,
+                Depth::Full,
+                a,
+                prev
+            ),
+            "prev={prev:?}"
+        );
+        assert!(!S::can_transition_with_answer(
+            S::NeedsAttention,
+            S::Testing,
+            false,
+            Depth::Full,
+            None,
+            prev
+        ));
+        assert!(!S::can_transition_with_answer(
+            S::NeedsAttention,
+            S::Todo,
+            false,
+            Depth::Full,
+            a,
+            prev
+        ));
+        assert!(!S::can_transition_with_answer(
+            S::NeedsAttention,
+            S::Done,
+            false,
+            Depth::Full,
+            a,
+            prev
+        ));
     }
     // базовые NA→InProgress/Analys без ответа удалены из базы
     assert!(!S::can_transition(S::NeedsAttention, S::InProgress));
@@ -176,12 +251,47 @@ fn needs_attention_exits() {
 #[test]
 fn reason_windows_and_draft() {
     // Draft→Analys — база без слова владельца; подъём в Todo/IP закрыт
-    assert!(S::can_transition_with_answer(S::Draft, S::Analys, false, Depth::Full, None, None));
-    assert!(S::can_transition_with_answer(S::Draft, S::Wait, false, Depth::Full, None, None));
-    assert!(!S::can_transition_with_answer(S::Draft, S::Todo, false, Depth::Full, Some("подними"), None));
+    assert!(S::can_transition_with_answer(
+        S::Draft,
+        S::Analys,
+        false,
+        Depth::Full,
+        None,
+        None
+    ));
+    assert!(S::can_transition_with_answer(
+        S::Draft,
+        S::Wait,
+        false,
+        Depth::Full,
+        None,
+        None
+    ));
+    assert!(!S::can_transition_with_answer(
+        S::Draft,
+        S::Todo,
+        false,
+        Depth::Full,
+        Some("подними"),
+        None
+    ));
     // UserReview→InProgress только с причиной
-    assert!(!S::can_transition_with_answer(S::UserReview, S::InProgress, false, Depth::Full, None, None));
-    assert!(S::can_transition_with_answer(S::UserReview, S::InProgress, false, Depth::Full, Some("доработай"), None));
+    assert!(!S::can_transition_with_answer(
+        S::UserReview,
+        S::InProgress,
+        false,
+        Depth::Full,
+        None,
+        None
+    ));
+    assert!(S::can_transition_with_answer(
+        S::UserReview,
+        S::InProgress,
+        false,
+        Depth::Full,
+        Some("доработай"),
+        None
+    ));
     assert!(S::reason_required(S::UserReview, S::InProgress, None));
     assert!(!S::reason_required(S::UserReview, S::NeedsAttention, None));
     assert!(!S::reason_required(S::InProgress, S::ReviewResult, None));
@@ -195,9 +305,30 @@ fn repair_predicates() {
         assert!(!S::can_delete(from, false), "{from:?} без причины");
     }
     // MCP-удаление идёт тем же судьёй
-    assert!(S::can_transition_with_answer(S::InProgress, S::Deleted, false, Depth::Full, Some("дубль"), None));
-    assert!(!S::can_transition_with_answer(S::InProgress, S::Deleted, false, Depth::Full, None, None));
-    assert!(!S::can_transition_with_answer(S::Deleted, S::Todo, false, Depth::Full, Some("x"), None));
+    assert!(S::can_transition_with_answer(
+        S::InProgress,
+        S::Deleted,
+        false,
+        Depth::Full,
+        Some("дубль"),
+        None
+    ));
+    assert!(!S::can_transition_with_answer(
+        S::InProgress,
+        S::Deleted,
+        false,
+        Depth::Full,
+        None,
+        None
+    ));
+    assert!(!S::can_transition_with_answer(
+        S::Deleted,
+        S::Todo,
+        false,
+        Depth::Full,
+        Some("x"),
+        None
+    ));
     // can_close — список кнопки
     for (from, yes) in [
         (S::Todo, true),
@@ -220,40 +351,114 @@ fn repair_predicates() {
     assert!(S::can_restore(S::Deleted, S::Testing, Some(S::Testing)));
     assert!(!S::can_restore(S::Deleted, S::Todo, Some(S::Testing)));
     assert!(S::can_restore(S::Deleted, S::Todo, None));
-    assert!(S::can_restore(S::Deleted, S::Todo, Some(S::Done).filter(|_| false)));
+    assert!(
+        S::can_restore(S::Deleted, S::Todo, Some(S::Deleted)),
+        "prev=Deleted невалиден — фолбэк Todo"
+    );
     assert!(!S::can_restore(S::Deleted, S::Testing, None));
     assert!(S::can_restore(S::Deleted, S::Done, Some(S::Done)));
     assert!(!S::can_restore(S::Todo, S::Todo, None));
     assert!(!S::can_restore(S::Deleted, S::Deleted, Some(S::Deleted)));
     // Done — не ребро базы и не через with_answer
-    assert!(!S::can_transition_with_answer(S::UserReview, S::Done, false, Depth::Full, Some("x"), None));
-    assert!(!S::can_transition_with_answer(S::Done, S::InProgress, false, Depth::Full, Some("x"), None));
+    assert!(!S::can_transition_with_answer(
+        S::UserReview,
+        S::Done,
+        false,
+        Depth::Full,
+        Some("x"),
+        None
+    ));
+    assert!(!S::can_transition_with_answer(
+        S::Done,
+        S::InProgress,
+        false,
+        Depth::Full,
+        Some("x"),
+        None
+    ));
 }
 
 #[test]
 fn primary_action_table() {
     use PrimaryAction as P;
     let f = Depth::Full;
-    assert_eq!(S::primary_action(S::Draft, false, f, None), Some(P::GoTo(S::Analys)));
-    assert_eq!(S::primary_action(S::Analys, false, f, None), Some(P::GoTo(S::ReviewAnalys)));
-    assert_eq!(S::primary_action(S::ReviewAnalys, false, f, None), Some(P::GoTo(S::Todo)));
-    assert_eq!(S::primary_action(S::Todo, false, f, None), Some(P::GoTo(S::Design)));
-    assert_eq!(S::primary_action(S::Todo, true, f, None), Some(P::GoTo(S::InProgress)));
-    assert_eq!(S::primary_action(S::Todo, false, Depth::Fast, None), Some(P::GoTo(S::InProgress)));
-    assert_eq!(S::primary_action(S::Wait, false, f, None), Some(P::GoTo(S::Todo)));
-    assert_eq!(S::primary_action(S::Design, false, f, None), Some(P::GoTo(S::ReviewPlan)));
-    assert_eq!(S::primary_action(S::ReviewPlan, false, f, None), Some(P::GoTo(S::InProgress)));
-    assert_eq!(S::primary_action(S::InProgress, false, f, None), Some(P::GoTo(S::ReviewResult)));
-    assert_eq!(S::primary_action(S::InProgress, true, f, None), Some(P::GoTo(S::UserReview)));
-    assert_eq!(S::primary_action(S::InProgress, false, Depth::Lite, None), Some(P::GoTo(S::UserReview)));
-    assert_eq!(S::primary_action(S::ReviewResult, false, Depth::Lite, None), None);
+    assert_eq!(
+        S::primary_action(S::Draft, false, f, None),
+        Some(P::GoTo(S::Analys))
+    );
+    assert_eq!(
+        S::primary_action(S::Analys, false, f, None),
+        Some(P::GoTo(S::ReviewAnalys))
+    );
+    assert_eq!(
+        S::primary_action(S::ReviewAnalys, false, f, None),
+        Some(P::GoTo(S::Todo))
+    );
+    assert_eq!(
+        S::primary_action(S::Todo, false, f, None),
+        Some(P::GoTo(S::Design))
+    );
+    assert_eq!(
+        S::primary_action(S::Todo, true, f, None),
+        Some(P::GoTo(S::InProgress))
+    );
+    assert_eq!(
+        S::primary_action(S::Todo, false, Depth::Fast, None),
+        Some(P::GoTo(S::InProgress))
+    );
+    assert_eq!(
+        S::primary_action(S::Wait, false, f, None),
+        Some(P::GoTo(S::Todo))
+    );
+    assert_eq!(
+        S::primary_action(S::Design, false, f, None),
+        Some(P::GoTo(S::ReviewPlan))
+    );
+    assert_eq!(
+        S::primary_action(S::ReviewPlan, false, f, None),
+        Some(P::GoTo(S::InProgress))
+    );
+    assert_eq!(
+        S::primary_action(S::InProgress, false, f, None),
+        Some(P::GoTo(S::ReviewResult))
+    );
+    assert_eq!(
+        S::primary_action(S::InProgress, true, f, None),
+        Some(P::GoTo(S::UserReview))
+    );
+    assert_eq!(
+        S::primary_action(S::InProgress, false, Depth::Lite, None),
+        Some(P::GoTo(S::UserReview))
+    );
+    assert_eq!(
+        S::primary_action(S::ReviewResult, false, Depth::Lite, None),
+        None
+    );
     assert_eq!(S::primary_action(S::ReviewResult, false, f, None), None);
-    assert_eq!(S::primary_action(S::Testing, false, f, None), Some(P::GoTo(S::UserReview)));
-    assert_eq!(S::primary_action(S::ReviewTesting, false, f, None), Some(P::GoTo(S::UserReview)));
-    assert_eq!(S::primary_action(S::UserReview, false, f, None), Some(P::Close));
-    assert_eq!(S::primary_action(S::NeedsAttention, false, f, Some(S::Testing)), Some(P::GoTo(S::Testing)));
-    assert_eq!(S::primary_action(S::NeedsAttention, false, f, None), Some(P::ResumePicker));
-    assert_eq!(S::primary_action(S::NeedsAttention, false, f, Some(S::Done)), Some(P::ResumePicker));
+    assert_eq!(
+        S::primary_action(S::Testing, false, f, None),
+        Some(P::GoTo(S::UserReview))
+    );
+    assert_eq!(
+        S::primary_action(S::ReviewTesting, false, f, None),
+        Some(P::GoTo(S::UserReview))
+    );
+    assert_eq!(
+        S::primary_action(S::UserReview, false, f, None),
+        Some(P::Close)
+    );
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, false, f, Some(S::Testing)),
+        Some(P::GoTo(S::Testing))
+    );
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, false, f, None),
+        Some(P::ResumePicker)
+    );
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, false, f, Some(S::Done)),
+        Some(P::ResumePicker)
+    );
     assert_eq!(S::primary_action(S::Done, false, f, None), None);
     assert_eq!(S::primary_action(S::Deleted, false, f, None), None);
 }
@@ -282,13 +487,47 @@ fn names_roundtrip_and_guards() {
         result_empty: true,
     };
     assert!(S::silent_close_refused(probe));
-    assert!(!S::silent_close_refused(SilentCloseProbe { has_branch: true, ..probe }));
-    assert!(!S::silent_close_refused(SilentCloseProbe { reason_present: true, ..probe }));
-    assert!(!S::silent_close_refused(SilentCloseProbe { current: S::Done, ..probe }));
+    assert!(!S::silent_close_refused(SilentCloseProbe {
+        has_branch: true,
+        ..probe
+    }));
+    assert!(!S::silent_close_refused(SilentCloseProbe {
+        reason_present: true,
+        ..probe
+    }));
+    assert!(!S::silent_close_refused(SilentCloseProbe {
+        current: S::Done,
+        ..probe
+    }));
     // предохранитель Review
-    assert!(S::review_entry_refused(S::UserReview, S::Testing, true, false));
-    assert!(!S::review_entry_refused(S::UserReview, S::Testing, true, true));
-    assert!(!S::review_entry_refused(S::UserReview, S::Testing, false, false));
-    assert!(!S::review_entry_refused(S::UserReview, S::UserReview, true, false));
-    assert!(!S::review_entry_refused(S::InProgress, S::Testing, true, false));
+    assert!(S::review_entry_refused(
+        S::UserReview,
+        S::Testing,
+        true,
+        false
+    ));
+    assert!(!S::review_entry_refused(
+        S::UserReview,
+        S::Testing,
+        true,
+        true
+    ));
+    assert!(!S::review_entry_refused(
+        S::UserReview,
+        S::Testing,
+        false,
+        false
+    ));
+    assert!(!S::review_entry_refused(
+        S::UserReview,
+        S::UserReview,
+        true,
+        false
+    ));
+    assert!(!S::review_entry_refused(
+        S::InProgress,
+        S::Testing,
+        true,
+        false
+    ));
 }

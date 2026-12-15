@@ -81,9 +81,6 @@ impl Status {
     /// Строгий парсинг: имя из `names()` варианта, иначе None.
     pub fn parse_strict(raw: &str) -> Option<Status> {
         let raw = raw.trim();
-        Self::ALL
-            .into_iter()
-            .find(|s| s.names().contains(&raw))
+        Self::ALL.into_iter().find(|s| s.names().contains(&raw))
     }
-
 }

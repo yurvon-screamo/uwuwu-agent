@@ -64,8 +64,14 @@ impl Status {
                 | (S::Wait, S::Todo | S::Analys)
                 | (S::Design, S::ReviewPlan | S::InProgress | S::NeedsAttention)
                 | (S::ReviewPlan, S::Design | S::InProgress | S::NeedsAttention)
-                | (S::InProgress, S::ReviewResult | S::Testing | S::NeedsAttention)
-                | (S::ReviewResult, S::InProgress | S::Testing | S::NeedsAttention)
+                | (
+                    S::InProgress,
+                    S::ReviewResult | S::Testing | S::NeedsAttention
+                )
+                | (
+                    S::ReviewResult,
+                    S::InProgress | S::Testing | S::NeedsAttention
+                )
                 | (
                     S::Testing,
                     S::UserReview | S::ReviewTesting | S::InProgress | S::NeedsAttention

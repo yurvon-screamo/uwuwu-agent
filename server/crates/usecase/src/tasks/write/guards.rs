@@ -306,7 +306,14 @@ mod tests {
         );
         // #2608: дверь NA→UserReview — без окна и без ответа, при любом prev
         assert_eq!(
-            canon_verdict(S::NeedsAttention, S::UserReview, false, full, None, Some(S::Testing)),
+            canon_verdict(
+                S::NeedsAttention,
+                S::UserReview,
+                false,
+                full,
+                None,
+                Some(S::Testing)
+            ),
             Some(false),
             "NA→Review — агентская дверь без причины"
         );

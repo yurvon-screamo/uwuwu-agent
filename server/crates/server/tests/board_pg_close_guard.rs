@@ -28,9 +28,7 @@ impl Clock for FixedClock {
     }
 }
 
-fn writer(
-    board: &board::PostgresBoard,
-) -> TaskWriteUseCase {
+fn writer(board: &board::PostgresBoard) -> TaskWriteUseCase {
     let shared = Arc::new(same_pool_board(board));
     TaskWriteUseCase {
         board: shared.clone(),
@@ -105,7 +103,9 @@ async fn close_guard_covers_override_done() {
         )
         .await
         .expect("arrange result");
-    w.close(n, false).await.expect("close с результатом проходит");
+    w.close(n, false)
+        .await
+        .expect("close с результатом проходит");
     assert_eq!(
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::Done)

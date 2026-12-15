@@ -1059,15 +1059,26 @@ mod tests {
         let mut t = Task::new(9, "t".into(), S::InProgress);
         assert!(t.transition(S::ReviewResult).is_ok());
         assert!(t.transition(S::Done).is_err());
-        assert_eq!(t.status(), S::ReviewResult, "запрещённый переход не мутировал");
-        assert!(t.transition(S::Testing).is_ok(), "ReviewResult → Testing в базе");
+        assert_eq!(
+            t.status(),
+            S::ReviewResult,
+            "запрещённый переход не мутировал"
+        );
+        assert!(
+            t.transition(S::Testing).is_ok(),
+            "ReviewResult → Testing в базе"
+        );
     }
 
     #[test]
     fn draft_has_no_stage_slot_or_cup_slot() {
         let draft = Task::new(11, "черновик агента".into(), Status::Draft);
         assert_eq!(draft.stage_slot(), None, "у драфта нет сессионного слота");
-        assert_eq!(draft.stage_needs_spawn(), None, "фабрика не спавнит по драфту");
+        assert_eq!(
+            draft.stage_needs_spawn(),
+            None,
+            "фабрика не спавнит по драфту"
+        );
         assert!(!draft.status().is_active(), "драфт не держит слот CUP");
     }
 
@@ -1076,12 +1087,42 @@ mod tests {
         use Status as S;
         // direct-ребро (#1357): In Progress → Review только с флагом,
         // а с #2608 — ещё и короткой глубине (Low-сценарий lite/fast).
-        assert!(S::can_transition_with(S::InProgress, S::UserReview, true, Depth::Full));
-        assert!(!S::can_transition_with(S::InProgress, S::UserReview, false, Depth::Full));
-        assert!(S::can_transition_with(S::InProgress, S::UserReview, false, Depth::Lite));
-        assert!(S::can_transition_with(S::InProgress, S::UserReview, false, Depth::Fast));
-        assert!(!S::can_transition_with(S::InProgress, S::Done, true, Depth::Full));
-        assert!(!S::can_transition_with(S::Analys, S::UserReview, true, Depth::Full));
+        assert!(S::can_transition_with(
+            S::InProgress,
+            S::UserReview,
+            true,
+            Depth::Full
+        ));
+        assert!(!S::can_transition_with(
+            S::InProgress,
+            S::UserReview,
+            false,
+            Depth::Full
+        ));
+        assert!(S::can_transition_with(
+            S::InProgress,
+            S::UserReview,
+            false,
+            Depth::Lite
+        ));
+        assert!(S::can_transition_with(
+            S::InProgress,
+            S::UserReview,
+            false,
+            Depth::Fast
+        ));
+        assert!(!S::can_transition_with(
+            S::InProgress,
+            S::Done,
+            true,
+            Depth::Full
+        ));
+        assert!(!S::can_transition_with(
+            S::Analys,
+            S::UserReview,
+            true,
+            Depth::Full
+        ));
         let mut t = Task::new(7, "direct-строка".into(), S::InProgress);
         assert!(!t.direct(), "по умолчанию строка не direct");
         assert!(t.transition(S::UserReview).is_err());
@@ -1096,16 +1137,61 @@ mod tests {
         // #2163/#2608: укороченная глубина закрывает тест-контур и
         // открывает выходы в Review; дизайн-стадии запрещены Direct/Fast.
         for depth in [Depth::Lite, Depth::Fast] {
-            assert!(S::can_transition_with(S::ReviewResult, S::UserReview, false, depth));
-            assert!(S::can_transition_with(S::ReviewResult, S::NeedsAttention, false, depth));
-            assert!(!S::can_transition_with(S::InProgress, S::Testing, false, depth));
-            assert!(!S::can_transition_with(S::ReviewResult, S::Testing, false, depth));
-            assert!(!S::can_transition_with(S::InProgress, S::Done, false, depth));
-            assert!(S::can_transition_with(S::ReviewResult, S::InProgress, false, depth));
+            assert!(S::can_transition_with(
+                S::ReviewResult,
+                S::UserReview,
+                false,
+                depth
+            ));
+            assert!(S::can_transition_with(
+                S::ReviewResult,
+                S::NeedsAttention,
+                false,
+                depth
+            ));
+            assert!(!S::can_transition_with(
+                S::InProgress,
+                S::Testing,
+                false,
+                depth
+            ));
+            assert!(!S::can_transition_with(
+                S::ReviewResult,
+                S::Testing,
+                false,
+                depth
+            ));
+            assert!(!S::can_transition_with(
+                S::InProgress,
+                S::Done,
+                false,
+                depth
+            ));
+            assert!(S::can_transition_with(
+                S::ReviewResult,
+                S::InProgress,
+                false,
+                depth
+            ));
         }
-        assert!(S::can_transition_with(S::InProgress, S::Testing, false, Depth::Full));
-        assert!(S::can_transition_with(S::ReviewResult, S::Testing, false, Depth::Full));
-        assert!(!S::can_transition_with(S::ReviewResult, S::UserReview, false, Depth::Full));
+        assert!(S::can_transition_with(
+            S::InProgress,
+            S::Testing,
+            false,
+            Depth::Full
+        ));
+        assert!(S::can_transition_with(
+            S::ReviewResult,
+            S::Testing,
+            false,
+            Depth::Full
+        ));
+        assert!(!S::can_transition_with(
+            S::ReviewResult,
+            S::UserReview,
+            false,
+            Depth::Full
+        ));
         let mut t = Task::new(7, "полная строка".into(), S::InProgress);
         assert_eq!(t.depth(), Depth::Full, "дефолт глубины — Полный");
         assert!(t.transition(S::Testing).is_ok(), "Full — канон");
@@ -1116,7 +1202,11 @@ mod tests {
         t.transition(S::ReviewResult).expect("канонный ход");
         assert!(t.transition(S::UserReview).is_ok());
         assert_eq!(t.status(), S::UserReview);
-        for (direct, depth) in [(false, Depth::Fast), (true, Depth::Full), (true, Depth::Lite)] {
+        for (direct, depth) in [
+            (false, Depth::Fast),
+            (true, Depth::Full),
+            (true, Depth::Lite),
+        ] {
             for to in [S::Design, S::ReviewPlan] {
                 assert!(
                     !S::can_transition_with(S::Todo, to, direct, depth),
@@ -1124,8 +1214,18 @@ mod tests {
                 );
             }
         }
-        assert!(S::can_transition_with(S::Todo, S::Design, false, Depth::Lite));
-        assert!(S::can_transition_with(S::Design, S::Design, true, Depth::Fast));
+        assert!(S::can_transition_with(
+            S::Todo,
+            S::Design,
+            false,
+            Depth::Lite
+        ));
+        assert!(S::can_transition_with(
+            S::Design,
+            S::Design,
+            true,
+            Depth::Fast
+        ));
         assert_eq!(Depth::from_fact_track(true), Depth::Fast);
         assert_eq!(Depth::from_fact_track(false), Depth::Full);
         assert!(Depth::Lite.is_short() && Depth::Fast.is_short() && !Depth::Full.is_short());
