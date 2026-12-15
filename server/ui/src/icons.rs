@@ -792,11 +792,7 @@ pub fn send_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: b
     let (fg, fill, border_c) = if enabled {
         (theme::ON_MINT, theme::MINT, theme::MINT)
     } else {
-        (
-            theme::TEXT_DIM,
-            theme::alpha(theme::SURFACE_HIGHEST, 200),
-            theme::BORDER,
-        )
+        (theme::TEXT_DIM, theme::SURFACE_HIGHEST, theme::BORDER)
     };
     let p = ui.painter();
     p.rect(
@@ -866,11 +862,7 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let (fg, fill, border_c) = if enabled {
         (theme::ON_ERROR, theme::ERROR, theme::ERROR)
     } else {
-        (
-            theme::TEXT_DIM,
-            theme::alpha(theme::SURFACE_HIGHEST, 160),
-            theme::BORDER,
-        )
+        (theme::TEXT_DIM, theme::SURFACE_HIGHEST, theme::BORDER)
     };
     let p = ui.painter();
     p.rect(
@@ -910,15 +902,11 @@ pub fn danger_outline_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let (fg, fill, border_c) = if enabled {
         (
             theme::ERROR,
-            theme::alpha(theme::ERROR, 38),
-            theme::alpha(theme::ERROR, 128),
+            theme::alpha(theme::ERROR, 64),
+            theme::alpha(theme::ERROR, 190),
         )
     } else {
-        (
-            theme::TEXT_DIM,
-            theme::alpha(theme::SURFACE_HIGHEST, 160),
-            theme::BORDER,
-        )
+        (theme::TEXT_DIM, theme::SURFACE_HIGHEST, theme::BORDER)
     };
     let p = ui.painter();
     p.rect(

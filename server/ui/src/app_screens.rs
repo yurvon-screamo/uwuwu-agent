@@ -184,8 +184,10 @@ impl App {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     egui::Frame::new()
-                        .fill(theme::alpha(theme::ERROR, 20))
-                        .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 110)))
+                        // Заливка плотнее (#2598): прежние 20/110
+                        // читались прозрачным пятном на форме.
+                        .fill(theme::alpha(theme::ERROR, 64))
+                        .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 190)))
                         .corner_radius(egui::CornerRadius::same(3))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
@@ -484,7 +486,11 @@ impl App {
         egui::Panel::top("projects_top")
             .frame(
                 egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_LOW, 217))
+                    // Непрозрачная заливка (#2598, слово владельца):
+                    // альфа 217 поверх того же тёмного фона читалась
+                    // как прозрачная шапка; backdrop-blur эталона в
+                    // egui нет — непрозрачный токен ближайший аналог.
+                    .fill(theme::SURFACE_LOW)
                     .inner_margin(egui::Margin::symmetric(
                         if narrow { 16 } else { 24 },
                         if narrow { 10 } else { 11 },
@@ -715,8 +721,10 @@ impl App {
         egui::Panel::top("error_banner")
             .frame(
                 egui::Frame::new()
-                    .fill(theme::alpha(theme::ERROR, 26))
-                    .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 120)))
+                    // Заливка плотнее (#2598): прежние 26/120 на
+                    // всю ширину читались прозрачной полосой.
+                    .fill(theme::alpha(theme::ERROR, 64))
+                    .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 190)))
                     .inner_margin(egui::Margin::symmetric(16, 8)),
             )
             .show(ui, |ui| {
@@ -871,7 +879,7 @@ impl App {
     fn projects_empty(&self, ui: &mut egui::Ui) {
         ui.add_space(24.0);
         egui::Frame::new()
-            .fill(theme::alpha(crate::theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::symmetric(24, 72))
@@ -884,7 +892,7 @@ impl App {
                     painter.rect_filled(
                         rect,
                         egui::CornerRadius::same(4),
-                        theme::alpha(crate::theme::SURFACE_HIGH, 150),
+                        theme::SURFACE_HIGH,
                     );
                     painter.rect_stroke(
                         rect,

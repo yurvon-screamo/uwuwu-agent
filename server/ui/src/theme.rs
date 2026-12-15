@@ -61,7 +61,9 @@ pub fn pill(fg: Color32) -> Pill {
 pub fn pill_dim() -> Pill {
     Pill {
         fg: TEXT_DIM,
-        bg: alpha(SURFACE_HIGHEST, 120),
+        // Плотнее (#2598): прежние 120 на тёмном фоне растворяли
+        // нейтральные чипы (счётчики, «Низкий» приоритет) в фон.
+        bg: alpha(SURFACE_HIGHEST, 210),
         border: alpha(BORDER, 255),
     }
 }

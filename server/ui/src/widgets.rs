@@ -585,7 +585,7 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
     };
     let caption = percent_decode_display(&caption);
     egui::Frame::new()
-        .fill(theme::alpha(theme::SURFACE_LOW, 175))
+        .fill(theme::SURFACE_LOW)
         .stroke(Stroke::new(1.0, theme::BORDER))
         .corner_radius(CornerRadius::same(4))
         .inner_margin(Margin::same(8))
@@ -861,7 +861,7 @@ fn pill_wrapped(ui: &mut egui::Ui, text: &str, p: &Pill, max_w: f32) {
 /// Квадратный счётчик макета (рамка, моноширинная цифра).
 pub fn count_chip(ui: &mut egui::Ui, text: &str, fg: Color32) {
     egui::Frame::new()
-        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+        .fill(theme::SURFACE_HIGH)
         .stroke(Stroke::new(1.0, theme::BORDER))
         .corner_radius(CornerRadius::same(theme::RADIUS_TAG))
         .inner_margin(Margin::symmetric(6, 1))
@@ -1060,7 +1060,7 @@ fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
 /// в квадратном боксе, заголовок и подпись приглушённым текстом.
 pub fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, subtitle: &str) {
     egui::Frame::new()
-        .fill(theme::alpha(theme::SURFACE_LOW, 175))
+        .fill(theme::SURFACE_LOW)
         .stroke(Stroke::new(1.0, theme::BORDER))
         .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
         .inner_margin(Margin::same(24))
@@ -1074,7 +1074,7 @@ pub fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, subtitle: &str) 
                 painter.rect_filled(
                     rect,
                     CornerRadius::same(theme::RADIUS_CONTAINER),
-                    theme::alpha(theme::SURFACE_HIGH, 150),
+                    theme::SURFACE_HIGH,
                 );
                 painter.rect_stroke(
                     rect,
@@ -1157,7 +1157,7 @@ fn primary_button_enabled_sized(
         let (fill, fg) = if enabled {
             (theme::MINT, theme::ON_MINT)
         } else {
-            (theme::alpha(theme::SURFACE_HIGHEST, 200), theme::TEXT_DIM)
+            (theme::SURFACE_HIGHEST, theme::TEXT_DIM)
         };
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(min_w, 34.0), egui::Sense::click());
         let resp = resp.accessible_name(name.unwrap_or(text));
@@ -1182,7 +1182,7 @@ fn primary_button_enabled_sized(
         (theme::MINT, theme::ON_MINT, Stroke::NONE)
     } else {
         (
-            theme::alpha(theme::SURFACE_HIGHEST, 200),
+            theme::SURFACE_HIGHEST,
             theme::TEXT_DIM,
             Stroke::new(1.0, theme::BORDER),
         )
@@ -1224,7 +1224,7 @@ pub fn primary_button_named(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
 /// `name` — доступное имя, если видимый текст длиннее канонического (#2371).
 pub fn danger_button(ui: &mut egui::Ui, text: &str, name: Option<&str>) -> bool {
     let btn = egui::Button::new(RichText::new(text).strong().color(theme::ERROR))
-        .fill(theme::alpha(theme::ERROR, 24))
+        .fill(theme::alpha(theme::ERROR, 64))
         .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
         .corner_radius(CornerRadius::same(4))
         .min_size(egui::vec2(0.0, 34.0));
@@ -1445,7 +1445,7 @@ pub fn checkbox_row(
     name: &str,
 ) -> egui::Response {
     let shown = egui::Frame::new()
-        .fill(theme::alpha(theme::SURFACE_LOW, 190))
+        .fill(theme::SURFACE_LOW)
         .stroke(Stroke::new(1.0, theme::BORDER))
         .corner_radius(CornerRadius::same(theme::RADIUS_TAG))
         .inner_margin(egui::Margin::symmetric(12, 6))

@@ -136,7 +136,7 @@ impl App {
             // иконка типа, имя и «↓ Скачать» справа (размера у
             // производных ссылок нет — строка без него честнее).
             egui::Frame::new()
-                .fill(theme::alpha(theme::SURFACE, 200))
+                .fill(theme::SURFACE)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
                 .corner_radius(egui::CornerRadius::same(4))
                 .inner_margin(egui::Margin::symmetric(10, 8))
@@ -144,7 +144,7 @@ impl App {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         egui::Frame::new()
-                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .fill(theme::SURFACE_HIGH)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
                             .corner_radius(egui::CornerRadius::same(4))
                             .inner_margin(egui::Margin::same(6))

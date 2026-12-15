@@ -40,8 +40,8 @@ impl App {
         // рамка, поля кнопки меньше дефолтных (scoped-стиль, #2370).
         ui.scope(|ui| {
             let style = ui.style_mut();
-            style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::FIELD_BG, 235);
-            style.visuals.widgets.inactive.weak_bg_fill = theme::alpha(theme::FIELD_BG, 235);
+            style.visuals.widgets.inactive.bg_fill = theme::FIELD_BG;
+            style.visuals.widgets.inactive.weak_bg_fill = theme::FIELD_BG;
             // Открытый попап: у триггера активная мятная рамка (S3,
             // #2551 S2 — прежняя строка BORDER перекрывала её следом).
             style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(
@@ -185,7 +185,7 @@ impl App {
         // эталон держит текстовую кнопку (#2551 S2).
         if ui.ctx().viewport_rect().width() < 620.0 {
             let btn = egui::Button::new(RichText::new("←").color(theme::TEXT))
-                .fill(theme::alpha(theme::FIELD_BG, 235))
+                .fill(theme::FIELD_BG)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
                 .corner_radius(egui::CornerRadius::same(4))
                 .min_size(egui::vec2(34.0, 34.0));
@@ -198,7 +198,7 @@ impl App {
             return;
         }
         let btn = egui::Button::new(RichText::new("← Проекты").color(theme::TEXT))
-            .fill(theme::alpha(theme::FIELD_BG, 235))
+            .fill(theme::FIELD_BG)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4));
         // Доступное имя — прежнее «Проекты»: шаги кликают по нему.
@@ -286,7 +286,9 @@ impl App {
         egui::Panel::top("top")
             .frame(
                 egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_LOW, 217))
+                    // Непрозрачная заливка (#2598): альфа 217 поверх
+                    // того же тёмного фона читалась прозрачной шапкой.
+                    .fill(theme::SURFACE_LOW)
                     // Узкий экран (#2443): поля шапки уже, иначе второй
                     // этаж тулбара на 300pt не влезает.
                     .inner_margin(egui::Margin::symmetric(
