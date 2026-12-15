@@ -169,8 +169,10 @@ async fn limit_pause_holds_row_then_releases_when_window_drains() {
     let bad = Arc::new(AtomicU8::new(0)); // 401-ответы мока: нарушение контракта
     let quota_port = spawn_quota_mock(pct.clone(), bad.clone()).await;
     let quota_url = format!("http://127.0.0.1:{quota_port}");
+    // provider обязан совпасть с провайдером модели этапа (#2271 срез F):
+    // developer → flash → memory-фикстура test/flash-model (#2475).
     let quota_config = format!(
-        "[quota]\nbase_url = \"{quota_url}\"\npath = \"{QUOTA_PATH}\"\napi_key_env = \"{KEY_ENV_STR}\"\nprovider = \"opencode-go\"\n\n"
+        "[quota]\nbase_url = \"{quota_url}\"\npath = \"{QUOTA_PATH}\"\napi_key_env = \"{KEY_ENV_STR}\"\nprovider = \"test\"\n\n"
     );
     let stand = spawn_stand(
         &dir,

@@ -32,7 +32,9 @@ const PROJECT: &str = "stand";
 /// Доска стенда: дефолт конфига — «Задачи {project}» (config.rs); сид-тег
 /// обязан совпадать с именем доски, иначе строка невидима (#2434).
 const BOARD: &str = "Задачи stand";
-const MODEL: &str = "zai-coding-plan/glm-5.4#high";
+/// Модель рождения мастер-сессии: memory-фикстура сервера (#2475) —
+/// analyst-reviewer → common → test/common-model#high.
+const MODEL: &str = "test/common-model#high";
 
 /// Env мока волны (режим agent): общий харнес ставит plain/500 и
 /// MOCK_MCP_TOKEN выданным токеном сам — тест токен не трогает (#2273).
