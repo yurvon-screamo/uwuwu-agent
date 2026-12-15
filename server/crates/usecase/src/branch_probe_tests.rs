@@ -212,7 +212,10 @@ async fn unknown_branches_fail_closed() {
         .await
     {
         BranchDelivery::Unknown { reason } => {
-            assert!(reason.contains("create failed"), "причина названа: {reason}")
+            assert!(
+                reason.contains("create failed"),
+                "причина названа: {reason}"
+            )
         }
         other => panic!("create-fail — Unknown, получено {other:?}"),
     }
@@ -225,7 +228,10 @@ async fn unknown_branches_fail_closed() {
         BranchDelivery::Unknown { reason } => {
             assert!(reason.contains("shell failed"), "причина названа: {reason}");
             assert!(
-                fake.deleted.lock().expect("lock").contains(&"probe-session".to_string()),
+                fake.deleted
+                    .lock()
+                    .expect("lock")
+                    .contains(&"probe-session".to_string()),
                 "сессия снесена и при падении shell"
             );
         }
@@ -249,7 +255,10 @@ async fn unknown_branches_fail_closed() {
     }
     // нет контекста доски
     let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
-    match make_probe(fake.clone()).probe("Чужая доска", "work/task-1").await {
+    match make_probe(fake.clone())
+        .probe("Чужая доска", "work/task-1")
+        .await
+    {
         BranchDelivery::Unknown { reason } => {
             assert!(reason.contains("no delivery probe context"), "{reason}")
         }
@@ -275,9 +284,18 @@ async fn self_reap_deletes_only_stale_idle_probe_sessions() {
         FakeGateway::session("foreign-1", "env-gc Задачи uwuwu", NOW - 500_000, false),
     ];
     // предикат напрямую — все три ветки таблицы
-    assert!(!reapable(&fake.list[0], &title, NOW, stale_after), "busy не тронута");
-    assert!(!reapable(&fake.list[1], &title, NOW, stale_after), "свежая не тронута");
-    assert!(reapable(&fake.list[2], &title, NOW, stale_after), "старая idle сносится");
+    assert!(
+        !reapable(&fake.list[0], &title, NOW, stale_after),
+        "busy не тронута"
+    );
+    assert!(
+        !reapable(&fake.list[1], &title, NOW, stale_after),
+        "свежая не тронута"
+    );
+    assert!(
+        reapable(&fake.list[2], &title, NOW, stale_after),
+        "старая idle сносится"
+    );
 
     let fake = Arc::new(fake);
     let out = make_probe(fake.clone())
@@ -285,8 +303,17 @@ async fn self_reap_deletes_only_stale_idle_probe_sessions() {
         .await;
     assert_eq!(out, BranchDelivery::Delivered);
     let deleted = fake.deleted.lock().expect("lock");
-    assert!(deleted.contains(&"stale-1".to_string()), "утёкшая снесена: {deleted:?}");
+    assert!(
+        deleted.contains(&"stale-1".to_string()),
+        "утёкшая снесена: {deleted:?}"
+    );
     assert!(!deleted.contains(&"busy-1".to_string()), "busy не тронута");
-    assert!(!deleted.contains(&"fresh-1".to_string()), "свежая не тронута");
-    assert!(!deleted.contains(&"foreign-1".to_string()), "чужой титул не тронут");
+    assert!(
+        !deleted.contains(&"fresh-1".to_string()),
+        "свежая не тронута"
+    );
+    assert!(
+        !deleted.contains(&"foreign-1".to_string()),
+        "чужой титул не тронут"
+    );
 }

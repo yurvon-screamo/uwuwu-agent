@@ -6,11 +6,11 @@
 mod attachment_guard;
 mod attachment_meta;
 pub mod attachments;
-pub mod branch_probe;
 mod attachments_gc;
 mod attachments_link;
 mod attachments_write;
 pub mod blobs;
+pub mod branch_probe;
 pub mod compact;
 pub mod cron_journal;
 mod crons;
@@ -90,14 +90,13 @@ pub use pipeline::{
 };
 pub use ports::{
     AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, BranchDelivery,
-    BranchDeliveryProbe, Clock, CommentChannel,
-    CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
-    DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
-    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead,
-    MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, PostCheck, PostedComment,
-    PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
-    SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore,
-    TickStateStore, WikiRepo,
+    BranchDeliveryProbe, Clock, CommentChannel, CommentRef, CommentsWindow, CronRow, CronRunTrack,
+    CronStateStore, DeviceRoute, DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark,
+    FmMutator, IssueCommentDigest, IssueDigest, IssueFieldStore, IssueIndexSource, IssueView,
+    Liveness, MasterCiHead, MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark,
+    PostCheck, PostedComment, PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe,
+    QuotaSnapshot, RowRef, SessionInfo, SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo,
+    TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};

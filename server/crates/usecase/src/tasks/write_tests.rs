@@ -61,11 +61,7 @@ struct StubProbe {
 
 #[async_trait]
 impl crate::ports::BranchDeliveryProbe for StubProbe {
-    async fn probe(
-        &self,
-        board: &str,
-        branch: &str,
-    ) -> crate::ports::BranchDelivery {
+    async fn probe(&self, board: &str, branch: &str) -> crate::ports::BranchDelivery {
         self.calls
             .lock()
             .expect("stub probe calls")
@@ -186,10 +182,7 @@ impl TaskBoardRepo for FakeBoard {
         Ok(self.exists)
     }
 
-    fn delivery_probe(
-        &self,
-        _board: &str,
-    ) -> Option<Arc<dyn crate::ports::BranchDeliveryProbe>> {
+    fn delivery_probe(&self, _board: &str) -> Option<Arc<dyn crate::ports::BranchDeliveryProbe>> {
         self.probe_outcome.as_ref().map(|outcome| {
             Arc::new(StubProbe {
                 outcome: outcome.clone(),
@@ -2851,7 +2844,9 @@ async fn close_without_probe_wiring_fails_closed() {
 #[tokio::test]
 async fn close_delivered_branch_passes() {
     let (u, board) = delivery_writer(Some(crate::ports::BranchDelivery::Delivered));
-    u.close(2208, false).await.expect("доставленная ветка проходит");
+    u.close(2208, false)
+        .await
+        .expect("доставленная ветка проходит");
     assert_eq!(
         board.carrier.lock().expect("carrier").status,
         Status::Done,
@@ -2864,8 +2859,7 @@ async fn close_delivered_branch_passes() {
 #[tokio::test]
 async fn close_pull_form_passes_without_probe() {
     let (u, board) = delivery_writer(Some(undelivered()));
-    board.carrier.lock().expect("carrier").pr =
-        Some("https://github.com/o/r/pull/12".to_string());
+    board.carrier.lock().expect("carrier").pr = Some("https://github.com/o/r/pull/12".to_string());
     u.close(2208, false).await.expect("PR-форма проходит");
     assert!(
         board.probe_calls.lock().expect("calls").is_empty(),
@@ -2887,9 +2881,7 @@ async fn close_explained_passes_without_probe() {
     );
 
     let (u, board) = delivery_writer(Some(undelivered()));
-    u.close(2208, true)
-        .await
-        .expect("not_planned проходит");
+    u.close(2208, true).await.expect("not_planned проходит");
     assert!(
         board.probe_calls.lock().expect("calls").is_empty(),
         "проба не звалась на not_planned"

@@ -20,6 +20,7 @@ mod canon;
 mod classguard;
 mod comment;
 mod create;
+mod delivery_guard;
 mod edit;
 mod expectations;
 mod guards;
@@ -206,7 +207,10 @@ impl TaskWriteUseCase {
         }) {
             return Err(UsecaseError::Board(guards::close_refusal_text(number)));
         }
-        Ok(())
+        // Гейт доставки ветки (#2610): дальше того же чтения строки —
+        // молчаливое Done с недоставленной веткой запрещено даже при
+        // заполненной (не-PR) PR-ячейке, которой #2497 удовлетворяется.
+        self.guard_branch_delivery(board, number, &view).await
     }
 
     fn board_of(&self, project: &str) -> String {
