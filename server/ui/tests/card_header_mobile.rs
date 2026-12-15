@@ -149,3 +149,12 @@ fn desktop_in_progress_header_stays_one_row() {
         "на десктопе влезающий ряд обязан остаться одной строкой"
     );
 }
+
+/// #2608: кнопки черновика появляются из базы домена (Аналитика —
+/// залитая по primary_action, Пауза — обычная); ряд целиком внутри
+/// вьюпорта на мобильной ширине.
+#[test]
+fn mobile_draft_header_buttons_inside() {
+    let ui = card_ui(MOBILE, "Draft");
+    assert_buttons_inside(&ui, MOBILE, &["Аналитика", "Пауза", "Удалить"]);
+}

@@ -112,3 +112,120 @@ fn user_guide_journeys_and_images() {
         "проводник: снимков-доказательств не меньше восьми, нашлось {images}"
     );
 }
+
+/// Пин матрицы переходов (#2608, срез 6): размеченная таблица гайда
+/// («Из статуса | В статус | Кто ставит | Условие») сверяется с
+/// доменом — каждое ребро базы и overlay присутствует ровно один раз
+/// со своим контуром, лишних строк нет, ремонтные строки — ровно
+/// доменные предикаты. Удаление строки из гайда красит тест.
+#[test]
+fn user_guide_transition_matrix_matches_domain() {
+    use std::collections::HashSet;
+    use uwuwu_domain::{Depth, Status};
+
+    fn label(s: Status) -> &'static str {
+        match s {
+            Status::Draft => "Черновик",
+            Status::Analys => "Аналитика",
+            Status::ReviewAnalys => "Ревью аналитики",
+            Status::Todo => "К выполнению",
+            Status::Design => "Дизайн",
+            Status::ReviewPlan => "Ревью плана",
+            Status::InProgress => "В работе",
+            Status::ReviewResult => "Ревью кода",
+            Status::Testing => "Тестирование",
+            Status::ReviewTesting => "Ревью тестов",
+            Status::UserReview => "Проверка владельцем",
+            Status::Done => "Готово",
+            Status::NeedsAttention => "Требует внимания",
+            Status::Wait => "Пауза",
+            Status::Deleted => "Удалена",
+            Status::Empty => "",
+        }
+    }
+    const BUTTON: &str = "кнопка в карточке";
+    const AGENT: &str = "агент или система (кнопки нет)";
+    const REPAIR: &str = "ремонтное действие в карточке";
+
+    let text = guide_text();
+    let start = text
+        .find("#### Куда можно перейти из каждого статуса")
+        .expect("раздел матрицы в гайде");
+    let mut rows: Vec<(String, String, String)> = Vec::new();
+    for line in text[start..].lines().skip(1) {
+        let line = line.trim();
+        if !line.starts_with('|') {
+            if rows.is_empty() {
+                continue;
+            }
+            break;
+        }
+        let cells: Vec<&str> = line.split('|').map(|c| c.trim()).collect();
+        if cells.len() < 5 || cells[1] == "Из статуса" || cells[1].starts_with("---") {
+            continue;
+        }
+        rows.push((
+            cells[1].to_string(),
+            cells[2].to_string(),
+            cells[3].to_string(),
+        ));
+    }
+    assert!(!rows.is_empty(), "таблица матрицы не разобрана");
+
+    let mut expected: HashSet<(String, String, String)> = HashSet::new();
+    for from in Status::ALL {
+        for to in Status::ALL {
+            if from == to {
+                continue;
+            }
+            if Status::can_transition_with(from, to, false, Depth::Full) {
+                let contour = if to == Status::NeedsAttention {
+                    AGENT
+                } else {
+                    BUTTON
+                };
+                expected.insert((label(from).into(), label(to).into(), contour.into()));
+            }
+        }
+    }
+    for (from, to) in [
+        (Status::Todo, Status::InProgress),
+        (Status::InProgress, Status::UserReview),
+        (Status::ReviewResult, Status::UserReview),
+    ] {
+        assert!(Status::can_transition_with(from, to, true, Depth::Full));
+        expected.insert((label(from).into(), label(to).into(), BUTTON.into()));
+    }
+    let mut specials: HashSet<(String, String, String)> = HashSet::new();
+    let repair = |from: &str, to: &str, set: &mut HashSet<(String, String, String)>| {
+        set.insert((from.into(), to.into(), REPAIR.into()));
+    };
+    specials.insert((
+        label(Status::NeedsAttention).into(),
+        "Стадия-источник".into(),
+        BUTTON.into(),
+    ));
+    repair("Любой статус, кроме «Удалена»", label(Status::Deleted), &mut specials);
+    for from in Status::ALL {
+        if Status::can_close(from) {
+            repair(label(from), label(Status::Done), &mut specials);
+        }
+    }
+    repair(label(Status::Done), label(Status::InProgress), &mut specials);
+    repair(label(Status::Deleted), "Прежний статус", &mut specials);
+    repair(label(Status::Deleted), label(Status::Todo), &mut specials);
+    assert!(Status::can_reopen(Status::Done, true));
+    assert!(Status::can_restore(Status::Deleted, Status::Todo, None));
+
+    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+    for row in &rows {
+        assert!(
+            expected.contains(row) || specials.contains(row),
+            "строка гайда вне доменной матрицы: {row:?}"
+        );
+        assert!(seen.insert(row.clone()), "дубль строки матрицы: {row:?}");
+    }
+    for want in expected.iter().chain(specials.iter()) {
+        assert!(seen.contains(want), "в гайде нет строки матрицы: {want:?}");
+    }
+}
