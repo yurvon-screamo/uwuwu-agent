@@ -63,15 +63,15 @@ fn analyst_def_pins_belonging_check_step() {
     );
 }
 
-/// uwuwu#2317: клауза строки каталога у аналитика — док и его строка
-/// доменного каталога одной записью; `docs_write` каталоги не ведёт.
+/// uwuwu#2600: у аналитика каталогов нет — клауза запрета пересоздания
+/// доменных каталогов вместо строки каталога #2317.
 #[test]
-fn analyst_def_pins_catalog_row_clause_2317() {
+fn analyst_def_pins_no_catalog_clause_2600() {
     let analyst = agent_doc("analyst");
     assert_clauses(
         &analyst,
         "analyst",
-        &["a new, renamed or deleted doc gets its domain-catalog row in the same pass (uwuwu#2317); `docs_write` does not maintain catalogs"],
+        &["the wiki has no domain catalogs since 2026-12-15 (uwuwu#2600) — do not create `*-индекс` docs or catalog rows"],
     );
 }
 
@@ -119,31 +119,18 @@ fn dreamer_def_pins_clauses_migrated_from_rust_prompts() {
     );
 }
 
-/// uwuwu#2317: клауза строки каталога у дримера (разделы 4 и 5) —
-/// запись дока и строка каталога одним проходом, резолв после записи.
+/// uwuwu#2600: у дримера каталогов нет (разделы 4 и 5) — запрет
+/// пересоздания вместо строки каталога и процедуры резолва #2317.
 #[test]
-fn dreamer_def_pins_catalog_row_clause_2317() {
+fn dreamer_def_pins_no_catalog_clause_2600() {
     let dreamer = agent_doc("dreamer");
     assert_clauses(
         &dreamer,
         "dreamer",
         &[
-            "**catalog row with the doc (uwuwu#2317)** — every `uwuwu_docs_write` that creates, renames or deletes a wiki doc does the domain-catalog row in the same pass",
-            "A newly created article gets its domain-catalog row in the same pass (section 4, «catalog row with the doc»)",
+            "**no wiki catalogs (uwuwu#2600)** — the domain catalogs (`*-индекс` / `Experience/_index`) were deleted by the owner's order of 2026-12-15; a doc needs no catalog row: agents find docs by search and `docs_ls`, humans by the UI sidebar. Do not recreate catalogs;",
+            "A newly created article needs no catalog row — the wiki catalogs were deleted 2026-12-15 (uwuwu#2600).",
         ],
-    );
-}
-
-/// uwuwu#2317 (tester): нормализационная половина клаузы у дримера —
-/// перечитать строку каталога и подтвердить резолв после записи; без неё
-/// пин выше держит заголовок буллета, но не процедуру проверки ссылки.
-#[test]
-fn dreamer_def_pins_catalog_row_normalization_clause_2317() {
-    let dreamer = agent_doc("dreamer");
-    assert_clauses(
-        &dreamer,
-        "dreamer",
-        &["After writing, re-read the catalog row and confirm the normalized link resolves (strip `<>`, cut the literal `#` fragment before percent-decoding, drop `.md`, resolve `./`/`../` from the catalog file; a literal `#` in a filename is encoded as `%23`)"],
     );
 }
 
@@ -252,15 +239,15 @@ fn developer_def_pins_low_only_short_depth_route() {
     );
 }
 
-/// uwuwu#2317: клауза строки каталога у дева для docs-only финиша —
-/// правки каталогов перечисляются в отчёте по слагам.
+/// uwuwu#2600: у дева для docs-only финиша каталогов нет — правки вики
+/// перечисляются в отчёте по слагам, каталоги не трогаются.
 #[test]
-fn developer_def_pins_catalog_row_clause_2317() {
+fn developer_def_pins_no_catalog_clause_2600() {
     let developer = agent_doc("developer");
     assert_clauses(
         &developer,
         "developer",
-        &["A docs-only finish that creates, renames or deletes wiki docs updates the domain-catalog row in the same pass (uwuwu#2317) — `docs_write` does not maintain catalogs; the catalog edits are listed by slug in the report"],
+        &["Wiki docs have no domain-catalog rows since 2026-12-15 (uwuwu#2600): a docs-only finish does not touch any `*-индекс` catalog and lists the edited wiki slugs in the report."],
     );
 }
 

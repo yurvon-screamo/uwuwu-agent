@@ -117,7 +117,8 @@ impl PostgresBoard {
             &format!("{{\"status\":{:?}}}", name),
         )
         .await?;
-        self.commit_wake(tx).await?;
+        let analys = matches!(status, Status::Analys | Status::ReviewAnalys);
+        self.commit_wake_analys(tx, analys).await?;
         Ok(StatusDelivery::Confirmed {
             actual: name.to_string(),
         })

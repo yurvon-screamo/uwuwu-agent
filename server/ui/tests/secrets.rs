@@ -93,7 +93,7 @@ fn create_modal_sends_put_with_value_and_description() {
     ui.inject(Msg::Done(Ok(serde_json::json!({ "ok": true }))));
     ui.settle();
     assert!(
-        !ui.has_label_contains("НАЗВАНИЕ"),
+        !ui.has_label_contains("Название"),
         "Done(Ok) закрыл модалку создания"
     );
     assert!(
@@ -251,5 +251,52 @@ fn create_failure_keeps_modal_and_input() {
     ui.settle();
     assert!(ui.has_label_contains("плохой ключ"), "ошибка в модалке");
     assert!(ui.has_value("typed-value-2"), "ввод значения цел");
-    assert!(ui.has_label_contains("НАЗВАНИЕ"), "модалка открыта");
+    // Подписи модалки — обычный регистр эталона (#2551 S6).
+    assert!(ui.has_label_contains("Название"), "модалка открыта");
+}
+
+/// #2595: правка без тоггла «Заменить значение» поле значения не
+/// показывает и value на провод не шлёт; с тогглом — шлёт введённое.
+#[test]
+fn edit_value_only_via_replace_toggle() {
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| {
+        app.debug_seed_secrets(secret_rows());
+        app.debug_open_secret(secret_rows()[0].clone());
+    });
+    ui.settle();
+    assert!(
+        ui.has_label_contains("не изменится"),
+        "подсказка неизменности видна"
+    );
+    ui.click_label("Сохранить");
+    let req = ui
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "PUT")
+        .expect("PUT правки без значения");
+    assert!(req.body.get("value").is_none(), "value не ушёл: {req:?}");
+
+    // Первое сохранение завершается Done(Ok) (модалка закрыта, pending
+    // снят) — правку открываем заново и только теперь включаем замену.
+    ui.inject(Msg::Done(Ok(serde_json::json!({ "ok": true }))));
+    ui.settle();
+    ui.clear_requests();
+    ui.seed(|app| app.debug_open_secret(secret_rows()[0].clone()));
+    ui.settle();
+    ui.click_label("Заменить значение");
+    ui.settle();
+    assert!(
+        ui.has_label_contains("перезапишет его новым"),
+        "предупреждение перезаписи видно"
+    );
+    ui.click_label("Показать значение");
+    ui.type_into("Значение", "brand-new-value");
+    ui.click_label("Сохранить");
+    let req = ui
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "PUT")
+        .expect("PUT замены значения");
+    assert_eq!(req.body["value"], "brand-new-value");
 }

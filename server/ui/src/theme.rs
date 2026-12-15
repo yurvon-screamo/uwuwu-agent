@@ -31,12 +31,14 @@ pub fn alpha(c: Color32, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
 }
 
-/// Радиусы макета (DESIGN.md v2.4.0): теги и поля — 3px, контейнеры
-/// и кнопки — 4px, модалки — 6px. `rounded-full` разрешён только
-/// орбам фона и точкам-индикаторам; пилюли — прямоугольные теги.
+/// Радиусы макета (DESIGN.md v2.4.0, #2551 S1): теги и поля — 3px
+/// (`rounded-sm`), контейнеры, кнопки и окна модалок — 4px
+/// (`rounded`; DESIGN.md: «модалки» в единой 3–4px геометрии, класс
+/// окна эталона — `rounded`). `rounded-full` разрешён только орбам
+/// фона и точкам-индикаторам; пилюли — прямоугольные теги.
 pub const RADIUS_TAG: u8 = 3;
 pub const RADIUS_CONTAINER: u8 = 4;
-pub const RADIUS_MODAL: u8 = 6;
+pub const RADIUS_MODAL: u8 = 4;
 
 /// Пилюля макета: тёмный тонированный фон + рамка в цвет акцента,
 /// текст тем же акцентом; форма — прямоугольный тег 3px.
@@ -59,7 +61,9 @@ pub fn pill(fg: Color32) -> Pill {
 pub fn pill_dim() -> Pill {
     Pill {
         fg: TEXT_DIM,
-        bg: alpha(SURFACE_HIGHEST, 120),
+        // Плотнее (#2598): прежние 120 на тёмном фоне растворяли
+        // нейтральные чипы (счётчики, «Низкий» приоритет) в фон.
+        bg: alpha(SURFACE_HIGHEST, 210),
         border: alpha(BORDER, 255),
     }
 }

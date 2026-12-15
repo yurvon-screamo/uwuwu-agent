@@ -130,6 +130,13 @@ impl TickUseCase {
         if prev.as_ref() == Some(&view.task_ref.status()) {
             return RowPreparation::Snapshot;
         }
+        // Гейт повторного тестирования (#2526) — до round_transition.
+        if self
+            .tester_gate_pass(view.board, prev, view.task_ref, effects.out)
+            .await
+        {
+            return RowPreparation::Skip;
+        }
         // Граница дева: детект считается один раз до стирания вердикта в
         // review_round_pass; хелпер перехода получает готовый признак.
         let boundary = self.sync_dev_boundary(view, prev).await;

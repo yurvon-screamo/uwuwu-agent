@@ -55,7 +55,8 @@ impl PostgresBoard {
             &format!("{{\"comment\":{}}}", id),
         )
         .await?;
-        self.commit_wake(tx).await?;
+        let analys = self.row_is_analys(&tx, number).await;
+        self.commit_wake_analys(tx, analys).await?;
         Ok(PostedComment {
             node_id,
             database_id: Some(id as u64),

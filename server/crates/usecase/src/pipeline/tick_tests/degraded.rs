@@ -57,6 +57,8 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),

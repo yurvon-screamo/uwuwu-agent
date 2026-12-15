@@ -410,6 +410,7 @@ impl App {
             name: String::new(),
             description: String::new(),
             value: String::new(),
+            replace_value: false,
             show_value: false,
             error: None,
         };

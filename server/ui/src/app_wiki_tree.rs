@@ -131,7 +131,8 @@ impl App {
         let frame = egui::Frame::new()
             .fill(fill)
             .corner_radius(egui::CornerRadius::same(3))
-            .inner_margin(egui::Margin::symmetric(4, 2))
+            // Высота активной плашки от края до края эталона (#2551 S7).
+            .inner_margin(egui::Margin::symmetric(6, 4))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {

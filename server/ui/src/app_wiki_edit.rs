@@ -253,31 +253,31 @@ impl App {
         let atts = crate::wiki_links::derived_attachments(&edit.body);
         let mut remove: Option<String> = None;
         for att in &atts {
-            // Карточка вложения с рамкой и превью-боксом (S9 #2508).
+            // Карточка вложения с рамкой (S9 #2508); картинка —
+            // карточка-превью эталона_docs_edit, не микро-строка
+            // 44×30 (#2551 S7).
             egui::Frame::new()
-                .fill(theme::alpha(theme::SURFACE, 200))
+                .fill(theme::SURFACE)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
                 .corner_radius(egui::CornerRadius::same(4))
                 .inner_margin(egui::Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         egui::Frame::new()
-                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .fill(theme::SURFACE_HIGH)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
                             .corner_radius(egui::CornerRadius::same(4))
                             .inner_margin(egui::Margin::same(6))
                             .show(ui, |ui| {
-                                // Превью картинки/иконка файла (#2531 S7)
-                                // вместо текстовых «[IMG]»-строк.
                                 if att.image {
                                     let url = crate::attach::absolute_url(&att.url);
                                     ui.add(
                                         egui::Image::from_uri(url)
-                                            .max_size(egui::vec2(44.0, 30.0))
+                                            .max_size(egui::vec2(280.0, 180.0))
                                             .maintain_aspect_ratio(true),
                                     );
                                 } else {
-                                    crate::icons::clip_icon(ui, 16.0, theme::SKY);
+                                    crate::icons::file_icon_colored(ui, 18.0, theme::SKY);
                                 }
                             });
                         ui.label(RichText::new(&att.name).color(theme::TEXT));

@@ -208,6 +208,8 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         });
         TickUseCase {
             board: board.clone(),
@@ -275,6 +277,8 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -423,6 +427,8 @@ async fn idle_sessions_do_not_hold_cup() {
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -863,6 +869,8 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: clock.clone(),
         state: Arc::new(MemState(Mutex::default())),

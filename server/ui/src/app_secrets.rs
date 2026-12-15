@@ -5,7 +5,7 @@
 use super::app::{App, Screen, SecretModal, SecretsLoad};
 use crate::api::SecretRow;
 use crate::app_secrets_rows::SecretAction;
-use crate::app_views::page_scroll;
+use crate::page::{self, page_scroll, PageHead};
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -22,60 +22,57 @@ impl App {
             });
     }
 
+    /// Рамка страницы (заголовок, действие, разделитель) не зависит от
+    /// состояния чтения — тело меняется под ней: загрузка, пусто, список;
+    /// ошибка чтения — баннер под шапкой приложения. Счётчик и действие
+    /// показываются по данным: действие скрыто у пустого списка (кнопка
+    /// живёт в карточке пустого состояния, #2551 S6).
     fn secrets_body(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(20.0);
+        let loaded = matches!(self.secrets_load, SecretsLoad::Loaded);
+        let count =
+            loaded.then(|| widgets::plural(self.secrets.len(), "секрет", "секрета", "секретов"));
+        let action =
+            (loaded && !self.secrets.is_empty()).then_some(("+ Новый секрет", "Новый секрет"));
+        let create = page::page_header(
+            ui,
+            PageHead {
+                title: "Секреты",
+                glitch: false,
+                count_text: count,
+                action,
+                eyebrow: None,
+            },
+        );
         match &self.secrets_load {
             SecretsLoad::Loading => {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            // Load-ошибка — баннер под топбаром, не инлайн-текст.
             SecretsLoad::Failed(_) => {}
             SecretsLoad::Loaded => {
-                let mut create = false;
-                let title = |ui: &mut egui::Ui| {
-                    ui.label(
-                        RichText::new("Секреты")
-                            .size(26.0)
-                            .strong()
-                            .color(theme::TEXT),
-                    );
-                    let count =
-                        widgets::plural(self.secrets.len(), "секрет", "секрета", "секретов");
-                    ui.label(RichText::new(count).color(theme::TEXT_DIM));
-                };
-                if ui.available_width() < 560.0 {
-                    ui.horizontal(|ui| title(ui));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        create =
-                            widgets::primary_button_named(ui, "+ Новый секрет", "Новый секрет");
-                    });
-                } else {
-                    ui.horizontal(|ui| {
-                        title(ui);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            create =
-                                widgets::primary_button_named(ui, "+ Новый секрет", "Новый секрет");
-                        });
-                    });
-                }
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(12.0);
                 if self.secrets.is_empty() {
-                    widgets::empty_state(
-                        ui,
-                        "◎",
-                        "Секретов пока нет",
-                        "Создайте первый секрет кнопкой выше.",
-                    );
+                    // Пустое состояние эталона (#2551 S6): одна
+                    // компактная плашка с приглушённой строкой.
+                    egui::Frame::new()
+                        .fill(theme::SURFACE_LOW)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(16, 18))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("В проекте пока нет секретов")
+                                        .color(theme::TEXT_DIM),
+                                );
+                            });
+                        });
                 } else {
                     self.secrets_list(ui);
                 }
-                if create {
-                    self.open_new_secret();
-                }
             }
+        }
+        if create {
+            self.open_new_secret();
         }
     }
 
@@ -101,8 +98,20 @@ impl App {
                 self.revealed.remove(&row.key);
             }
             SecretAction::Copy => {
+                // Копия у скрытого секрета одним нажатием (#2551-ревью):
+                // значение запрашивается reveal, а в буфер уходит
+                // сразу по приходу (on_secret_revealed), не вторым кликом.
                 if let Some(v) = self.revealed.get(&row.key).cloned() {
                     ui.ctx().copy_text(v);
+                } else {
+                    self.copy_after_reveal.insert(row.key.clone());
+                    if self.revealing.insert(row.key.clone()) {
+                        self.api.spawn_secret_reveal(
+                            self.tx(),
+                            self.project.clone(),
+                            row.key.clone(),
+                        );
+                    }
                 }
             }
             SecretAction::Edit => self.open_edit_secret(&row),
@@ -121,6 +130,7 @@ impl App {
             name: String::new(),
             description: String::new(),
             value: String::new(),
+            replace_value: false,
             show_value: false,
             error: None,
         };
@@ -133,6 +143,7 @@ impl App {
             name: row.key.clone(),
             description: row.description.clone().unwrap_or_default(),
             value: String::new(),
+            replace_value: false,
             show_value: false,
             error: None,
         };
@@ -188,6 +199,7 @@ impl App {
     /// до скрытия/сброса (решение 2 плана).
     pub(crate) fn on_secret_revealed(
         &mut self,
+        ctx: &egui::Context,
         project: &str,
         key: &str,
         result: Result<String, String>,
@@ -196,13 +208,20 @@ impl App {
         // Ответ проекта, ушедшего со сменой переключателя, не класть
         // в карту нового проекта под тем же ключом (ревью #2507).
         if project != self.project {
+            self.copy_after_reveal.remove(key);
             return;
         }
         match result {
             Ok(value) => {
+                // Клик «Копировать» до reveal: в буфер одним нажатием
+                // по приходу значения (#2551-ревью).
+                if self.copy_after_reveal.remove(key) {
+                    ctx.copy_text(value.clone());
+                }
                 self.revealed.insert(key.to_string(), value);
             }
             Err(e) => {
+                self.copy_after_reveal.remove(key);
                 if e.starts_with("HTTP 401") && self.screen != Screen::Login {
                     self.enter_login_on_401();
                 } else {
