@@ -50,16 +50,29 @@ impl Drop for TmpDir {
 }
 
 pub fn test_dir(prefix: &str) -> TmpDir {
-    let path = std::env::temp_dir().join(format!(
-        "oauth-{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&path).expect("oauth test dir");
-    TmpDir { path }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let mut last = std::path::PathBuf::new();
+    for _ in 0..100 {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        last = std::env::temp_dir().join(format!(
+            "oauth-{prefix}-{}-{}-{seq}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        match std::fs::create_dir(&last) {
+            Ok(()) => return TmpDir { path: last },
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("oauth test dir {}: {e}", last.display()),
+        }
+    }
+    panic!(
+        "oauth test dir: exhausted 100 attempts, last {}",
+        last.display()
+    );
 }
 
 fn tmpdir() -> TmpDir {
@@ -481,4 +494,37 @@ fn query_value(url: &str, name: &str) -> Option<String> {
         .filter_map(|p| p.split_once('='))
         .find(|(k, _)| *k == name)
         .map(|(_, v)| v.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_dir;
+    use std::collections::HashSet;
+    use std::sync::Barrier;
+
+    /// Пин #2657: параллельные test_dir с удержанными каталогами обязаны
+    /// давать различные пути — иначе два стенда делят oauth-tokens.redb.
+    #[test]
+    fn test_dir_paths_are_distinct_under_parallel_load() {
+        let barrier = std::sync::Arc::new(Barrier::new(16));
+        let handles: Vec<_> = (0..16)
+            .map(|_| {
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    let dirs: Vec<_> = (0..100).map(|_| test_dir("pin")).collect();
+                    barrier.wait();
+                    dirs
+                })
+            })
+            .collect();
+        let mut dirs = Vec::new();
+        for h in handles {
+            dirs.extend(h.join().expect("pin thread"));
+        }
+        assert_eq!(dirs.len(), 1600);
+        let paths: Vec<_> = dirs.iter().map(|d| d.path()).collect();
+        let distinct: HashSet<_> = paths.iter().collect();
+        assert_eq!(distinct.len(), paths.len(), "test_dir paths collide");
+        assert!(paths.iter().all(|p| p.exists()), "held dirs must exist");
+    }
 }
