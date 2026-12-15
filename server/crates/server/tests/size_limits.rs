@@ -8,7 +8,8 @@
 //! функции из макросов syn не видит — принятый остаток плана.
 //! Bash для driver-тестов (#2511): env `UWUWU_TEST_BASH`, иначе известные
 //! пути Git Bash на Windows, иначе bare `bash`; на Windows без пути —
-//! SKIP с причиной (видна при прогоне с `-- --nocapture`).
+//! SKIP с причиной (видна при прогоне с `-- --nocapture`). Локальная копия
+//! того же резолвера для task_env-тестов — #2561 (bin-крейт, common недоступен).
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};

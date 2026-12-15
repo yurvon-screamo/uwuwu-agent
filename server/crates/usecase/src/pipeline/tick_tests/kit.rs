@@ -803,15 +803,29 @@ pub(super) struct FakePrs {
     /// — зелёный Open без цели честно bounce-ит «no PR URL»; тесты
     /// веточной пробы ставят его после сборки фикстуры.
     pub(super) url: Mutex<Option<String>>,
+
+    /// HEAD ветки для гейта повторного тестирования (#2526): тесты
+    /// гейта правят между тиками («новый коммит» = новый sha).
+    pub(super) head_sha: Mutex<Option<String>>,
+
+    /// Режим Err пробы (#2526): гейт обязан трактовать Err как
+    /// неизвестный HEAD (fail-open), а не как отсутствие дельты.
+    pub(super) probe_fails: AtomicBool,
 }
 
 #[async_trait]
 impl PrGateway for FakePrs {
     async fn probe(&self, _r: &str, u: Option<&str>, _b: Option<&str>) -> UsecaseResult<PrProbe> {
         self.probes.lock().unwrap().push(u.map(str::to_string));
+        if self.probe_fails.load(Ordering::Relaxed) {
+            return Err(UsecaseError::PrTransient(
+                "probe недоступна (мок гейта #2526)".into(),
+            ));
+        }
         Ok(PrProbe {
             state: self.state,
             url: self.url.lock().unwrap().clone(),
+            head_sha: self.head_sha.lock().unwrap().clone(),
         })
     }
     async fn merge(&self, _r: &str, pr: &str) -> UsecaseResult<()> {
@@ -998,6 +1012,9 @@ pub(super) struct MemStateInner {
 
     /// (number, verdict) — отложенный вердикт статусной записи (#1837)
     pub(super) review_verdicts: Vec<(u64, Option<uwuwu_domain::ReviewVerdict>)>,
+
+    /// (number, head, holds) — fail-состояние гейта тестера (#2526)
+    pub(super) tester_fail: Vec<(u64, String, u32)>,
 
     /// (number, status, rounds) — цикл-гвард аналитики (#1135)
     pub(super) analys_loops: Vec<(u64, Status, u32)>,
@@ -1329,6 +1346,23 @@ impl TickStateStore for MemState {
         g.class_explained.retain(|num| *num != n);
         if explained {
             g.class_explained.push(n);
+        }
+    }
+    fn tester_fail_state(&self, _b: &str, n: u64) -> Option<(String, u32)> {
+        self.0
+            .lock()
+            .unwrap()
+            .tester_fail
+            .iter()
+            .rev()
+            .find(|(num, _, _)| *num == n)
+            .map(|(_, head, holds)| (head.clone(), *holds))
+    }
+    fn set_tester_fail_state(&self, _b: &str, n: u64, value: Option<(String, u32)>) {
+        let mut g = self.0.lock().unwrap();
+        g.tester_fail.retain(|(num, _, _)| *num != n);
+        if let Some((head, holds)) = value {
+            g.tester_fail.push((n, head, holds));
         }
     }
     fn master_ci_mark(&self, b: &str, repo: &str) -> Option<crate::ports::MasterCiMark> {

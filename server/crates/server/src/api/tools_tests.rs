@@ -6450,6 +6450,7 @@ impl uwuwu_usecase::PrGateway for PendingPrs {
         Ok(uwuwu_usecase::PrProbe {
             state: uwuwu_usecase::PrState::Pending,
             url: None,
+            head_sha: None,
         })
     }
 
@@ -6562,6 +6563,7 @@ impl uwuwu_usecase::PrGateway for ScriptedPrs {
         Ok(outcomes.pop_front().unwrap_or(uwuwu_usecase::PrProbe {
             state: uwuwu_usecase::PrState::Pending,
             url: None,
+            head_sha: None,
         }))
     }
 
@@ -6578,6 +6580,7 @@ fn pr_probe_open() -> uwuwu_usecase::PrProbe {
             base_fresh: true,
         },
         url: Some("https://github.com/o/r/pull/5".into()),
+        head_sha: None,
     }
 }
 
@@ -6640,6 +6643,7 @@ async fn pr_status_deferred_reset_beyond_budget_returns_immediately() {
             retry_after_secs: None,
         },
         url: None,
+        head_sha: None,
     }]);
     let (tools, number, calls) = hub_with_scripted_prs(fake).await;
 
@@ -6680,6 +6684,7 @@ async fn pr_status_deferred_reset_within_budget_sleeps_and_reprobes() {
                 retry_after_secs: None,
             },
             url: None,
+            head_sha: None,
         },
         pr_probe_open(),
     ]);
@@ -6718,6 +6723,7 @@ async fn pr_status_deferred_retry_after_within_budget_sleeps_and_reprobes() {
                 retry_after_secs: Some(1),
             },
             url: None,
+            head_sha: None,
         },
         pr_probe_open(),
     ]);
@@ -6752,6 +6758,7 @@ async fn pr_status_snapshot_pending_default_returns_without_wait_exhaustion() {
     let fake = ScriptedPrs::new(vec![uwuwu_usecase::PrProbe {
         state: uwuwu_usecase::PrState::Pending,
         url: None,
+        head_sha: None,
     }]);
     let (tools, number, calls) = hub_with_scripted_prs(fake).await;
 
