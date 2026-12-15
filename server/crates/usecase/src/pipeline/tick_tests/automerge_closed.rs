@@ -54,6 +54,7 @@ async fn automerge_reprobe_foreign_closed_second_tick_silent() {
                 PrState::Open {
                     mergeable: true,
                     ci_green: true,
+                    ci_verified: true,
                     base_fresh: true,
                 }
             } else {

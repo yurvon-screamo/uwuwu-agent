@@ -20,9 +20,9 @@
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 387
 "server/crates/server/src/api/test_support.rs" = 1039
-"server/crates/server/src/api/tools.rs" = 3567
+"server/crates/server/src/api/tools.rs" = 3613
 "server/crates/server/src/api/tools_pins_tests.rs" = 4900
-"server/crates/server/src/api/tools_tests.rs" = 6861
+"server/crates/server/src/api/tools_tests.rs" = 6862
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
@@ -48,13 +48,13 @@
 "server/crates/server/src/executor/opencode_tests.rs" = 1785
 "server/crates/server/src/gherr.rs" = 239
 "server/crates/server/src/gherr_tests.rs" = 376
-"server/crates/server/src/gitea.rs" = 340
-"server/crates/server/src/gitea_tests.rs" = 307
-"server/crates/server/src/github/prgate.rs" = 669
-"server/crates/server/src/github/prgate_tests.rs" = 802
+"server/crates/server/src/gitea.rs" = 526
+"server/crates/server/src/gitea_tests.rs" = 772
+"server/crates/server/src/github/prgate.rs" = 674
+"server/crates/server/src/github/prgate_tests.rs" = 821
 "server/crates/server/src/main.rs" = 1768
 "server/crates/server/src/mockhub.rs" = 2346
-"server/crates/server/src/prgate.rs" = 325
+"server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700
 "server/crates/server/src/search/pg_backend.rs" = 661
@@ -110,7 +110,7 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 320
 "server/crates/usecase/src/naming.rs" = 658
-"server/crates/usecase/src/pipeline/actions.rs" = 1592
+"server/crates/usecase/src/pipeline/actions.rs" = 1594
 "server/crates/usecase/src/pipeline/analyst.rs" = 424
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 339
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
@@ -130,7 +130,7 @@
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
 "server/crates/usecase/src/pipeline/tick/delivery.rs" = 259
 "server/crates/usecase/src/pipeline/tick/master_ci.rs" = 264
-"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1446
+"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1456
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 348
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1267
@@ -151,13 +151,13 @@
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1116
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1166
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1087
-"server/crates/usecase/src/pipeline/tick_tests/run.rs" = 825
-"server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 846
+"server/crates/usecase/src/pipeline/tick_tests/run.rs" = 826
+"server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 847
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1355
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1403
-"server/crates/usecase/src/ports.rs" = 1563
-"server/crates/usecase/src/pr_cache.rs" = 350
+"server/crates/usecase/src/ports.rs" = 1569
+"server/crates/usecase/src/pr_cache.rs" = 351
 "server/crates/usecase/src/router.rs" = 660
 "server/crates/usecase/src/router_tests.rs" = 949
 "server/crates/usecase/src/runtime_values_tests.rs" = 248
@@ -193,7 +193,7 @@ lines = 104
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 631
+lines = 634
 
 [[functions]]
 file = "server/crates/server/src/board/fields_store.rs"
@@ -205,7 +205,7 @@ lines = 146
 file = "server/crates/server/src/gitea.rs"
 name = "probe"
 ordinal = 1
-lines = 123
+lines = 141
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
@@ -247,7 +247,7 @@ lines = 123
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "automerge"
 ordinal = 1
-lines = 277
+lines = 279
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/actions.rs"

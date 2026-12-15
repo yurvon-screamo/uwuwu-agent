@@ -6651,6 +6651,7 @@ fn pr_probe_open() -> uwuwu_usecase::PrProbe {
         state: uwuwu_usecase::PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
         url: Some("https://github.com/o/r/pull/5".into()),
