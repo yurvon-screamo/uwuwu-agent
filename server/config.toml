@@ -201,6 +201,7 @@ presign_put_ttl_secs = 300
 put_sign_ttl_secs = 60
 asset_name_max_bytes = 120
 attachment_gc_ttl_secs = 604800
+public_base_url = "https://agent.uwuwu.net"
 
 [quota]
 base_url = "https://api.z.ai"
