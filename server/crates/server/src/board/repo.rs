@@ -98,8 +98,10 @@ impl TaskBoardRepo for PostgresBoard {
         number: u64,
         body: &str,
         channel: uwuwu_usecase::CommentChannel,
+        actor: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
-        self.w_post_comment_channel(number, body, channel).await
+        self.w_post_comment_channel(number, body, channel, actor)
+            .await
     }
 
     async fn comments_window_channel(

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# uwu-text-scan.test.sh — тест контракта scripts/uwu-text-scan.mjs (uwuwu#2316, вариант #2191-А).
+# uwu-text-scan.test.sh — тест контракта uwu-text-scan.mjs (uwuwu#2316, вариант #2191-А).
 #
 # Что пинит:
 #   1. Чистый текст → exit 0 и пустой вывод; файл и stdin дают тот же результат.
@@ -19,11 +19,13 @@
 #   9. Достройка тестера (uwuwu#2316): обратный стык латиница-кириллица,
 #      фенс с info-строкой, --strict через stdin, пустой вход, битый UTF-8
 #      (U+FFFD из декодирования), -h и лишний позиционный аргумент.
+#   10. Usage по argv[1] (uwuwu#2506): из чужого каталога подсказка содержит
+#       фактический путь запуска скрипта, а не относительную форму из корня репозитория.
 #   Счётчик итога гейтит каждый кейс: stdin-кейсы идут через run_stdin
 #   напрямую (не пайплайном в фигурных скобках — иначе счётчики ok/bad
 #   инкрементятся в подшелле и теряются, ревью-раунд 1 Common).
 #
-# Запуск: bash scripts/uwu-text-scan.test.sh   (node — системный, сети не требует)
+# Запуск: bash ~/uwuwu-agent/scripts/uwu-text-scan.test.sh   (node — системный, сети не требует)
 set -uo pipefail
 
 TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -150,6 +152,14 @@ node "$SCRIPT_UNDER_TEST" --no-such-flag >/dev/null 2>&1
 rc=$?; [ "$rc" -eq 2 ] && ok "неизвестный аргумент → exit 2" || bad "неизвестный аргумент → ожидался 2, получен $rc"
 node "$SCRIPT_UNDER_TEST" --help >/dev/null 2>&1
 rc=$?; [ "$rc" -eq 0 ] && ok "--help → exit 0" || bad "--help → ожидался 0, получен $rc"
+
+# usage по argv[1]: из чужого каталога подсказка ведёт на фактический скрипт (uwuwu#2506)
+out=$(cd "$SANDBOX" && node "$SCRIPT_UNDER_TEST" --help 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && grep -qF "usage: node $SCRIPT_UNDER_TEST [--strict] [file]" <<<"$out"; then
+  ok "usage из чужого каталога → фактический путь скрипта (argv[1])"
+else
+  bad "usage из чужого каталога → ожидался argv[1] «$SCRIPT_UNDER_TEST», получен $rc: $out"
+fi
 
 # 5b. достройка тестера (uwuwu#2316): ветки и комбинации, не покрытые выше.
 printf 'abcслово конец\n' > "$SANDBOX/junction-rev.txt"
