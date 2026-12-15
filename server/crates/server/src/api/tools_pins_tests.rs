@@ -3897,6 +3897,7 @@ fn blob_attachment_embed_template_hints_present() {
             &[
                 "A presigned URL with a TTL is never evidence for an image",
                 "evidence is an eternal attachment URL (attachment_put)",
+                "or a repo-committed snapshot, also as a block embed",
                 "For non-images, the key and link text path stays unchanged",
             ],
         ),
