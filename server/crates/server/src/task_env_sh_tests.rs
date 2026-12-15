@@ -608,8 +608,13 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     git_out(&plain, &["init", "-q", "-b", "master", "."]);
     let fallback_cmd = run_installer(&ops_src.join("install-size-limits-driver.sh"), &plain);
     assert!(
-        fallback_cmd.contains("size-limits-merge-driver.sh"),
-        "конфиг установлен в целевой репозиторий: {fallback_cmd}"
+        fallback_cmd.contains(
+            std::fs::canonicalize(ops_src.join("size-limits-merge-driver.sh"))
+                .expect("канонический путь драйвера")
+                .to_str()
+                .expect("utf8")
+        ),
+        "путь — собственный драйвер установщика целиком, конфиг в целевой репозиторий: {fallback_cmd}"
     );
 
     // Идемпотентность: тот же установщик носителя на другой целевой
@@ -619,9 +624,18 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     git_out(&plain2, &["init", "-q", "-b", "master", "."]);
     let again_cmd = run_installer(&ops_dst.join("install-size-limits-driver.sh"), &plain2);
     assert_eq!(again_cmd, driver_cmd, "повторная установка — тот же путь");
+    cleanup(fx);
+}
 
-    // Квотинг пинится на стабильном пути с пробелом (не на пути env):
-    // установщик и драйвер в каталоге с пробелом — путь в конфиге закавычен.
+#[test]
+fn size_limits_installer_quotes_stable_path_with_space_to_existing_executable() {
+    // uwuwu#2465/#2518, вынесено из спавн-теста по Low ревью тестов:
+    // квотинг пинится на стабильном пути с пробелом (не на пути env), а
+    // закавыченный путь обязан существовать и быть исполняемым.
+    let fx = fixture();
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+
+    // Arrange: установщик и драйвер в каталоге с пробелом.
     let stable = fx.root.join("stable with space");
     std::fs::create_dir_all(&stable).expect("стабильный каталог создан");
     for name in [
@@ -630,16 +644,54 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     ] {
         copy_script(&ops_src.join(name), &stable.join(name));
     }
-    let plain3 = fx.root.join("plain3");
-    std::fs::create_dir_all(&plain3).expect("целевой каталог создан");
-    git_out(&plain3, &["init", "-q", "-b", "master", "."]);
-    let quoted_cmd = run_installer(&stable.join("install-size-limits-driver.sh"), &plain3);
+    let plain = fx.root.join("plain");
+    std::fs::create_dir_all(&plain).expect("целевой каталог создан");
+    git_out(&plain, &["init", "-q", "-b", "master", "."]);
+
+    // Act
+    let quoted_cmd = run_installer(&stable.join("install-size-limits-driver.sh"), &plain);
+
+    // Assert: путь закавычен, и закавыченное — существующий исполняемый драйвер.
     assert!(
         quoted_cmd.starts_with('"') && quoted_cmd.contains("stable with space"),
         "путь с пробелом в конфиге закавычен: {quoted_cmd}"
     );
+    let quoted_path = quoted_cmd
+        .trim_start_matches('"')
+        .split('"')
+        .next()
+        .expect("закавыченный путь");
+    let driver_path = Path::new(quoted_path);
+    assert!(
+        driver_path.is_file(),
+        "закавыченный путь указывает на файл: {}",
+        driver_path.display()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(
+            std::fs::metadata(driver_path)
+                .expect("метаданные драйвера")
+                .permissions()
+                .mode()
+                & 0o111
+                != 0,
+            "закавыченный драйвер исполняемый: {}",
+            driver_path.display()
+        );
+    }
+    cleanup(fx);
+}
 
-    // Fallback: установщик без драйвера рядом берёт драйвер целевого дерева.
+#[test]
+fn size_limits_installer_without_own_driver_takes_target_driver() {
+    // uwuwu#2518, вынесено из спавн-теста по Low ревью тестов:
+    // установщик без драйвера рядом берёт драйвер целевого дерева.
+    let fx = fixture();
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+
+    // Arrange: lonely установщик без собственного драйвера; цель с драйвером.
     let lonely = fx.root.join("lonely");
     std::fs::create_dir_all(&lonely).expect("каталог установщика создан");
     copy_script(
@@ -654,7 +706,11 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
         &ops_src.join("size-limits-merge-driver.sh"),
         &target_ops.join("size-limits-merge-driver.sh"),
     );
+
+    // Act
     let lonely_cmd = run_installer(&lonely.join("install-size-limits-driver.sh"), &target);
+
+    // Assert
     assert!(
         lonely_cmd.contains(
             target_ops
