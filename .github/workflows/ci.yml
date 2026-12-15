@@ -411,12 +411,24 @@ jobs:
         run: |
           echo "событие ${{ github.event_name }} — базы для сравнения нет, гейт пройден как no-op (тест выше зелёный)"
 
+  sweep-merged-branches-test:
+    # Тест классификатора свипа смерженных work/* (#2541): бакеты,
+    # усечённая лента, apply-пропуск батча. Живой свип джобой не идёт —
+    # только фикстуры на env-швах скрипта.
+    name: sweep merged branches test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: sweep merged branches tests
+        run: bash server/ops/sweep-merged-work-branches.test.sh
+
   # Агрегатор: держит required-контекст «CI» (branch protection матчит
   # имя) — краснеет от любого упавшего входа, пропускает скипнутые
   # (path-фильтр: область не затронута), сам ничего не исполняет.
   CI:
     name: CI
-    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate]
+    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate, sweep-merged-branches-test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
@@ -435,8 +447,9 @@ jobs:
           DESIGN_SYNC: ${{ needs.design-sync.result }}
           QLTY: ${{ needs.qlty.result }}
           MIGRATION_NUMBER_GATE: ${{ needs.migration-number-gate.result }}
+          SWEEP_MERGED_BRANCHES_TEST: ${{ needs.sweep-merged-branches-test.result }}
         run: |
-          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI DESIGN_SYNC QLTY MIGRATION_NUMBER_GATE; do
+          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI DESIGN_SYNC QLTY MIGRATION_NUMBER_GATE SWEEP_MERGED_BRANCHES_TEST; do
             r="${!name}"
             case "$r" in
               success|skipped) ;;
