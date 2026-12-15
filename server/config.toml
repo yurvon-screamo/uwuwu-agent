@@ -59,6 +59,10 @@ name = "origa"
 repo = "yurvon-screamo/origa"
 checkout = "/home/yurvon/origa"
 env_root = "/home/yurvon/agents-env"
+# Watcher красного master (#2492): required CI упал на голове master —
+# ровно одна задача на (repo, sha) в тике конвейера; откат — false + перезапуск.
+# Включён здесь с #2650: push-валидация master появилась в origa#2527.
+master_ci_watch = true
 
 [[project]]
 name = "true-washing"
