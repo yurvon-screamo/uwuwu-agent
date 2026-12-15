@@ -29,6 +29,7 @@ mod run_pool;
 mod spawn;
 mod spawn_apply;
 mod state;
+mod tester_gate;
 mod types;
 
 pub(crate) use row::{RowContext, RowEffects, RowView, SpawnAttempt};

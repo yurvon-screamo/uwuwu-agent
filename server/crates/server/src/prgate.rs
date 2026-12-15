@@ -75,6 +75,7 @@ where
                 Ok(PrProbe {
                     state: PrState::Foreign,
                     url: Some(url.to_string()),
+                    head_sha: None,
                 })
             }
             Route::BranchProbe => self.gh.probe(project_repo, None, branch).await,
@@ -137,6 +138,7 @@ mod tests {
             Ok(PrProbe {
                 state: self.state,
                 url: None,
+                head_sha: None,
             })
         }
 
