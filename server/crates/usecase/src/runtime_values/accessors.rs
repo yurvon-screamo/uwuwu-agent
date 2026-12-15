@@ -41,6 +41,7 @@ value!(batch_total_secs, u64);
 value!(sync_backoff_ms, u64);
 value!(chunk_chars, usize);
 value!(digest_chars, usize);
+value!(comment_chars, usize);
 value!(recent_issues_cap, usize);
 value!(query_overfetch_factor, usize);
 value!(db_pool_size, usize);
