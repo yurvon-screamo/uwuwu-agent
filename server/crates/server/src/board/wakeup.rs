@@ -22,6 +22,12 @@ pub enum TickWait {
 #[derive(Clone, Default)]
 pub struct TickWakeup {
     pending: Arc<Mutex<bool>>,
+    /// Отдельный след мутаций стадии аналитики (#2609): сайдкары тика
+    /// (аналитик/ревью аналитики/дример) по общему сигналу голодали —
+    /// любая запись любого актора сбрасывала их окно poll_sec. Теперь
+    /// только записи в аналитику будят сайдкары promptly, а общий
+    /// elaps-гарант в tick_loop не даёт им голодать от чужого трафика.
+    analys_pending: Arc<Mutex<bool>>,
     notify: Arc<Notify>,
 }
 
@@ -34,6 +40,20 @@ impl TickWakeup {
     pub fn signal(&self) {
         *self.pending.lock().expect("mutex TickWakeup") = true;
         self.notify.notify_one();
+    }
+
+    /// Мутация стадии аналитики (#2609): общий сигнал плюс analys-след —
+    /// tick_loop по нему сразу гоняет сайдкары следующим проходом.
+    pub fn signal_analys(&self) {
+        *self.pending.lock().expect("mutex TickWakeup") = true;
+        *self.analys_pending.lock().expect("mutex TickWakeup analys") = true;
+        self.notify.notify_one();
+    }
+
+    /// Забрать analys-след: `true` ровно один раз на серию сигналов.
+    pub fn take_analys_pending(&self) -> bool {
+        let mut flag = self.analys_pending.lock().expect("mutex TickWakeup analys");
+        std::mem::replace(&mut *flag, false)
     }
 
     /// Ждать сигнал до `dur`: pending-first проверка до `select` и после
@@ -89,62 +109,60 @@ impl PostgresBoard {
         self.wake();
         Ok(())
     }
+
+    /// Сигнал мутации стадии аналитики (#2609): тот же tick-guard, что у
+    /// общего `wake`, плюс analys-след для гейта сайдкаров.
+    pub(crate) fn wake_analys(&self) {
+        if current_actor() == "tick" {
+            return;
+        }
+        self.wake.signal_analys();
+    }
+
+    /// Коммит плюс сигнал по классификации мутации: `analys=true` —
+    /// запись касается стадии аналитики (см. места вызовов).
+    pub(crate) async fn commit_wake_analys(
+        &self,
+        tx: deadpool_postgres::Transaction<'_>,
+        analys: bool,
+    ) -> UsecaseResult<()> {
+        tx.commit().await.map_err(db::map_err)?;
+        if analys {
+            self.wake_analys();
+        } else {
+            self.wake();
+        }
+        Ok(())
+    }
 }
+
+/// Имя статуса принадлежит стадии аналитики (волна + её ревью).
+pub(crate) fn status_is_analys(name: &str) -> bool {
+    matches!(name, "Analys" | "Review Analys")
+}
+
+impl PostgresBoard {
+    /// Статус строки внутри уже открытой транзакции — для классификации
+    /// поздно не бывает: запрос до коммита видит мутацию той же tx.
+    /// Ошибка чтения — не отказ записи: классификация false (общий wake).
+    pub(crate) async fn row_is_analys(
+        &self,
+        tx: &deadpool_postgres::Transaction<'_>,
+        number: u64,
+    ) -> bool {
+        tx.query_opt(
+            "SELECT status FROM tasks WHERE number = $1",
+            &[&(number as i64)],
+        )
+        .await
+        .ok()
+        .flatten()
+        .map(|row| status_is_analys(&row.get::<_, String>("status")))
+        .unwrap_or(false)
+    }
+}
+
 
 #[cfg(test)]
-mod tests {
-    use super::{TickWait, TickWakeup};
-    use std::time::Duration;
-
-    #[tokio::test]
-    async fn fresh_wait_zero_is_timeout() {
-        let wake = TickWakeup::new();
-        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Timeout);
-    }
-
-    #[tokio::test]
-    async fn signal_then_wait_zero_is_woken_once() {
-        let wake = TickWakeup::new();
-        wake.signal();
-        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Woken);
-        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Timeout);
-    }
-
-    #[tokio::test]
-    async fn burst_of_signals_coalesces_to_one_woken() {
-        let wake = TickWakeup::new();
-        wake.signal();
-        wake.signal();
-        wake.signal();
-        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Woken);
-        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Timeout);
-    }
-
-    /// Пин последствия семантики TickWakeup для хвоста tick_loop
-    /// (run → wait → сайдкары только на Timeout): запись сайдкара после
-    /// wait оставляет pending ровно на один внеочередной проход без
-    /// сайдкаров, далее Timeout. Проводка в main.rs этим пином не
-    /// исполняется и не защищена — сверяется чтением tick_loop.
-    #[tokio::test]
-    async fn sidecar_write_yields_one_woken_pass_then_timeout() {
-        let wake = TickWakeup::new();
-        // Проход с таймерным исходом: tick_loop выполнил бы sidecar_ticks.
-        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Timeout);
-        wake.signal();
-        // Ровно один внеочередной проход без круга сайдкаров.
-        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Woken);
-        // Далее тишина до таймера: горячего цикла нет.
-        assert_eq!(wake.wait(Duration::ZERO).await, TickWait::Timeout);
-    }
-
-    #[tokio::test]
-    async fn long_wait_returns_woken_after_delayed_signal() {
-        let wake = TickWakeup::new();
-        let delayed = wake.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            delayed.signal();
-        });
-        assert_eq!(wake.wait(Duration::from_secs(60)).await, TickWait::Woken);
-    }
-}
+#[path = "wakeup_tests.rs"]
+mod tests;
