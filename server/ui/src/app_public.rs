@@ -7,7 +7,6 @@ use super::app::{App, Screen};
 use crate::api::PublicListData;
 use crate::public::PublicLoad;
 use crate::theme;
-use crate::widgets;
 use egui::RichText;
 
 impl App {
@@ -122,25 +121,33 @@ impl App {
                 );
                 let wide = ui.available_width() >= 620.0;
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("◈ ")
-                            .monospace()
-                            .size(15.0)
-                            .color(theme::MINT),
-                    );
-                    ui.label(
-                        RichText::new("UWUWU")
-                            .monospace()
-                            .size(15.0)
-                            .strong()
-                            .color(theme::MINT),
-                    );
+                    // Тёмная плашка логотипа с рамкой эталона (#2551 S7).
+                    egui::Frame::new()
+                        .fill(theme::alpha(theme::FIELD_BG, 235))
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(3))
+                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("◈").monospace().size(13.0).color(theme::MINT),
+                                );
+                                ui.label(
+                                    RichText::new("UWUWU")
+                                        .monospace()
+                                        .size(13.0)
+                                        .strong()
+                                        .color(theme::MINT),
+                                );
+                            });
+                        });
                     if wide {
                         ui.add_space(8.0);
-                        ui.label(RichText::new("Документация").color(theme::TEXT_DIM));
+                        // Голубая подпись «Документация» эталона.
+                        ui.label(RichText::new("Документация").color(theme::SKY));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::primary_button(ui, "Войти") {
+                        if crate::icons::login_primary_button(ui, "Войти", "Войти") {
                             self.screen = Screen::Login;
                         }
                         if wide {
@@ -152,12 +159,28 @@ impl App {
             });
     }
 
-    /// Поле клиентского фильтра по загруженному списку (#2446).
+    /// Поле клиентского фильтра по загруженному списку (#2446):
+    /// лупа внутри рамки поля эталона (#2551 S7).
     pub(crate) fn public_search(&mut self, ui: &mut egui::Ui, width: f32) {
-        let edit = egui::TextEdit::singleline(&mut self.public.query)
-            .hint_text(egui::RichText::new("Поиск по разделам...").color(theme::TEXT_DIM))
-            .desired_width(width.min(ui.available_width()));
-        let resp = ui.add(edit);
-        resp.accessible_name("Поиск по документации");
+        let w = width.min(ui.available_width());
+        egui::Frame::new()
+            .fill(theme::alpha(theme::FIELD_BG, 235))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(3))
+            .inner_margin(egui::Margin::symmetric(8, 2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    crate::icons::search_icon(ui, 15.0, theme::TEXT_DIM);
+                    ui.add_space(2.0);
+                    let edit = egui::TextEdit::singleline(&mut self.public.query)
+                        .frame(egui::Frame::NONE)
+                        .hint_text(
+                            egui::RichText::new("Поиск по разделам...").color(theme::TEXT_DIM),
+                        )
+                        .desired_width((w - 42.0).max(60.0));
+                    let resp = ui.add(edit);
+                    resp.accessible_name("Поиск по документации");
+                });
+            });
     }
 }
