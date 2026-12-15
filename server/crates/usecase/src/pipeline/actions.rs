@@ -1192,7 +1192,7 @@ impl TickUseCase {
             PrState::Closed { head_ref } => {
                 // #2613 вариант В: собственный закрытый PR (голова == ветка
                 // строки) — bounce как прежде; целевой закрытый PR в ячейке
-                // (чужая/неизвестная голова, пустой ветки строки нет) —
+                // (чужая/неизвестная голова или пустая ветка строки) —
                 // терминально в Review: петля на origa#2565 разорвана здесь.
                 if closed_is_own_head(&head_ref, task.branch().map(|b| b.as_str())) {
                     self.bounce(board, task, "PR closed without a merge", out)
