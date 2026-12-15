@@ -107,7 +107,7 @@ impl App {
         egui::Panel::top("public_top")
             .frame(
                 egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_LOW, 217))
+                    .fill(theme::SURFACE_LOW)
                     .inner_margin(egui::Margin::symmetric(16, 7)),
             )
             .show(ui, |ui| {
@@ -123,7 +123,7 @@ impl App {
                 ui.horizontal(|ui| {
                     // Тёмная плашка логотипа с рамкой эталона (#2551 S7).
                     egui::Frame::new()
-                        .fill(theme::alpha(theme::FIELD_BG, 235))
+                        .fill(theme::FIELD_BG)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
                         .corner_radius(egui::CornerRadius::same(3))
                         .inner_margin(egui::Margin::symmetric(8, 3))
@@ -164,7 +164,7 @@ impl App {
     pub(crate) fn public_search(&mut self, ui: &mut egui::Ui, width: f32) {
         let w = width.min(ui.available_width());
         egui::Frame::new()
-            .fill(theme::alpha(theme::FIELD_BG, 235))
+            .fill(theme::FIELD_BG)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(3))
             .inner_margin(egui::Margin::symmetric(8, 5))

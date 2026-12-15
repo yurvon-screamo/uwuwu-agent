@@ -158,7 +158,7 @@ impl App {
         // Пустое состояние эталона (#2531 S8): внешняя карточка с
         // рамкой, иконка стойки в квадратной рамке, «+ Подключить».
         egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
             .inner_margin(egui::Margin::same(24))
@@ -166,7 +166,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.vertical_centered(|ui| {
                     egui::Frame::new()
-                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                        .fill(theme::SURFACE_HIGH)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
                         .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                         .inner_margin(egui::Margin::same(8))
@@ -253,7 +253,7 @@ impl App {
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 let frame = egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_LOW, 175))
+                    .fill(theme::SURFACE_LOW)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::same(16))

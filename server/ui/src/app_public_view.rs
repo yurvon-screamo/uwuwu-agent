@@ -65,7 +65,7 @@ impl App {
 
     fn public_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
@@ -167,7 +167,7 @@ impl App {
                     // справа — не светло-мятная заливка с белым текстом.
                     let frame = egui::Frame::new()
                         .fill(if is_active {
-                            theme::alpha(theme::SURFACE_HIGHEST, 220)
+                            theme::SURFACE_HIGHEST
                         } else {
                             egui::Color32::TRANSPARENT
                         })
