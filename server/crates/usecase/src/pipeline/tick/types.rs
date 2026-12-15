@@ -104,6 +104,11 @@ pub struct TickOutcome {
     pub compaction_running: usize,
     /// Строк, снятых с раунда капом ревью-раундов (#1311).
     pub review_flagged: usize,
+    /// Удержаний и парковок гейта повторного тестирования (#2526):
+    /// вход в Testing на неизменном HEAD после fail не спавнится —
+    /// первое удержание возвращает строку в In Progress, второе
+    /// паркует в Needs attention.
+    pub tester_gate_flagged: usize,
     /// Строк, запаркованных порогом потерянных доставок (#1288).
     pub session_lost_flagged: usize,
     /// Отложенные политикой (пик/CUP) respawn'ы потерянных сессий (#1288):

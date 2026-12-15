@@ -3304,6 +3304,7 @@ mod tests {
                 retry_after_secs: None,
             },
             url: Some("https://github.com/o/r/pull/5".into()),
+            head_sha: None,
         };
         let text = render_pr_status(5, "uwuwu", &reset, "github", meta(false, false));
         let v: Value = serde_json::from_str(&text).expect("компактный JSON");
@@ -3319,6 +3320,7 @@ mod tests {
                 retry_after_secs: Some(7200),
             },
             url: None,
+            head_sha: None,
         };
         let text = render_pr_status(5, "uwuwu", &retry, "github", meta(false, false));
         let v: Value = serde_json::from_str(&text).expect("компактный JSON");
@@ -3338,6 +3340,7 @@ mod tests {
                 retry_after_secs: None,
             },
             url: None,
+            head_sha: None,
         };
         let text = render_pr_status(5, "uwuwu", &empty, "none", meta(true, true));
         let v: Value = serde_json::from_str(&text).expect("компактный JSON");
@@ -3352,6 +3355,7 @@ mod tests {
                 base_fresh: true,
             },
             url: Some("https://git.example.invalid/o/r/pulls/7".into()),
+            head_sha: None,
         };
         let vendor = pr_vendor(gitea.url.as_deref(), gitea.url.as_deref(), true);
         assert_eq!(vendor, "gitea");

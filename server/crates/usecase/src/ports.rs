@@ -855,6 +855,11 @@ pub enum PrState {
 pub struct PrProbe {
     pub state: PrState,
     pub url: Option<String>,
+    /// SHA головы PR-ветки на момент пробы (#2526): гейт повторного
+    /// тестирования сверяет его с HEAD на момент fail тестера. None —
+    /// проба не несёт голову (Deferred/Missing/Foreign, тело без sha):
+    /// гейт инертен fail-open.
+    pub head_sha: Option<String>,
 }
 
 #[async_trait]
@@ -1177,6 +1182,15 @@ pub trait TickStateStore: Send + Sync {
         None
     }
     fn set_master_ci_mark(&self, _board: &str, _repo: &str, _mark: Option<MasterCiMark>) {}
+    /// Гейт повторного тестирования (#2526): HEAD ветки на момент fail
+    /// тестера и число удержаний входа в Testing на том же HEAD.
+    /// `Option<(head, holds)>`: None — fail-состояния нет (первый цикл
+    /// или очищено pass-выходом/парковкой). Дефолт None/пусто — фейки
+    /// без контура гейта живут прежней семантикой (fail-open).
+    fn tester_fail_state(&self, _board: &str, _number: u64) -> Option<(String, u32)> {
+        None
+    }
+    fn set_tester_fail_state(&self, _board: &str, _number: u64, _value: Option<(String, u32)>) {}
     /// Сброс кулдауна спавна слота: ячейка снята переходом — новый спавн
     /// раунда не ждёт кулдаун прошлого.
     fn clear_spawn_ms(&self, board: &str, number: u64, slot: Slot);

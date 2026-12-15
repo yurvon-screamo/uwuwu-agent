@@ -207,6 +207,49 @@ fn pick_branch_pr_prefers_open_over_closed() {
 }
 
 #[test]
+fn pr_head_sha_extracts_head_from_pull_body() {
+    // #2526: HEAD гейта повторного тестирования — head.sha тела PR;
+    // извлекается до ранних возвратов Merged/Closed/Pending
+    // (probe_pull зовёт функцию сразу после Proceed).
+    let pending = json!({ "mergeable": null, "head": { "sha": "new-head" } });
+    assert_eq!(pr_head_sha(&pending), Some("new-head".into()));
+    let merged = json!({ "merged": true, "head": { "sha": "merged-head" } });
+    assert_eq!(pr_head_sha(&merged), Some("merged-head".into()));
+    let closed = json!({ "state": "closed", "head": { "sha": "closed-head" } });
+    assert_eq!(pr_head_sha(&closed), Some("closed-head".into()));
+    assert_eq!(pr_head_sha(&json!({ "head": { "sha": "" } })), None);
+    assert_eq!(pr_head_sha(&json!({})), None);
+}
+
+#[test]
+fn pull_early_classification_carries_head_on_every_early_return() {
+    // #2526, пин проводки среза 1 (ревью Common-1): ранние возвраты
+    // probe_pull идут только через classify_pull_early — Pending при
+    // mergeable=null обязан нести head.sha тела, иначе гейт молча
+    // разоружается ровно в окне сразу после пуша. Мутация «Pending →
+    // None» в классификаторе краснит этот тест.
+    let pending = json!({ "mergeable": null, "head": { "sha": "new-head" } });
+    assert_eq!(
+        classify_pull_early(&pending),
+        Some((PrState::Pending, Some("new-head".into())))
+    );
+    let merged = json!({ "merged": true, "head": { "sha": "merged-head" } });
+    assert_eq!(
+        classify_pull_early(&merged),
+        Some((PrState::Merged, Some("merged-head".into())))
+    );
+    let closed = json!({ "state": "closed", "merged": false, "head": { "sha": "closed-head" } });
+    assert_eq!(
+        classify_pull_early(&closed),
+        Some((PrState::Closed, Some("closed-head".into())))
+    );
+    // открытый PR с заданным mergeable — полный путь, не ранний возврат
+    let open =
+        json!({ "state": "open", "merged": false, "mergeable": true, "head": { "sha": "h" } });
+    assert_eq!(classify_pull_early(&open), None);
+}
+
+#[test]
 fn parses_pr_urls() {
     assert_eq!(
         parse_pr_url("https://github.com/yurvon-screamo/uwuwu-agent/pull/293"),
