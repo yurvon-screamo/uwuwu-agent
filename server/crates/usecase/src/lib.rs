@@ -106,7 +106,7 @@ pub use ports::{
     SessionInfo, SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream,
     TaskDreamerStore, TickStateStore, WikiRepo,
 };
-pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
+pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL, PR_PENDING_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use secrets::{redact_values, SecretStore, SecretsUseCase};

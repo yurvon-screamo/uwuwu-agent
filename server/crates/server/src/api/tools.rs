@@ -985,7 +985,7 @@ impl ToolHub {
     /// умолчанию; `wait_secs` — опциональный бюджет перепроб (канон
     /// его не предписывает до подтверждения клиентского таймаута MCP).
     /// `Deferred` с reset за бюджетом возвращается немедленно без
-    /// пометки исчерпания; `Pending` переспрашивается по TTL кэша.
+    /// пометки исчерпания; `Pending` переспрашивается по pending TTL кэша (#2623).
     async fn pr_status(&self, project: &str, args: &Value) -> Result<Value, String> {
         use uwuwu_usecase::PrState;
         let number = need_number(args)?;
@@ -1008,9 +1008,15 @@ impl ToolHub {
         let mut wait_exhausted = false;
         let (probe, cached, probed_at) = loop {
             let (result, was_cached, at) = prs.probe_meta(&repo, pr_url, branch).await;
-            let probe = result.map_err(|e| e.to_string())?;
+            let probe = result.map_err(|e| {
+                if e.is_pr_transient() {
+                    format!("pr_status: probe unavailable (transient): {e}")
+                } else {
+                    format!("pr_status: probe refused (definitive): {e}")
+                }
+            })?;
             let Some(sleep_for) =
-                deferred_or_pending_wait(probe.state.clone(), wait_secs, prs.ttl())
+                deferred_or_pending_wait(probe.state.clone(), wait_secs, prs.pending_ttl())
             else {
                 break (probe, was_cached, at);
             };
@@ -2809,7 +2815,7 @@ fn parse_wait_secs(args: &Value) -> Result<u64, String> {
 }
 
 /// Сколько спать до перепробы внутри бюджета `pr_status` (#2439):
-/// Pending — TTL кэша; Deferred с reset — до reset; Deferred с
+/// Pending — pending TTL кэша (#2623); Deferred с reset — до reset; Deferred с
 /// retry-after — эти секунды. Snapshot (wait_secs=0) — никогда.
 fn deferred_or_pending_wait(
     state: uwuwu_usecase::PrState,

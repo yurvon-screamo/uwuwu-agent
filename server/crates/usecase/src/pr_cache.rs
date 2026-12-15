@@ -1,6 +1,9 @@
 //! Кэш проб PR (#2439): generic-обёртка над `Arc<dyn PrGateway>` —
 //! одна проба на TTL-окно вместо поллинга каждой сессией своим
-//! `gh`-вотчером. Кэшируется только `Ok`-проба, кроме `Deferred`
+//! `gh`-вотчером. TTL по состояниям (#2623): `Pending` — короткий
+//! pending TTL, терминальные состояния — полный TTL; `Deferred`/
+//! `Missing`/`Err` по-прежнему не кэшируются. Кэшируется только
+//! `Ok`-проба, кроме `Deferred`
 //! (гейт сам есть состояние; кэш не должен маскировать его
 //! истечение) и `Missing` (ревью-раунд 1: «PR ещё нет» на TTL отравил
 //! бы ключ — тик прочитал бы его по уже созданному PR и bounce-ил
@@ -26,6 +29,12 @@ use tokio::sync::Mutex;
 /// тиков автомержа платят одну пробу, а не квоту на каждый вызов.
 pub const PR_CACHE_TTL: Duration = Duration::from_secs(60);
 
+/// Короткий TTL переходного `Pending` (#2623): завершение CI внутри
+/// терминального окна обязано стать видимым переспросу за секунды,
+/// а не за полные 60 с; потолок частоты проб на ключ — один раз в
+/// pending TTL (одиночный полёт сливает параллельные вызовы).
+pub const PR_PENDING_TTL: Duration = Duration::from_secs(5);
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct ProbeKey {
     repo: String,
@@ -42,20 +51,31 @@ struct CacheEntry {
 pub struct CachedPrGateway {
     inner: Arc<dyn PrGateway>,
     ttl: Duration,
+    pending_ttl: Duration,
     cells: std::sync::Mutex<HashMap<ProbeKey, CacheEntry>>,
     flight: Mutex<()>,
 }
 
 impl CachedPrGateway {
     pub fn new(inner: Arc<dyn PrGateway>) -> Self {
-        Self::with_ttl(inner, PR_CACHE_TTL)
+        Self::with_ttls(inner, PR_CACHE_TTL, PR_PENDING_TTL)
     }
 
-    /// Тест-шов TTL (прецедент `CachedQuotaProbe::with_ttl`).
+    /// Тест-шов TTL (прецедент `CachedQuotaProbe::with_ttl`): оба
+    /// контура равны заданному — прежние пины не трогаются.
+    #[cfg(test)]
     pub(crate) fn with_ttl(inner: Arc<dyn PrGateway>, ttl: Duration) -> Self {
+        Self::with_ttls(inner, ttl, ttl)
+    }
+
+    /// Тест-шов двухконтурного TTL (#2623): публичный, потому что
+    /// пины хендлера на проводку wait-цикла живут в крейте server;
+    /// продовый `main.rs` по-прежнему зовёт `new()`.
+    pub fn with_ttls(inner: Arc<dyn PrGateway>, ttl: Duration, pending_ttl: Duration) -> Self {
         Self {
             inner,
             ttl,
+            pending_ttl,
             cells: std::sync::Mutex::new(HashMap::new()),
             flight: Mutex::new(()),
         }
@@ -65,10 +85,19 @@ impl CachedPrGateway {
         self.ttl
     }
 
+    pub fn pending_ttl(&self) -> Duration {
+        self.pending_ttl
+    }
+
     fn fresh(&self, key: &ProbeKey) -> Option<(PrProbe, i64)> {
         let cells = self.cells.lock().expect("pr cache lock");
         let entry = cells.get(key)?;
-        (entry.probed_at.elapsed() < self.ttl).then(|| (entry.probe.clone(), entry.epoch_secs))
+        let ttl = if matches!(entry.probe.state, PrState::Pending) {
+            self.pending_ttl
+        } else {
+            self.ttl
+        };
+        (entry.probed_at.elapsed() < ttl).then(|| (entry.probe.clone(), entry.epoch_secs))
     }
 
     /// Проба с метаданными для рендера тула: (результат, из_кэша,
@@ -227,6 +256,65 @@ mod tests {
         let (_, hit3, _) = cache.probe_meta("o/r", None, Some("b")).await;
         assert!(!hit3, "после TTL — свежая проба");
         assert_eq!(fake.calls(), 2);
+    }
+
+    fn pending_probe() -> PrProbe {
+        PrProbe {
+            state: PrState::Pending,
+            url: None,
+            head_sha: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_expires_on_short_ttl() {
+        // #2623 срез 1 (UC-1): Pending живёт pending TTL, не терминальный.
+        let fake = Arc::new(FakePr::new(vec![
+            Ok(pending_probe()),
+            Ok(PrProbe {
+                state: open(),
+                url: None,
+                head_sha: None,
+            }),
+        ]));
+        let cache = CachedPrGateway::with_ttls(
+            fake.clone(),
+            Duration::from_secs(10),
+            Duration::from_millis(50),
+        );
+        let (first, cached1, epoch1) = cache.probe_meta("o/r", None, Some("b")).await;
+        assert_eq!(first.unwrap().state, PrState::Pending);
+        assert!(!cached1);
+        let (_, hit2, _) = cache.probe_meta("o/r", None, Some("b")).await;
+        assert!(hit2, "немедленный повтор — окно одиночного полёта");
+        assert_eq!(fake.calls(), 1);
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        let (third, cached3, epoch3) = cache.probe_meta("o/r", None, Some("b")).await;
+        assert_eq!(
+            third.unwrap().state,
+            open(),
+            "после pending TTL — свежая проба"
+        );
+        assert!(!cached3);
+        assert!(epoch3 >= epoch1);
+        assert_eq!(fake.calls(), 2);
+    }
+
+    #[tokio::test]
+    async fn terminal_entry_outlives_pending_ttl() {
+        // #2623 срез 1: терминальная запись в возрасте между pending
+        // TTL и терминальным TTL по-прежнему из кэша.
+        let fake = Arc::new(FakePr::new(vec![]));
+        let cache = CachedPrGateway::with_ttls(
+            fake.clone(),
+            Duration::from_secs(10),
+            Duration::from_millis(50),
+        );
+        cache.probe("o/r", None, Some("b")).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        let (_, hit, _) = cache.probe_meta("o/r", None, Some("b")).await;
+        assert!(hit, "терминальные 60 с не ослаблены");
+        assert_eq!(fake.calls(), 1);
     }
 
     #[tokio::test]
