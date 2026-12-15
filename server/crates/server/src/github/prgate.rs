@@ -117,6 +117,15 @@ fn pr_head_sha(pr: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Ветка головы PR из тела (#2613): демон различает по ней собственный
+/// закрытый PR строки от целевого. Пустой/отсутствующий ref — None.
+fn pr_head_ref(pr: &Value) -> Option<String> {
+    pr["head"]["ref"]
+        .as_str()
+        .filter(|r| !r.is_empty())
+        .map(str::to_string)
+}
+
 /// Ранние вердикты тела PR вместе с HEAD (#2526, пин проводки среза 1).
 /// Классификатор отдаёт Merged/Closed/Pending (mergeable=null —
 /// GitHub ещё считает, #1232) плюс `head.sha` из того же тела;
@@ -130,7 +139,12 @@ fn classify_pull_early(pr: &Value) -> Option<(PrState, Option<String>)> {
         return Some((PrState::Merged, head_sha));
     }
     if pr["state"].as_str() == Some("closed") {
-        return Some((PrState::Closed, head_sha));
+        return Some((
+            PrState::Closed {
+                head_ref: pr_head_ref(pr),
+            },
+            head_sha,
+        ));
     }
     // mergeable=null — pending, не ложный конфликт (#1232)
     pr["mergeable"]

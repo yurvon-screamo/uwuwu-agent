@@ -48,6 +48,31 @@ pub(crate) enum LostAct {
     Counted,
 }
 
+/// Исход автомержа (#2613): вызывающий (delivery.rs) по нему решает очистку
+/// маркера эпизода и публикацию closed-terminal следа.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutomergeOutcome {
+    /// PR смержен этим вызовом.
+    Merged,
+    /// Прочие исходы (bounce уже сделан, ожидание, уже смержен).
+    Other,
+    /// Закрытый целевой PR: строка остаётся в Review без bounce; url —
+    /// цель пробы (иначе ячейка), head_ref — голова PR из пробы.
+    ClosedTerminal {
+        url: Option<String>,
+        head_ref: Option<String>,
+    },
+}
+
+/// Собственный ли закрытый PR строки (#2613, вариант В): голова PR равна
+/// ветке строки. Чужая/неизвестная голова или пустая ветка — не свой.
+fn closed_is_own_head(head_ref: &Option<String>, branch: Option<&str>) -> bool {
+    match (head_ref.as_deref(), branch) {
+        (Some(head), Some(branch)) => !branch.is_empty() && head == branch,
+        _ => false,
+    }
+}
+
 impl TickUseCase {
     /// Спавн агента стадии: bootstrap-сессия в мастер-чекауте готовит env
     /// детерминированной slash-командой (task-env, shell-блоки без LLM),
@@ -1058,14 +1083,16 @@ impl TickUseCase {
     /// automerge_ready не прощупывает безветочные ячейки — Vcs::Local и
     /// Artifact, #1155 — и PR-ячейки с URL не PR-формы: wiki/issues/blob
     /// с фабричной веткой, #1286 — мержить нечего, строка ждёт владельца).
-    /// Возвращает true — PR смержен этим вызовом (счётчик тика);
+    /// Возвращает `Merged` — PR смержен этим вызовом (счётчик тика);
     /// семантические bounce инкрементят out.automerge_bounced (#1519).
+    /// `ClosedTerminal` (#2613) — закрытый целевой PR: bounce нет, эпизодную
+    /// публикацию и пропуск очистки маркера делает вызывающий (delivery.rs).
     pub async fn automerge(
         &self,
         board: &BoardPlan,
         task: &Task,
         out: &mut TickOutcome,
-    ) -> UsecaseResult<bool> {
+    ) -> UsecaseResult<AutomergeOutcome> {
         use crate::ports::PrState;
         let probe = match self
             .prs
@@ -1091,7 +1118,7 @@ impl TickUseCase {
                 // разработчик чинит на месте и возвращает строку в ревью сам.
                 self.bounce(board, task, &format!("probe refused: {e}"), out)
                     .await?;
-                return Ok(false);
+                return Ok(AutomergeOutcome::Other);
             }
         };
         if probe.state == PrState::Pending {
@@ -1100,12 +1127,12 @@ impl TickUseCase {
                 number = task.number(),
                 "Automerge: PR pending (mergeable/чекси считаются) — ждём следующего тика"
             );
-            return Ok(false);
+            return Ok(AutomergeOutcome::Other);
         }
         if let PrState::Deferred {
             reset_epoch,
             retry_after_secs,
-        } = probe.state
+        } = probe.state.clone()
         {
             // #2439 NFT-3 (слово владельца 14.12.2026): квотный отказ —
             // ожидание до reset, как Pending; bounce по #2422 остаётся
@@ -1117,7 +1144,7 @@ impl TickUseCase {
                 retry_after_secs = ?retry_after_secs,
                 "Automerge: квота GitHub исчерпана — строка ждёт reset в Review без bounce (#2439)"
             );
-            return Ok(false);
+            return Ok(AutomergeOutcome::Other);
         }
         match probe.state {
             PrState::Pending | PrState::Deferred { .. } => {
@@ -1147,7 +1174,7 @@ impl TickUseCase {
                     number = task.number(),
                     "Automerge: PR уже смержен — строка ждёт владельца в Review"
                 );
-                Ok(false)
+                Ok(AutomergeOutcome::Other)
             }
             PrState::Foreign => {
                 tracing::info!(
@@ -1155,30 +1182,51 @@ impl TickUseCase {
                     number = task.number(),
                     "Automerge: PR-URL неуправляемого вендора — строка ждёт владельца в Review (#1269)"
                 );
-                Ok(false)
+                Ok(AutomergeOutcome::Other)
             }
             PrState::Missing => {
                 self.bounce(board, task, "branch set, PR not found", out)
                     .await?;
-                Ok(false)
+                Ok(AutomergeOutcome::Other)
             }
-            PrState::Closed => {
-                self.bounce(board, task, "PR closed without a merge", out)
-                    .await?;
-                Ok(false)
+            PrState::Closed { head_ref } => {
+                // #2613 вариант В: собственный закрытый PR (голова == ветка
+                // строки) — bounce как прежде; целевой закрытый PR в ячейке
+                // (чужая/неизвестная голова или пустая ветка строки) —
+                // терминально в Review: петля на origa#2565 разорвана здесь.
+                if closed_is_own_head(&head_ref, task.branch().map(|b| b.as_str())) {
+                    self.bounce(board, task, "PR closed without a merge", out)
+                        .await?;
+                    Ok(AutomergeOutcome::Other)
+                } else {
+                    tracing::info!(
+                        event = "automerge.closed_terminal",
+                        number = task.number(),
+                        head_ref = ?head_ref,
+                        branch = task.branch().map(|b| b.as_str()).unwrap_or(""),
+                        "Automerge: PR в ячейке закрыт без мержа, голова не ветка строки — строка остаётся в Review (#2613)"
+                    );
+                    Ok(AutomergeOutcome::ClosedTerminal {
+                        url: probe
+                            .url
+                            .clone()
+                            .or_else(|| task.pr().map(|u| u.as_str().to_string())),
+                        head_ref,
+                    })
+                }
             }
             PrState::Open {
                 mergeable: false, ..
             } => {
                 self.bounce(board, task, "PR conflicts with master", out)
                     .await?;
-                Ok(false)
+                Ok(AutomergeOutcome::Other)
             }
             PrState::Open {
                 ci_green: false, ..
             } => {
                 self.bounce(board, task, "PR has red CI", out).await?;
-                Ok(false)
+                Ok(AutomergeOutcome::Other)
             }
             PrState::Open {
                 mergeable: true,
@@ -1203,7 +1251,7 @@ impl TickUseCase {
                     out,
                 )
                 .await?;
-                Ok(false)
+                Ok(AutomergeOutcome::Other)
             }
             PrState::Open {
                 mergeable: true,
@@ -1225,13 +1273,13 @@ impl TickUseCase {
                         // «not found», чтобы не лгал о причине
                         self.bounce(board, task, "probe resolved no PR URL", out)
                             .await?;
-                        return Ok(false);
+                        return Ok(AutomergeOutcome::Other);
                     }
                 };
                 if let Err(e) = self.fill_cell_if_differs(board, task, url).await {
                     self.bounce(board, task, &format!("PR cell fill failed: {e}"), out)
                         .await?;
-                    return Ok(false);
+                    return Ok(AutomergeOutcome::Other);
                 }
                 match self.prs.merge(&board.repo, url).await {
                     Ok(()) => {
@@ -1247,7 +1295,7 @@ impl TickUseCase {
                             number = task.number(),
                             "Automerge: мерж принят форжем (мерж или нативное расписание Gitea) — строка остаётся в Review"
                         );
-                        Ok(true)
+                        Ok(AutomergeOutcome::Merged)
                     }
                     Err(e) => {
                         // #2440 (инстанс #2425): merge-API может отказать
@@ -1273,12 +1321,34 @@ impl TickUseCase {
                                     state = ?p.state,
                                     "Automerge: отказ мержа оказался гонкой — перепроба не bounce"
                                 );
-                                Ok(false)
+                                Ok(AutomergeOutcome::Other)
+                            }
+                            // #2613 (явное сужение UC-86 ровно здесь): перепроба
+                            // Closed с чужой/неизвестной головой — терминально
+                            // без bounce; своя голова уходит в bounce ниже с
+                            // исходной причиной, как UC-86 сегодня.
+                            Ok(p) if matches!(&p.state, PrState::Closed { head_ref } if !closed_is_own_head(head_ref, task.branch().map(|b| b.as_str()))) =>
+                            {
+                                let head_ref = match &p.state {
+                                    PrState::Closed { head_ref } => head_ref.clone(),
+                                    _ => None,
+                                };
+                                tracing::info!(
+                                    event = "automerge.closed_terminal",
+                                    number = task.number(),
+                                    head_ref = ?head_ref,
+                                    branch = task.branch().map(|b| b.as_str()).unwrap_or(""),
+                                    "Automerge: перепроба после отказа мержа — закрытый целевой PR, строка остаётся в Review (#2613)"
+                                );
+                                Ok(AutomergeOutcome::ClosedTerminal {
+                                    url: p.url.clone().or_else(|| Some(url.to_string())),
+                                    head_ref,
+                                })
                             }
                             _ => {
                                 self.bounce(board, task, &format!("merge failed: {e}"), out)
                                     .await?;
-                                Ok(false)
+                                Ok(AutomergeOutcome::Other)
                             }
                         }
                     }

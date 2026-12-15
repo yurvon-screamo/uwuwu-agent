@@ -67,8 +67,23 @@ fn rejects_non_pr_urls() {
 fn classifies_pr_body() {
     assert_eq!(classify_pr(&json!({ "merged": true })), PrState::Merged);
     assert_eq!(
+        classify_pr(
+            &json!({ "state": "closed", "merged": false, "head": { "ref": "work/task-409", "sha": "x" } })
+        ),
+        PrState::Closed {
+            head_ref: Some("work/task-409".into())
+        },
+        "#2613: Gitea несёт head.ref закрытого PR"
+    );
+    assert_eq!(
         classify_pr(&json!({ "state": "closed", "merged": false })),
-        PrState::Closed
+        PrState::Closed { head_ref: None },
+        "#2613: тела без head.ref — None"
+    );
+    assert_eq!(
+        classify_pr(&json!({ "state": "closed", "merged": false, "head": { "ref": "" } })),
+        PrState::Closed { head_ref: None },
+        "#2613: пустой head.ref — None, не Some(\"\")"
     );
     assert_eq!(
         classify_pr(&json!({ "state": "open", "mergeable": true })),
@@ -211,11 +226,11 @@ fn refine_ci_matrix() {
     };
     // pending-чеки — Pending, не Open с ложным зелёным и не bounce-красный
     assert_eq!(
-        refine_ci(forge_held, CombinedCi::PendingChecks),
+        refine_ci(forge_held.clone(), CombinedCi::PendingChecks),
         PrState::Pending
     );
     assert_eq!(
-        refine_ci(forge_held, CombinedCi::Green),
+        refine_ci(forge_held.clone(), CombinedCi::Green),
         PrState::Open {
             mergeable: true,
             ci_green: true,
@@ -224,7 +239,7 @@ fn refine_ci_matrix() {
         }
     );
     assert_eq!(
-        refine_ci(forge_held, CombinedCi::Red),
+        refine_ci(forge_held.clone(), CombinedCi::Red),
         PrState::Open {
             mergeable: true,
             ci_green: false,
@@ -233,7 +248,10 @@ fn refine_ci_matrix() {
         }
     );
     // Unknown сохраняет конвенцию ADR-112 как есть
-    assert_eq!(refine_ci(forge_held, CombinedCi::Unknown), forge_held);
+    assert_eq!(
+        refine_ci(forge_held.clone(), CombinedCi::Unknown),
+        forge_held
+    );
     // конфликт приоритетнее: mergeable=false refine не трогает
     let conflict = PrState::Open {
         mergeable: false,
@@ -241,8 +259,11 @@ fn refine_ci_matrix() {
         ci_verified: false,
         base_fresh: true,
     };
-    assert_eq!(refine_ci(conflict, CombinedCi::PendingChecks), conflict);
-    assert_eq!(refine_ci(conflict, CombinedCi::Red), conflict);
+    assert_eq!(
+        refine_ci(conflict.clone(), CombinedCi::PendingChecks),
+        conflict
+    );
+    assert_eq!(refine_ci(conflict.clone(), CombinedCi::Red), conflict);
     // не-Open вердикты проходят как есть
     assert_eq!(
         refine_ci(PrState::Pending, CombinedCi::Green),
