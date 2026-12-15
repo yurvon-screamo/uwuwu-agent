@@ -162,8 +162,8 @@ impl App {
         let accent = theme::status_accent(&card.status);
         if card.status == "Needs attention" {
             return egui::Frame::new()
-                .fill(theme::alpha(theme::ERROR, 26))
-                .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 102)))
+                .fill(theme::alpha(theme::ERROR, 64))
+                .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 190)))
                 .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
                 .inner_margin(egui::Margin::symmetric(8, 2))
                 .show(ui, |ui| {
@@ -410,7 +410,7 @@ impl App {
         stretch_h: f32,
     ) -> egui::Rect {
         let resp = egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 190))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
@@ -508,7 +508,7 @@ impl App {
         md: &str,
     ) -> egui::Rect {
         let resp = egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))

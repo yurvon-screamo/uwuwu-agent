@@ -68,7 +68,7 @@ impl App {
                     // Пустое состояние эталона (#2551 S6): одна
                     // компактная плашка с приглушённой строкой.
                     egui::Frame::new()
-                        .fill(theme::alpha(theme::SURFACE_LOW, 175))
+                        .fill(theme::SURFACE_LOW)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
                         .corner_radius(egui::CornerRadius::same(4))
                         .inner_margin(egui::Margin::symmetric(16, 18))
