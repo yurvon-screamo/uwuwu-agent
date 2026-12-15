@@ -132,10 +132,32 @@ async fn write_read_list_and_shas_roundtrip() {
         Some(snap.blob_sha)
     );
 
-    let (fingerprint, docs) = wiki.read_docs().await.expect("read_docs");
-    assert_eq!(fingerprint.len(), 40);
-    assert_eq!(docs.len(), 3);
-    assert!(docs.iter().any(|d| d.slug == SLUG && d.content == BODY));
+    // SQL-фильтр (#2612): игла «тело» есть только в SLUG; тела остальных
+    // доков в снимок не приходят, счётчики корпуса и префикса — отдельно.
+    let snap = wiki.grep_docs("тело", "").await.expect("grep_docs");
+    assert_eq!(snap.sha.len(), 40);
+    assert_eq!(snap.total_docs, 3);
+    assert_eq!(snap.docs_seen, 3);
+    assert_eq!(snap.docs.len(), 1);
+    assert!(snap
+        .docs
+        .iter()
+        .any(|d| d.slug == SLUG && d.content == BODY));
+    // Префикс без доков — честный ноль, корпус при этом жив.
+    let miss = wiki
+        .grep_docs("тело", "Нет/такого")
+        .await
+        .expect("prefix miss");
+    assert_eq!(
+        (miss.total_docs, miss.docs_seen, miss.docs.len()),
+        (3, 0, 0)
+    );
+    // Игла нигде не встречается — доков с иглой нет, просмотрено все три.
+    let absent = wiki
+        .grep_docs("отсутствует", "")
+        .await
+        .expect("absent needle");
+    assert_eq!((absent.docs_seen, absent.docs.len()), (3, 0));
     cleanup(pool, dbname, admin).await;
 }
 
@@ -260,7 +282,7 @@ async fn revisions_record_post_images_and_import_baseline() {
 }
 
 #[tokio::test]
-async fn read_docs_caps_refuse_loudly() {
+async fn grep_docs_caps_refuse_loudly() {
     let Some((wiki, pool, dbname, admin)) = pg_wiki("caps").await else {
         return;
     };
@@ -273,14 +295,14 @@ async fn read_docs_caps_refuse_loudly() {
     let mut values = uwuwu_usecase::runtime_values::test_values();
     values.docs_grep_docs_cap = 1;
     let _guard = uwuwu_usecase::runtime_values::override_for_test(values);
-    let err = wiki.read_docs().await.expect_err("кап по докам");
+    let err = wiki.grep_docs("тело", "").await.expect_err("кап по докам");
     assert!(err.to_string().contains("docs cap"), "{err}");
 
     // Кап по байтам: корпус больше капа — тот же класс отказа.
     let mut values = uwuwu_usecase::runtime_values::test_values();
     values.docs_grep_text_cap_bytes = 10;
     let _guard = uwuwu_usecase::runtime_values::override_for_test(values);
-    let err = wiki.read_docs().await.expect_err("кап по байтам");
+    let err = wiki.grep_docs("тело", "").await.expect_err("кап по байтам");
     assert!(err.to_string().contains("text cap"), "{err}");
     drop(_guard);
     cleanup(pool, dbname, admin).await;

@@ -68,7 +68,7 @@ pub use docs_delete::{
 };
 pub use docs_grep::{
     format_report, prefix_matches, BulkDoc, DocsGrepUseCase, GrepError, GrepHit, GrepReport,
-    GrepRequest, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,
+    GrepRequest, GrepSnapshot, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,
 };
 pub use docs_write::{DocsWriteError, DocsWriteUseCase, ExpectedSha, WriteOutcome, WriteRequest};
 pub use error::{humanize_retry_secs, UsecaseError, UsecaseResult, ViewError};

@@ -42,7 +42,7 @@ async fn storage_part_p95_under_200ms_on_25k_chunks() {
                 let text =
                     format!("чанок {idx} документа {doc} про поиск хранилище postgres векторы");
                 tx.execute(
-                    "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ($1,$2,$3,$4::text::vector)",
+                    "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ($1,$2,$3,$4::text::halfvec)",
                     &[&slug.as_str(), &idx, &text.as_str(), &literal.as_str()],
                 )
                 .await
