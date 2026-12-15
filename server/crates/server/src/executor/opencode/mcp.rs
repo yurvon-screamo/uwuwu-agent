@@ -54,8 +54,10 @@ pub(crate) fn classify_mcp_http(
 }
 
 /// Процентная кодировка query-компонента: unreserved (`A-Za-z0-9-._~`)
-/// как есть, остальное — `%XX` от UTF-8 байтов. `location[directory]`
-/// из-за скобок и разделителей пути руками не собрать надёжно.
+/// и `/` как есть (`/` — намеренное исключение: разделитель пути в
+/// query легален, сохранять его читаемо), остальное — `%XX` от UTF-8
+/// байтов. `location[directory]` из-за скобок и разделителей пути
+/// руками не собрать надёжно.
 fn query_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {
