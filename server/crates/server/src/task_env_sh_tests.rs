@@ -668,6 +668,109 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
 }
 
 #[test]
+fn size_limits_installer_falls_back_to_target_driver_when_own_driver_not_executable() {
+    // uwuwu#2518 пин приоритета: собственный драйвер первичен лишь будучи
+    // исполняемым; файл без бита +x обязан уступить драйверу целевого дерева
+    // (мутация -x в -e здесь краснеет).
+    let fx = fixture();
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+
+    // Arrange: установщик в lonely с НЕисполняемым собственным драйвером.
+    let lonely = fx.root.join("lonely");
+    std::fs::create_dir_all(&lonely).expect("каталог установщика создан");
+    copy_script(
+        &ops_src.join("install-size-limits-driver.sh"),
+        &lonely.join("install-size-limits-driver.sh"),
+    );
+    copy_script(
+        &ops_src.join("size-limits-merge-driver.sh"),
+        &lonely.join("size-limits-merge-driver.sh"),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            lonely.join("size-limits-merge-driver.sh"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .expect("бит исполняемости снят у собственного драйвера");
+    }
+
+    // Arrange: целевой репозиторий с исполняемым драйвером.
+    let target = fx.root.join("target");
+    let target_ops = target.join("server/ops");
+    std::fs::create_dir_all(&target_ops).expect("каталог драйвера цели создан");
+    git_out(&target, &["init", "-q", "-b", "master", "."]);
+    copy_script(
+        &ops_src.join("size-limits-merge-driver.sh"),
+        &target_ops.join("size-limits-merge-driver.sh"),
+    );
+
+    // Act
+    let cmd = run_installer(&lonely.join("install-size-limits-driver.sh"), &target);
+
+    // Assert: выбран драйвер целевого дерева, не собственный неисполняемый.
+    assert!(
+        cmd.contains(
+            target_ops
+                .join("size-limits-merge-driver.sh")
+                .to_str()
+                .expect("utf8")
+        ) && !cmd.contains(lonely.to_str().expect("utf8")),
+        "fallback при неисполняемом собственном драйвере: {cmd}"
+    );
+    cleanup(fx);
+}
+
+#[test]
+fn size_limits_installer_fails_loudly_naming_both_paths_when_no_driver_executable() {
+    // uwuwu#2518 пин отказа: нет ни собственного, ни целевого исполняемого
+    // драйвера — громкий отказ с обоими проверенными путями и без записи
+    // конфига (мутация тихого fallback/пропуска здесь краснеет).
+    let fx = fixture();
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+
+    // Arrange: lonely установщик без драйвера рядом; пустая цель без драйвера.
+    let lonely = fx.root.join("lonely");
+    std::fs::create_dir_all(&lonely).expect("каталог установщика создан");
+    copy_script(
+        &ops_src.join("install-size-limits-driver.sh"),
+        &lonely.join("install-size-limits-driver.sh"),
+    );
+    let empty = fx.root.join("empty");
+    std::fs::create_dir_all(&empty).expect("целевой каталог создан");
+    git_out(&empty, &["init", "-q", "-b", "master", "."]);
+
+    // Act
+    let out = Command::new("bash")
+        .arg(lonely.join("install-size-limits-driver.sh"))
+        .arg(&empty)
+        .output()
+        .expect("установщик вызывается");
+
+    // Assert: отказ, оба пути в stderr, конфиг не записан.
+    assert!(!out.status.success(), "отказ без исполняемого драйвера");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let own = lonely.join("size-limits-merge-driver.sh");
+    let tgt = empty.join("server/ops/size-limits-merge-driver.sh");
+    assert!(
+        stderr.contains(own.to_str().expect("utf8"))
+            && stderr.contains(tgt.to_str().expect("utf8")),
+        "отказ называет оба проверенных пути: {stderr}"
+    );
+    let cfg = Command::new("git")
+        .args(["-C", empty.to_str().expect("utf8")])
+        .args(["config", "--get", "merge.size-limits.driver"])
+        .output()
+        .expect("git config вызывается");
+    assert!(
+        !cfg.status.success(),
+        "конфиг драйвера не записан при отказе"
+    );
+    cleanup(fx);
+}
+
+#[test]
 fn task_env_rejects_empty_row_loudly() {
     let fx = fixture();
     let out = run_task_env(&fx.root.join("env"), &fx.carrier, "");
