@@ -145,6 +145,7 @@ impl App {
             name: String::new(),
             description: String::new(),
             value: String::new(),
+            replace_value: false,
             show_value: false,
             error: None,
         };
@@ -157,6 +158,7 @@ impl App {
             name: row.key.clone(),
             description: row.description.clone().unwrap_or_default(),
             value: String::new(),
+            replace_value: false,
             show_value: false,
             error: None,
         };
