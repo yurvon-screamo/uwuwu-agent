@@ -507,12 +507,9 @@ impl App {
         // Ширина от вызывающего (причина в board_card, #2551 S3):
         // внутри скролла available_width второй колонки стека врёт.
         let col_w = (card_col_w - 20.0).max(60.0);
-        // Вертикальные скроллы колонок — тем же тонким тёмным стилем
-        // макета (foreground_color=false, см. board_detail_scroll).
+        // Вертикальные скроллы колонок — общий стиль темы (толщина и
+        // цвет ручки — токены theme::apply).
         ui.scope(|ui| {
-            let st = ui.style_mut();
-            st.spacing.scroll.bar_width = 6.0;
-            st.spacing.scroll.foreground_color = false;
             ScrollArea::vertical()
                 .id_salt(salt)
                 // Мобильный стек: колонка по контенту, не на весь вьюпорт.
@@ -563,12 +560,9 @@ impl App {
         // Сплошная (не floating) полоса всегда непрозрачна.
         ui.scope(|ui| {
             let st = ui.style_mut();
+            // Сплошная полоса (#2531 S1), не плавающая; толщина и цвет
+            // ручки — общие токены темы (theme::apply).
             st.spacing.scroll.floating = false;
-            // Скроллбар макета (#2531 S1): 6px, тёмная ручка по токену.
-            // foreground_color=false: иначе egui красит ручку светлым
-            // fg_stroke пресета floating() — белая полоса аудита (S1-ревью).
-            st.spacing.scroll.foreground_color = false;
-            st.spacing.scroll.bar_width = 6.0;
             st.visuals.widgets.inactive.bg_fill = theme::SURFACE_HIGHEST;
             st.visuals.widgets.hovered.bg_fill = theme::SURFACE_HIGHEST;
             ScrollArea::horizontal()

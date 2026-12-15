@@ -151,11 +151,12 @@ const TYPE: &[(&str, usize)] = &[
 fn raw_spacing_sites() -> Vec<String> {
     let files = rs_files(&src_dir());
     let mut found: Vec<String> = files.iter().flat_map(|p| offenders(p, SPACING)).collect();
-    // Зазор стека: `item_spacing.x = <число>;` — определений в theme нет.
+    // Зазор стека и толщина полосы скролла: `item_spacing.x = <число>;`
+    // — определений в theme нет.
     for p in &files {
         let code = code_only(&std::fs::read_to_string(p).expect("исходник читается"));
         let text: String = code.iter().collect();
-        for axis in ["item_spacing.x =", "item_spacing.y ="] {
+        for axis in ["item_spacing.x =", "item_spacing.y =", "scroll.bar_width ="] {
             let mut from = 0;
             while let Some(rel) = text[from..].find(axis) {
                 let at = from + rel + axis.len();
