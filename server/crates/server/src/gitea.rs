@@ -47,6 +47,15 @@ pub(crate) fn pr_head_sha(body: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Ветка головы PR из тела (#2613): демон различает по ней собственный
+/// закрытый PR строки от целевого. Пустой/отсутствующий ref — None.
+pub(crate) fn pr_head_ref(body: &Value) -> Option<String> {
+    body["head"]["ref"]
+        .as_str()
+        .filter(|r| !r.is_empty())
+        .map(str::to_string)
+}
+
 /// Полная проводка успешной пробы тела PR (#2526): вердикт и HEAD
 /// одним классификатором — единственная точка, которую зовёт probe.
 pub(crate) fn pr_probe_parts(body: &Value) -> (PrState, Option<String>) {
@@ -58,7 +67,9 @@ pub(crate) fn classify_pr(body: &Value) -> PrState {
         return PrState::Merged;
     }
     if body["state"].as_str() == Some("closed") {
-        return PrState::Closed;
+        return PrState::Closed {
+            head_ref: pr_head_ref(body),
+        };
     }
     let Some(mergeable) = body["mergeable"].as_bool() else {
         return PrState::Pending;
