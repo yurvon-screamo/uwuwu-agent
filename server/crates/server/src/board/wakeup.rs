@@ -162,7 +162,6 @@ impl PostgresBoard {
     }
 }
 
-
 #[cfg(test)]
 #[path = "wakeup_tests.rs"]
 mod tests;
