@@ -1,9 +1,8 @@
 //! Зонд required CI на голове ветки (uwuwu#2492 срез 2): реализация
-//! `MasterCiProbe` у GhPrGateway. Сигнал ограничен classic branch
-//! protection — contexts из protection и есть точное множество
-//! required ветки; без classic protection вердикт Uncovered, а не
-//! тихое Green. Это уже канона PR-вердикта (`classify_required_checks`
-//! через GraphQL isRequired покрывает также rulesets).
+//! `MasterCiProbe` у GhPrGateway. Required-контексты — union classic
+//! branch protection и branch rules (uwuwu#2559, `master_ci_rules`);
+//! без достоверного набора ни в одном источнике вердикт Uncovered, а
+//! не тихое Green.
 
 use super::prgate::GhPrGateway;
 use async_trait::async_trait;
@@ -115,26 +114,11 @@ impl GhPrGateway {
         branch: &str,
         sha: &str,
     ) -> UsecaseResult<MasterCiVerdict> {
-        let (status, protection) = self
-            .get_owned(&format!("/repos/{repo}/branches/{branch}/protection"))
-            .await?;
-        if status.as_u16() == 404 {
-            return Ok(MasterCiVerdict::Uncovered);
-        }
-        if !status.is_success() {
-            return Err(UsecaseError::Pr(format!(
-                "master_ci protection {branch}: HTTP {status}"
-            )));
-        }
-        let contexts: Vec<String> = protection["required_status_checks"]["contexts"]
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|c| c.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let contexts = match self.required_contexts(repo, branch).await {
+            Ok(Some(contexts)) => contexts,
+            Ok(None) => return Ok(MasterCiVerdict::Uncovered),
+            Err(s) => return Err(UsecaseError::Pr(s)),
+        };
         if contexts.is_empty() {
             return Ok(MasterCiVerdict::Green);
         }
