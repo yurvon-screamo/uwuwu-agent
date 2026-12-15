@@ -40,6 +40,11 @@
 #      триггер-пин: shipped case-блок changes-джобы ci.yml исполняется
 #      как есть на путях конфига — доставка смоука на PR не разъезжается
 #      с ci.yml молча.
+#   9. Фаза 19 e2e.sh (#2601): снятые секции конфига в конфиг стенда не
+#      дописываются. Блок фазы (якорь — её собственные границы) без
+#      производного CONFIG_1884 и без голых заголовков снятых секций;
+#      старт — от исходного CONFIG под fail-обёрткой health. Голый
+#      заголовок снятой секции не красит ни один стенд-скрипт.
 #
 # Запуск: bash server/ops/stand/tests/stand_tests.sh   (cargo build мока и
 # сервера сам: мок — по отсутствию, сервер в разделе 8 — безусловно)
@@ -578,5 +583,47 @@ trigger_probe "server/ops/config.memory-multi.toml" false true "config.memory-mu
 trigger_probe "server/ops/config.mock.toml" false true "config.mock.toml (рецепт R4)"
 trigger_probe "server/config.example.toml" false false "config.example.toml (осознанное исключение)"
 trigger_probe "server/crates/server/src/main.rs" true false "main.rs (generic rust, без stand)"
+
+# ---- 9. фаза 19 e2e.sh: снятые секции конфига не дописываются (#2601)--------
+# Регресс #2601: фаза 19 дописывала в конфиг снятую секцию [judge]; корень
+# Config под deny_unknown_fields (#2475) отказывает такому старту с именем
+# поля — фаза умирала на health мимо fail(). Живой e2e ловит это поздно;
+# пин здесь — структурный трипваер по блоку самой фазы (якорь — её
+# собственные границы: комментарий «фаза 19 (#1884)» … say «фаза 19 ок»),
+# а не по проза-упоминаниям в комментариях: заголовок снятой секции
+# красит только голой строкой в начале строки (форма heredoc-дописки),
+# CONFIG_1884 — любое обращение к производному конфигу фазы.
+# Поведенческая сторона класса — unit-пин
+# legacy_executor_section_refuses_start_naming_the_field
+# (config_startup_contract.rs, тот же deny_unknown_fields) и живой тик
+# фазы 19 в полном e2e.
+PHASE19_BLOCK="$(awk '/^# фаза 19 \(#1884\):/{on=1} on{print} on && /^say "фаза 19 ок/{exit}' "$STAND_DIR/e2e.sh")"
+if [ -z "$PHASE19_BLOCK" ]; then
+  bad "e2e.sh фаза 19: якорь блока фазы 19 не найден (пин слеп)"
+elif grep -q 'CONFIG_1884' <<<"$PHASE19_BLOCK" \
+   || grep -qE '^\[(judge|bots|notify|executor)\]' <<<"$PHASE19_BLOCK"; then
+  bad "e2e.sh фаза 19: дописка снятой секции/производного конфига вернулась (CONFIG_1884 или голый заголовок снятой секции в блоке фазы)"
+else
+  ok "e2e.sh фаза 19: снятые секции в конфиг не дописываются (нет CONFIG_1884 и голых заголовков снятых секций)"
+fi
+# SC2016 выключен: '$CONFIG' в одинарных кавычках — литеральный фрагмент
+# строки старта e2e.sh, подстановка здесь не нужна (как в секции 5).
+# shellcheck disable=SC2016
+if [ -n "$PHASE19_BLOCK" ] \
+   && grep -qF 'UWUWU_SERVER_CONFIG=$CONFIG ' <<<"$PHASE19_BLOCK" \
+   && grep -qF '|| fail "фаза 19: сервер не поднялся (health)"' <<<"$PHASE19_BLOCK"; then
+  ok "e2e.sh фаза 19: старт от исходного CONFIG под fail-обёрткой health"
+else
+  bad "e2e.sh фаза 19: нет старта от исходного CONFIG или fail-обёртки health (пин/старт разъехались)"
+fi
+legacy_headers=""
+for f in "$STAND_DIR"/*.sh; do
+  grep -qE '^\[(judge|bots|notify|executor)\]' "$f" && legacy_headers="$legacy_headers $(basename "$f")"
+done
+if [ -z "$legacy_headers" ]; then
+  ok "стенд-скрипты: голых заголовков снятых секций конфига ни в одном .sh нет"
+else
+  bad "стенд-скрипты: голый заголовок снятой секции в:$legacy_headers"
+fi
 
 finish
