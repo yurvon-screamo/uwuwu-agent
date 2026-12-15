@@ -89,7 +89,8 @@ describe("роль дримера: перенос записей по факту
   })
 
   test("суждение переноса: новый глобальный ID, «отменено» вместо правки на месте, дедуп", () => {
-    expect(dreamer).toContain("a changed formulation → a new record with a new global ID and the old one → status «отменено»")
+    expect(dreamer).toContain("global ID — issued by the server in the insert operation itself")
+    expect(dreamer).toContain("a changed formulation → a new record inserted by `docs_insert_row` (new server-issued ID) and the old one → status «отменено» by a point edit")
     expect(dreamer).toContain("an identical formulation exists → skip")
   })
 
@@ -99,10 +100,11 @@ describe("роль дримера: перенос записей по факту
     expect(dreamer).toContain("example: a task number and US-1")
   })
 
-  test("дисциплина записи: байтовый пре-имидж, sha256, запрет model-retyped копии", () => {
-    expect(dreamer).toContain("The pre-image is a byte-exact copy obtained instrumentally")
-    expect(dreamer).toContain("sha256-checked against the live blob before the edit")
-    expect(dreamer).toContain("a model-retyped copy is not a pre-image")
+  test("дисциплина записи: insert одной операцией (#2614), fallback — байтовый пре-имидж, sha256, запрет model-retyped копии", () => {
+    expect(dreamer).toContain("The insert itself is ONE operation")
+    expect(dreamer).toContain("the operation receipt (issued ID, anchor line, doc_hash before→after) replaces the scripted line-wise pre/post comparison")
+    expect(dreamer).toContain("under a byte-exact instrumental pre-image (raw hub blob via")
+    expect(dreamer).toContain("sha256-checked against the live blob; a model-retyped copy is not a pre-image")
   })
 
   test("цитата NFT-1: срез дампа программно, никогда не перенабор, без дампа — пометка источника (#2387)", () => {
