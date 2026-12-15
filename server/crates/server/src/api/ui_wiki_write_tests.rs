@@ -103,3 +103,31 @@ async fn wiki_move_without_expected_sha_refused_422() {
     );
     assert!(wiki.get("Projects/uwuwu/Guide").is_some(), "источник цел");
 }
+
+/// #2614 (тестер): UI-сохранение вики наследует дифф-гард дублей через
+/// DocsWriteUseCase; ветка DuplicateId в write_error — 422
+/// duplicate-id, документ не создаётся.
+#[tokio::test]
+async fn wiki_ui_create_with_duplicate_ids_refused_422() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let app = stand(wiki.clone());
+    let (st, v) = call(
+        &app,
+        "PUT",
+        "/api/wiki/docs/Projects/uwuwu/SpecDup",
+        Some(json!({
+            "title": "Спека",
+            "body": "# Спека\n\n| UC-1 | а |\n| UC-1 | дубль |\n"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(
+        v.to_string().contains("duplicate-id"),
+        "ветка гарда в UI-ответе: {v}"
+    );
+    assert!(
+        wiki.get("Projects/uwuwu/SpecDup").is_none(),
+        "записи не было"
+    );
+}

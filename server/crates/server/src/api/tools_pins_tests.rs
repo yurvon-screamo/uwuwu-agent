@@ -835,6 +835,145 @@ async fn docs_insert_row_issues_id_and_duplicate_guards_refuse() {
     assert_eq!(after, before, "отказы не пишут");
 }
 
+/// #2614 (тестер): docs_insert_row в несуществующий док — громкий отказ
+/// insert-nonexistent с лекарством, док не создаётся молча.
+#[tokio::test]
+async fn docs_insert_row_refuses_nonexistent_doc() {
+    let tools = hub();
+    let slug = "Experience/platform/InsertAbsent2614";
+    let err = call(
+        &tools,
+        "docs_insert_row",
+        json!({
+            "slug": slug, "anchor": "| UC-1 |", "id_class": "UC",
+            "row": "| {id} | новая |"
+        }),
+    )
+    .await
+    .expect_err("нет дока");
+    assert!(
+        err.contains("insert-nonexistent") && err.contains("create it via docs_write"),
+        "ветка и лекарство: {err}"
+    );
+    let read = call(&tools, "docs_read", json!({ "slug": slug })).await;
+    assert!(read.is_err(), "док не появился: {read:?}");
+}
+
+/// #2614 (тестер): якорь — последняя строка дока без завершающего
+/// перевода строки: вставка становится новой последней строкой без
+/// пустой строки-разрыва (ветка sep-is-empty чистой функции).
+#[tokio::test]
+async fn docs_insert_row_after_eof_anchor_without_newline() {
+    let tools = hub();
+    let slug = "Experience/platform/InsertEof2614";
+    // Сид адаптером дословно: docs_write мог бы нормализовать хвост.
+    uwuwu_usecase::WikiRepo::write_doc(
+        tools.wiki.as_ref(),
+        slug,
+        "# Спека\n\n| UC-1 | а |\n| UC-2 | б |",
+        "seed",
+    )
+    .await
+    .expect("seed");
+    let receipt = call(
+        &tools,
+        "docs_insert_row",
+        json!({
+            "slug": slug, "anchor": "| UC-2 |", "id_class": "UC",
+            "row": "| {id} | в |"
+        }),
+    )
+    .await
+    .expect("insert");
+    assert!(receipt.contains("inserted UC-3"), "квитанция: {receipt}");
+    let doc = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert!(
+        doc.ends_with("| UC-2 | б |\n| UC-3 | в |"),
+        "строка в конец без пустой строки: {doc:?}"
+    );
+}
+
+/// #2614 (тестер): шаблон с {id} во второй ячейке и многострочный
+/// шаблон — отказы формы до записи, док неизменен.
+#[tokio::test]
+async fn docs_insert_row_template_shape_refusals_write_nothing() {
+    let tools = hub();
+    let slug = "Experience/platform/InsertShape2614";
+    let seed = "# Спека\n\n| UC-1 | а |\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seed }),
+    )
+    .await
+    .expect("seed");
+    let before = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    let err = call(
+        &tools,
+        "docs_insert_row",
+        json!({
+            "slug": slug, "anchor": "| UC-1 |", "id_class": "UC",
+            "row": "| текст | {id} |"
+        }),
+    )
+    .await
+    .expect_err("плейсхолдер не в первой ячейке");
+    assert!(err.contains("first cell"), "ветка: {err}");
+    let err = call(
+        &tools,
+        "docs_insert_row",
+        json!({
+            "slug": slug, "anchor": "| UC-1 |", "id_class": "UC",
+            "row": "| {id} | а |\n| UC-99 | б |"
+        }),
+    )
+    .await
+    .expect_err("многострочный шаблон");
+    assert!(err.contains("single line"), "ветка: {err}");
+    let after = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(after, before, "отказы формы не пишут");
+}
+
+/// #2614 (тестер): предсуществующий дубль (данные до гарда) не
+/// блокирует правку, не меняющую счёт копий: гард запрещает
+/// ухудшение, а не чистку. Сид — адаптером в обход юзкейса записи.
+#[tokio::test]
+async fn docs_edit_keeping_preexisting_duplicate_count_passes() {
+    let tools = hub();
+    let slug = "Experience/platform/PreexistingDup2614";
+    uwuwu_usecase::WikiRepo::write_doc(
+        tools.wiki.as_ref(),
+        slug,
+        "# Спека\n\n| UC-1 | первая |\n| UC-1 | вторая |\n| UC-2 | б |\n",
+        "seed",
+    )
+    .await
+    .expect("seed");
+    let answer = call(
+        &tools,
+        "docs_edit",
+        json!({
+            "slug": slug,
+            "old": "| UC-1 | вторая |",
+            "new": "| UC-1 | вторая правка |"
+        }),
+    )
+    .await
+    .expect("правка с тем же счётом дубля проходит");
+    assert!(answer.contains("edited"), "квитанция: {answer}");
+    let doc = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert!(doc.contains("| UC-1 | вторая правка |"), "{doc}");
+    assert_eq!(doc.matches("| UC-1 |").count(), 2, "{doc}");
+}
+
 /// #2270 (п. 7): секция через content_blob одним вызовом; оба источника —
 /// отказ; пустой блоб не чистит секцию.
 #[tokio::test]

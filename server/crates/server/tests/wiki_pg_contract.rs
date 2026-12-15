@@ -414,3 +414,33 @@ async fn concurrent_insert_row_issues_distinct_ids() {
     drop(client);
     cleanup(pool, dbname, admin).await;
 }
+
+/// #2614 (тестер): PG-insert в несуществующий док — громкий отказ
+/// insert-nonexistent, документа не появляется.
+#[tokio::test]
+async fn insert_row_into_missing_doc_refused() {
+    let Some((wiki, pool, dbname, admin)) = pg_wiki("insertabsent").await else {
+        return;
+    };
+    let err = wiki
+        .insert_numbered_row(
+            SLUG,
+            "| UC-1 |",
+            uwuwu_usecase::IdClass::Uc,
+            "| {id} | новая |",
+            "ins",
+            "2026-12-15T00:00:00+09:00",
+        )
+        .await
+        .expect_err("нет дока");
+    assert!(
+        err.to_string().contains("insert-nonexistent"),
+        "ветка PG-адаптера: {err}"
+    );
+    assert_eq!(
+        wiki.read_doc(SLUG).await.expect("read"),
+        None,
+        "док не создался"
+    );
+    cleanup(pool, dbname, admin).await;
+}

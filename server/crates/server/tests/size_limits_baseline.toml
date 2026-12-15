@@ -20,7 +20,7 @@
 "server/crates/server/src/api/secrets_tests.rs" = 387
 "server/crates/server/src/api/test_support.rs" = 1039
 "server/crates/server/src/api/tools.rs" = 3561
-"server/crates/server/src/api/tools_pins_tests.rs" = 4726
+"server/crates/server/src/api/tools_pins_tests.rs" = 4865
 "server/crates/server/src/api/tools_tests.rs" = 6787
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
@@ -93,7 +93,7 @@
 "server/crates/server/tests/state_pg_contract.rs" = 289
 "server/crates/server/tests/toml_port_bind.rs" = 297
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 403
-"server/crates/server/tests/wiki_pg_contract.rs" = 416
+"server/crates/server/tests/wiki_pg_contract.rs" = 446
 "server/crates/server/tests/wiki_route_pg.rs" = 255
 "server/crates/usecase/src/attachment_guard.rs" = 476
 "server/crates/usecase/src/attachments.rs" = 224
