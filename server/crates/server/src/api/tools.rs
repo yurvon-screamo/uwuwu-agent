@@ -772,7 +772,8 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "project": string("project name (required, no default)"),
                 "key": string("secret key (1-128 chars, no / : space ` | #)"),
-                "value": string("secret value; non-empty, otherwise no length limit")
+                "value": string("secret value; non-empty, otherwise no length limit"),
+                "description": string("optional description shown in the UI secrets list (#2593); omitted = keep existing")
             }))
         ),
         tool(
@@ -2195,11 +2196,27 @@ impl ToolHub {
             return Err("secret_put: value is required (non-empty)".into());
         }
         let value = uwuwu_domain::SecretValue::new(raw_value.to_string());
-        let overwritten = self
-            .secrets
-            .put(&project, &key, &value)
-            .await
-            .map_err(|e| e.to_string())?;
+        // #2593: описание — опциональный аргумент MCP; без него прежний
+        // put (описание не трогаем), с ним — put_entry с метой.
+        let overwritten = match args.get("description") {
+            None | Some(Value::Null) => self
+                .secrets
+                .put(&project, &key, &value)
+                .await
+                .map_err(|e| e.to_string())?,
+            Some(Value::String(desc)) => {
+                self.secrets
+                    .put_entry(&project, &key, Some(&value), Some(desc))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .0
+            }
+            Some(other) => {
+                return Err(format!(
+                    "secret_put: description expecting a string, got {other}"
+                ))
+            }
+        };
         let reference = uwuwu_domain::secret_ref(&project, &key);
         if overwritten {
             ok_text(format!("secret overwritten: {reference}"))
