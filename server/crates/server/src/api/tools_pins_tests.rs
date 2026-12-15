@@ -895,10 +895,13 @@ async fn docs_insert_row_after_eof_anchor_without_newline() {
     );
 }
 
-/// #2614 (тестер): шаблон с {id} во второй ячейке и многострочный
-/// шаблон — отказы формы до записи, док неизменен.
+/// #2614 (тестер, тест-ревью Common): шаблон с {id} во второй ячейке
+/// отказывается веткой IdPlaceholder — ассерт держит тег отказа и точную
+/// фразу ветки, а не общую подстроку «first cell» (её несёт и вторая
+/// линия RowShape). Снятие условия `at < s` в validate_template тег
+/// меняет на row-shape — тест обязан покраснеть.
 #[tokio::test]
-async fn docs_insert_row_template_shape_refusals_write_nothing() {
+async fn docs_insert_row_placeholder_in_second_cell_refused() {
     let tools = hub();
     let slug = "Experience/platform/InsertShape2614";
     let seed = "# Спека\n\n| UC-1 | а |\n";
@@ -922,7 +925,34 @@ async fn docs_insert_row_template_shape_refusals_write_nothing() {
     )
     .await
     .expect_err("плейсхолдер не в первой ячейке");
-    assert!(err.contains("first cell"), "ветка: {err}");
+    assert!(
+        err.contains("id-placeholder") && err.contains("must lie inside the first cell"),
+        "ветка IdPlaceholder: {err}"
+    );
+    let after = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(after, before, "отказ формы не пишет");
+}
+
+/// #2614 (тестер, тест-ревью Low): многострочный шаблон отказывается
+/// веткой RowShape до записи, док неизменен. Отдельный тест — падение
+/// соседнего концепта не маскирует этот.
+#[tokio::test]
+async fn docs_insert_row_multiline_template_refused() {
+    let tools = hub();
+    let slug = "Experience/platform/InsertShapeMl2614";
+    let seed = "# Спека\n\n| UC-1 | а |\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seed }),
+    )
+    .await
+    .expect("seed");
+    let before = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
     let err = call(
         &tools,
         "docs_insert_row",
@@ -933,11 +963,14 @@ async fn docs_insert_row_template_shape_refusals_write_nothing() {
     )
     .await
     .expect_err("многострочный шаблон");
-    assert!(err.contains("single line"), "ветка: {err}");
+    assert!(
+        err.contains("row-shape") && err.contains("single line"),
+        "ветка RowShape: {err}"
+    );
     let after = call(&tools, "docs_read", json!({ "slug": slug }))
         .await
         .expect("read");
-    assert_eq!(after, before, "отказы формы не пишут");
+    assert_eq!(after, before, "отказ формы не пишет");
 }
 
 /// #2614 (тестер): предсуществующий дубль (данные до гарда) не
