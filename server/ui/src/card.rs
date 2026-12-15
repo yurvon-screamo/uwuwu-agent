@@ -852,8 +852,19 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
     };
     if current == S::NeedsAttention {
         // Дверь в UserReview всегда есть, но не дублем источника
-        // (prev = Review — та же кнопка, #2608 ревью).
-        let mut targets = prev_of(card).into_iter().collect::<Vec<_>>();
+        // (prev = Review — та же кнопка, #2608 ревью). Источник в
+        // дизайн-стадии при Direct/Fast сервер отклоняет — кнопка
+        // не предлагается и не заливается (акцент — дверь UserReview).
+        let depth = App::depth_of(card);
+        let banned_source = prev_of(card).is_some_and(|p| {
+            matches!(p, S::Design | S::ReviewPlan)
+                && (card.direct || depth == uwuwu_domain::Depth::Fast)
+        });
+        let mut targets = if banned_source {
+            Vec::new()
+        } else {
+            prev_of(card).into_iter().collect::<Vec<_>>()
+        };
         if !targets.contains(&S::UserReview) {
             targets.push(S::UserReview);
         }
@@ -909,43 +920,75 @@ mod tests {
     /// больше одного (GoTo по целям + Close), в ReviewResult — ни
     /// одного. NA-ветка без prev рендерит только пикер (как
     /// status_primary), поэтому перебору целей не подлежит.
+    /// Одна комбинация перебора пина нише: карточка строится
+    /// вызывающим тестом, здесь — только вердикты и счётчики.
+    fn assert_combo(
+        card: &crate::api::TaskCard,
+        from: Status,
+        direct: bool,
+        depth_name: &str,
+        prev: Option<&str>,
+    ) {
+        let depth = Depth::from_name(depth_name).unwrap_or(Depth::Full);
+        let prev_status = prev_of(card);
+        let primary = Status::primary_action(from, direct, depth, prev_status);
+        let targets: Vec<Status> = if from == Status::NeedsAttention && prev_status.is_none() {
+            Vec::new()
+        } else {
+            transition_targets(card)
+        };
+        for (i, to) in targets.iter().enumerate() {
+            assert!(
+                !targets[..i].contains(to),
+                "дубль целей: from={from:?} direct={direct} depth={depth_name} prev={prev:?} targets={targets:?}"
+            );
+            // Каждая предложенная кнопка обязана пропускаться доменным
+            // судьёй с ответом (NA-источник — с причиной) — кнопки в
+            // запрещённую сервером стадию не существует.
+            assert!(
+                Status::can_transition_with_answer(from, *to, direct, depth, Some("ответ"), prev_status),
+                "кнопка в запрещённую стадию: from={from:?} to={to:?} direct={direct} depth={depth_name} prev={prev:?}"
+            );
+        }
+        let filled_go = targets
+            .iter()
+            .filter(|to| primary == Some(PrimaryAction::GoTo(**to)))
+            .count();
+        let filled_close = usize::from(primary == Some(PrimaryAction::Close));
+        assert!(
+            filled_go + filled_close <= 1,
+            "больше одной залитой: from={from:?} direct={direct} depth={depth_name} prev={prev:?}"
+        );
+        if from == Status::ReviewResult {
+            assert_eq!(
+                filled_go + filled_close,
+                0,
+                "ReviewResult без залитых: direct={direct} depth={depth_name}"
+            );
+        }
+    }
+
     #[test]
     fn transition_targets_unique_and_at_most_one_filled() {
+        let prevs = [
+            None,
+            Some("Review"),
+            Some("In Progress"),
+            Some("Done"),
+            Some("Design"),
+            Some("Plan review"),
+        ];
         for from in Status::ALL {
             for direct in [false, true] {
                 for depth_name in ["full", "lite", "fast"] {
-                    for prev in [None, Some("Review"), Some("In Progress"), Some("Done")] {
-                        let card = card(from, direct, depth_name, prev);
-                        let depth = Depth::from_name(depth_name).unwrap_or(Depth::Full);
-                        let primary = Status::primary_action(from, direct, depth, prev_of(&card));
-                        let targets: Vec<Status> =
-                            if from == Status::NeedsAttention && prev_of(&card).is_none() {
-                                Vec::new()
-                            } else {
-                                transition_targets(&card)
-                            };
-                        for (i, to) in targets.iter().enumerate() {
-                            assert!(
-                                !targets[..i].contains(to),
-                                "дубль целей: from={from:?} direct={direct} depth={depth_name} prev={prev:?} targets={targets:?}"
-                            );
-                        }
-                        let filled_go = targets
-                            .iter()
-                            .filter(|to| primary == Some(PrimaryAction::GoTo(**to)))
-                            .count();
-                        let filled_close = usize::from(primary == Some(PrimaryAction::Close));
-                        assert!(
-                            filled_go + filled_close <= 1,
-                            "больше одной залитой: from={from:?} direct={direct} depth={depth_name} prev={prev:?}"
+                    for prev in prevs {
+                        assert_combo(
+                            &card(from, direct, depth_name, prev),
+                            from,
+                            direct,
+                            depth_name,
+                            prev,
                         );
-                        if from == Status::ReviewResult {
-                            assert_eq!(
-                                filled_go + filled_close,
-                                0,
-                                "ReviewResult без залитых: direct={direct} depth={depth_name}"
-                            );
-                        }
                     }
                 }
             }

@@ -90,6 +90,14 @@ impl Status {
             S::UserReview => Some(PrimaryAction::Close),
             S::NeedsAttention => {
                 match valid_prev(prev).filter(|p| Self::can_resume_after_answer(*p)) {
+                    // Источник в дизайн-стадии при Direct/Fast запрещён
+                    // судьёй перехода — залита дверь в UserReview (#2608).
+                    Some(source)
+                        if matches!(source, S::Design | S::ReviewPlan)
+                            && (direct || depth == Depth::Fast) =>
+                    {
+                        go(S::UserReview)
+                    }
                     Some(source) => go(source),
                     None => Some(PrimaryAction::ResumePicker),
                 }

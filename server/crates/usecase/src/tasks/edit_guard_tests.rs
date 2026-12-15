@@ -1285,6 +1285,53 @@ async fn owner_word_edge_reverse_stale_to_done_with_answer_rejected() {
     assert_eq!(board.fresh_reads(), 1);
 }
 
+/// #2608 ревью Common 2: проводка carrier_classes на входе в Design —
+/// носитель с глубиной Fast (легаси-флаг) или direct получает отказ
+/// канона на status-only правке в Design; полная строка проходит.
+/// Мутация design_entry=false красит этот пин (классы не читаются).
+#[tokio::test]
+async fn design_entry_refused_for_fast_and_direct_carriers_on_write_path() {
+    for fields in [
+        Arc::new(FactTrackFields) as Arc<dyn IssueFieldStore>,
+        Arc::new(DirectFields) as Arc<dyn IssueFieldStore>,
+    ] {
+        let board = board(Status::Todo, Status::Todo, Some(Status::Todo), false);
+        let err = writer_with(board.clone(), fields)
+            .edit(
+                "uwuwu",
+                11,
+                TaskPatch {
+                    status: Some(Status::Design),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("вход в Design классу строки запрещён");
+        assert!(
+            err.to_string().contains("outside the pipeline canon"),
+            "отказ канона: {err}"
+        );
+        assert!(
+            board.writes().is_empty(),
+            "мутации нет: {:?}",
+            board.writes()
+        );
+    }
+    let board = board(Status::Todo, Status::Todo, Some(Status::Todo), false);
+    writer_with(board.clone(), Arc::new(FilledFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::Design),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("полная строка в Design проходит");
+    assert_eq!(board.writes(), vec![(11, Status::Design)]);
+}
+
 #[tokio::test]
 async fn draft_promotion_edge_stale_cache_requires_answer() {
     // #2608: подъём драфта в Todo/InProgress отменён — Draft→Todo

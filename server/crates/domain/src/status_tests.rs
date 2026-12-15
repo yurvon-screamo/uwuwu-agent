@@ -484,6 +484,19 @@ fn primary_action_table() {
         S::primary_action(S::NeedsAttention, false, f, Some(S::Done)),
         Some(P::ResumePicker)
     );
+    // источник-дизайн при Direct/Fast запрещён судьёй — акцент на двери
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, true, f, Some(S::Design)),
+        Some(P::GoTo(S::UserReview))
+    );
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, false, Depth::Fast, Some(S::ReviewPlan)),
+        Some(P::GoTo(S::UserReview))
+    );
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, false, Depth::Lite, Some(S::Design)),
+        Some(P::GoTo(S::Design))
+    );
     assert_eq!(S::primary_action(S::Done, false, f, None), None);
     assert_eq!(S::primary_action(S::Deleted, false, f, None), None);
 }

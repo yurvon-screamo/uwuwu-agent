@@ -5,7 +5,7 @@
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
-"server/crates/domain/src/status_tests.rs" = 558
+"server/crates/domain/src/status_tests.rs" = 571
 "server/crates/domain/src/task.rs" = 1427
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 589
@@ -66,7 +66,7 @@
 "server/crates/server/src/wiki/postgres_wiki.rs" = 340
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
 "server/crates/server/tests/board_pg_close_guard.rs" = 244
-"server/crates/server/tests/board_pg_contract.rs" = 1155
+"server/crates/server/tests/board_pg_contract.rs" = 1177
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
 "server/crates/server/tests/common/stand.rs" = 734
 "server/crates/server/tests/compaction_stall_stand_e2e.rs" = 234
@@ -163,7 +163,7 @@
 "server/crates/usecase/src/spawn_model_tests.rs" = 593
 "server/crates/usecase/src/spawn_models.rs" = 238
 "server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 469
-"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2450
+"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2497
 "server/crates/usecase/src/tasks/md_section.rs" = 556
 "server/crates/usecase/src/tasks/md_section_tests.rs" = 979
 "server/crates/usecase/src/tasks/questions.rs" = 780

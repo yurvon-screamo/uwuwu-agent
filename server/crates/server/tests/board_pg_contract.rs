@@ -682,6 +682,28 @@ async fn closed_at_tracks_done_transitions() {
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::Done)
     );
+    // #2608 ревью Low: невалидный prev_status (пустая строка легаси)
+    // восстанавливается в Todo — исполнитель пишет вычисленный
+    // статус, а не сырой COALESCE(prev_status).
+    {
+        let client = pool.get().await.expect("client");
+        client
+            .execute(
+                "UPDATE tasks SET status = 'Deleted', prev_status = '' WHERE number = $1",
+                &[&(n as i64)],
+            )
+            .await
+            .expect("arrange deleted empty prev");
+    }
+    board
+        .restore_row_repair(n, "owner")
+        .await
+        .expect("restore при пустом prev");
+    assert_eq!(
+        board.row_status("Задачи uwuwu", n).await.expect("status"),
+        Some(Status::Todo),
+        "пустой prev восстанавливается в Todo, а не в пустой статус"
+    );
     cleanup(pool, dbname, admin).await;
 }
 
