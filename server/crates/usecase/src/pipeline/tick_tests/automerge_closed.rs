@@ -1,23 +1,12 @@
 //! Пины тестировщика (#2613): эпизод closed-terminal через перепробу,
 //! перевзвод эпизода после не-Closed Ok и пустые значения билдера.
 
+use super::automerge::{comment_posts, usecase_with_prs};
 use super::*;
 use crate::error::UsecaseError;
 use crate::ports::{PrGateway, PrProbe, PrState};
 use async_trait::async_trait;
 use std::sync::atomic::AtomicUsize;
-
-fn comment_posts(board: &FakeBoard, number: u64) -> usize {
-    board
-        .log
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|l| l.starts_with(&format!("comment#{number}=")))
-        .count()
-}
-
-use super::automerge::usecase_with_prs;
 
 /// Переключаемая проба: состояние правится между тиками.
 struct SwitchableProbe {

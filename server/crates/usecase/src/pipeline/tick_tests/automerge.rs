@@ -180,7 +180,7 @@ fn switchable_probe_usecase(
     (u, board, probe)
 }
 
-fn comment_posts(board: &FakeBoard, number: u64) -> usize {
+pub(super) fn comment_posts(board: &FakeBoard, number: u64) -> usize {
     board
         .log
         .lock()
