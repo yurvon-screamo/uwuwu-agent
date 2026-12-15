@@ -931,6 +931,74 @@ mod tests {
         }
     }
 
+    /// Полнота кнопок (#2608, tester): каждая доменно-разрешённая
+    /// цель — кнопка (пропавшая кнопка Draft→Analys прежним пином не
+    /// ловилась: проверялось только «нет лишних»). Залитое действие
+    /// обязано существовать как кнопка: GoTo-цель в списке целей,
+    /// Close — только при доменном can_close.
+    fn assert_buttons_match_domain(
+        card: &crate::api::TaskCard,
+        from: Status,
+        targets: &[Status],
+        primary: Option<PrimaryAction>,
+    ) {
+        let direct = card.direct;
+        let depth = Depth::from_name(&card.depth).unwrap_or(Depth::Full);
+        let depth_name = card.depth.as_str();
+        let prev = card.prev_status.as_deref();
+        let prev_status = prev_of(card);
+        if from == Status::NeedsAttention && prev_status.is_none() {
+            assert!(
+                !resume_targets_for(card.direct, &card.depth).is_empty(),
+                "пикер пуст: direct={direct} depth={depth_name}"
+            );
+        } else if from == Status::NeedsAttention {
+            let banned = prev_status.is_some_and(|p| {
+                matches!(p, Status::Design | Status::ReviewPlan) && (direct || depth == Depth::Fast)
+            });
+            let mut expected: Vec<Status> = if banned {
+                Vec::new()
+            } else {
+                prev_status.into_iter().collect()
+            };
+            if !expected.contains(&Status::UserReview) {
+                expected.push(Status::UserReview);
+            }
+            assert_eq!(
+                targets,
+                expected.as_slice(),
+                "NA-кнопки неполны: direct={direct} depth={depth_name} prev={prev:?}"
+            );
+        } else {
+            let expected: Vec<Status> = Status::ALL
+                .into_iter()
+                .filter(|to| {
+                    *to != from
+                        && *to != Status::NeedsAttention
+                        && *to != Status::Deleted
+                        && Status::can_transition_with(from, *to, direct, depth)
+                })
+                .collect();
+            assert_eq!(
+                targets,
+                expected.as_slice(),
+                "кнопок меньше доменного вердикта: from={from:?} direct={direct} depth={depth_name}"
+            );
+        }
+        if let Some(PrimaryAction::GoTo(to)) = primary {
+            assert!(
+                targets.contains(&to),
+                "залитая цель без кнопки: from={from:?} to={to:?} direct={direct} depth={depth_name} prev={prev:?}"
+            );
+        }
+        if primary == Some(PrimaryAction::Close) {
+            assert!(
+                Status::can_close(from),
+                "залитое «Закрыть» вне can_close: from={from:?}"
+            );
+        }
+    }
+
     /// Пин перебором (#2608, срез 6): для каждого статуса × direct ×
     /// глубины × prev цели кнопки уникальны, залитых действий не
     /// больше одного (GoTo по целям + Close), в ReviewResult — ни
@@ -981,6 +1049,7 @@ mod tests {
                 "кнопка в запрещённую стадию: from={from:?} to={to:?} direct={direct} depth={depth_name} prev={prev:?}"
             );
         }
+        assert_buttons_match_domain(card, from, &targets, primary);
         let filled_go = targets
             .iter()
             .filter(|to| primary == Some(PrimaryAction::GoTo(**to)))
@@ -1008,6 +1077,8 @@ mod tests {
             Some("Done"),
             Some("Design"),
             Some("Plan review"),
+            // prev вне resume-множества: пикер, а не кнопка источника.
+            Some("Todo"),
         ];
         for from in Status::ALL {
             for direct in [false, true] {

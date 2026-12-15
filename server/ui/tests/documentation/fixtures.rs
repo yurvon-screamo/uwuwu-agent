@@ -64,6 +64,10 @@ pub fn build(name: &str, ui: &mut UiTest) {
             seed_for_screen(app, "card");
             app.debug_open_reason("delete", 2371, "Причина указана владельцем.");
         }),
+        "reason-delete-empty" => ui.seed(|app| {
+            seed_for_screen(app, "card");
+            app.debug_open_reason("delete", 2371, "");
+        }),
         "card-todo" => ui.seed(|app| {
             let mut card = task_card(2371, "Тестовая экосистема веб-UI");
             card.status = "Todo".into();
