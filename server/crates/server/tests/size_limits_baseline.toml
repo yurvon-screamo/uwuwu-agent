@@ -21,7 +21,7 @@
 "server/crates/server/src/api/test_support.rs" = 1039
 "server/crates/server/src/api/tools.rs" = 3424
 "server/crates/server/src/api/tools_pins_tests.rs" = 4517
-"server/crates/server/src/api/tools_tests.rs" = 6724
+"server/crates/server/src/api/tools_tests.rs" = 6786
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
@@ -141,9 +141,9 @@
 "server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1605
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 958
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1109
-"server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1148
+"server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1156
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1085
-"server/crates/usecase/src/pipeline/tick_tests/run.rs" = 691
+"server/crates/usecase/src/pipeline/tick_tests/run.rs" = 768
 "server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 805
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1331
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
