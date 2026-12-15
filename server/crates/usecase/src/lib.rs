@@ -15,6 +15,8 @@ pub mod cron_journal;
 mod crons;
 pub mod docs_delete;
 pub mod docs_grep;
+pub mod docs_ids;
+pub mod docs_insert;
 pub mod docs_write;
 mod error;
 pub mod fm_guard;
@@ -67,6 +69,10 @@ pub use docs_delete::{
 pub use docs_grep::{
     format_report, prefix_matches, BulkDoc, DocsGrepUseCase, GrepError, GrepHit, GrepReport,
     GrepRequest, GrepSnapshot, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,
+};
+pub use docs_insert::{
+    apply_insert, doc_hash40, duplicate_message, duplicate_worsening, outcome_of, plan_insert,
+    DuplicateWorsening, IdClass, InsertOutcome, InsertPlan, InsertRefusal,
 };
 pub use docs_write::{DocsWriteError, DocsWriteUseCase, ExpectedSha, WriteOutcome, WriteRequest};
 pub use error::{humanize_retry_secs, UsecaseError, UsecaseResult, ViewError};

@@ -728,6 +728,113 @@ async fn docs_edit_fragment_roundtrip_and_refusals() {
     );
 }
 
+/// #2614: docs_insert_row выдаёт ID атомарно на носителе стенда; явный
+/// номер и чужой класс — отказы до записи; дифф-гард ловит дубль на
+/// docs_edit/docs_append/docs_write, предсуществующий дубль не блокирует.
+#[tokio::test]
+async fn docs_insert_row_issues_id_and_duplicate_guards_refuse() {
+    let tools = hub();
+    let slug = "Experience/platform/Insert2614";
+    let seed = "# Спека\n\n| ID | Рамка |\n|---|---|\n\
+                | UC-1 | а |\n| UC-2 | б |\n| NFT-5 | в |\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seed }),
+    )
+    .await
+    .expect("seed");
+    let receipt = call(
+        &tools,
+        "docs_insert_row",
+        json!({
+            "slug": slug, "anchor": "| UC-2 |", "id_class": "UC",
+            "row": "| {id} | новая |"
+        }),
+    )
+    .await
+    .expect("insert");
+    assert!(receipt.contains("inserted UC-3"), "квитанция: {receipt}");
+    assert!(receipt.contains("after line"), "строка якоря: {receipt}");
+    let doc = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert!(
+        doc.contains("| UC-2 | б |\n| UC-3 | новая |"),
+        "строка после якоря: {doc}"
+    );
+    // Второй вызов тем же якорем — следующий номер, без коллизии.
+    let receipt2 = call(
+        &tools,
+        "docs_insert_row",
+        json!({
+            "slug": slug, "anchor": "| UC-3 |", "id_class": "UC",
+            "row": "| {id} | ещё |"
+        }),
+    )
+    .await
+    .expect("insert2");
+    assert!(receipt2.contains("inserted UC-4"), "квитанция2: {receipt2}");
+    // Явный существующий номер — отказ плейсхолдера, док неизменен.
+    let before = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    let err = call(
+        &tools,
+        "docs_insert_row",
+        json!({
+            "slug": slug, "anchor": "| UC-4 |", "id_class": "UC",
+            "row": "| UC-4 | дубль |"
+        }),
+    )
+    .await
+    .expect_err("явный дубль");
+    assert!(err.contains("id-placeholder"), "ветка: {err}");
+    // Чужой класс — отказ до чтения.
+    let err = call(
+        &tools,
+        "docs_insert_row",
+        json!({
+            "slug": slug, "anchor": "| UC-4 |", "id_class": "XX",
+            "row": "| {id} | дубль |"
+        }),
+    )
+    .await
+    .expect_err("чужой класс");
+    assert!(err.contains("id-class"), "ветка: {err}");
+    // Дифф-гард: docs_edit в существующий ID, docs_append дублем,
+    // docs_write полной перезаписью с дублем — все отказы до записи.
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "| UC-4 | ещё |", "new": "| UC-1 | подмена |" }),
+    )
+    .await
+    .expect_err("edit дубль");
+    assert!(err.contains("duplicate-id"), "edit ветка: {err}");
+    let err = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": slug, "line": "| UC-1 | дубль |" }),
+    )
+    .await
+    .expect_err("append дубль");
+    assert!(err.contains("duplicate-id"), "append ветка: {err}");
+    let err = call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": format!("{before}| UC-2 | дубль |\n") }),
+    )
+    .await
+    .expect_err("write дубль");
+    assert!(err.contains("duplicate-id"), "write ветка: {err}");
+    // Ни одна из трёх попыток док не тронула.
+    let after = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(after, before, "отказы не пишут");
+}
+
 /// #2270 (п. 7): секция через content_blob одним вызовом; оба источника —
 /// отказ; пустой блоб не чистит секцию.
 #[tokio::test]
@@ -3738,6 +3845,7 @@ fn return_form_every_descriptor_declares_form() {
         ("docs_append", "Returns a string:"),
         ("docs_write", "Returns a string:"),
         ("docs_edit", "Returns a string:"),
+        ("docs_insert_row", "Returns a string:"),
         ("docs_delete", "Returns a string:"),
         ("cron_list", "Returns a string:"),
         ("search", "Returns a string:"),

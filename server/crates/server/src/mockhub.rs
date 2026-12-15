@@ -1279,10 +1279,43 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
                     "doc does not exist: {slug}"
                 )));
             };
-            let (next, fm) = crate::wiki::append_to(std::mem::take(entry), line, now);
+            let (next, fm) = crate::wiki::append_to(entry.clone(), line, now);
+            // Дифф-гард дублей #2614 (S5): до мутации состояния стенда.
+            if let Some(d) = uwuwu_usecase::docs_insert::duplicate_worsening(entry, &next) {
+                return Err(UsecaseError::DocRefused(
+                    uwuwu_usecase::docs_insert::duplicate_message(slug, &d),
+                ));
+            }
             let lines = next.lines().count();
             *entry = next;
             Ok(uwuwu_usecase::AppendOutcome { lines, fm })
+        })
+    }
+
+    /// Атомарная выдача ID стенда (#2614, S2b): та же чистая функция под
+    /// мьютексом состояния — проводной пин видит живую вставку.
+    async fn insert_numbered_row(
+        &self,
+        slug: &str,
+        anchor: &str,
+        class: uwuwu_usecase::IdClass,
+        row_template: &str,
+        _message: &str,
+        now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::InsertOutcome> {
+        self.with_state(|state| {
+            let Some(entry) = state.docs.get_mut(slug) else {
+                return Err(UsecaseError::DocRefused(format!(
+                    "refused: insert-nonexistent — doc «{slug}» does not exist; \
+                     create it via docs_write; nothing was written"
+                )));
+            };
+            let (next, plan, fm) =
+                uwuwu_usecase::docs_insert::apply_insert(entry, anchor, class, row_template, now)
+                    .map_err(|r| UsecaseError::DocRefused(r.message(slug, entry)))?;
+            let outcome = uwuwu_usecase::docs_insert::outcome_of(entry, &next, &plan, fm);
+            *entry = next;
+            Ok(outcome)
         })
     }
 }

@@ -39,6 +39,14 @@ pub enum DocsWriteError {
     Conflict {
         slug: String,
     },
+    /// Дифф-гард дублирующихся глобальных ID (#2614, S5/NFT-1): запись
+    /// отказана до носителя, счёт ID вырос и стал больше одного.
+    DuplicateId {
+        slug: String,
+        id: String,
+        before: usize,
+        after: usize,
+    },
     Wiki(UsecaseError),
 }
 pub struct DocsWriteUseCase {
@@ -68,6 +76,20 @@ impl DocsWriteUseCase {
             &slug,
             now,
         );
+        // Дифф-гард #2614 (S5): после fm-сборки, до записи. Деградированное
+        // чтение снимка — before неизвестен, гард пропускается громко
+        // через прежнюю деградацию квитанции, а не ложным отказом.
+        if degraded.is_none() {
+            let before = existing.as_ref().map(|d| d.content.as_str()).unwrap_or("");
+            if let Some(d) = crate::docs_insert::duplicate_worsening(before, &content) {
+                return Err(DocsWriteError::DuplicateId {
+                    slug: slug.clone(),
+                    id: d.id,
+                    before: d.before,
+                    after: d.after,
+                });
+            }
+        }
         self.wiki
             .write_doc_checked(&slug, &content, &request.message, expected_sha.as_deref())
             .await

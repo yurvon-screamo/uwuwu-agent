@@ -198,3 +198,30 @@ async fn empty_slug_and_root_prefix_refused() {
         .expect_err("root");
     assert!(matches!(err, DocsWriteError::RootPrefix { .. }), "{err:?}");
 }
+#[tokio::test]
+async fn duplicate_id_worsening_refused_before_write() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let uc = DocsWriteUseCase::new(wiki.clone());
+    let err = uc
+        .write(
+            request(
+                "Projects/uwuwu/Guide",
+                "# тело\n\n| UC-1 | а |\n| UC-1 | дубль |\n",
+                ExpectedSha::FromSnapshot,
+            ),
+            "N",
+        )
+        .await
+        .expect_err("дубль — отказ");
+    assert!(
+        matches!(
+            err,
+            DocsWriteError::DuplicateId { ref id, before: 0, after: 2, .. } if id == "UC-1"
+        ),
+        "{err:?}"
+    );
+    assert!(
+        wiki.writes.lock().expect("writes").is_empty(),
+        "записи не было"
+    );
+}

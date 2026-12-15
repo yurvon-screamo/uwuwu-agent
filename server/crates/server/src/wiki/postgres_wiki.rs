@@ -11,8 +11,9 @@ use async_trait::async_trait;
 use deadpool_postgres::Pool;
 use sha2::Digest;
 use uwuwu_usecase::{
-    AppendOutcome, BulkDoc, DocDeleteCommit, DocSnapshot, GrepSnapshot, PostCheck, UsecaseError,
-    UsecaseResult, WikiRepo,
+    docs_insert::{apply_insert, duplicate_message, duplicate_worsening, outcome_of},
+    AppendOutcome, BulkDoc, DocDeleteCommit, DocSnapshot, GrepSnapshot, IdClass, InsertOutcome,
+    PostCheck, UsecaseError, UsecaseResult, WikiRepo,
 };
 
 pub struct PostgresWiki {
@@ -292,11 +293,51 @@ impl WikiRepo for PostgresWiki {
             )));
         };
         let (content, before): (String, String) = (row.get(0), row.get(1));
-        let (next, fm) = append_to(content, line, now);
+        let (next, fm) = append_to(content.clone(), line, now);
+        // Дифф-гард дублей #2614 (S5) внутри транзакции: отказ — до upsert.
+        if let Some(d) = duplicate_worsening(&content, &next) {
+            return Err(UsecaseError::DocRefused(duplicate_message(slug, &d)));
+        }
         let lines = next.lines().count();
         Self::upsert_tx(&tx, slug, &next, "append", message, Some(&before)).await?;
         tx.commit().await.map_err(db::map_err)?;
         Ok(AppendOutcome { lines, fm })
+    }
+
+    /// Атомарная выдача ID (#2614, UC-1): блокировка строки дока — прямое
+    /// окно между чтением и записью закрыто внутри одной транзакции.
+    async fn insert_numbered_row(
+        &self,
+        slug: &str,
+        anchor: &str,
+        class: IdClass,
+        row_template: &str,
+        message: &str,
+        now: &str,
+    ) -> UsecaseResult<InsertOutcome> {
+        let mut client = self.client().await?;
+        let tx = client.transaction().await.map_err(db::map_err)?;
+        db::set_local_timeouts(&tx).await?;
+        let row = tx
+            .query_opt(
+                "SELECT content, doc_hash FROM wiki_docs WHERE slug = $1 FOR UPDATE",
+                &[&slug],
+            )
+            .await
+            .map_err(db::map_err)?;
+        let Some(row) = row else {
+            return Err(UsecaseError::DocRefused(format!(
+                "refused: insert-nonexistent — doc «{slug}» does not exist; \
+                 create it via docs_write; nothing was written"
+            )));
+        };
+        let (content, before): (String, String) = (row.get(0), row.get(1));
+        let (next, plan, fm) = apply_insert(&content, anchor, class, row_template, now)
+            .map_err(|r| UsecaseError::DocRefused(r.message(slug, &content)))?;
+        let outcome = outcome_of(&content, &next, &plan, fm);
+        Self::upsert_tx(&tx, slug, &next, "insert_row", message, Some(&before)).await?;
+        tx.commit().await.map_err(db::map_err)?;
+        Ok(outcome)
     }
 
     async fn delete_doc(

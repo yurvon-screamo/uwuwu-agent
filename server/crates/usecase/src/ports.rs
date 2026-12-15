@@ -508,6 +508,27 @@ pub trait WikiRepo: Send + Sync {
         now: &str,
     ) -> UsecaseResult<AppendOutcome>;
 
+    /// Атомарная вставка строки таблицы с серверной выдачей глобального
+    /// ID (#2614, UC-1): чтение свежего контента, max по классу и запись
+    /// — под блокировкой строки дока в одной транзакции адаптера, окно
+    /// между чтением агента и записью отсутствует по построению.
+    /// Номер от вызывающего не принимается: шаблон несёт `{id}`.
+    /// Дефолт громкий — адаптер без реализации не выдаёт «успех».
+    async fn insert_numbered_row(
+        &self,
+        slug: &str,
+        anchor: &str,
+        class: crate::docs_insert::IdClass,
+        row_template: &str,
+        message: &str,
+        now: &str,
+    ) -> UsecaseResult<crate::docs_insert::InsertOutcome> {
+        let _ = (anchor, class, row_template, message, now);
+        Err(UsecaseError::Board(format!(
+            "wiki {slug}: insert_numbered_row is not implemented"
+        )))
+    }
+
     /// Удаление файла дока ff-only коммитом; old_blob_sha — снимок живой
     /// версии из квитанции. Несовпадение blob в дереве коммита — явный
     /// RaceRef, без ретрая; файла уже нет — DocAbsentAtRef; дерево
