@@ -803,16 +803,23 @@ impl App {
             crate::page::card_frame(crate::theme::SURFACE_LOW)
                 .inner_margin(theme::inset_all(theme::SPACE_10))
                 .show(ui, |ui| {
+                    // Одна компактная строка превью эталона
+                    // (#2654 S4): «#N» и название в ряд, название
+                    // обрезается, а не переносится вторым этажом.
                     ui.set_width(ui.available_width());
-                    ui.label(
-                        egui::RichText::new(format!("#{number}"))
-                            .monospace()
-                            .color(crate::theme::TEXT_DIM),
-                    );
-                    crate::widgets::wrap_label(
-                        ui,
-                        egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("#{number}"))
+                                .monospace()
+                                .color(crate::theme::TEXT_DIM),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
+                            )
+                            .truncate(),
+                        );
+                    });
                 });
             ui.add_space(theme::SPACE_12);
         }

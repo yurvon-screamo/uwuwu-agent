@@ -284,6 +284,9 @@ impl App {
         ui.horizontal(|ui| {
             let lab = ui.label(RichText::new(label).color(theme::TEXT_DIM));
             let lab_id = lab.id;
+            // Зазор лейбл→значение (#2654 S4): длинная ветка в две
+            // строки прилипала к лейблу без горизонтального зазора.
+            ui.add_space(theme::SPACE_12);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 content_h = value(ui, lab_id).height();
             });
@@ -490,6 +493,21 @@ impl App {
             });
             Self::params_branch(ui, card);
             Self::params_pr(ui, card);
+            // Действия по статусу — внизу «ПАРАМЕТРОВ» эталона
+            // (task-actions-bar, #2654 S4; прежняя шапка ADR-143
+            // развёрнута по HTML + слову владельца «1 в 1»).
+            ui.add_space(theme::SPACE_12);
+            ui.separator();
+            ui.add_space(theme::SPACE_12);
+            ui.horizontal_wrapped(|ui| {
+                self.status_primary(ui, card);
+                if Self::show_close(card) {
+                    ui.add_space(theme::SPACE_6);
+                    self.close_button(ui, card);
+                }
+                ui.add_space(theme::SPACE_6);
+                self.header_delete(ui, card);
+            });
         });
         resp.response.rect
     }
@@ -527,25 +545,15 @@ impl App {
                             .color(color),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Скрепка у «Вложение» эталона (#2551 S4):
-                        // иконка рисуется поверх кнопки слева от текста.
-                        let btn = egui::Button::new(
-                            RichText::new("   Вложение")
-                                .size(theme::TEXT_12)
-                                .color(theme::TEXT_DIM),
-                        )
-                        .fill(egui::Color32::TRANSPARENT)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
-                        let btn_resp = ui.add(btn).accessible_name("Вложение");
-                        crate::icons::clip_icon_at(
-                            ui.painter(),
-                            egui::Rect::from_min_size(btn_resp.rect.min, egui::vec2(14.0, 14.0))
-                                .translate(egui::vec2(5.0, 5.0)),
-                            14.0,
-                            theme::TEXT_DIM,
-                        );
-                        if btn_resp.clicked() {
+                        // Скрепка у «Вложение» эталона (#2654 S4):
+                        // Btn-атом с gap вместо пейтера поверх текста
+                        // с ведущими пробелами (иконка слипалась).
+                        let clicked = Btn::new("Вложение")
+                            .ghost()
+                            .icon(crate::button::Icon::Attach)
+                            .name("Вложение")
+                            .show(ui);
+                        if clicked {
                             self.attach_focus = Some(crate::attach::AttachTarget::Comment);
                             #[cfg(target_arch = "wasm32")]
                             crate::web_transport::open_file_picker(self.tx());
@@ -588,79 +596,59 @@ impl App {
     /// только в секции комментариев (comments_tabs) — дубль из топбара
     /// удалён по слову владельца.
     pub(crate) fn card_top_bar(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        // Поле шапки — окно минус общие поля; раскладка в две строки
-        // выбирается по нему же (см. card_top_controls).
-        let inner = ui.available_width() - 2.0 * crate::page::gutter(ui.available_width());
-        let back = crate::page::top_bar(ui, "card_top", inner < crate::page::BP_TABLET, |ui| {
-            self.card_top_controls(ui, card)
-        });
+        // Одна строка всегда (#2654 S4): контролов только возврат
+        // и номер — второй ряд действий убрал зависимость от
+        // планшетной/мобильной двухэтажности шапки.
+        let back =
+            crate::page::top_bar(ui, "card_top", false, |ui| self.card_top_controls(ui, card));
         if back {
             self.card = None;
         }
     }
 
-    /// Ряды контролов шапки карточки.
+    /// Ряды контролов шапки карточки: только «← Доска» в рамке |
+    /// `#N` эталона (#2654 S4). Действия живут внизу «ПАРАМЕТРОВ»;
+    /// на широкой ширине ряд центрирован по max-w-7xl эталона.
     fn card_top_controls(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
         let mut back = false;
-        let mut back_btn = |ui: &mut egui::Ui, this: &mut Self| {
-            if crate::widgets::text_button_named(
-                ui,
-                RichText::new("← Доска").color(theme::TEXT),
-                "К доске",
-            ) {
-                back = true;
-                let _ = this;
-            }
-            ui.separator();
-            ui.label(
-                RichText::new(format!("#{}", card.number))
-                    .strong()
-                    .color(theme::MINT),
-            );
-        };
+        // Центровка по контейнеру шапки эталона (max-w-7xl, 1280):
+        // на 2560 прежняя шапка тянулась на всю ширину монитора.
         let avail = ui.available_width();
-        // Однорядная раскладка — только где ряд действий влезает
-        // (поле шапки ≥ 700): на 461 прежний порог распирал страницу за
-        // вьюпорт (S4).
-        if avail >= crate::page::BP_TABLET {
-            ui.horizontal(|ui| {
-                back_btn(ui, self);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.header_delete(ui, card);
-                    if Self::show_close(card) {
-                        ui.add_space(theme::SPACE_6);
-                        self.close_button(ui, card);
+        let cap = 1280.0f32;
+        let side = ((avail - cap) / 2.0).max(0.0);
+        let w = avail.min(cap);
+        ui.allocate_ui_with_layout(
+            egui::vec2(w, ui.available_height().min(crate::page::TOP_BAR_H)),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add_space(side);
+                // Кнопка возврата в рамке эталона: px-2.5 py-1
+                // text-xs border bg-surface-container (прежний
+                // плоский текст без рамки — расхождение аудита).
+                let btn = egui::Button::new(
+                    RichText::new("← Доска")
+                        .size(theme::TEXT_12)
+                        .color(theme::TEXT),
+                )
+                .fill(theme::SURFACE)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER));
+                ui.scope(|ui| {
+                    ui.style_mut().spacing.button_padding = egui::vec2(10.0, 4.0);
+                    ui.style_mut().spacing.interact_size.y = 24.0;
+                    if ui.add(btn).accessible_name("К доске").clicked() {
+                        back = true;
                     }
-                    ui.add_space(theme::SPACE_6);
-                    // Переходы — LTR-группой: первичная первой слева
-                    // (в чистом RTL ряд переходов шёл наоборот, S4).
-                    ui.horizontal(|ui| {
-                        self.status_primary(ui, card);
-                    });
                 });
-            });
-        } else {
-            // Мобильная (#2531 S4, эталон task_mobile_actions_wrap):
-            // Закрыть/Удалить справа в первой строке, primary — второй;
-            // ряды общей шапки (h-12 + 40).
-            crate::page::top_bar_row(ui, crate::page::TOP_BAR_ROW_PAD, |ui| {
-                ui.horizontal(|ui| {
-                    back_btn(ui, self);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.header_delete(ui, card);
-                        if Self::show_close(card) {
-                            ui.add_space(theme::SPACE_6);
-                            self.close_button(ui, card);
-                        }
-                    });
-                });
-            });
-            crate::page::top_bar_row(ui, crate::page::TOP_BAR_NAV_PAD, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    self.status_primary(ui, card);
-                });
-            });
-        }
+                ui.separator();
+                ui.label(
+                    RichText::new(format!("#{}", card.number))
+                        .monospace()
+                        .size(theme::TEXT_12)
+                        .color(theme::MINT),
+                );
+            },
+        );
         back
     }
     pub(crate) fn card_view(&mut self, ui: &mut egui::Ui) {
@@ -683,6 +671,7 @@ impl App {
                     count_chip_zero: false,
                     action: None,
                     eyebrow: None,
+                    separator: false,
                 },
             );
             let result_md = if card.result.trim().is_empty() {

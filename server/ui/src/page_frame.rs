@@ -63,6 +63,9 @@ pub struct PageHead<'a> {
     /// с ним (goals_mobile, schedule_mobile); вносит воздух сверху,
     /// а не сдвиг заголовка.
     pub eyebrow: Option<(&'a str, &'a str)>,
+    /// Разделитель под шапкой; у заголовка задачи эталон линии
+    /// не имеет (#2654 S4).
+    pub separator: bool,
 }
 
 /// Рисует [`PageHead`]; возвращает клик по действию. На планшете и
@@ -152,7 +155,9 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
         }
     };
     ui.add_space(HEADER_PAD_BOTTOM);
-    ui.add(egui::Separator::default().spacing(1.0));
+    if head.separator {
+        ui.add(egui::Separator::default().spacing(1.0));
+    }
     ui.add_space(HEADER_GAP);
     clicked
 }

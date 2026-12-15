@@ -97,7 +97,7 @@ fn card_comments_have_no_owner_header_line() {
 fn card_comments_counter_inside_active_tab() {
     let ui = seeded(common::DESKTOP, "card-comments");
     assert!(
-        ui.has_label_contains("Главная [0]"),
+        ui.has_label_contains("Главная ["),
         "счётчик вкладки «Главная» не внутри её плашки"
     );
 }

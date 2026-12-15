@@ -43,6 +43,7 @@ pub(crate) fn list_screen<T>(
             count_chip_zero: head.chip_zero,
             action,
             eyebrow: None,
+            separator: true,
         },
     );
     crate::widgets::load_body(ui, load, |ui, rows: &Vec<T>| body(ui, rows));

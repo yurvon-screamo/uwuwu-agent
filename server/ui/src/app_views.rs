@@ -53,6 +53,7 @@ impl App {
                             count_chip_zero: false,
                             action: Some(("+  Новая цель", "＋ Цель")),
                             eyebrow: Some(("◈", "OBJECTIVES // ВЕКТОРЫ РАЗВИТИЯ")),
+                            separator: true,
                         },
                     ) {
                         self.goal_modal = GoalModal {
@@ -276,6 +277,7 @@ impl App {
                             count_chip_zero: false,
                             action: Some(("+ Новое расписание", "＋ Расписание")),
                             eyebrow: Some(("⌘", "CRON // ПЛАНИРОВЩИК ЗАДАЧ")),
+                            separator: true,
                         },
                     ) {
                         self.cron_modal = CronModal {

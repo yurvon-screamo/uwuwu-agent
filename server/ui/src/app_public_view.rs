@@ -61,6 +61,7 @@ impl App {
                 count_chip_zero: false,
                 action: None,
                 eyebrow: None,
+                separator: true,
             },
         );
     }
