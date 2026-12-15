@@ -159,6 +159,11 @@ fn merge_state_allows(state: &str) -> bool {
 /// `mergeable_state` GitHub, вердикт required-чеков, свежесть базы
 /// (#2189) и терминальный провал анализа. Конфликт остаётся открытым
 /// PR — его bounce делает потребитель по `mergeable: false`.
+/// Для разрешающих состояний (`clean`/`unstable`) поле `base_fresh`
+/// отдаётся true независимо от снимка базы: GitHub уже подтвердил
+/// текстовый мерж против текущего конца базы, а CI этого сочетания не
+/// гонял — гард #2189 ослаблен в этой границе осознанно (#2468, вариант A);
+/// компенсация остатка — post-merge CI мастера там, где он есть (ADR-097).
 ///
 /// Терминальные состояния, которые сами не рассосутся, не уходят в
 /// молчаливое ожидание: упавший анализ при зелёном required и
@@ -188,10 +193,12 @@ fn compose_pr_state(
             ci_green: false,
             base_fresh,
         },
+        // Текстовый мерж подтверждён GitHub против текущего конца базы —
+        // отстающий снимок CI мерж не блокирует (#2468, вариант A)
         Some(true) if merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: true,
-            base_fresh,
+            base_fresh: true,
         },
         // GitHub держит PR, а анализ уже упал: ждать нечего — красный.
         Some(true) if analysis_failed && !merge_state_allows(merge_state) => PrState::Open {
@@ -451,14 +458,24 @@ impl GhPrGateway {
         // ruleset code_scanning, устаревшая база).
         let state = pr["mergeable_state"].as_str().unwrap_or("unknown");
         let (verdict, failed) = self.ci_verdict(owner, repo, number, pr_node_id).await?;
-        // Свежесть базы проверяем только при «мерж напрашивается»
+        // Свежесть снимка базы считаем только при «мерж напрашивается»
         // (#2189): конфликт и красный/ожидающий CI закрывают вердикт без GET.
+        // При лагe снимка и разрешающем state мерж идёт по текстовому
+        // подтверждению GitHub (#2468), снимок нужен лишь для лога.
         let imminent = mergeable && verdict == Some(true) && merge_state_allows(state);
         let base_fresh = if imminent {
             self.base_fresh(owner, repo, &pr).await?
         } else {
             true
         };
+        if imminent && !base_fresh {
+            tracing::info!(
+                event = "prgate.snapshot_lag_allowed",
+                repo = %format!("{owner}/{repo}"),
+                pr = number,
+                "Снимок базы отстаёт от текущего конца ветки, но GitHub разрешает мерж — мержить по текстовому мержу (#2468)"
+            );
+        }
         Ok(Some((
             compose_pr_state(mergeable, state, verdict, base_fresh, failed),
             pr_head_sha(&pr),
