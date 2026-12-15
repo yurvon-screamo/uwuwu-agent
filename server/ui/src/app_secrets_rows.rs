@@ -48,7 +48,7 @@ impl App {
     }
 
     fn secret_row_body(&self, ui: &mut egui::Ui, row: &SecretRow, action: &mut SecretAction) {
-        let narrow = ui.available_width() < 620.0;
+        let narrow = crate::page::is_mobile(ui.available_width());
         self.secret_first_row(ui, row, action, narrow);
         if let Some(desc) = &row.description {
             if !desc.is_empty() {

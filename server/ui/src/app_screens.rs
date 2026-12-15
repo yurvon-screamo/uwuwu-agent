@@ -20,7 +20,7 @@ impl App {
             .frame(egui::Frame::new().fill(theme::BG))
             .show(ui, |ui| {
                 let total = ui.available_width();
-                let wide = total >= 900.0;
+                let wide = total >= crate::page::BP_DESKTOP;
                 if wide {
                     let left_w = (total / 3.0).clamp(320.0, 520.0);
                     let h = ui.available_height();
@@ -1012,7 +1012,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 .color(theme::TEXT_DIM),
         );
     };
-    let narrow = ui.available_width() < 620.0;
+    let narrow = crate::page::is_mobile(ui.available_width());
     let inner = egui::Frame::new()
         .fill(theme::SURFACE)
         .stroke(egui::Stroke::new(1.0, theme::BORDER))

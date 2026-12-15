@@ -184,7 +184,7 @@ impl App {
         // полной текстовой — эталон мобильного топбара. Порог — по
         // ширине вьюпорта: на планшете аллокация зоны уже 620, а
         // эталон держит текстовую кнопку (#2551 S2).
-        if ui.ctx().viewport_rect().width() < 620.0 {
+        if ui.ctx().viewport_rect().width() < crate::page::BP_MOBILE {
             let btn = egui::Button::new(RichText::new("←").color(theme::TEXT))
                 .fill(theme::FIELD_BG)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -222,7 +222,11 @@ impl App {
         // дефект прежнего x=1). На самой узкой ширине паддинг меньше,
         // иначе «Документация» не влезала в ячейку.
         ui.scope(|ui| {
-            ui.style_mut().spacing.button_padding.x = if total < 340.0 { 2.0 } else { 6.0 };
+            ui.style_mut().spacing.button_padding.x = if total < crate::page::BP_TINY {
+                2.0
+            } else {
+                6.0
+            };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (tab, name, weight) in [
@@ -236,7 +240,11 @@ impl App {
                     // Единый кегль ряда по ОБЩЕЙ ширине (Low ревью раунда 3):
                     // смешанный размер по ячейкам давал «Доска»/«Цели»
                     // мельче длинных подписей в одном ряду.
-                    let size = if total < 340.0 { 10.0 } else { 12.5 };
+                    let size = if total < crate::page::BP_TINY {
+                        10.0
+                    } else {
+                        12.5
+                    };
                     // Фиксированная высота ячейки (#2551 S2): аллокация
                     // высотой 0 ставила вкладки «лесенкой» — каждая на
                     // свою высоту кнопки относительно центра ряда. Ячейка
@@ -333,7 +341,7 @@ impl App {
         // Планшетный диапазон (700px, #2531 S3): компактные
         // вкладки в одну строку — «+ Новая задача» больше
         // не наезжает на «Документацию».
-        let compact = ui.available_width() < 900.0;
+        let compact = ui.available_width() < crate::page::BP_DESKTOP;
         ui.scope(|ui| {
             if compact {
                 let st = ui.style_mut();

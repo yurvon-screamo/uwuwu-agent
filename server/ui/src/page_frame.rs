@@ -10,7 +10,7 @@ use egui::RichText;
 
 /// Высота контролов шапки (первичная кнопка, interact_size темы) и
 /// ряд под них.
-pub const ROW_H: f32 = 34.0;
+pub const ROW_H: f32 = theme::CONTROL_H;
 
 /// Шапка приложения h-12 эталона: ряд контролов в полях 7 (= h-12 −
 /// ряд 34) / 2; телефонная вторая строка (вкладки, навигация) — ряд в
@@ -19,19 +19,19 @@ pub const TOP_BAR_H: f32 = 48.0;
 pub const TOP_BAR_ROW_PAD: f32 = 7.0;
 pub const TOP_BAR_NAV_PAD: f32 = 3.0;
 /// Зазор переносимых строк внутри ряда шапки.
-const ROW_WRAP_GAP: f32 = 4.0;
+const ROW_WRAP_GAP: f32 = theme::SPACE_4;
 
 /// Заголовок ↔ счётчик (gap-3).
-const TITLE_GAP: f32 = 12.0;
+const TITLE_GAP: f32 = theme::SPACE_12;
 /// Группа заголовка ↔ действие (gap-4).
-const ACTION_GAP: f32 = 16.0;
+const ACTION_GAP: f32 = theme::SPACE_16;
 /// Строка заголовка ↔ разделитель (pb-4) и разделитель ↔ содержимое (mb-6).
-const HEADER_PAD_BOTTOM: f32 = 16.0;
-const HEADER_GAP: f32 = 24.0;
+const HEADER_PAD_BOTTOM: f32 = theme::SPACE_16;
+const HEADER_GAP: f32 = theme::SPACE_24;
 /// Мобильный eyebrow живёт в верхнем воздухе: минимум воздуха над ним,
 /// строка + gap-1 до заголовка.
-const EYEBROW_TOP: f32 = 8.0;
-const EYEBROW_GAP: f32 = 4.0;
+const EYEBROW_TOP: f32 = theme::SPACE_8;
+const EYEBROW_GAP: f32 = theme::SPACE_4;
 
 /// Заголовок страницы: [`TITLE_SIZE`], глитч-подпись либо обычный
 /// заголовок эталона (secrets, public_docs — без `data-text`). Обычный

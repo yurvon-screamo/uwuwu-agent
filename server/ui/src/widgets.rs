@@ -696,8 +696,12 @@ fn pill_sized(ui: &mut egui::Ui, text: &str, p: &Pill, compact: bool) -> egui::R
 pub fn pill_pack(ui: &mut egui::Ui, max_w: f32, items: Vec<(String, Pill)>) {
     // Узкая колонка (#2443 ревью L1): компактный размер пилюль и кап в
     // два ряда — хвост сворачивается в «+N» с ховер-подсказкой списка.
-    let compact = max_w < 170.0;
-    let (size, pad) = if compact { (11.0, 14.0) } else { (12.0, 18.0) };
+    let compact = max_w < crate::page::MIN_PILL_ROW;
+    let (size, pad) = if compact {
+        (theme::TEXT_11, theme::SPACE_14)
+    } else {
+        (theme::TEXT_12, theme::SPACE_18)
+    };
     let text_w = |t: &str| {
         ui.ctx().fonts_mut(|f| {
             f.layout_no_wrap(

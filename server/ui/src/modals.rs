@@ -784,7 +784,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         ),
     ];
     // На узкой модалке карточки стеком: три в ряд шире клампа окна.
-    let narrow = ui.available_width() < 400.0;
+    let narrow = ui.available_width() < crate::page::MIN_MODAL_ROW;
     let mut render = |ui: &mut egui::Ui,
                       value: &TaskMode,
                       title: &str,

@@ -206,7 +206,7 @@ impl App {
                     // пилюля переносятся внутри карточки, время и иконки
                     // — своей строкой; длинные значения не вылезают за
                     // экран (#2415 приёмка, состояние devices-mobile-long).
-                    if ui.available_width() < 620.0 {
+                    if crate::page::is_mobile(ui.available_width()) {
                         self.device_row_narrow(ui, d, now_ms, &mut action);
                     } else {
                         self.device_row_wide(ui, d, now_ms, &mut action);

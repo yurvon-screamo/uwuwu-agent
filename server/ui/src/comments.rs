@@ -143,7 +143,7 @@ impl App {
             let can_send = !self.comment_text.trim().is_empty() && !self.comment_attach.is_busy();
             let mut clip_clicked = false;
             let mut send_clicked = false;
-            if ui.available_width() < 460.0 {
+            if ui.available_width() < crate::page::MIN_COMPOSER_ROW {
                 ui.vertical(|ui| {
                     clip_clicked = Self::attach_clip_button(ui);
                     ui.add_space(theme::SPACE_6);

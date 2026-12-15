@@ -670,14 +670,14 @@ impl App {
         // (C4 #2421, эталон board_tablet): две колонки сеткой стеком.
         // Ультра-узкий экран board-300 (#2531 S3): вертикальный стек
         // колонок на всю ширину; 340..560 — карусель board-mobile.
-        if ui.available_width() < 340.0 {
+        if ui.available_width() < crate::page::BP_TINY {
             return self.board_stack(ui, columns_data, detail);
         }
-        if ui.available_width() < 560.0 {
+        if ui.available_width() < crate::page::BP_BOARD {
             let col_w = (ui.available_width() * 0.85).clamp(140.0, 340.0);
             return self.board_detail_scroll(ui, columns_data, detail, col_w);
         }
-        if ui.available_width() < 900.0 {
+        if ui.available_width() < crate::page::BP_DESKTOP {
             return self.board_stack(ui, columns_data, detail);
         }
         if detail && (columns_data.len() as f32 * 205.0 + 47.0) > ui.available_width() {
@@ -696,7 +696,7 @@ impl App {
     ) -> (Option<i64>, bool) {
         let mut clicked: Option<i64> = None;
         let mut toggle_detail = false;
-        let two_col = ui.available_width() >= 560.0;
+        let two_col = ui.available_width() >= crate::page::BP_BOARD;
         ScrollArea::vertical()
             .id_salt("board-stack")
             .show(ui, |ui| {

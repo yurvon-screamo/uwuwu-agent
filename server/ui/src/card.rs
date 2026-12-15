@@ -588,7 +588,7 @@ impl App {
         // Поле шапки — окно минус общие поля; раскладка в две строки
         // выбирается по нему же (см. card_top_controls).
         let inner = ui.available_width() - 2.0 * crate::page::gutter(ui.available_width());
-        let back = crate::page::top_bar(ui, "card_top", inner < 700.0, |ui| {
+        let back = crate::page::top_bar(ui, "card_top", inner < crate::page::BP_TABLET, |ui| {
             self.card_top_controls(ui, card)
         });
         if back {
@@ -619,7 +619,7 @@ impl App {
         // Однорядная раскладка — только где ряд действий влезает
         // (поле шапки ≥ 700): на 461 прежний порог распирал страницу за
         // вьюпорт (S4).
-        if avail >= 700.0 {
+        if avail >= crate::page::BP_TABLET {
             ui.horizontal(|ui| {
                 back_btn(ui, self);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -690,7 +690,7 @@ impl App {
             // справа «Параметры» (65/35 на широкой ширине); ниже на всю
             // ширину «Итог», затем «Постановка». Узкая ширина — тот же
             // порядок одним стеком.
-            if ui.available_width() >= 1000.0 {
+            if ui.available_width() >= crate::page::BP_WIDE {
                 let total = ui.available_width();
                 // allocate_ui_with_layout с точной шириной: scope в
                 // horizontal_top ширину не держит (textarea формы

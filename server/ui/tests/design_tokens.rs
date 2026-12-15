@@ -193,6 +193,56 @@ fn type_sizes_come_from_the_scale() {
     );
 }
 
+/// Наибольший числовой литерал сразу после оператора сравнения в строке.
+fn literal_after_cmp(line: &str) -> Option<f32> {
+    let mut best: Option<f32> = None;
+    for op in ["<=", ">=", "<", ">"] {
+        let mut from = 0;
+        while let Some(rel) = line[from..].find(op) {
+            let at = from + rel + op.len();
+            let token: String = line[at..]
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            if let Ok(v) = token.parse::<f32>() {
+                best = Some(best.map_or(v, |b| b.max(v)));
+            }
+            from = at;
+        }
+    }
+    best
+}
+
+/// Пороги ширины — только именованные ступени `page` (`BP_*`, `MIN_*`):
+/// сравнение ширины с числом вне модуля страницы — красное (аудит
+/// P1-7). Ловит прямые формы `available_width() < 620.0`; локальная
+/// переменная с чужим именем — вне поля зрения пина.
+#[test]
+fn width_thresholds_live_in_page() {
+    const WIDTH_WORDS: [&str; 6] = ["width", "avail", "total", "inner", "viewport", "max_w"];
+    let mut found = Vec::new();
+    for path in rs_files(&src_dir()) {
+        if path.ends_with("page.rs") || path.ends_with("page_frame.rs") {
+            continue;
+        }
+        let code = code_only(&std::fs::read_to_string(&path).expect("исходник читается"));
+        let text: String = code.iter().collect();
+        for (i, line) in text.lines().enumerate() {
+            let width_like = WIDTH_WORDS.iter().any(|w| line.contains(w));
+            let literal = literal_after_cmp(line).is_some_and(|v| v >= 100.0);
+            if width_like && literal {
+                found.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "порог ширины литералом — именовать ступенью в page::\n{}",
+        found.join("\n")
+    );
+}
+
 /// Ручная сборка карточки (заливка SURFACE_LOW + радиус контейнера) вне
 /// `page_frame::card_frame` — рамки и поля расходятся; карточка — одна
 /// точка (аудит P0-3: три одинаковых хелпера и 20 ручных фреймов).

@@ -20,20 +20,40 @@ pub const BP_TINY: f32 = 340.0;
 /// Телефон ↔ планшет: ниже шапки перестраиваются в две строки, действие
 /// страницы уходит под заголовок.
 pub const BP_MOBILE: f32 = 620.0;
+/// Доска: две колонки сеткой на планшете, ниже — карусель колонок.
+pub const BP_BOARD: f32 = 560.0;
+/// Планшет: топбар карточки задачи в одну строку, вкладки шапки
+/// компактные — ряд действий влезает по ширине.
+pub const BP_TABLET: f32 = 700.0;
+/// Десктоп: широкая раскладка экрана входа и колонки доски в ряд.
+pub const BP_DESKTOP: f32 = 900.0;
+/// Широкий экран: карточка задачи в две колонки «Ответы | Параметры».
+pub const BP_WIDE: f32 = 1000.0;
 
-/// Боковые поля (px-4 / sm:px-6) — общие для колонки страницы и шапок.
-pub const GUTTER_TINY: f32 = 8.0;
-pub const GUTTER_MOBILE: f32 = 16.0;
-pub const GUTTER: f32 = 24.0;
+/// Минимальная ширина колонки пилюль: уже — компактный кегль и кап в
+/// два ряда.
+pub const MIN_PILL_ROW: f32 = 170.0;
+/// Минимальная ширина зоны виджета (не вьюпорт): карточки режима в
+/// модалке идут в ряд, уже — стеком.
+pub const MIN_MODAL_ROW: f32 = 400.0;
+/// Минимальная ширина композера комментария: кнопка отправки в ряду
+/// поля, уже — под ним.
+pub const MIN_COMPOSER_ROW: f32 = 460.0;
+
+/// Боковые поля (px-4 / sm:px-6) — общие для колонки страницы и шапок;
+/// значения — ступени шкалы `theme::scale`.
+pub const GUTTER_TINY: f32 = crate::theme::SPACE_8;
+pub const GUTTER_MOBILE: f32 = crate::theme::SPACE_16;
+pub const GUTTER: f32 = crate::theme::SPACE_24;
 
 /// Воздух от шапки приложения до заголовка страницы (py-8).
-pub const PAD_TOP: f32 = 32.0;
+pub const PAD_TOP: f32 = crate::theme::SPACE_32;
 
 /// Кегль заголовка страницы (headline-lg).
-pub const TITLE_SIZE: f32 = 24.0;
+pub const TITLE_SIZE: f32 = crate::theme::TEXT_24;
 
 /// Зазор между блоками колонки — карточками списков (gap-3).
-pub const BLOCK_GAP: f32 = 12.0;
+pub const BLOCK_GAP: f32 = crate::theme::SPACE_12;
 
 pub use crate::page_frame::{
     card_frame, page_header, page_title, top_bar, top_bar_row, PageHead, ROW_H, TOP_BAR_H,
