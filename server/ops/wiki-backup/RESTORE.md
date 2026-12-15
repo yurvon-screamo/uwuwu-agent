@@ -12,6 +12,31 @@
 
 ## Основная процедура: in-place на том же сервисе Postgres
 
+Общие обозначения для всех шагов (env `DATABASE_URL`, `UWUWU_S3_*`
+экспортированы в окружение оператора; значения не печатать):
+
+```sh
+ENDPOINT_HOST="${UWUWU_S3_ENDPOINT#*://}"; ENDPOINT_HOST="${ENDPOINT_HOST%%/*}"
+BASE_URL="https://${UWUWU_S3_BUCKET}.${ENDPOINT_HOST}"
+SIGV4="aws:amz:${UWUWU_S3_REGION}:s3"
+s3get() { curl --aws-sigv4 "$SIGV4" --user "${UWUWU_S3_ACCESS_KEY}:${UWUWU_S3_SECRET}" \
+  -H 'x-amz-content-sha256: UNSIGNED-PAYLOAD' --fail -o "$2" "$1"; }
+# вызов: s3get "${BASE_URL}/backups/uwuwu-pg/<ключ>" <локальный_файл>
+```
+
+0. Скачать выбранный дамп с его `.meta.json` и проверить ДО любых
+   разрушающих шагов — битый файл должен вскрыться здесь, а не после DROP:
+
+   ```sh
+   DUMP_KEY="backups/uwuwu-pg/uwuwu-pg-<дата>.dump"
+   s3get "${BASE_URL}/${DUMP_KEY}" restore.dump
+   s3get "${BASE_URL}/${DUMP_KEY%.dump}.meta.json" restore.meta.json
+   test "$(sha256sum restore.dump | awk '{print $1}')" = "$(jq -r .sha256 restore.meta.json)"
+   pg_restore --list restore.dump >/dev/null
+   ```
+
+   Оба `test`/`pg_restore --list` обязаны пройти; дальше — только при
+   совпадении sha256 и читаемом TOC.
 1. Остановить cron-сервис `wiki-backup` на время восстановления —
    иначе расписание `15 3 * * *` UTC даст дамп посреди DROP.
 2. Остановить сервис `uwuwu-server`.
@@ -23,21 +48,30 @@
    pg_dump "$DATABASE_URL" -Fc \
      --exclude-table-data=search_chunks --exclude-table-data=search_meta \
      -f emergency.dump
-   # загрузка в бакет — PUT тем же SigV4-контуром, что в backup.sh
+   curl --aws-sigv4 "$SIGV4" --user "${UWUWU_S3_ACCESS_KEY}:${UWUWU_S3_SECRET}" \
+     -H 'x-amz-content-sha256: UNSIGNED-PAYLOAD' \
+     -H 'Content-Type: application/octet-stream' \
+     --data-binary @emergency.dump -X PUT --fail \
+     "${BASE_URL}/backups/uwuwu-pg/emergency-$(date -u +%Y%m%dT%H%M%SZ).dump"
    ```
 
-4. Отрезать подключения и пересоздать базу:
+4. Отрезать подключения и пересоздать базу. DROP/CREATE исполняется
+   из maintenance-БД `postgres`, не из целевой: подключение через
+   `DATABASE_URL` сидит внутри самой сносимой базы и DROP не даст.
+   ADMIN_URL — тот же URL с именем базы, заменённым на `postgres`:
 
-   ```sql
-   SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-   WHERE datname = '<имя базы>' AND pid <> pg_backend_pid();
-   DROP DATABASE <имя базы>;
-   CREATE DATABASE <имя базы>;
+   ```sh
+   ADMIN_URL="${DATABASE_URL%/*}/postgres"
+   DB_NAME="${DATABASE_URL##*/}"; DB_NAME="${DB_NAME%%\?*}"
+   psql "$ADMIN_URL" -v ON_ERROR_STOP=1 \
+     -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${DB_NAME}' AND pid <> pg_backend_pid();" \
+     -c "DROP DATABASE \"${DB_NAME}\";" \
+     -c "CREATE DATABASE \"${DB_NAME}\";"
    ```
 5. Восстановить выбранный дамп:
 
    ```sh
-   pg_restore --no-owner --dbname="$DATABASE_URL" uwuwu-pg-<дата>.dump
+   pg_restore --no-owner --dbname="$DATABASE_URL" restore.dump
    ```
 6. Сверить счётчики восстановленной базы (`wiki_docs`,
    `wiki_doc_revisions`, `tasks`) со счётчиками `.meta.json` этого
