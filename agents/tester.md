@@ -68,11 +68,11 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    nothing, and a clean run proves nothing. In a repo without qlty, use its native linter and
    formatter. Fix findings in your own test paths only; a finding in production code goes into
    the report as a bug, not your fix. Fix them before the push, not after a red CI.
-   Also run the repository's size-canon pin named in its CI config separately
-   (for uwuwu: `cargo test -p uwuwu-server --test size_limits`) and check the length
-   of the files your tests touch against the project canon — a filtered test run
-   does not include the pin; put a new pin that would breach the canon in a
-   separate test file instead of growing the existing one.
+   Also run the repository's size-canon pin carried by its CI's cargo test
+   separately (for uwuwu: `cd server && cargo test -p uwuwu-server --test size_limits`)
+   and check the length of the files your tests touch against the project canon —
+   a filtered test run does not include the pin; put a new pin that would breach
+   the canon in a separate test file instead of growing the existing one.
    Before the verdict, stop every process you started for the run: an API, a stub,
    a rig, or a listener. A process launched from the worktree's `bin/` holds its DLL;
    the next agent's build fails. Keep shared services and other tasks' processes alive.
