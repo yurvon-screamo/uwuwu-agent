@@ -163,7 +163,7 @@ open_snapshot() {
 
 close_snapshot() {
   if [ -n "$snap_pid" ]; then
-    printf 'COMMIT;\n' >&"${SNAPPSQL[1]}" 2>/dev/null || true
+    { printf 'COMMIT;\n' >&"${SNAPPSQL[1]}"; } 2>/dev/null || true
     kill "$snap_pid" >/dev/null 2>&1 || true
     snap_pid=""
   fi
