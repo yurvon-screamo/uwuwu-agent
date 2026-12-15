@@ -157,16 +157,16 @@
 
   <main class="w-full pt-[88px] sm:pt-12 min-h-screen relative z-10">
     <div class="w-full max-w-5xl mx-auto px-6 py-8">
-      <div class="relative flex items-end justify-between gap-4 mb-6 pb-4 border-b border-outline-variant rounded">
+      <div class="relative flex flex-wrap items-end justify-between gap-3 mb-6 pb-4 border-b border-outline-variant rounded">
         <div class="flex flex-col gap-1">
           <div class="flex items-center gap-1.5 font-label text-[10px] text-on-surface-variant tracking-wider uppercase whitespace-nowrap">
             <span class="text-primary">⌘</span>
             <span>CRON // ПЛАНИРОВЩИК ЗАДАЧ</span>
             <span class="text-secondary">⟐</span>
           </div>
-          <div class="flex items-baseline gap-3">
+          <div class="flex items-center gap-3">
             <h1 class="font-headline text-headline-lg text-on-surface tracking-tight font-semibold" data-text="Расписание">Расписание</h1>
-            <span id="crons-count" class="font-label text-label-md text-on-surface-variant">8 задач</span>
+            <span id="crons-count" class="font-label text-label-md text-on-surface-variant whitespace-nowrap">8 задач</span>
           </div>
         </div>
         <button onclick="openCronModal()" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primary text-on-primary font-body text-body-sm font-medium hover:opacity-90 transition-all hover:shadow-[0_0_20px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer shrink-0 rounded">
@@ -180,8 +180,8 @@
   </main>
 
   <!-- Модалка создания / редактирования -->
-  <div id="cron-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="cron-modal-heading">
-    <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+  <div id="cron-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="cron-modal-heading">
+    <div class="w-full max-w-2xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden my-auto rounded">
       <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h2 id="cron-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Новая задача по расписанию</h2>
         <button onclick="closeCronModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
@@ -190,14 +190,20 @@
       </div>
 
       <form id="cron-form" onsubmit="submitCron(event)" class="p-6 flex flex-col gap-4">
-        <div class="flex flex-col gap-1.5">
-          <label for="cron-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
-          <input id="cron-title-input" type="text" required placeholder="Например: Ночной аудит логов" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+        <div class="grid grid-cols-1 sm:grid-cols-[1fr_220px] gap-3">
+          <div class="flex flex-col gap-1.5">
+            <label for="cron-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
+            <input id="cron-title-input" type="text" required placeholder="Например: Ночной аудит логов" class="w-full px-3.5 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <label for="cron-expr-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Крон</label>
+            <input id="cron-expr-input" type="text" required placeholder="0 3 * * *" class="w-full px-3.5 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+          </div>
         </div>
 
         <div class="flex flex-col gap-1.5">
-          <label for="cron-expr-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Крон</label>
-          <input id="cron-expr-input" type="text" required placeholder="0 3 * * *" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+          <label for="cron-instruction-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Инструкция</label>
+          <textarea id="cron-instruction-input" rows="8" placeholder="Опишите тело задачи расписания..." class="w-full px-3.5 py-3 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y rounded"></textarea>
         </div>
 
         <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5 rounded">

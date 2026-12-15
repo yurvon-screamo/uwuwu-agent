@@ -170,7 +170,7 @@ async fn limit_pause_holds_row_then_releases_when_window_drains() {
     let quota_port = spawn_quota_mock(pct.clone(), bad.clone()).await;
     let quota_url = format!("http://127.0.0.1:{quota_port}");
     let quota_config = format!(
-        "[quota]\nbase_url = \"{quota_url}\"\npath = \"{QUOTA_PATH}\"\napi_key_env = \"{KEY_ENV_STR}\"\nprovider = \"opencode-go\"\n\n"
+        "[quota]\nbase_url = \"{quota_url}\"\npath = \"{QUOTA_PATH}\"\napi_key_env = \"{KEY_ENV_STR}\"\nprovider = \"test\"\n\n" // provider = модели этапа developer/flash (#2271, #2475)
     );
     let stand = spawn_stand(
         &dir,

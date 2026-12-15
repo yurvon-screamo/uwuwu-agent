@@ -257,14 +257,14 @@ impl App {
             // карточка-превью эталона_docs_edit, не микро-строка
             // 44×30 (#2551 S7).
             egui::Frame::new()
-                .fill(theme::alpha(theme::SURFACE, 200))
+                .fill(theme::SURFACE)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
                 .corner_radius(egui::CornerRadius::same(4))
                 .inner_margin(egui::Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         egui::Frame::new()
-                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .fill(theme::SURFACE_HIGH)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
                             .corner_radius(egui::CornerRadius::same(4))
                             .inner_margin(egui::Margin::same(6))

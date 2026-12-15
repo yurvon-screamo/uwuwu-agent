@@ -257,7 +257,7 @@
         if (trimmed.startsWith('```')) {
           const lines = trimmed.split('\n');
           const code = lines.slice(1, lines[lines.length - 1] === '```' ? -1 : undefined).join('\n');
-          return `<pre class="p-3.5 bg-surface-container-lowest border border-outline-variant font-label text-label-md text-on-surface overflow-x-auto rounded"><code>${escapeHtml(code)}</code></pre>`;
+          return `<pre class="p-3.5 bg-surface-container-lowest font-label text-label-md text-on-surface overflow-x-auto rounded"><code>${escapeHtml(code)}</code></pre>`;
         }
         if (trimmed.split('\n').every(l => l.trim().startsWith('- '))) {
           const items = trimmed.split('\n').map(l => `<li>${escapeHtml(l.trim().slice(2))}</li>`).join('');
