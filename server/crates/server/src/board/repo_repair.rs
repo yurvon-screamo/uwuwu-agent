@@ -130,6 +130,10 @@ impl PostgresBoard {
         if self.current_status(number).await?.is_none() {
             return Ok(Repair::NotFound);
         }
+        // Гейт доставки ветки (#2610): проба — ДО транзакции записи
+        // (shell не исполняется под открытой транзакцией); предикат
+        // и отказ зеркалят основной путь close.
+        self.guard_branch_delivery(number, status).await?;
         let name = uwuwu_usecase::status_name(status);
         let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
             .await
@@ -231,6 +235,17 @@ impl PostgresBoard {
         if cur != "Deleted" {
             return Ok(Repair::NotDeleted);
         }
+        // Гейт доставки ветки (#2610): restore воскрешает prev-статус;
+        // prev=Done с недоставленной веткой (и Unknown-проба) —
+        // отказ до транзакции, строка остаётся Deleted (явный
+        // контракт раунда 2: у restore объяснённого обхода нет).
+        let prev_pre = self.prev_status_of(number).await?;
+        let restored_pre = prev_pre
+            .as_deref()
+            .map(uwuwu_usecase::parse_status)
+            .filter(|s| *s != Status::Empty)
+            .unwrap_or(Status::Todo);
+        self.guard_branch_delivery(number, restored_pre).await?;
         let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
             .await
             .map_err(db::map_err)?;

@@ -11,9 +11,7 @@
 //! неудачного delete прошлого раза сессия сносится именно здесь —
 //! отдельного прохода у пробы нет.
 
-use crate::ports::{
-    AgentSessionGateway, BranchDelivery, BranchDeliveryProbe, Clock, SessionInfo, SessionSpec,
-};
+use crate::ports::{BranchDelivery, BranchDeliveryProbe, Clock, SessionInfo, SessionSpec};
 use crate::router::Gateway;
 use async_trait::async_trait;
 use std::collections::HashMap;

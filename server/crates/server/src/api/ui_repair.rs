@@ -229,10 +229,13 @@ pub(crate) async fn restore_task(
     };
     match ui.pg.restore_row_repair(n as u64, "owner").await {
         Ok(r) => repair_response(n, r, "restored"),
-        // Отказ предохранителя Review (#2482) — рецепт владельцу, не 500.
+        // Отказ предохранителей Review (#2482) / гейта доставки
+        // ветки (#2610, restore в Done) — рецепт владельцу, не 500.
         Err(e)
             if e.to_string()
-                .contains(crate::board::review_guard::REVIEW_REFUSAL_MARK) =>
+                .contains(crate::board::review_guard::REVIEW_REFUSAL_MARK)
+                || e.to_string()
+                    .contains(crate::board::delivery_guard::DELIVERY_REFUSAL_MARK) =>
         {
             err(StatusCode::BAD_REQUEST, &e.to_string())
         }

@@ -5,6 +5,7 @@
 pub mod attachments;
 pub mod close_guard;
 pub mod comments_channel;
+pub mod delivery_guard;
 pub mod fields;
 pub mod fields_device_bindings;
 pub mod fields_device_routes;
@@ -24,7 +25,7 @@ use crate::db;
 use deadpool_postgres::Pool;
 use std::collections::BTreeMap;
 use uwuwu_domain::{BranchName, PrUrl, SessionRef, Slot, Task, TaskFields, Vcs};
-use uwuwu_usecase::{slot_key, UsecaseError, UsecaseResult};
+use uwuwu_usecase::{slot_key, BranchDeliveryProbe, UsecaseError, UsecaseResult};
 
 tokio::task_local! {
     /// Актор текущего REST-вызова (скоуп владельца на writer-пути, Common-1
@@ -50,6 +51,10 @@ pub struct PostgresBoard {
     boards: Vec<(String, String)>,
     /// Wakeup тиклупа (#2348): общий инстанс ставит main через with_wakeup.
     pub(crate) wake: wakeup::TickWakeup,
+    /// Проба доставки ветки (#2610): main ставит после сборки
+    /// SessionRouter (доска создаётся раньше роутера) — интерьерная
+    /// мутабельность, установка одна на старте.
+    delivery_probe: std::sync::RwLock<Option<std::sync::Arc<dyn BranchDeliveryProbe>>>,
 }
 
 impl PostgresBoard {
@@ -58,7 +63,23 @@ impl PostgresBoard {
             pool,
             boards,
             wake: wakeup::TickWakeup::new(),
+            delivery_probe: std::sync::RwLock::new(None),
         }
+    }
+
+    /// Подключить пробу доставки ветки (#2610) — зовёт main после
+    /// сборки роутера сессий; без неё гейт видит Unknown (fail-closed).
+    pub fn set_delivery_probe(&self, probe: std::sync::Arc<dyn BranchDeliveryProbe>) {
+        *self.delivery_probe.write().expect("delivery_probe lock") = Some(probe);
+    }
+
+    /// Текущая проба доставки доски (порт TaskBoardRepo ниже — тот же
+    /// Arc для основного пути usecase и PG-зеркала).
+    pub(crate) fn delivery_probe_arc(&self) -> Option<std::sync::Arc<dyn BranchDeliveryProbe>> {
+        self.delivery_probe
+            .read()
+            .expect("delivery_probe lock")
+            .clone()
     }
 
     pub fn pool(&self) -> &Pool {

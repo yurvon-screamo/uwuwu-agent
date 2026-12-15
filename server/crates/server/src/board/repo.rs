@@ -127,6 +127,15 @@ impl TaskBoardRepo for PostgresBoard {
         self.w_read_issue(_board, number).await
     }
 
+    /// Проба доставки ветки (#2610): тот же Arc, что судит PG-зеркало
+    /// override/restore (main ставит один раз на обе роли).
+    fn delivery_probe(
+        &self,
+        _board: &str,
+    ) -> Option<std::sync::Arc<dyn uwuwu_usecase::BranchDeliveryProbe>> {
+        self.delivery_probe_arc()
+    }
+
     async fn issue_fields(&self, number: u64) -> UsecaseResult<TaskFields> {
         self.w_issue_fields(number).await
     }
