@@ -157,6 +157,93 @@ check "apply-пропуск: exit 0" "$RC"
 grep -q "БАТЧ ПРОПУЩЕН" "$WORK/apply-skip.log"; check "apply-пропуск: батч назван пропущенным" "$?"
 grep -q 'refs/heads/work/cand' < <(git -C "$CLONE2" ls-remote --heads origin 'work/cand'); check "apply-пропуск: ветка цела на origin" "$?"
 
+# --- Приоритетные следствия плана, не покрытые основной фикстурой ---------
+# merged+closed после мержа при равном tip остаётся CANDIDATE; merged плюс
+# база открытого PR даёт OPEN_BASE; «последний смерженный» — больший number,
+# а не более поздний mergedAt; строки вне work/* и мусор ls-remote игнорируются.
+S_MC=$(mk_sha mergedclosed); S_MB=$(mk_sha mergedbase)
+S_LN_NEW=$(mk_sha lastnumnew); S_LN_OLD=$(mk_sha lastnumold)
+cat > "$WORK/lsr4.txt" <<EOF
+$S_MC refs/heads/work/merged-closed
+$S_MB refs/heads/work/merged-base
+$S_LN_NEW refs/heads/work/lastnum
+$S_LN_NEW refs/heads/work/lastnum-oldtip
+$(mk_sha masterline) refs/heads/master
+$(mk_sha otherline) refs/heads/other/thing
+мусорная строка без рефа
+EOF
+cat > "$WORK/prs4.json" <<EOF
+[
+ {"number": 30, "state": "MERGED", "headRefName": "work/merged-closed", "headRefOid": "$S_MC", "baseRefName": "master", "mergedAt": "2026-01-01T00:00:00Z"},
+ {"number": 31, "state": "CLOSED", "headRefName": "work/merged-closed", "headRefOid": "$S_MC", "baseRefName": "master", "mergedAt": null},
+ {"number": 32, "state": "MERGED", "headRefName": "work/merged-base", "headRefOid": "$S_MB", "baseRefName": "master", "mergedAt": "2026-01-01T00:00:00Z"},
+ {"number": 33, "state": "OPEN", "headRefName": "work/other2", "headRefOid": "$(mk_sha other2)", "baseRefName": "work/merged-base", "mergedAt": null},
+ {"number": 39, "state": "MERGED", "headRefName": "work/lastnum", "headRefOid": "$S_LN_OLD", "baseRefName": "master", "mergedAt": "2026-03-01T00:00:00Z"},
+ {"number": 40, "state": "MERGED", "headRefName": "work/lastnum", "headRefOid": "$S_LN_NEW", "baseRefName": "master", "mergedAt": "2026-02-01T00:00:00Z"},
+ {"number": 41, "state": "MERGED", "headRefName": "work/lastnum-oldtip", "headRefOid": "$S_LN_NEW", "baseRefName": "master", "mergedAt": "2026-02-01T00:00:00Z"},
+ {"number": 42, "state": "MERGED", "headRefName": "work/lastnum-oldtip", "headRefOid": "$S_LN_OLD", "baseRefName": "master", "mergedAt": "2026-03-01T00:00:00Z"}
+]
+EOF
+OUT="$(UWUWU_SWEEP_LSREMOTE_FILE="$WORK/lsr4.txt" UWUWU_SWEEP_PRS_FILE="$WORK/prs4.json" bash "$SCRIPT" 2>&1)"
+RC=$?
+if [ $RC -eq 0 ]; then RES=0; else RES=1; fi
+check "следствия плана: dry-run завершается успешно" "$RES"
+grep -q "^веток work/\*: 4$" <<<"$OUT"; check "следствия плана: только work/* (master/other/мусор игнорируются)" "$?"
+grep -q "^CANDIDATE: 2$" <<<"$OUT"; check "следствия плана: CANDIDATE=2 (merged-closed после мержа + lastnum по номеру, не mergedAt)" "$?"
+grep -q "^OPEN_BASE: 1$" <<<"$OUT"; check "следствия плана: OPEN_BASE=1 (merged ветка — база открытого PR)" "$?"
+grep -q "^DIVERGED: 1$" <<<"$OUT"; check "следствия плана: DIVERGED=1 (tip равен меньшему number, не большему)" "$?"
+grep -q "^NOPR: 0$" <<<"$OUT"; check "следствия плана: NOPR=0" "$?"
+
+# --- Apply в два батча: mismatch второго батча не трогает первый ---------
+CLONE3="$(make_remote apply-batches)"
+NAMES26=""
+for i in $(seq -w 1 26); do
+  git -C "$CLONE3" branch "work/c$i"
+  NAMES26="$NAMES26 work/c$i"
+done
+# shellcheck disable=SC2086 # NAMES26 — список веток одним словом-пушем
+git -C "$CLONE3" push -q origin $NAMES26
+TIP26="$(git -C "$CLONE3" rev-parse work/c01)"
+: > "$WORK/lsr5.txt"
+: > "$WORK/prs5.json"
+printf '[\n' > "$WORK/prs5.json"
+first=1
+for i in $(seq -w 1 26); do
+  printf '%s refs/heads/work/c%s\n' "$TIP26" "$i" >> "$WORK/lsr5.txt"
+  [ $first -eq 1 ] || printf ',\n' >> "$WORK/prs5.json"
+  first=0
+  printf '{"number": %s, "state": "MERGED", "headRefName": "work/c%s", "headRefOid": "%s", "baseRefName": "master", "mergedAt": "2026-01-01T00:00:00Z"}' "$((100 + 10#$i))" "$i" "$TIP26" >> "$WORK/prs5.json"
+done
+printf '\n]\n' >> "$WORK/prs5.json"
+sed "s|^$TIP26 refs/heads/work/c26$|$(mk_sha moved26) refs/heads/work/c26|" "$WORK/lsr5.txt" > "$WORK/lsr5-check.txt"
+(cd "$CLONE3" && UWUWU_SWEEP_LSREMOTE_FILE="$WORK/lsr5.txt" UWUWU_SWEEP_PRS_FILE="$WORK/prs5.json" UWUWU_SWEEP_LSREMOTE_FILE2="$WORK/lsr5-check.txt" bash "$SCRIPT" --apply > "$WORK/apply-batches.log" 2>&1)
+RC=$?
+check "apply-два-батча: exit 0" "$RC"
+grep -q "БАТЧ ПРОПУЩЕН" "$WORK/apply-batches.log"; check "apply-два-батча: второй батч назван пропущенным" "$?"
+grep -q "work/c26" "$WORK/apply-batches.log"; check "apply-два-батча: пропущенная ветка поименно в отчёте" "$?"
+grep -q "удалено 25, пропущено веток 1" "$WORK/apply-batches.log"; check "apply-два-батча: итог удалено 25, пропущено 1" "$?"
+if grep -q . < <(git -C "$CLONE3" ls-remote --heads origin 'work/c01'); then RES=1; else RES=0; fi
+check "apply-два-батча: первый батч удалён с origin" "$RES"
+if grep -q . < <(git -C "$CLONE3" ls-remote --heads origin 'work/c25'); then RES=1; else RES=0; fi
+check "apply-два-батча: граница батча — c25 удалён" "$RES"
+grep -q 'refs/heads/work/c26' < <(git -C "$CLONE3" ls-remote --heads origin 'work/c26'); check "apply-два-батча: c26 остался на origin" "$?"
+
+# --- Ошибка push останавливает apply ---------------------------------------
+CLONE4="$(make_remote apply-pushfail)"
+git -C "$CLONE4" branch work/goneonly
+TIP4="$(git -C "$CLONE4" rev-parse work/goneonly)"
+printf '%s refs/heads/work/goneonly\n' "$TIP4" > "$WORK/lsr6.txt"
+cat > "$WORK/prs6.json" <<EOF
+[
+ {"number": 60, "state": "MERGED", "headRefName": "work/goneonly", "headRefOid": "$TIP4", "baseRefName": "master", "mergedAt": "2026-01-01T00:00:00Z"}
+]
+EOF
+(cd "$CLONE4" && UWUWU_SWEEP_LSREMOTE_FILE="$WORK/lsr6.txt" UWUWU_SWEEP_PRS_FILE="$WORK/prs6.json" bash "$SCRIPT" --apply > "$WORK/apply-pushfail.log" 2>&1)
+RC=$?
+if [ $RC -ne 0 ]; then RES=0; else RES=1; fi
+check "apply-pushfail: ошибка push даёт exit != 0" "$RES"
+grep -q "ОШИБКА push батча" "$WORK/apply-pushfail.log"; check "apply-pushfail: стоп назван в выводе" "$?"
+
 if [ "$FAILURES" -gt 0 ]; then
   echo "ИТОГО: провалов $FAILURES"
   exit 1
