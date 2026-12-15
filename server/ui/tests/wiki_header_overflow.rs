@@ -9,7 +9,13 @@ use common::UiTest;
 use uwuwu_ui::api::ProjectRow;
 
 const MOBILE_390: egui::Vec2 = egui::vec2(390.0, 844.0);
-const NAV_LABELS: [&str; 5] = ["Проекты", "Устройства", "Подключения", "Опыт", "Выйти"];
+const NAV_LABELS: [&str; 5] = [
+    "Проекты",
+    "Устройства",
+    "OAuth клиенты",
+    "Навигация: Опыт",
+    "Выйти",
+];
 
 fn assert_nav_inside(ui: &UiTest, viewport: egui::Vec2, context: &str) {
     for label in NAV_LABELS {
@@ -20,7 +26,7 @@ fn assert_nav_inside(ui: &UiTest, viewport: egui::Vec2, context: &str) {
              {viewport:?}: {rect:?}"
         );
     }
-    let experience = ui.rect_label("Опыт");
+    let experience = ui.rect_label("Навигация: Опыт");
     let exit = ui.rect_label("Выйти");
     assert!(
         !experience.intersects(exit),

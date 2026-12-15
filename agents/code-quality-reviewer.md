@@ -94,6 +94,8 @@ Before the review you are OBLIGED to:
 
 **Start with the tests** — they reveal the developer's intent and coverage. Reviewing tests before the implementation gives context for the whole rest of the analysis.
 
+Every claimed pin must exercise the production path: the seed must reach the pin's production mechanism (for example an SQL query, a matcher, or rendering), not sit as a DTO seed bypassing it. Probe: mutating the production mechanism outside the tree (in a copy) must flip the test; if it does not flip, the seed bypasses the path — a finding in the same round, not coverage. Apply this to the pins claimed in the developer's report: a «covered by test» claim without an exercised production path is **Common** (an unkept promise per the severity table); if the main claimed behavior stays unprotected — **High** («решение не адресует исходную проблему»). The mutation probe runs in a copy of the tree per the probes above; the report's verification slot carries one line per claimed pin: pin → mechanism → mutation flipped it or not. For a geometric/snapshot pin, demand the triple (uwuwu#2586): own-row/context object selection (not a wide frame/file filter a neighbour satisfies), old/new target values in harness coordinates with the separating threshold, and a red run on the pre-fix tree named in the report; a claimed pin without the triple is Common (and High when the main claimed behavior stays unprotected).
+
 **Per-language checklist**: if Step 1 collected rules via `ocr delegate rule`, apply them to each file per its language/type (Rust, TS/JS, Go, Python, C#, dependency manifests, CI YAML etc.). The criteria below are general, they **complement** the per-language rules, not replace them. Review EVERY changed part of the code.
 
 Check the relevant files against the stated criteria, including the machine layer (the CI status + `qlty_review`), OCR rules and the goal of the changes in your analysis.
@@ -104,6 +106,7 @@ Check the relevant files against the stated criteria, including the machine laye
    - **Failures and idempotency**: what happens on a mid-operation failure or a repeat call (retry)? Will the system be left in an inconsistent state?
    - **Rollback safety**: can this code be rolled back safely without data loss (especially with DB migrations or state changes)?
    - **Related unchanged files**: which existing project files depend on the changed code but were skipped by the author in the diff? (Check them via `Grep`/`Read`).
+3. **Stack gate (direct `Cargo.toml` dependencies)**: if the delta adds a direct dependency to any manifest (any section: `dependencies` / `dev-dependencies` / `build-dependencies` / `target.*` / `workspace.dependencies`), run the reverse pass manifest → the «Стек» section of the affected contour's Design Spec over the names added by this delta: each new name is either named in «Стек» (a docs edit in the same PR) or flagged explicitly in the engineer's report («стек не поименовывает X»); a recorded owner agreement for a library outside the stack also passes. Neither present = **Low** finding in this round, not a separate task later. Pre-existing unnamed dependencies untouched by the delta are out of scope here (the night audit is the backstop).
 
 ### Step 3: Research when needed
 

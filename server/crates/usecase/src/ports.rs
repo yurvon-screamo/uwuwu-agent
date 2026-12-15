@@ -108,6 +108,21 @@ pub trait TaskBoardRepo: Send + Sync {
         session: &str,
     ) -> UsecaseResult<()>;
 
+    /// Владельцы сессии по id или префиксу (#2496): строки task_sessions,
+    /// чей session_id равен аргументу или начинается с него, включая
+    /// cleared; порядок — новейшая строка первой (id DESC). Источник
+    /// различения «сессия снесена / сессии не было» для вердикта
+    /// session_export. Дефолт — громкий отказ: адаптер без журнала
+    /// сессий не отвечает молча пустым списком (пусто = «неизвестна»).
+    async fn session_owner_by_id_or_prefix(
+        &self,
+        _session: &str,
+    ) -> UsecaseResult<Vec<SessionOwner>> {
+        Err(UsecaseError::Board(format!(
+            "session owners for {_session}: carrier does not keep a session journal"
+        )))
+    }
+
     /// Заявка ветки задачи (фабрика при спавне: task-env создал env,
     /// ветка `work/task-<row>` существует — ячейка правдива; ADR-041).
     async fn set_branch(&self, board: &str, number: u64, branch: &BranchName) -> UsecaseResult<()>;
@@ -163,6 +178,7 @@ pub trait TaskBoardRepo: Send + Sync {
         number: u64,
         body: &str,
         _channel: CommentChannel,
+        _actor: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
         self.post_comment(number, body).await
     }
@@ -336,6 +352,20 @@ impl RowRef {
             repo
         )
     }
+}
+
+/// Строка журнала сессий задачи (#2496): факт клейма сессии слотом.
+/// `slot` — ключ слота носителя (slot_key); `claimed_at`/`cleared_at` —
+/// RFC3339; cleared_at — факт снятия слота, НЕ время сноса сессии
+/// исполнителем. Одна сессия может иметь несколько строк (повторный
+/// клейм, cleared-история) — потребитель берёт новейшую.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionOwner {
+    pub number: u64,
+    pub slot: String,
+    pub session_id: String,
+    pub claimed_at: String,
+    pub cleared_at: Option<String>,
 }
 
 /// Задача целиком: для карточки task_get (агентские чтения).
@@ -611,6 +641,18 @@ pub trait DeviceRouteSource: Send + Sync {
 #[async_trait]
 pub trait AgentSessionGateway: Send + Sync {
     async fn create_session(&self, spec: &SessionSpec) -> UsecaseResult<String>;
+    /// Префлайт MCP-авторизации спавна (#2519, UC-1): валидна только
+    /// запись `uwuwu` со статусом connected в `GET /mcp` за директорией
+    /// создаваемой сессии. Дефолт Ok — гейтвеи без пробы (фейки портов)
+    /// не переопределяют; прод-клиент опрашивает pending/absent до
+    /// бюджета (живой стенд 2.4.2, С0: запрос за свежей директорией сам
+    /// доводит сервер до connected без создания сессии — ветка A).
+    /// Декоратор бюджета вызывает пробу до регистрации спавна и только
+    /// для не-bootstrap сессий; отказ — `McpPreflight`, спавн и prompt
+    /// не происходят, бюджет не сжигается.
+    async fn mcp_preflight(&self, _directory: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()>;
     /// Пин агента слота на живой сессии перед доставкой хода (#1300):
     /// opencode `POST /session/:id/agent` (switchAgent). Живая проба
@@ -810,6 +852,11 @@ pub enum PrState {
 pub struct PrProbe {
     pub state: PrState,
     pub url: Option<String>,
+    /// SHA головы PR-ветки на момент пробы (#2526): гейт повторного
+    /// тестирования сверяет его с HEAD на момент fail тестера. None —
+    /// проба не несёт голову (Deferred/Missing/Foreign, тело без sha):
+    /// гейт инертен fail-open.
+    pub head_sha: Option<String>,
 }
 
 #[async_trait]
@@ -824,6 +871,85 @@ pub trait PrGateway: Send + Sync {
     /// Мерж PR (merge-commit; Gitea — мерж или нативное расписание
     /// авто-мержа #1848: Ok = «принято форжем», факт мержа добирает probe).
     async fn merge(&self, project_repo: &str, pr_url: &str) -> UsecaseResult<()>;
+}
+
+/// Вердикт зонда «required CI на голове ветки» (uwuwu#2492 срез 2).
+/// Скоуп сигнала — репозитории с classic branch protection: contexts
+/// из protection и есть точное множество required ветки; без classic
+/// protection вердикт Uncovered, а не тихое Green.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MasterCiVerdict {
+    /// Все required завершены успешно (или required-контекстов нет).
+    Green,
+    /// Хотя бы один required завершён провалом.
+    Red {
+        failed_required: Vec<String>,
+        run_urls: Vec<String>,
+    },
+    /// Хотя бы один required в работе или ещё не отрепорчен.
+    Pending,
+    /// Квота исчерпана (defer-гейт адаптера): вердикта нет до reset.
+    Deferred,
+    /// Classic branch protection отсутствует: required могут жить в
+    /// rulesets, которые этот зонд не читает (названный остаток).
+    Uncovered,
+}
+
+/// Голова ветки по дешёвой пробе (uwuwu#2492): тик сверяет sha с
+/// маркером до полного зонда чеков, поэтому голова — отдельный вызов.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MasterCiHead {
+    Sha(String),
+    Deferred,
+}
+
+/// Зонд required CI головы ветки (uwuwu#2492 срез 2). Отдельный порт,
+/// не расширение PrGateway: единственная реализация — GitHub-адаптер;
+/// проход тика доходит только до досок с явным флагом применимости
+/// (BoardPlan.master_ci_applies), поэтому вендорного вердикта здесь нет.
+#[async_trait]
+pub trait MasterCiProbe: Send + Sync {
+    /// Текущий sha головы ветки одним GET (или Deferred под гейтом квоты).
+    async fn head_sha(&self, project_repo: &str, branch: &str) -> UsecaseResult<MasterCiHead>;
+    /// Полная классификация required-контекстов на заданном sha:
+    /// protection → контексты, состояние имени — check-runs, иначе
+    /// combined status коммита.
+    async fn master_ci(
+        &self,
+        project_repo: &str,
+        branch: &str,
+        sha: &str,
+    ) -> UsecaseResult<MasterCiVerdict>;
+}
+
+/// Маркер эпизода watcher красного master (uwuwu#2492): один на пару
+/// (доска, репозиторий), персистентность — TickStateStore.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MasterCiMark {
+    pub sha: String,
+    pub verdict: MasterCiVerdictMark,
+    pub task: Option<u64>,
+    /// Тайтл уже занят дублем вне снапшота (холодный ящик): на том же
+    /// sha второй create не повторяется никогда.
+    #[serde(default)]
+    pub title_taken: bool,
+    /// Упавшие required последнего Red-эпизода — тело повторного create.
+    #[serde(default)]
+    pub failed_required: Vec<String>,
+    #[serde(default)]
+    pub run_urls: Vec<String>,
+    pub checked_ms: u64,
+}
+
+/// Сериализуемая форма вердикта в маркере (MasterCiVerdict несёт
+/// данные Red отдельно — поля маркера выше).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MasterCiVerdictMark {
+    Green,
+    Red,
+    Pending,
+    Uncovered,
 }
 
 /// Трек незавершённого крон-рана (#1480, снос журнала): файр записан —
@@ -1047,6 +1173,21 @@ pub trait TickStateStore: Send + Sync {
         None
     }
     fn set_automerge_probe_episode(&self, _board: &str, _number: u64, _value: Option<String>) {}
+    /// Маркер watcher красного master (uwuwu#2492): дефолт None —
+    /// фейки без контура watcher живут прежней семантикой.
+    fn master_ci_mark(&self, _board: &str, _repo: &str) -> Option<MasterCiMark> {
+        None
+    }
+    fn set_master_ci_mark(&self, _board: &str, _repo: &str, _mark: Option<MasterCiMark>) {}
+    /// Гейт повторного тестирования (#2526): HEAD ветки на момент fail
+    /// тестера и число удержаний входа в Testing на том же HEAD.
+    /// `Option<(head, holds)>`: None — fail-состояния нет (первый цикл
+    /// или очищено pass-выходом/парковкой). Дефолт None/пусто — фейки
+    /// без контура гейта живут прежней семантикой (fail-open).
+    fn tester_fail_state(&self, _board: &str, _number: u64) -> Option<(String, u32)> {
+        None
+    }
+    fn set_tester_fail_state(&self, _board: &str, _number: u64, _value: Option<(String, u32)>) {}
     /// Сброс кулдауна спавна слота: ячейка снята переходом — новый спавн
     /// раунда не ждёт кулдаун прошлого.
     fn clear_spawn_ms(&self, board: &str, number: u64, slot: Slot);

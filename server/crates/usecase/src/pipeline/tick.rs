@@ -5,9 +5,10 @@ use super::actions::{LostAct, WakeAct};
 use super::stall_gates::StallAct;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
-use crate::ports::{Clock, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
+use crate::ports::{Clock, MasterCiProbe, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
 use crate::router::{Gateway, SessionRouter};
 use crate::spawn_models::SpawnModels;
+use crate::TaskWriter;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uwuwu_domain::{
@@ -17,6 +18,7 @@ use uwuwu_domain::{
 
 /// Режим конвейера: observe — только решения в лог; live — исполнение.
 mod delivery;
+pub(crate) mod master_ci;
 mod observe;
 mod preempt;
 mod review;
@@ -27,6 +29,7 @@ mod run_pool;
 mod spawn;
 mod spawn_apply;
 mod state;
+mod tester_gate;
 mod types;
 
 pub(crate) use row::{RowContext, RowEffects, RowView, SpawnAttempt};
@@ -57,6 +60,10 @@ pub struct TickUseCase {
     /// ([quota] нет в конфиге); Err пробы — старая механика немедленно
     /// (проба улучшение, не зависимость).
     pub quota: Option<Arc<dyn QuotaProbe>>,
+    /// Watcher красного master (uwuwu#2492): None любого из пары —
+    /// проход инертен (safe default композиции и тестов).
+    pub master_ci: Option<Arc<dyn MasterCiProbe>>,
+    pub writer: Option<Arc<dyn TaskWriter>>,
 }
 
 impl TickUseCase {
@@ -97,6 +104,12 @@ impl TickUseCase {
         let peak_victims = self.run_peak_victims(plan, &boards, &scan.scan, only, now);
         self.peak_abort_pass(&peak_victims, &preempt_pool, &mut active_now, &mut out)
             .await;
+        // Watcher красного master (uwuwu#2492): до обхода строк и до
+        // дренирования снапшота кандидатами — поиск дубля по тайтлу
+        // смотрит в живой снапшот досок. Только Live.
+        if plan.mode == Mode::Live {
+            self.master_ci_pass(&boards, now_ms, &mut out).await;
+        }
         let rows = collect_candidates(&mut boards, only);
         let holders = self.stage_holders(&rows);
         // Вопросы агентов (#2007): проход до обхода строк — слот из общего

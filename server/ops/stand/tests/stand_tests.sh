@@ -32,23 +32,45 @@
 #   7. Запас тика фазы 5 (#2155): MOCK_STEP_MS блока фазы 5 минус poll_sec
 #      из ops/config.memory.toml не меньше 5 с. Якорь — границы блока
 #      (say «фаза 5:» … «фаза 5 ок»), не проза комментария.
+#   8. Boundary-смоук старта (#2485): сервер стартует в observe с четырьмя
+#      рецептами (срез живого config.toml хелпером stand_config.sh + копии
+#      committed memory/multi/mock) и отвечает /health за 30 с; бинарь —
+#      безусловная сборка, иначе смоук слеп к новому полю валидации.
+#      Плюс структурный трипваер oauth/driver по скриптам стендов и
+#      триггер-пин: shipped case-блок changes-джобы ci.yml исполняется
+#      как есть на путях конфига — доставка смоука на PR не разъезжается
+#      с ci.yml молча.
 #
-# Запуск: bash server/ops/stand/tests/stand_tests.sh   (cargo build мока сам)
-# Выход: 0 — все пробы зелёные; 1 — есть провалы (список в stdout).
+# Запуск: bash server/ops/stand/tests/stand_tests.sh   (cargo build мока и
+# сервера сам: мок — по отсутствию, сервер в разделе 8 — безусловно)
+# Выход: 0 — провалов нет (скипы с причиной возможны: счётчик SKIP в
+# сводке); 1 — есть провалы (список в stdout).
+# Шим — врапперы абсолютными путями; санати-проба шима идёт до секций.
+# Секция 3 без python3 в окружении сьюта — SKIP с причиной, не FAIL (#2511).
 set -uo pipefail
 
 STAND_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER_DIR="$STAND_DIR/../.."
 SCRIPTS=(e2e.sh e2e_crons.sh e2e_peak.sh e2e_cup.sh)
 
-PASS=0; FAIL=0
+PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); echo "ok: $1"; }
 bad()  { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
+skip() { SKIP=$((SKIP+1)); echo "SKIP: $1 — $2"; }
 finish() {
   echo "----"
-  echo "итог: $PASS ok, $FAIL FAIL"
+  echo "итог: $PASS ok, $FAIL FAIL, $SKIP SKIP"
   [ "$FAIL" -eq 0 ]
 }
+
+# Детект Windows-оболочки (#2511): MSYS/MINGW/CYGWIN меняют семантику
+# бинарей (копии вместо линков, суффикс .exe) — пробы ниже либо работают
+# через врапперы/суффикс, либо скипаются с причиной в строке SKIP.
+OS_UNAME="$(uname -s 2>/dev/null || echo unknown)"
+case "$OS_UNAME" in
+  MSYS*|MINGW*|CYGWIN*) BIN_SUFFIX=".exe" ;;
+  *) BIN_SUFFIX="" ;;
+esac
 
 # PATH-шим: утилиты, которые скрипты зовут в шапке до подбора и между
 # подбором и первой say-строкой; python3 НЕТ — единственная точка отказа
@@ -56,9 +78,51 @@ finish() {
 SHIM="$(mktemp -d)"
 OUT_DIR="$(mktemp -d)"
 trap 'rm -rf "$SHIM" "$OUT_DIR"' EXIT
+# Врапперы абсолютными путями вместо ln -s (#2511): в MSYS Git Bash
+# ln -s вне дерева MSYS делает копию бинаря — копия не стартует без
+# msys-2.0.dll (exit 127) при урезанном PATH. Враппер-скрипт зовёт
+# настоящий бинарь по абсолютному пути (пути — в одинарных кавычках,
+# пробелы в Windows-путях не рвут команду). Единый механизм на обеих
+# платформах: Linux CI упражняет те же врапперы.
+BASH_BIN="$(command -v bash)"
 for util in dirname mktemp mkdir sed date; do
-  ln -s "$(command -v "$util")" "$SHIM/$util"
+  util_bin="$(command -v "$util")"
+  {
+    printf '#!%s\n' "$BASH_BIN"
+    printf "exec '%s' \"\$@\"\n" "$util_bin"
+  } > "$SHIM/$util"
+  chmod +x "$SHIM/$util"
 done
+
+# Санити-проба шима до секций (#2511): каждая утилита враппера обязана
+# стартовать при PATH=шим и дать осмысленный вывод; отказ — громкий bad
+# с именем утилиты здесь, а не downstream-смерть проб (cd: null directory).
+shim_probe_dir=""
+shim_ok=1
+[ "$(PATH="$SHIM" dirname /a/b 2>/dev/null)" = "/a" ] || { shim_ok=0; shim_bad_util="dirname"; }
+if [ "$shim_ok" = 1 ]; then
+  shim_probe_dir="$(PATH="$SHIM" mktemp -d 2>/dev/null)" && [ -d "$shim_probe_dir" ] \
+    || { shim_ok=0; shim_bad_util="mktemp"; }
+fi
+if [ "$shim_ok" = 1 ]; then
+  PATH="$SHIM" mkdir -p "$SHIM/.probe" 2>/dev/null && [ -d "$SHIM/.probe" ] \
+    || { shim_ok=0; shim_bad_util="mkdir"; }
+  rmdir "$SHIM/.probe" 2>/dev/null
+fi
+if [ "$shim_ok" = 1 ]; then
+  [ "$(printf 'a\n' | PATH="$SHIM" sed 's/a/b/' 2>/dev/null)" = "b" ] \
+    || { shim_ok=0; shim_bad_util="sed"; }
+fi
+if [ "$shim_ok" = 1 ]; then
+  [[ "$(PATH="$SHIM" date +%s 2>/dev/null)" =~ ^[0-9]+$ ]] \
+    || { shim_ok=0; shim_bad_util="date"; }
+fi
+[ -n "$shim_probe_dir" ] && rm -rf "$shim_probe_dir"
+if [ "$shim_ok" = 1 ]; then
+  ok "шим (врапперы): все утилиты стартуют при PATH=шим ($OS_UNAME)"
+else
+  bad "шим (врапперы): утилита ${shim_bad_util:-?} не стартует при PATH=шим ($OS_UNAME)"
+fi
 
 # ---- 1. юнит: stand_pick_ports -------------------------------------------
 # shellcheck disable=SC1091
@@ -90,7 +154,7 @@ fi
 # он относительный, абсолютный путь исполняется как есть — скрипт реально
 # стартует. Здоровый скрипт умирает на подборе: rc≠0, в stderr отказ
 # python3, say-прогресса в stdout нет (подбор до первой say-строки).
-BASH_BIN="$(command -v bash)"
+# BASH_BIN задан один раз при сборке шима выше (#2511).
 for f in "${SCRIPTS[@]}"; do
   timeout 15 env PATH="$SHIM" "$BASH_BIN" "$STAND_DIR/$f" \
     >"$OUT_DIR/$f.out" 2>"$OUT_DIR/$f.err"
@@ -105,7 +169,13 @@ for f in "${SCRIPTS[@]}"; do
 done
 
 # ---- 3. интеграция: mock.started строго за биндом -------------------------
-MOCK_BIN="$SERVER_DIR/target/debug/mock_opencode"
+# На Windows-оболочке бинарь собран cargo как .exe (#2511); слушатель
+# секции — python3: нет python3 в окружении сьюта — доказанный рантаймом
+# скип секции целиком, а не downstream-смерть на слушателе.
+if ! command -v python3 >/dev/null 2>&1; then
+  skip "секция 3 (mock.started): нет python3 в окружении сьюта" "слушатель занятого порта не поднять без python3"
+else
+MOCK_BIN="$SERVER_DIR/target/debug/mock_opencode$BIN_SUFFIX"
 if [ ! -x "$MOCK_BIN" ]; then
   (cd "$SERVER_DIR" && cargo build -q --bin mock_opencode) || { bad "сборка mock_opencode"; finish; exit 1; }
 fi
@@ -150,6 +220,7 @@ else
 fi
 kill "$MOCK_PID" 2>/dev/null
 kill "$OCC_PID" 2>/dev/null
+fi # python3 есть — секция 3 выполнена; нет — SKIP выше (#2511)
 
 # ---- 4. порт-блок e2e.sh на контракте --------------------------------------
 # Порт-блок e2e.sh (подбор + присваивания) исполняется в песочнице как
@@ -346,5 +417,166 @@ if [[ "$step" =~ ^[0-9]+$ && "$poll" =~ ^[0-9]+$ ]] && [ $((step - poll * 1000))
 else
   bad "e2e.sh фаза 5: запас тика менее 5 с (step=[$step], poll=[$poll])"
 fi
+
+# ---- 8. boundary-смоук: исполняемый старт рецептов конфига (#2485) ---------
+# Статичный пин раздела 5 сверяется с allow-list внутри самого сьюта —
+# новое обязательное поле validate_runtime без правки среза его не красит
+# (класс болезни #2434). Смоук стартует настоящий сервер в observe с
+# рецептами стендов и пробует /health: процесс умер до бинда (ошибка
+# Config::load/validate_runtime) — красное с хвостом лога; 200 — зелёное.
+# Бинарь собирается БЕЗУСЛОВНО, как у четырёх стенд-скриптов: паттерн
+# build-if-missing раздела 3 (мок) сюда не переносится — предсуществующий
+# target/debug/uwuwu-server у локального запуска слепил бы смоук ровно в
+# главном сценарии (новое поле валидации в коде на старом бинаре зелёное).
+# Доставка на PR — триггер changes-case в ci.yml (срез 2 этой задачи).
+# Срез собирает хелперы stand_config.sh — исходник source'ят здесь же,
+# как в разделе 5; cd перед source у скриптов стендов смоук не ловит
+# (остаток класса — мастерный полный e2e, записан в теле #2485).
+unset UWUWU_MEMORY_ROUTES_JSON UWUWU_MEMORY_MODELS_JSON DATABASE_URL \
+      UWUWU_SERVER_CONFIG UWUWU_HUB_DRIVER UWUWU_EXECUTOR_URL
+
+SRV_BIN="$SERVER_DIR/target/debug/uwuwu-server$BIN_SUFFIX"
+(cd "$SERVER_DIR" && cargo build -q --bin uwuwu-server) \
+  || { bad "boundary-смоук: безусловная сборка uwuwu-server упала"; finish; exit 1; }
+
+smoke_recipe() { # $1 — метка, $2 — конфиг, $3 — порт сервера, $4 — мёртвый порт исполнителя
+  local label="$1" cfg="$2" p_srv="$3" p_dead="$4"
+  local log="$OUT_DIR/smoke-$label.log" pid tNow deadline code=""
+  UWUWU_SERVER_CONFIG="$cfg" UWUWU_HUB_DRIVER=memory \
+  UWUWU_SERVER_STATE="$OUT_DIR/state-$label.json" PORT="$p_srv" \
+  UWUWU_SERVER_MODE=observe \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
+  GH_TOKEN=stand-smoke-dummy UWUWU_EXECUTOR_URL="http://127.0.0.1:$p_dead" \
+  RUST_LOG=info \
+    "$SRV_BIN" >"$log" 2>&1 &
+  pid=$!
+  deadline=$(( $(date +%s) + 30 ))
+  while :; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "smoke $label: процесс умер до /health; хвост лога сервера:" >&2
+      tail -n 15 "$log" >&2
+      return 1
+    fi
+    code="$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$p_srv/health" || true)"
+    if [ "$code" = "200" ]; then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 0
+    fi
+    tNow="$(date +%s)"
+    if [ "$tNow" -ge "$deadline" ]; then
+      echo "smoke $label: /health не ответил за 30 с (последний код: ${code:-нет ответа}); хвост лога:" >&2
+      tail -n 15 "$log" >&2
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+# R1 «срез»: минимальная шапка целиком + обязательные секции живого
+# config.toml хелпером стендов + loopback-[oauth] на фактический порт.
+# Порт подбирать ДО дописки oauth (issuer обязан совпасть со стартом) —
+# поэтому конфиг собирается здесь, а не внутри smoke_one.
+mkdir -p "$OUT_DIR/checkout" "$OUT_DIR/env-root"
+R1_PAIR="$(stand_pick_ports 2)" || { bad "смоук R1: подбор портов упал"; finish; exit 1; }
+read -r R1_PORT R1_DEAD <<<"$R1_PAIR"
+R1_CFG="$OUT_DIR/smoke-slice.toml"
+cat > "$R1_CFG" <<EOF
+mode = "live"
+poll_sec = 10
+port = $R1_PORT
+
+[policy]
+cup = 1
+peak = { enabled = false, start_min = 0, end_min = 0 }
+
+[[project]]
+name = "uwuwu"
+repo = "yurvon-screamo/uwuwu-agent"
+checkout = "$OUT_DIR/checkout"
+env_root = "$OUT_DIR/env-root"
+EOF
+# shellcheck disable=SC1091
+if source "$STAND_DIR/stand_config.sh" \
+   && stand_append_runtime_sections "$R1_CFG" \
+   && stand_append_oauth_section "$R1_CFG" "$R1_PORT"; then
+  if smoke_recipe R1 "$R1_CFG" "$R1_PORT" "$R1_DEAD"; then
+    ok "смоук R1 (срез живого config.toml): сервер поднялся, /health 200 (порт $R1_PORT)"
+  else
+    bad "смоук R1 (срез живого config.toml): старт/проба красные (хвост лога — в stderr выше)"
+  fi
+else
+  bad "смоук R1: сборка конфига среза упала"
+fi
+
+# R2/R3/R4: копии committed-рецептов + loopback-[oauth]. R3 — только
+# файловый уровень фазы 3: маршруты UWUWU_MEMORY_ROUTES_JSON и живые моки
+# проба не повторяет (маршрутный класс остаётся за мастерной фазой 3).
+for spec in "R2:config.memory.toml" "R3:config.memory-multi.toml" "R4:config.mock.toml"; do
+  label="${spec%%:*}"; src_file="${spec#*:}"
+  dst="$OUT_DIR/smoke-$label.toml"
+  cp "$SERVER_DIR/ops/$src_file" "$dst"
+  pair_r="$(stand_pick_ports 2)" || { bad "смоук $label: подбор портов упал"; continue; }
+  read -r p_r p_d_r <<<"$pair_r"
+  # shellcheck disable=SC1091
+  if source "$STAND_DIR/stand_config.sh" && stand_append_oauth_section "$dst" "$p_r"; then
+    if smoke_recipe "$label" "$dst" "$p_r" "$p_d_r"; then
+      ok "смоук $label ($src_file): сервер поднялся, /health 200 (порт $p_r)"
+    else
+      bad "смоук $label ($src_file): старт/проба красные (хвост лога — в stderr выше)"
+    fi
+  else
+    bad "смоук $label: дописка oauth упала"
+  fi
+done
+
+# Структурный трипваер скриптов (не доказательство): каждый скрипт стендов
+# обязан звать stand_append_oauth_section и ставить UWUWU_HUB_DRIVER=memory —
+# новый скрипт со своим стартом без этих строк красится здесь. Поведенчески
+# пропуск в конкретном скрипте ловит только его полный прогон (master e2e).
+for f in "${SCRIPTS[@]}"; do
+  if grep -qF 'stand_append_oauth_section' "$STAND_DIR/$f" \
+     && grep -qF 'UWUWU_HUB_DRIVER=memory' "$STAND_DIR/$f"; then
+    ok "$f: трипваер — oauth-подписка и memory-драйвер на месте"
+  else
+    bad "$f: трипваер — нет stand_append_oauth_section или UWUWU_HUB_DRIVER=memory"
+  fi
+done
+
+# Триггер-пин доставки (фаза тестирования #2485): смоук выше едет на PR
+# только если changes-case в ci.yml ставит stand=true на путях конфига.
+# Пин исполняет shipped case-блок как есть (extract из ci.yml, не копию
+# логики в сьюте): порядок веток доказывается поведением — config.rs выше
+# generic server/crates/*, иначе stand остался бы false; снос stand=true,
+# расширение на main.rs/example или перенос блока краснят пробы.
+CI_YML="$SERVER_DIR/../.github/workflows/ci.yml"
+CASE_FILE="$OUT_DIR/ci-changes-case.sh"
+awk -v needle='case "$f" in' 'index($0, needle) { on = 1 } on { print } on && /esac/ { exit }' \
+  "$CI_YML" > "$CASE_FILE"
+if grep -q 'esac' "$CASE_FILE"; then
+  ok "триггер ci.yml: case-блок changes-джобы извлекается как есть"
+else
+  bad "триггер ci.yml: case-блок changes-джобы не найден (extract пуст)"
+fi
+trigger_probe() { # $1 — путь в диффе PR, $2 — ожидаемый rust, $3 — ожидаемый stand, $4 — метка
+  local probe_out got_rust got_stand
+  # shellcheck disable=SC1090,SC2034
+  probe_out="$(rust=false; stand=false; plugins=false; scripts=false; ui=false; f="$1"; source "$CASE_FILE" >/dev/null 2>&1; printf '%s %s' "$rust" "$stand")"
+  read -r got_rust got_stand <<<"$probe_out"
+  if [ "$got_rust" = "$2" ] && [ "$got_stand" = "$3" ]; then
+    ok "триггер ci.yml: $4 → rust=$2 stand=$3"
+  else
+    bad "триггер ci.yml: $4 → rust=$got_rust stand=$got_stand (ожидалось rust=$2 stand=$3)"
+  fi
+}
+trigger_probe "server/crates/server/src/config.rs" true true "config.rs (валидация)"
+trigger_probe "server/config.toml" false true "config.toml (источник среза)"
+trigger_probe "server/ops/config.memory.toml" false true "config.memory.toml (рецепт R2)"
+trigger_probe "server/ops/config.memory-multi.toml" false true "config.memory-multi.toml (рецепт R3)"
+trigger_probe "server/ops/config.mock.toml" false true "config.mock.toml (рецепт R4)"
+trigger_probe "server/config.example.toml" false false "config.example.toml (осознанное исключение)"
+trigger_probe "server/crates/server/src/main.rs" true false "main.rs (generic rust, без stand)"
 
 finish

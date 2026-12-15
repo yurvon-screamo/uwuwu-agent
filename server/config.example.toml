@@ -20,7 +20,7 @@ port = 8090
 # устройства); кука гейта — env UWUWU_OPENCODE_GATE.
 
 [policy]
-cup = 20
+cup = 25
 # пик-окно провайдера zai-coding-plan (GLM): будни 06:00–10:00 UTC
 # (минуты от полуночи UTC), off = false; этапы других провайдеров не откладываются (#1680)
 peak = { enabled = true, start_min = 360, end_min = 600 }
@@ -73,6 +73,10 @@ repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/operator/uwuwu-agent"
 # корень env задач на исполнителе (~/agents-env)
 env_root = "/home/operator/agents-env"
+# Watcher красного master (#2492): required CI упал на голове master —
+# ровно одна задача на (repo, sha) в тике конвейера; дефолт false —
+# старый конфиг стартует без watcher, включён только в проде uwuwu (#2558)
+master_ci_watch = false
 
 # Подключены 16.11 (доски смигрированы: fm→колонки/поля, ∅→Todo); строки
 # вне действующих стадий — конвейер не спавнит (владелец: «в работу не берём»).
@@ -210,6 +214,7 @@ presign_put_ttl_secs = 300
 put_sign_ttl_secs = 60
 asset_name_max_bytes = 120
 attachment_max_bytes = 104857600
+attachment_gc_ttl_secs = 604800
 public_base_url = ""
 
 [secrets]

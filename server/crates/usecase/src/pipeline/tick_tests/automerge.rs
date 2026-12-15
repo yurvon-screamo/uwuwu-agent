@@ -9,6 +9,9 @@ use async_trait::async_trait;
 /// вместо `node_id` давал Err на каждом открытом PR при зелёных тестах).
 struct FailingProbe {
     error: String,
+    /// Класс отказа (#2466): Pr — definitive (bounce), PrTransient —
+    /// инфраструктурный (эпизодная публикация без bounce).
+    transient: bool,
 }
 
 #[async_trait]
@@ -19,7 +22,11 @@ impl PrGateway for FailingProbe {
         _pr: Option<&str>,
         _branch: Option<&str>,
     ) -> crate::error::UsecaseResult<PrProbe> {
-        Err(UsecaseError::Pr(self.error.clone()))
+        Err(if self.transient {
+            UsecaseError::PrTransient(self.error.clone())
+        } else {
+            UsecaseError::Pr(self.error.clone())
+        })
     }
 
     async fn merge(&self, _repo: &str, _pr: &str) -> crate::error::UsecaseResult<()> {
@@ -33,6 +40,26 @@ fn probe_failing_usecase(
     number: u64,
     error: &str,
     comments: Vec<CommentRef>,
+) -> (TickUseCase, Arc<FakeBoard>) {
+    probe_failing_usecase_class(number, error, comments, false)
+}
+
+/// Тик Review-строки с инфраструктурно отказывающей пробой
+/// (PrTransient, #2466): выходной класс вынесен параметром конструктора
+/// ниже — здесь только transient-колесо.
+fn probe_transient_usecase(
+    number: u64,
+    error: &str,
+    comments: Vec<CommentRef>,
+) -> (TickUseCase, Arc<FakeBoard>) {
+    probe_failing_usecase_class(number, error, comments, true)
+}
+
+fn probe_failing_usecase_class(
+    number: u64,
+    error: &str,
+    comments: Vec<CommentRef>,
+    transient: bool,
 ) -> (TickUseCase, Arc<FakeBoard>) {
     let mut task = task(number, Status::UserReview);
     carrier(&mut task, number, true);
@@ -54,14 +81,124 @@ fn probe_failing_usecase(
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         prs: Arc::new(FailingProbe {
             error: error.to_string(),
+            transient,
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board)
+}
+
+const CORE_42: &str = "GitHub rate limit (core): the quota is exhausted, reset 2026-12-13 15:05 UTC (in ~42 min) — wait or defer the turn";
+const CORE_40: &str = "GitHub rate limit (core): the quota is exhausted, reset 2026-12-13 15:05 UTC (in ~40 min) — wait or defer the turn";
+const CORE_NEW_RESET: &str = "GitHub rate limit (core): the quota is exhausted, reset 2026-12-13 16:05 UTC (in ~40 min) — wait or defer the turn";
+const SECONDARY_300: &str =
+    "GitHub rate limit (secondary): Retry-After 300s — back off, do not hammer retries";
+const SECONDARY_240: &str =
+    "GitHub rate limit (secondary): Retry-After 240s — back off, do not hammer retries";
+
+/// Переключаемый пробник (#2382, восстановлен #2466): Fail — PrTransient
+/// (инфраструктурный класс), либо успешная проба Pending/Merged для
+/// мульти-тик сценариев эпизода (успех между отказами, смена причины).
+enum ProbeMode {
+    Fail(String),
+    Pending,
+    Merged,
+}
+
+struct SwitchableProbe {
+    mode: Mutex<ProbeMode>,
+}
+
+#[async_trait]
+impl PrGateway for SwitchableProbe {
+    async fn probe(
+        &self,
+        _repo: &str,
+        _pr: Option<&str>,
+        _branch: Option<&str>,
+    ) -> crate::error::UsecaseResult<PrProbe> {
+        match &*self.mode.lock().unwrap() {
+            ProbeMode::Fail(error) => Err(UsecaseError::PrTransient(error.clone())),
+            ProbeMode::Pending => Ok(PrProbe {
+                state: PrState::Pending,
+                url: None,
+                head_sha: None,
+            }),
+            ProbeMode::Merged => Ok(PrProbe {
+                state: PrState::Merged,
+                url: None,
+                head_sha: None,
+            }),
+        }
+    }
+
+    async fn merge(&self, _repo: &str, _pr: &str) -> crate::error::UsecaseResult<()> {
+        unreachable!("сценарий ProbeMode не мержит")
+    }
+}
+
+fn switchable_probe_usecase(
+    number: u64,
+    comments: Vec<CommentRef>,
+) -> (TickUseCase, Arc<FakeBoard>, Arc<SwitchableProbe>) {
+    let mut task = task(number, Status::UserReview);
+    carrier(&mut task, number, true);
+    let board = Arc::new(FakeBoard {
+        rows: vec![task].into(),
+        log: Mutex::default(),
+        comments,
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    });
+    let probe = Arc::new(SwitchableProbe {
+        mode: Mutex::new(ProbeMode::Fail(CORE_42.to_string())),
+    });
+    let sessions: Arc<dyn crate::ports::AgentSessionGateway> = Arc::new(FakeSessions::new());
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions)),
+        prs: probe.clone(),
+        clock: Arc::new(FixedClock),
+        state: Arc::new(MemState(Mutex::default())),
+        models: Arc::new(crate::spawn_models::models_fixture()),
+        boot_ms: 0,
+        quota: None,
+        master_ci: None,
+        writer: None,
+    };
+    (u, board, probe)
+}
+
+fn comment_posts(board: &FakeBoard, number: u64) -> usize {
+    board
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| l.starts_with(&format!("comment#{number}=")))
+        .count()
+}
+
+fn seeded_comment(number: u64, error: &str) -> CommentRef {
+    CommentRef {
+        id: format!("c-automerge-{number}"),
+        created_ms: 2,
+        database_id: None,
+        body: TickUseCase::automerge_probe_failure_comment(error),
+        actor_kind: "system".to_string(),
+        channel: crate::ports::CommentChannel::System,
+    }
 }
 
 #[tokio::test]
@@ -253,6 +390,7 @@ impl PrGateway for RaceProbe {
         Ok(PrProbe {
             state,
             url: Some("https://github.com/a/c/pull/84".into()),
+            head_sha: None,
         })
     }
 
@@ -293,6 +431,8 @@ async fn automerge_merge_race_already_merged_no_bounce() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.automerge_bounced, 0, "гонка мержа — не bounce (#2440)");
@@ -331,6 +471,8 @@ fn usecase_with_prs(number: u64, prs: Arc<dyn PrGateway>) -> (TickUseCase, Arc<F
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board)
 }
@@ -714,9 +856,11 @@ async fn automerge_docs_only_is_not_probed() {
 
 #[tokio::test]
 async fn automerge_probe_error_bounces_to_work() {
-    // #2422 (слово владельца): проба отказала — строку в In Progress,
-    // а не вечный Review с одним комментом. Bounce несёт причину.
-    let (u, board) = probe_failing_usecase(90, "GET /pull/90 → HTTP 500", vec![]);
+    // #2422 (слово владельца): definitive-отказ пробы (Pr) — строку в
+    // In Progress, а не вечный Review с одним комментом. Bounce несёт
+    // причину. Реальный HTTP 500 с GitHub по границе варианта 1 владельца
+    // (#2466) — transient, эпизодная публикация; здесь класс задан фейком.
+    let (u, board) = probe_failing_usecase(90, "probe pulls/90: нет node_id PR", vec![]);
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.automerge_bounced, 1, "probe refused — bounce (#2422)");
     let log = board.log.lock().unwrap();
@@ -726,7 +870,7 @@ async fn automerge_probe_error_bounces_to_work() {
     );
     assert!(
         log.iter().any(|l| l.starts_with("comment#90=")
-            && l.contains("back to work — probe refused: pr: GET /pull/90 → HTTP 500")),
+            && l.contains("back to work — probe refused: pr: probe pulls/90: нет node_id PR")),
         "причина отказа в bounce-комментарии: {log:?}"
     );
 }
@@ -750,4 +894,375 @@ async fn automerge_bounce_write_failure_does_not_post_probe_comment() {
         !log.iter().any(|l| l.contains("проба PR отказала")),
         "отказ bounce не комментируется текстом отказа пробы: {log:?}"
     );
+}
+
+/// Проба для пина среза 1 (#2466): строка 110 — PrTransient (инстанс
+/// #2391), следующая строка обхода 111 — Closed (bounce виден в логе).
+struct TransientThenClosedProbe;
+
+#[async_trait]
+impl PrGateway for TransientThenClosedProbe {
+    async fn probe(
+        &self,
+        _repo: &str,
+        pr: Option<&str>,
+        _branch: Option<&str>,
+    ) -> crate::error::UsecaseResult<PrProbe> {
+        if pr.is_some_and(|u| u.contains("/pull/110")) {
+            return Err(UsecaseError::PrTransient(
+                "probe pulls/110: HTTP 401 Unauthorized".into(),
+            ));
+        }
+        Ok(PrProbe {
+            state: PrState::Closed,
+            url: pr.map(str::to_string),
+            head_sha: None,
+        })
+    }
+
+    async fn merge(&self, _repo: &str, _pr: &str) -> crate::error::UsecaseResult<()> {
+        unreachable!("сценарий пина среза 1 не мержит")
+    }
+}
+
+#[tokio::test]
+async fn automerge_probe_transient_no_bounce_one_comment_next_row_processed() {
+    // #2466, инстанс #2391: инфраструктурный отказ пробы (401) — строка
+    // остаётся в Review, ровно один комментарий на эпизод, run целиком
+    // Ok, следующая строка обхода обработана (клин тика ловится здесь,
+    // а не только отсутствием bounce).
+    let mut t110 = task(110, Status::UserReview);
+    carrier(&mut t110, 110, true);
+    let mut t111 = task(111, Status::UserReview);
+    carrier(&mut t111, 111, true);
+    let board = Arc::new(FakeBoard {
+        rows: vec![t110, t111].into(),
+        log: Mutex::default(),
+        comments: vec![],
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    });
+    let sessions: Arc<dyn crate::ports::AgentSessionGateway> = Arc::new(FakeSessions::new());
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sessions)),
+        prs: Arc::new(TransientThenClosedProbe),
+        clock: Arc::new(FixedClock),
+        state: Arc::new(MemState(Mutex::default())),
+        models: Arc::new(crate::spawn_models::models_fixture()),
+        boot_ms: 0,
+        quota: None,
+        master_ci: None,
+        writer: None,
+    };
+
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.actions_failed, 0, "тик эпизода не падает (#2466)");
+    assert_eq!(out.automerge_bounced, 1, "bounce только следующей строки");
+    assert_eq!(comment_posts(&board, 110), 1, "один след на эпизод");
+    {
+        let log = board.log.lock().unwrap();
+        assert!(
+            !log.iter().any(|l| l.contains("status#110")),
+            "строка остаётся в Review: {log:?}"
+        );
+        assert!(
+            log.iter().any(|l| l.contains("status#111=InProgress")),
+            "следующая строка обхода обработана (тика нет клина): {log:?}"
+        );
+        assert!(
+            log.iter().any(|l| l.starts_with("comment#110=")
+                && l.contains("проба PR отказала")
+                && l.contains("HTTP 401")),
+            "причина эпизода в задаче: {log:?}"
+        );
+    }
+
+    // Второй тик с тем же ключом: молчит, run снова Ok.
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.actions_failed, 0, "повторный тик эпизода не падает");
+    assert_eq!(comment_posts(&board, 110), 1, "второго комментария нет");
+}
+
+#[tokio::test]
+async fn automerge_probe_transient_leaves_one_comment_with_reason() {
+    // NFT-1 (#2212) на контракте #2466: transient-отказ не молчит —
+    // причина доходит до задачи; статус не меняется, run Ok.
+    let (u, board) = probe_transient_usecase(90, "probe pulls/90: HTTP 401 Unauthorized", vec![]);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.actions_failed, 0);
+    assert_eq!(out.automerge_bounced, 0, "transient — не bounce");
+    let expected = format!(
+        "comment#90={}",
+        TickUseCase::automerge_probe_failure_comment("probe pulls/90: HTTP 401 Unauthorized")
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.as_str() == expected),
+        "причина отказа в задаче: {log:?}"
+    );
+    assert!(
+        !log.iter().any(|l| l.contains("status#90")),
+        "статус не меняется: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_transient_posts_when_comment_feed_read_fails() {
+    // Fail-open (#2382): отказ чтения ленты не глушит причину
+    let (u, board) =
+        probe_transient_usecase(94, "probe pulls/94: HTTP 503 Service Unavailable", vec![]);
+    board.comments_fails.store(true, Ordering::Relaxed);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.actions_failed, 0);
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("comment#94=") && l.contains("HTTP 503")),
+        "причина опубликована при отказе чтения: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_transient_same_error_does_not_repeat_comment() {
+    // Легаси-дедуп (#2212): лента уже несёт эпизодный след с той же
+    // причиной — повторный тик молчит и усыновляет маркер
+    let (u, board) = probe_transient_usecase(
+        91,
+        "probe pulls/91: HTTP 401 Unauthorized",
+        vec![seeded_comment(91, "probe pulls/91: HTTP 401 Unauthorized")],
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.actions_failed, 0);
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.starts_with("comment#91=")),
+        "второй тик с той же ошибкой не пишет: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_error_same_reset_different_countdown_does_not_repeat() {
+    // #2382: тот же абсолютный reset, отсчёт ушёл — эпизод тот же
+    let (u, board) = probe_transient_usecase(95, CORE_40, vec![seeded_comment(95, CORE_42)]);
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.starts_with("comment#95=")),
+        "тот же reset при ином отсчёте не публикуется: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_error_same_secondary_different_retry_after_does_not_repeat() {
+    // #2382: секунды Retry-After не входят в ключ эпизода
+    let (u, board) =
+        probe_transient_usecase(96, SECONDARY_240, vec![seeded_comment(96, SECONDARY_300)]);
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.starts_with("comment#96=")),
+        "тот же secondary-эпизод при иных секундах не публикуется: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_error_new_reset_posts_another_comment() {
+    // #2382: иное абсолютное время сброса — новый эпизод
+    let (u, board) = probe_transient_usecase(97, CORE_NEW_RESET, vec![seeded_comment(97, CORE_42)]);
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.starts_with("comment#97=")),
+        "новый reset — новый комментарий: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_error_new_error_posts_another_comment() {
+    // Дедуп по причине: причина сменилась — новый коммент доходит
+    let (u, board) = probe_transient_usecase(
+        92,
+        "probe pulls/92: timeout",
+        vec![seeded_comment(92, "probe pulls/92: HTTP 500")],
+    );
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("comment#92=") && l.contains("timeout")),
+        "новая причина — новый коммент: {log:?}"
+    );
+}
+
+#[test]
+fn automerge_probe_episode_key_pins() {
+    // #2382: домен K — тело комментария с обеих сторон; относительные
+    // длительности в ключ не входят, абсолютные факты и класс — входят
+    let key = |error: &str| {
+        TickUseCase::automerge_probe_episode_key(&TickUseCase::automerge_probe_failure_comment(
+            error,
+        ))
+    };
+    assert_eq!(key(CORE_42), key(CORE_40), "только отсчёт разный — равны");
+    assert_eq!(
+        key(SECONDARY_300),
+        key(SECONDARY_240),
+        "только секунды Retry-After разные — равны"
+    );
+    assert_ne!(
+        key(CORE_42),
+        key(CORE_NEW_RESET),
+        "reset разный — ключи разные"
+    );
+    assert_ne!(
+        key(SECONDARY_300),
+        key(CORE_42),
+        "Secondary против Core — ключи разные"
+    );
+    let plain = TickUseCase::automerge_probe_failure_comment("probe pulls/1: HTTP 401");
+    assert_eq!(
+        TickUseCase::automerge_probe_episode_key(&plain),
+        plain,
+        "текст без относительных длительностей ключ не меняет"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_two_failing_ticks_one_comment() {
+    // #2382 (а): пустая лента оба тика — маркер держит эпизод без ленты;
+    // контракт #2466: оба run Ok, actions_failed не растёт
+    let (u, board, _probe) = switchable_probe_usecase(98, vec![]);
+    let out1 = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    let out2 = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out1.actions_failed, 0);
+    assert_eq!(out2.actions_failed, 0);
+    assert_eq!(comment_posts(&board, 98), 1, "один след на эпизод");
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_success_between_failures_reposts() {
+    // #2382 (б): успешная проба закрывает эпизод — тот же отказ после
+    // успеха публикуется снова
+    let (u, board, probe) = switchable_probe_usecase(101, vec![]);
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Pending;
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(CORE_42.to_string());
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(comment_posts(&board, 101), 2, "новый эпизод после успеха");
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_new_reason_at_live_marker_reposts_and_takes() {
+    // #2382 (в): смена причины при живом маркере — публикация, маркер
+    // становится новым ключом (третий тик молчит)
+    let (u, board, probe) = switchable_probe_usecase(102, vec![]);
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Fail("probe pulls/102: timeout".to_string());
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(comment_posts(&board, 102), 2, "K1 и K2 — по одному следу");
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_legacy_intervening_comment_adopts_marker() {
+    // #2382 (г): последний коммент ленты посторонний — легаси-ветка всё
+    // равно находит эпизодный след глубже и усыновляет маркер: второй тик
+    // молчит даже при упавшей ленте (иначе fail-open опубликовал бы дубль)
+    let unrelated = CommentRef {
+        id: "c-other".to_string(),
+        created_ms: 3,
+        database_id: None,
+        body: "посторонний комментарий".to_string(),
+        actor_kind: "user".to_string(),
+        channel: crate::ports::CommentChannel::User,
+    };
+    let (u, board, probe) =
+        switchable_probe_usecase(103, vec![seeded_comment(103, CORE_42), unrelated]);
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(CORE_40.to_string());
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(comment_posts(&board, 103), 0, "дубля легаси-эпизода нет");
+    board.comments_fails.store(true, Ordering::Relaxed);
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        comment_posts(&board, 103),
+        0,
+        "маркер усыновлён: молчание без чтения ленты"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_post_failure_retries_next_tick() {
+    // #2382 (приёмка) на контракте #2466: пост упал — маркер не поставлен,
+    // run Ok с одним ростом actions_failed, следующий тик публикует след
+    let (u, board, _probe) = switchable_probe_usecase(104, vec![]);
+    board.comment_fails.store(true, Ordering::Relaxed);
+    let out1 = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out1.actions_failed, 1,
+        "неудачный пост — один рост счётчика"
+    );
+    assert_eq!(comment_posts(&board, 104), 0, "пост не состоялся");
+    board.comment_fails.store(false, Ordering::Relaxed);
+    let out2 = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.actions_failed, 0);
+    assert_eq!(
+        comment_posts(&board, 104),
+        1,
+        "след опубликован со второй попытки"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_observe_tick_does_not_close_episode() {
+    // #2382: observe-тик пробу не выполняет и эпизод не закрывает —
+    // тот же отказ после observe молчит по маркеру
+    let (u, board, probe) = switchable_probe_usecase(105, vec![]);
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Pending;
+    u.run(&plan(Mode::Observe, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(CORE_40.to_string());
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        comment_posts(&board, 105),
+        1,
+        "observe не закрывает эпизод: повтор того же reset молчит"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_merged_between_failures_reposts() {
+    // #2382: закрывает эпизод любой Ok пробы, не только Pending —
+    // Merged между двумя одинаковыми отказами даёт второй след
+    let (u, board, probe) = switchable_probe_usecase(106, vec![]);
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Merged;
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(CORE_40.to_string());
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        comment_posts(&board, 106),
+        2,
+        "эпизод закрыт Merged — новый отказ публикуется снова"
+    );
+}
+
+#[tokio::test]
+async fn automerge_probe_episode_secondary_success_between_failures_reposts() {
+    // #2382: закрытый успехом secondary-эпизод публикуется снова при том
+    // же ключе (секунды Retry-After в ключ не входят)
+    let (u, board, probe) = switchable_probe_usecase(107, vec![]);
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(SECONDARY_300.to_string());
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Pending;
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    *probe.mode.lock().unwrap() = ProbeMode::Fail(SECONDARY_240.to_string());
+    u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(comment_posts(&board, 107), 2, "новый след после успеха");
 }

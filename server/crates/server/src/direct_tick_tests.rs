@@ -44,6 +44,7 @@ impl PrGateway for StubPrs {
         Ok(PrProbe {
             state: PrState::Missing,
             url: None,
+            head_sha: None,
         })
     }
 
@@ -65,6 +66,7 @@ fn plan() -> TickPlan {
             repo: "o/r".into(),
             checkout: "/tmp/checkout".into(),
             env_root: "/tmp/env".into(),
+            master_ci_applies: false,
         }],
     }
 }
@@ -79,6 +81,8 @@ fn usecase(board: Arc<MemoryHub>) -> TickUseCase {
         models: Arc::new(models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     }
 }
 

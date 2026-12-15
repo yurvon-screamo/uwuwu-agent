@@ -801,9 +801,10 @@ impl TickUseCase {
     ) -> UsecaseResult<bool> {
         tracing::warn!(event = "wakeup.dead_session", number = task.number(),
             session = %session, "Stage session dead: respawn через луп-гвард");
-        let mut guard = self
-            .state
-            .spawn_loop(&board.board, task.number(), slot)
+        // Снапшот до регистрации — точка отката hold'а префлайта (#2519):
+        // отказ McpPreflight не заряжает гвард (сессия не создавалась).
+        let prev_loop = self.state.spawn_loop(&board.board, task.number(), slot);
+        let mut guard = prev_loop
             .map(|(status, repeats)| {
                 let mut g = SpawnLoop::new(status);
                 for _ in 0..repeats {
@@ -842,7 +843,28 @@ impl TickUseCase {
             guard.status(),
             guard.repeats(),
         );
-        let fresh = self.spawn_stage(board, task, slot).await?;
+        let fresh = match self.spawn_stage(board, task, slot).await {
+            Ok(fresh) => fresh,
+            Err(e) if e.is_mcp_preflight() => {
+                // Hold префлайта (#2519): спавна не было — откатить гвард
+                // к до-регистрационному состоянию и выйти Ok(false) без
+                // эскалации (текст про умирающие сессии был бы ложью:
+                // отказал гейт авторизации, а не сессии). Следующий тик
+                // повторит респавн с незаряженным гвардом.
+                let (status, repeats) = prev_loop.unwrap_or((task.status(), 0));
+                self.state
+                    .set_spawn_loop(&board.board, task.number(), slot, status, repeats);
+                tracing::warn!(
+                    event = "spawn.held_mcp_preflight",
+                    number = task.number(),
+                    slot = naming::slot_key(slot),
+                    error = %e,
+                    "Respawn held: префлайт MCP-авторизации отказал — луп-гвард откачен, ретрай следующим тиком"
+                );
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        };
         // кулдаун едина с plain-путём (#1163): заряд до записи ячейки —
         // отказ set_session не открывает респавн-шторм (ночь 15.11)
         self.state
@@ -1055,11 +1077,18 @@ impl TickUseCase {
             .await
         {
             Ok(probe) => probe,
+            Err(e) if e.is_pr_transient() => {
+                // #2466 (граница владельца, вариант 1): инфраструктурный
+                // отказ пробы — состояние PR неизвестно, bounce ложен
+                // (инстанс #2391: 401 на смерженном PR зацикленно отбивал
+                // строку). Ошибка уходит наверх: эпизодную публикацию
+                // одного комментария делает delivery.rs.
+                return Err(e);
+            }
             Err(e) => {
-                // #2422 (слово владельца): проба отказала — строку в
-                // In Progress, а не вечный Review с одним комментом.
-                // Транзиентность отказа неважна: разработчик чинит на
-                // месте и возвращает строку в ревью сам.
+                // #2422 (слово владельца): definitive-отказ пробы — строку
+                // в In Progress, а не вечный Review с одним комментом:
+                // разработчик чинит на месте и возвращает строку в ревью сам.
                 self.bounce(board, task, &format!("probe refused: {e}"), out)
                     .await?;
                 return Ok(false);

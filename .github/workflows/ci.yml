@@ -38,6 +38,7 @@ jobs:
       stand: ${{ steps.areas.outputs.stand }}
       scripts: ${{ steps.areas.outputs.scripts }}
       ui: ${{ steps.areas.outputs.ui }}
+      designsync: ${{ steps.areas.outputs.designsync }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +59,7 @@ jobs:
             echo "stand=true" >> "$GITHUB_OUTPUT"
             echo "scripts=true" >> "$GITHUB_OUTPUT"
             echo "ui=true" >> "$GITHUB_OUTPUT"
+            echo "designsync=true" >> "$GITHUB_OUTPUT"
           else
             files="$(git diff --name-only origin/master...HEAD)"
             rust=false
@@ -65,8 +67,17 @@ jobs:
             stand=false
             scripts=false
             ui=false
+            designsync=false
             while IFS= read -r f; do
               case "$f" in
+                # Контур конфига стендов (#2485): boundary-смоук среза в
+                # stand-shell джобе обязан ехать на PR, ломающих рецепты, —
+                # иначе дрейф валидации виден только на master-push. Точные
+                # пути — ВЫШЕ generic server/crates/*: case берёт первое
+                # совпадение. config.example.toml осознанно не включён
+                # (док-пример, не рецепт; остаток записан в теле #2485).
+                server/crates/server/src/config.rs) rust=true; stand=true ;;
+                server/config.toml|server/ops/config.memory.toml|server/ops/config.memory-multi.toml|server/ops/config.mock.toml) stand=true ;;
                 server/crates/*|server/Cargo.toml|server/Cargo.lock) rust=true ;;
                 # Пины prompt_carrier читают эти доки — без rust-области
                 # на docs-PR они в CI не бегают (#2314, хвост #1359).
@@ -76,6 +87,7 @@ jobs:
                 server/ops/stand/*) stand=true ;;
                 scripts/*|skills/*) scripts=true ;;
                 server/ui/*|server/Dockerfile) ui=true ;;
+                design/sync.py|design/tests/*) designsync=true ;;
               esac
             done <<< "$files"
             echo "rust=$rust" >> "$GITHUB_OUTPUT"
@@ -83,6 +95,7 @@ jobs:
             echo "stand=$stand" >> "$GITHUB_OUTPUT"
             echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
             echo "ui=$ui" >> "$GITHUB_OUTPUT"
+            echo "designsync=$designsync" >> "$GITHUB_OUTPUT"
           fi
 
   fmt:
@@ -191,6 +204,7 @@ jobs:
   scripts-shell:
     # strict-YAML-гейт шапок skills/*/SKILL.md (#2152) — ловит «двоеточие
     # + пробел» в plain scalar до строгого консьюмера; python3+PyYAML на раннере.
+    # Плюс контракт сканера текста scripts/uwu-text-scan.mjs (#2567, ADR-118).
     # Карликовая джоба — только checkout+bash, node предустановлен на раннере.
     name: scripts shell tests
     needs: changes
@@ -201,6 +215,23 @@ jobs:
       - uses: actions/checkout@v7
       - name: skills frontmatter tests
         run: bash scripts/skills-frontmatter.test.sh
+      - name: uwu-text-scan tests
+        run: bash scripts/uwu-text-scan.test.sh
+
+  design-sync:
+    # design/sync.py (Stitch-синк): python3 на раннере есть всегда, тесты
+    # стучат только в FakeMcp-стаб (сеть и Chromium не нужны).
+    name: design sync tests
+    needs: changes
+    if: needs.changes.outputs.designsync == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: design sync unit tests (2459)
+        run: |
+          python3 -m py_compile design/sync.py
+          python3 -m unittest discover -s design/tests
 
   ui:
     # egui-крейт (server/ui, #2362): вне workspace сервера, свой lock.
@@ -227,6 +258,8 @@ jobs:
       - name: cargo clippy (ui native)
         run: cd server/ui && cargo clippy --all-targets -- -D warnings
       - name: cargo clippy (ui wasm)
+        env:
+          CLIPPY_CONF_DIR: clippy-wasm
         run: cd server/ui && cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings
       # Софтверный Vulkan (lavapipe): без адаптера снимковые тесты в CI
       # краснеют, а не скипаются (#2391, S1) — скип без адаптера был
@@ -258,11 +291,15 @@ jobs:
       # перечислены явно; снимковые бинари идут отдельным шагом ниже.
       # Полноту списка пинит ci_ui_gate по файлам tests/*.rs.
       - name: cargo test (ui)
-        run: cd server/ui && cargo test --lib --test audit_2443_regressions --test auto_poll --test card_header_mobile --test card_params_geometry --test ci_ui_gate --test comment_channel_fallback --test connections --test doc_contract --test documentation --test modal_geometry --test reason_modal --test schedule_overflow --test serial_lock --test snapshot_step_contract --test wiki_header_overflow
+        run: cd server/ui && cargo test --lib --test audit_2443_regressions --test audit_2531_regressions --test audit_2551_regressions --test auto_poll --test card_header_mobile --test card_params_geometry --test ci_ui_gate --test comment_channel_fallback --test connections --test doc_contract --test documentation --test modal_geometry --test reason_modal --test schedule_overflow --test secrets --test serial_lock --test snapshot_step_contract --test wiki_header_overflow
       # Стенд повтора снимков (#2470): контракт скрипта доказывается
       # стабами без GPU до его использования в снимковом шаге ниже.
       - name: snapshot-retry стенд-тест
         run: bash server/ui/snapshot-retry.test.sh
+      # Декодер попксельной дельты (#2508 S0): синтетические PNG по всем
+      # фильтрам строк — без GPU и сети, stdlib-only.
+      - name: snapshot_delta стенд-тест
+        run: python3 server/ui/tests/snapshot_delta_test.py
       # Снимковые бинари изолированы (#2470): ровно один повтор только
       # по сигнатуре SIGSEGV (signal: 11, SIGSEGV), mismatch краснеет
       # с первого раза; --test-threads=1 — второй рубеж после мьютекса
@@ -355,12 +392,36 @@ jobs:
       - name: qlty check
         run: $HOME/.qlty/bin/qlty check --no-fix --no-progress --upstream origin/master
 
+  migration-number-gate:
+    # Гейт номера миграции (#2488): новый файл миграции обязан быть выше
+    # максимума базовой ветки — иначе refinery откажет на старте прода
+    # (#2444, crash-loop). Без джобы changes: проверка мгновенная, а PR с
+    # миграцией не должен зависеть от area-фильтров. На push в master и
+    # workflow_dispatch базы для сравнения нет по определению — проход
+    # с пометкой в логе; shell-тест скрипта бежит всегда.
+    name: migration number gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: migration number gate tests
+        run: bash server/ops/check-migration-numbers.test.sh
+      - name: migration number gate
+        if: github.event_name == 'pull_request'
+        run: bash server/ops/check-migration-numbers.sh "origin/${{ github.base_ref }}"
+      - name: migration number gate (no base)
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "событие ${{ github.event_name }} — базы для сравнения нет, гейт пройден как no-op (тест выше зелёный)"
+
   # Агрегатор: держит required-контекст «CI» (branch protection матчит
   # имя) — краснеет от любого упавшего входа, пропускает скипнутые
   # (path-фильтр: область не затронута), сам ничего не исполняет.
   CI:
     name: CI
-    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, ui, qlty]
+    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
@@ -376,9 +437,11 @@ jobs:
           STAND_E2E: ${{ needs.stand-e2e.result }}
           SCRIPTS_SHELL: ${{ needs.scripts-shell.result }}
           UI: ${{ needs.ui.result }}
+          DESIGN_SYNC: ${{ needs.design-sync.result }}
           QLTY: ${{ needs.qlty.result }}
+          MIGRATION_NUMBER_GATE: ${{ needs.migration-number-gate.result }}
         run: |
-          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI QLTY; do
+          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI DESIGN_SYNC QLTY MIGRATION_NUMBER_GATE; do
             r="${!name}"
             case "$r" in
               success|skipped) ;;

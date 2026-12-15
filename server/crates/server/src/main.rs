@@ -330,6 +330,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
                 presign_ttl_secs: blob.presign_ttl_secs,
                 presign_put_ttl_secs: blob.presign_put_ttl_secs,
                 attachment_max_bytes: blob.attachment_max_bytes,
+                attachment_gc_ttl_secs: blob.attachment_gc_ttl_secs,
             },
         )));
     }
@@ -345,6 +346,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
         presign_put_ttl_secs: blob.presign_put_ttl_secs,
         put_sign_ttl_secs: blob.put_sign_ttl_secs,
         attachment_max_bytes: blob.attachment_max_bytes,
+        attachment_gc_ttl_secs: blob.attachment_gc_ttl_secs,
     };
     let store = s3::TigrisBlobStore::new(config)?;
     Ok(Arc::new(uwuwu_usecase::BlobUseCase::ready(
@@ -354,6 +356,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
             presign_ttl_secs: blob.presign_ttl_secs,
             presign_put_ttl_secs: blob.presign_put_ttl_secs,
             attachment_max_bytes: blob.attachment_max_bytes,
+            attachment_gc_ttl_secs: blob.attachment_gc_ttl_secs,
         },
     )))
 }
@@ -871,8 +874,11 @@ async fn run(
     // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269);
     // кэш проб (#2439) шарится между тиком автомержа и MCP-тулом
     // pr_status — одна проба на TTL-окно на весь флот.
+    // Один экземпляр GitHub-шлюза: PR-гейт и watcher красного master
+    // (#2492) шарят defer-гейт квоты — клон дешёв (Client+Arc).
+    let gh_gateway = github::GhPrGateway::new(secrets.gh_token.clone());
     let routed: Arc<dyn uwuwu_usecase::PrGateway> = Arc::new(prgate::RoutedPrGateway::new(
-        github::GhPrGateway::new(secrets.gh_token.clone()),
+        gh_gateway.clone(),
         gitea::GiteaPrGateway::new(secrets.gitea_tokens.clone()),
     ));
     let prs_cached = Arc::new(uwuwu_usecase::CachedPrGateway::new(routed));
@@ -924,6 +930,20 @@ async fn run(
         }
         None => None,
     };
+    // Писатель один (тот же экземпляр у тулов и у watcher #2492):
+    // поднят до TickUseCase — проходу нужен TaskWriter.
+    let boards_cfg: Vec<(String, String)> = plan
+        .boards
+        .iter()
+        .map(|b| (b.project.clone(), b.board.clone()))
+        .collect();
+    let task_writer = Arc::new(uwuwu_usecase::TaskWriteUseCase {
+        board: board.clone(),
+        fields: field_store,
+        boards: boards_cfg.clone(),
+        clock: clock.clone(),
+        state: state.clone(),
+    });
     let usecase = Arc::new(TickUseCase {
         board: board.clone(),
         sessions: sessions.clone(),
@@ -933,18 +953,14 @@ async fn run(
         models: spawn_models.clone(),
         boot_ms: clock.now_ms(),
         quota,
+        master_ci: Some(Arc::new(gh_gateway) as Arc<dyn uwuwu_usecase::MasterCiProbe>),
+        writer: Some(task_writer.clone() as Arc<dyn uwuwu_usecase::TaskWriter>),
     });
 
     let mode_label: &'static str = match plan.mode {
         uwuwu_usecase::Mode::Observe => "observe",
         uwuwu_usecase::Mode::Live => "live",
     };
-    // Query-вьюхи для MCP-инструментов (чтения)
-    let boards_cfg: Vec<(String, String)> = plan
-        .boards
-        .iter()
-        .map(|b| (b.project.clone(), b.board.clone()))
-        .collect();
     let task_view = Arc::new(uwuwu_usecase::TaskView::new(
         board.clone(),
         boards_cfg.clone(),
@@ -1035,14 +1051,7 @@ async fn run(
     let secrets_usecase = build_secrets_usecase(&cfg, &config_path);
 
     // Писатель один: комментарий вопроса/ответа публикуется тем же
-    // write-путём, что и обычный коммент (#2007).
-    let task_writer = Arc::new(uwuwu_usecase::TaskWriteUseCase {
-        board: board.clone(),
-        fields: field_store,
-        boards: boards_cfg.clone(),
-        clock: clock.clone(),
-        state: state.clone(),
-    });
+    // write-путём, что и обычный коммент (#2007); собран выше у TickUseCase.
     let questions = Arc::new(uwuwu_usecase::QuestionsUseCase {
         board: board.clone(),
         boards: boards_cfg.clone(),
@@ -1056,7 +1065,7 @@ async fn run(
         task_writer,
         blobs_usecase: blobs_usecase.clone(),
         attachments_usecase: attachments_usecase.clone(),
-        secrets_usecase,
+        secrets_usecase: secrets_usecase.clone(),
         task_view,
         goals_view,
         wiki: wiki.clone(),
@@ -1090,6 +1099,7 @@ async fn run(
             crons: crons_usecase.clone(),
             attachments: attachments_usecase.clone(),
             blobs: blobs_usecase.clone(),
+            secrets: secrets_usecase.clone(),
             boards: boards_cfg.clone(),
         })
     });
@@ -1159,6 +1169,22 @@ async fn run(
         pipeline: cfg.pipeline.clone(),
         compact: cfg.compact.clone(),
     });
+
+    // GC висячих/pending вложений (#2484): отдельный фоновый луп по
+    // образцу env-gc — висячие не трогает ни один живой путь.
+    // attachment_gc_ttl_secs = 0 — kill-switch: задача не заводится.
+    if attachments_ready && cfg.blob.attachment_gc_ttl_secs > 0 {
+        tokio::spawn(attachment_gc_loop(
+            attachments_usecase.clone(),
+            clock.clone(),
+            uwuwu_usecase::runtime_values::poll_sec(),
+        ));
+        tracing::info!(
+            event = "attachments.gc.enabled",
+            ttl_secs = cfg.blob.attachment_gc_ttl_secs,
+            "GC висячих/pending вложений включён"
+        );
+    }
 
     let http_task = tokio::spawn(serve(cfg.port(), app));
     let tick_task = tokio::spawn(tick_loop(TickLoopArgs {
@@ -1258,6 +1284,49 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
                     board = %b.board,
                     error = %e,
                     "Проход env-gc упал — переедет следующим интервалом"
+                );
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(poll_sec)).await;
+    }
+}
+
+/// GC висячих/pending вложений (#2484): периодический проход
+/// `gc_sweep` с интервалом poll_sec; длинный проход не наслаивается.
+async fn attachment_gc_loop(
+    attachments: Arc<uwuwu_usecase::AttachmentUseCase>,
+    clock: Arc<dyn uwuwu_usecase::Clock>,
+    poll_sec: u64,
+) {
+    loop {
+        match attachments.gc_sweep(clock.now_ms() as i64).await {
+            Ok(report) if report.removed > 0 || report.failed > 0 => {
+                // failed без removed обязан быть виден операционке (#2484 ревью Low):
+                // устойчиво падающий элемент иначе молчит каждый проход.
+                if report.failed > 0 {
+                    tracing::warn!(
+                        event = "attachments.gc",
+                        removed = report.removed,
+                        bytes = report.bytes,
+                        failed = report.failed,
+                        "GC вложений: проход с failed-элементами"
+                    );
+                } else {
+                    tracing::info!(
+                        event = "attachments.gc",
+                        removed = report.removed,
+                        bytes = report.bytes,
+                        failed = report.failed,
+                        "GC вложений: проход убрал висячие/pending"
+                    );
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(
+                    event = "attachments.gc_failed",
+                    error = %e,
+                    "Проход GC вложений упал — переедет следующим интервалом"
                 );
             }
         }

@@ -36,7 +36,9 @@ impl PostgresBoard {
                 "postgres board: пустой комментарий отклонён".into(),
             ));
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         // Приоритет канала един с MCP-путём (#2399 ревью): явный >
@@ -103,7 +105,9 @@ impl PostgresBoard {
 
     /// Текущий статус строки для гардов ремонтного набора.
     async fn current_status(&self, number: u64) -> UsecaseResult<Option<String>> {
-        let client = self.pool.get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let row = client
             .query_opt(
                 "SELECT status FROM tasks WHERE number = $1",
@@ -126,9 +130,18 @@ impl PostgresBoard {
             return Ok(Repair::NotFound);
         }
         let name = uwuwu_usecase::status_name(status);
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
+        // Предохранитель Review (#2482): override судит тот же предикат,
+        // что основной путь; выход — PR-ячейка или automerge off в PATCH.
+        self.guard_review_entry(&tx, number, status).await?;
+        // Гард молчаливого Done (#2497): override в Done пустой pre-dev
+        // строки отказывается до UPDATE; выход — заполненный результат/
+        // PR-ячейка или кнопка «Закрыть» с причиной.
+        self.guard_silent_close(&tx, number, status).await?;
         tx.execute(
             "UPDATE tasks SET status = $1, prev_status = CASE WHEN $1 = 'Needs attention' THEN status WHEN status = 'Needs attention' THEN NULL ELSE prev_status END, closed_at = CASE WHEN $1 = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, updated_at = now() WHERE number = $2",
             &[&name, &(number as i64)],
@@ -156,7 +169,9 @@ impl PostgresBoard {
         if cur != "Done" && cur != "Deleted" {
             return Ok(Repair::WrongStatus);
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         tx.execute(
@@ -178,12 +193,14 @@ impl PostgresBoard {
         if cur == "Deleted" {
             return Ok(Repair::AlreadyDeleted);
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let n = tx
             .execute(
-                "UPDATE tasks SET prev_status = status, status = 'Deleted', updated_at = now() WHERE number = $1 AND status <> 'Deleted'",
+                "UPDATE tasks SET prev_status = status, status = 'Deleted', closed_at = NULL, updated_at = now() WHERE number = $1 AND status <> 'Deleted'",
                 &[&(number as i64)],
             )
             .await
@@ -212,9 +229,29 @@ impl PostgresBoard {
         if cur != "Deleted" {
             return Ok(Repair::NotDeleted);
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
+        // Предохранитель Review (#2482): восстановление воскрешает
+        // prev-статус; если он Review при automerge без PR-ячейки —
+        // отказ до UPDATE, строка остаётся Deleted (лечится заполнением
+        // PR-ячейки или automerge off обычным PATCH, затем повтор).
+        let prev: Option<String> = tx
+            .query_opt(
+                "SELECT prev_status FROM tasks WHERE number = $1",
+                &[&(number as i64)],
+            )
+            .await
+            .map_err(db::map_err)?
+            .and_then(|r| r.get::<_, Option<String>>("prev_status"));
+        let restored = prev
+            .as_deref()
+            .map(uwuwu_usecase::parse_status)
+            .filter(|s| *s != Status::Empty)
+            .unwrap_or(Status::Todo);
+        self.guard_review_entry(&tx, number, restored).await?;
         tx.execute(
             "UPDATE tasks SET status = COALESCE(prev_status, 'Todo'), closed_at = CASE WHEN COALESCE(prev_status, 'Todo') = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, prev_status = NULL, updated_at = now() WHERE number = $1 AND status = 'Deleted'",
             &[&(number as i64)],
@@ -236,7 +273,9 @@ impl PostgresBoard {
         value: Option<&str>,
         op: &str,
     ) -> UsecaseResult<()> {
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let sql = format!("UPDATE tasks SET {col} = $1, updated_at = now() WHERE number = $2");

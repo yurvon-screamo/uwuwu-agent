@@ -2,6 +2,200 @@ use super::*;
 use crate::github::prgate_checks::{analysis_failed, classify_required_checks, graphql_contexts};
 
 #[test]
+fn probe_status_classification_matches_owner_boundary() {
+    // #2466, граница варианта 1 владельца: не-2xx не-404 — transient
+    // (проба не узнала состояние PR); 404 — definitive (проба состоялась)
+    use reqwest::StatusCode;
+    for code in [200, 201, 204] {
+        assert_eq!(
+            classify_probe_status(StatusCode::from_u16(code).unwrap()),
+            ProbeStatusClass::Success,
+            "code={code}"
+        );
+    }
+    assert_eq!(
+        classify_probe_status(StatusCode::NOT_FOUND),
+        ProbeStatusClass::NotFound
+    );
+    for code in [400, 401, 403, 418, 422, 429, 500, 502, 503] {
+        assert_eq!(
+            classify_probe_status(StatusCode::from_u16(code).unwrap()),
+            ProbeStatusClass::Transient,
+            "code={code}"
+        );
+    }
+}
+
+#[test]
+fn probe_outcome_maps_instance_2391_path_to_pr_transient() {
+    // #2466, тест-ревью High: точный путь инстанса #2391 — HTTP 401 при
+    // PR-ячейке с URL (шаблон probe_pull) — обязан давать PrTransient с
+    // нынешним текстом. Мутация-пин: замена PrTransient на Pr внутри
+    // probe_outcome краснит этот тест (до шва мутация probe_pull-ветки
+    // набор не ловил — петля bounce вернулась бы молча).
+    use reqwest::StatusCode;
+    assert_eq!(
+        probe_outcome(StatusCode::UNAUTHORIZED, "probe pulls/748", false),
+        ProbeOutcome::Failed(UsecaseError::PrTransient(
+            "probe pulls/748: HTTP 401 Unauthorized".into()
+        ))
+    );
+    // Тот же класс по веточному шаблону; 5xx/429 — transient везде.
+    for (status, ctx) in [
+        (StatusCode::FORBIDDEN, "probe by branch work/task-1"),
+        (StatusCode::TOO_MANY_REQUESTS, "probe pulls/7"),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "probe by branch work/task-1",
+        ),
+    ] {
+        assert_eq!(
+            probe_outcome(status, ctx, true),
+            ProbeOutcome::Failed(UsecaseError::PrTransient(format!("{ctx}: HTTP {status}"))),
+            "status={status} ctx={ctx}"
+        );
+    }
+    // 404: probe_pull — Missing (фолбэк на веточную пробу), веточная
+    // проба — definitive Pr с её шаблоном, как сегодня.
+    assert_eq!(
+        probe_outcome(StatusCode::NOT_FOUND, "probe pulls/748", false),
+        ProbeOutcome::Missing
+    );
+    assert_eq!(
+        probe_outcome(StatusCode::NOT_FOUND, "probe by branch work/task-1", true),
+        ProbeOutcome::Failed(UsecaseError::Pr(
+            "probe by branch work/task-1: HTTP 404 Not Found".into()
+        ))
+    );
+    assert_eq!(
+        probe_outcome(StatusCode::OK, "probe pulls/748", false),
+        ProbeOutcome::Proceed
+    );
+}
+
+#[test]
+fn probe_outcome_other_non_2xx_non_404_are_transient_both_templates() {
+    // #2466 (тестер, дельта-раунд): граница варианта 1 владельца —
+    // «и прочие не-2xx не-404»: 400/418/422/502 на обоих шаблонах
+    // пробы обязаны быть PrTransient. Пин разработчика покрывает
+    // поименованные 401/403/429/500; мутант «transient только для
+    // поименованных кодов, прочие — Pr» его не краснит, этот — да.
+    use reqwest::StatusCode;
+    for code in [400, 418, 422, 502] {
+        let status = StatusCode::from_u16(code).unwrap();
+        for (ctx, definitive) in [
+            ("probe pulls/748", false),
+            ("probe by branch work/task-1", true),
+        ] {
+            assert_eq!(
+                probe_outcome(status, ctx, definitive),
+                ProbeOutcome::Failed(UsecaseError::PrTransient(format!("{ctx}: HTTP {status}"))),
+                "code={code} ctx={ctx}"
+            );
+        }
+    }
+}
+
+#[test]
+fn base_fresh_transient_statuses_are_infrastructure_only() {
+    // #2466: 401/403/429/5xx на GET свежести — transient; прочие
+    // не-success (404 и подобные) остаются fail-closed false
+    use reqwest::StatusCode;
+    for code in [401, 403, 429, 500, 502, 503] {
+        assert!(
+            base_fresh_is_transient(StatusCode::from_u16(code).unwrap()),
+            "code={code}"
+        );
+    }
+    for code in [200, 404, 422] {
+        assert!(
+            !base_fresh_is_transient(StatusCode::from_u16(code).unwrap()),
+            "code={code}"
+        );
+    }
+}
+
+#[test]
+fn decode_response_gherr_failures_are_pr_transient() {
+    // #2466 (тестер): gherr-классифицированный отказ на границе
+    // GitHub-адаптера (403 permission, 429 secondary, 403 core) —
+    // PrTransient: проба не узнала состояние PR, bounce ложен.
+    // Мутация-пин: возврат ветки в Pr краснит этот тест, хотя
+    // classify_probe_status и usecase-фейки остаются зелёными.
+    use reqwest::header::{HeaderMap, HeaderValue};
+    use reqwest::StatusCode;
+
+    let headers = |pairs: &[(&'static str, &'static str)]| -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_str(v).unwrap());
+        }
+        h
+    };
+    let cases: Vec<(StatusCode, HeaderMap, &str)> = vec![
+        (
+            StatusCode::FORBIDDEN,
+            headers(&[]),
+            "HTTP 403 (not rate limit)",
+        ),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            headers(&[("retry-after", "120")]),
+            "Retry-After 120s",
+        ),
+        (
+            StatusCode::FORBIDDEN,
+            headers(&[
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", "1893456000"),
+            ]),
+            "rate limit (core)",
+        ),
+    ];
+    for (status, hdrs, needle) in cases {
+        let err = decode_response(status, hdrs, "{}".to_string(), "pr gate pulls/748")
+            .expect_err("gherr-отказ — ошибка адаптера");
+        assert!(
+            err.is_pr_transient(),
+            "status={status}: ожидался PrTransient, получено {err:?}"
+        );
+        assert!(
+            err.to_string().contains("pr gate pulls/748") && err.to_string().contains(needle),
+            "причина gherr доходит до текста ошибки: {err}"
+        );
+    }
+}
+
+#[test]
+fn decode_response_passes_non_gherr_statuses_to_caller_classification() {
+    // #2466 (тестер): не-gherr статусы (401/500) decode_response не
+    // превращает в ошибку — их классифицирует вызывающая проба
+    // (classify_probe_status → PrTransient в probe_pull). Ошибка Pr
+    // прямо здесь вернула бы ложный bounce инстанса #2391.
+    use reqwest::header::HeaderMap;
+    use reqwest::StatusCode;
+    use serde_json::json;
+
+    let value = decode_response(
+        StatusCode::UNAUTHORIZED,
+        HeaderMap::new(),
+        "{\"message\":\"Bad credentials\"}".to_string(),
+        "pr gate pulls/748",
+    )
+    .expect("401 без gherr-признаков декодируется вызывающему");
+    assert_eq!(value, json!({ "message": "Bad credentials" }));
+
+    let empty = decode_response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        HeaderMap::new(),
+        String::new(),
+        "pr gate pulls/748",
+    )
+    .expect("пустое тело 500 декодируется вызывающему");
+    assert_eq!(empty, serde_json::Value::Null);
+}
+
+#[test]
 fn pick_branch_pr_prefers_open_over_closed() {
     // #1519, ревью Common: state=all — открытый PR предпочтительнее
     // закрытых/смерженных предшественников той же ветки
@@ -10,6 +204,49 @@ fn pick_branch_pr_prefers_open_over_closed() {
     // открытых нет — первый из списка (свежайший смерженный/закрытый)
     assert_eq!(pick_branch_pr(&[(7, false)]), Some(7));
     assert_eq!(pick_branch_pr(&[]), None);
+}
+
+#[test]
+fn pr_head_sha_extracts_head_from_pull_body() {
+    // #2526: HEAD гейта повторного тестирования — head.sha тела PR;
+    // извлекается до ранних возвратов Merged/Closed/Pending
+    // (probe_pull зовёт функцию сразу после Proceed).
+    let pending = json!({ "mergeable": null, "head": { "sha": "new-head" } });
+    assert_eq!(pr_head_sha(&pending), Some("new-head".into()));
+    let merged = json!({ "merged": true, "head": { "sha": "merged-head" } });
+    assert_eq!(pr_head_sha(&merged), Some("merged-head".into()));
+    let closed = json!({ "state": "closed", "head": { "sha": "closed-head" } });
+    assert_eq!(pr_head_sha(&closed), Some("closed-head".into()));
+    assert_eq!(pr_head_sha(&json!({ "head": { "sha": "" } })), None);
+    assert_eq!(pr_head_sha(&json!({})), None);
+}
+
+#[test]
+fn pull_early_classification_carries_head_on_every_early_return() {
+    // #2526, пин проводки среза 1 (ревью Common-1): ранние возвраты
+    // probe_pull идут только через classify_pull_early — Pending при
+    // mergeable=null обязан нести head.sha тела, иначе гейт молча
+    // разоружается ровно в окне сразу после пуша. Мутация «Pending →
+    // None» в классификаторе краснит этот тест.
+    let pending = json!({ "mergeable": null, "head": { "sha": "new-head" } });
+    assert_eq!(
+        classify_pull_early(&pending),
+        Some((PrState::Pending, Some("new-head".into())))
+    );
+    let merged = json!({ "merged": true, "head": { "sha": "merged-head" } });
+    assert_eq!(
+        classify_pull_early(&merged),
+        Some((PrState::Merged, Some("merged-head".into())))
+    );
+    let closed = json!({ "state": "closed", "merged": false, "head": { "sha": "closed-head" } });
+    assert_eq!(
+        classify_pull_early(&closed),
+        Some((PrState::Closed, Some("closed-head".into())))
+    );
+    // открытый PR с заданным mergeable — полный путь, не ранний возврат
+    let open =
+        json!({ "state": "open", "merged": false, "mergeable": true, "head": { "sha": "h" } });
+    assert_eq!(classify_pull_early(&open), None);
 }
 
 #[test]

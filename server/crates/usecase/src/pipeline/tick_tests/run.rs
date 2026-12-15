@@ -241,6 +241,7 @@ async fn task_close_resolves_board_of_the_row_multiboard() {
     let board = Arc::new(CloseBoard {
         boards: vec![("B1".into(), vec![1]), ("B2".into(), vec![5])],
         log: Mutex::default(),
+        unreadable: false,
     });
     let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
     let writer = crate::tasks::write::TaskWriteUseCase {
@@ -276,6 +277,7 @@ async fn task_close_row_on_first_board_still_closes_there() {
     let board = Arc::new(CloseBoard {
         boards: vec![("B1".into(), vec![1]), ("B2".into(), vec![5])],
         log: Mutex::default(),
+        unreadable: false,
     });
     let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
     let writer = crate::tasks::write::TaskWriteUseCase {
@@ -315,6 +317,7 @@ async fn task_close_missing_row_is_a_loud_error_without_mutations() {
     let board = Arc::new(CloseBoard {
         boards: vec![("B1".into(), vec![1]), ("B2".into(), vec![5])],
         log: Mutex::default(),
+        unreadable: false,
     });
     let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
     let writer = crate::tasks::write::TaskWriteUseCase {
@@ -339,6 +342,184 @@ async fn task_close_missing_row_is_a_loud_error_without_mutations() {
     assert!(
         log.is_empty(),
         "промах close не мутирует доски, лог: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn task_close_silent_done_of_empty_row_is_refused() {
+    // #2497 UC-1: pre-dev строка (пустые PR/Branch/результат) молча
+    // в Done не закрывается — громкий отказ с маркером и рецептом,
+    // доска не мутирована. Явное отклонение (причина) проводит.
+    let board = Arc::new(CloseBoard {
+        boards: vec![("B1".into(), vec![1]), ("B2".into(), vec![5])],
+        log: Mutex::default(),
+        unreadable: false,
+    });
+    let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: vec![
+            ("uwuwu".into(), "B1".into()),
+            ("demo-project".into(), "B2".into()),
+        ],
+        clock: Arc::new(FixedClock),
+        state: Arc::new(MemState(Mutex::default())),
+    };
+    use crate::tasks::write::TaskWriter;
+
+    let err = writer
+        .close(5, false)
+        .await
+        .expect_err("молчаливое Done пустой строки отказывается");
+    let err = err.to_string();
+    assert!(err.contains("#2497"), "отказ назван маркером: {err}");
+    assert!(err.contains("#5"), "отказ называет строку: {err}");
+    assert!(
+        err.contains("not_planned"),
+        "рецепт называет отклонение: {err}"
+    );
+    assert!(
+        board.log.lock().unwrap().is_empty(),
+        "отказ до мутаций — статус не тронут"
+    );
+
+    writer
+        .close_with_reason(5, false, Some("дубль волны"))
+        .await
+        .expect("явная причина проводит отклонение");
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == "status#5=Done"),
+        "строка закрыта с причиной"
+    );
+}
+
+/// Писатель поверх CloseBoard на одной доске (Low тест-ревью #2497:
+/// клаузы гарда ниже — отдельные тесты со своими именами).
+fn close_writer(
+    board: &Arc<CloseBoard>,
+    board_name: &str,
+) -> crate::tasks::write::TaskWriteUseCase {
+    let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
+    crate::tasks::write::TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: vec![("uwuwu".into(), board_name.into())],
+        clock: Arc::new(FixedClock),
+        state: Arc::new(MemState(Mutex::default())),
+    }
+}
+
+fn unreadable_board() -> Arc<CloseBoard> {
+    Arc::new(CloseBoard {
+        boards: vec![("B3".into(), vec![5])],
+        log: Mutex::default(),
+        unreadable: true,
+    })
+}
+
+#[tokio::test]
+async fn task_close_unreadable_row_silent_refused_loudly_without_mutations() {
+    // #2497 (пин tester, Low тест-ревью: одна клауза): молчаливый путь
+    // на нечитаемой строке — громкий отказ с маркером и исходной
+    // причиной чтения, доска не мутирована.
+    use crate::tasks::write::TaskWriter;
+    let board = unreadable_board();
+    let writer = close_writer(&board, "B3");
+
+    let err = writer
+        .close(5, false)
+        .await
+        .expect_err("молчаливое закрытие нечитаемой строки отказывается");
+    let err = err.to_string();
+    assert!(err.contains("#2497"), "отказ назван маркером: {err}");
+    assert!(
+        err.contains("носитель недоступен"),
+        "исходная причина чтения в отказе: {err}"
+    );
+    assert!(
+        board.log.lock().unwrap().is_empty(),
+        "отказ до мутаций — статус не тронут"
+    );
+}
+
+#[tokio::test]
+async fn task_close_whitespace_reason_is_not_an_explanation() {
+    // #2497 (пин tester, Low тест-ревью: одна клауза): пробельная
+    // причина модалки отклонением не считается — пустая читаемая
+    // строка судится как молчаливое закрытие, без мутаций.
+    use crate::tasks::write::TaskWriter;
+    let board = Arc::new(CloseBoard {
+        boards: vec![("B2".into(), vec![5])],
+        log: Mutex::default(),
+        unreadable: false,
+    });
+    let writer = close_writer(&board, "B2");
+
+    let err = writer
+        .close_with_reason(5, false, Some("  "))
+        .await
+        .expect_err("пробельная причина — не отклонение");
+    assert!(
+        err.to_string().contains("#2497"),
+        "пробельная причина судится как молчаливое закрытие: {err}"
+    );
+    assert!(
+        board.log.lock().unwrap().is_empty(),
+        "отказ до мутаций — статус не тронут"
+    );
+}
+
+#[tokio::test]
+async fn task_close_not_planned_passes_without_reading_row() {
+    // #2497 (пин tester, Low тест-ревью: одна клауза): явное
+    // отклонение not_planned чтения строки не платит — проходит
+    // даже на нечитаемой доске.
+    use crate::tasks::write::TaskWriter;
+    let board = unreadable_board();
+    let writer = close_writer(&board, "B3");
+
+    writer
+        .close(5, true)
+        .await
+        .expect("not_planned проходит без чтения строки");
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == "status#5=Done"),
+        "строка закрыта явным отклонением"
+    );
+}
+
+#[tokio::test]
+async fn task_close_with_reason_passes_without_reading_row() {
+    // #2497 (пин tester, Low тест-ревью: одна клауза): непустая
+    // причина модалки чтения строки не платит — проходит даже на
+    // нечитаемой доске.
+    use crate::tasks::write::TaskWriter;
+    let board = unreadable_board();
+    let writer = close_writer(&board, "B3");
+
+    writer
+        .close_with_reason(5, false, Some("дубль"))
+        .await
+        .expect("причина модалки проходит без чтения строки");
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == "status#5=Done"),
+        "строка закрыта с причиной"
     );
 }
 
@@ -368,12 +549,16 @@ async fn enrichment_failure_skips_row() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.enrich_skipped, 1, "строка пропущена, не решена");
@@ -427,12 +612,16 @@ async fn executor_failure_lands_in_outcome_by_name() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -483,12 +672,16 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
     assert_eq!(
@@ -589,6 +782,7 @@ async fn several_boards_read_failure_tick_survives_with_full_composition() {
         repo: "a/c".into(),
         checkout: "/tmp/c3".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     });
     let u = multi_board_usecase(board);
     let out = u

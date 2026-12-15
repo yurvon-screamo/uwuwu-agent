@@ -57,12 +57,16 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(BigClock),
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(

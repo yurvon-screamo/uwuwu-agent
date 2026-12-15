@@ -112,8 +112,23 @@ pub enum Msg {
     ),
     /// Исход удаления вики (#2414): тег контекста и префикса.
     WikiDeleted(crate::wiki::WikiCtx, String, Result<String, String>),
+    /// Публичный список гайда (#2446): отдельный канал — ошибка
+    /// гостевого экрана не уходит в центральный 401-контур.
+    PublicList(Result<PublicListData, String>),
+    /// Публичный документ (#2446): тег слага запроса.
+    PublicDoc(String, Result<crate::public::PublicDoc, String>),
     /// Выход выполнен (#2416): экран логина, поля очищены.
     LoggedOut,
+    /// Список секретов проекта (#2507): только ключи и описания.
+    Secrets(Vec<SecretRow>),
+    /// Ошибка чтения списка секретов: отдельный канал, как DevicesFailed.
+    SecretsFailed(String),
+    /// Reveal значения по явному действию (#2507): ключ + результат.
+    SecretRevealed {
+        project: String,
+        key: String,
+        value: Result<String, String>,
+    },
 }
 
 /// Итог сохранения документа вики (#2414).
@@ -129,11 +144,56 @@ pub fn wiki_list_path(prefix: &str) -> String {
     format!("/api/wiki/docs?prefix={}", percent_encode(prefix))
 }
 
+/// Пути эндпоинтов секретов (#2507): проект и ключ — сегменты,
+/// percent-encoded по отдельности (ключи с `?`/`%`/кириллицей).
+pub fn secrets_list_path(project: &str) -> String {
+    format!("/api/projects/{}/secrets", percent_encode(project))
+}
+
+pub fn secrets_key_path(project: &str, key: &str) -> String {
+    format!(
+        "/api/projects/{}/secrets/{}",
+        percent_encode(project),
+        percent_encode(key)
+    )
+}
+
+pub fn secrets_reveal_path(project: &str, key: &str) -> String {
+    format!("{}/reveal", secrets_key_path(project, key))
+}
+
+/// Строка списка секретов (#2507): значения в типе нет по построению.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SecretRow {
+    pub key: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
 pub fn wiki_doc_path(slug: &str) -> String {
     // Каждый сегмент percent-encoded (ревью Low-1): «?» и «#» в имени
     // не обрежут путь в wasm-транспорте; разделители-слэши сохранены.
     let encoded: Vec<String> = slug.split('/').map(percent_encode).collect();
     format!("/api/wiki/docs/{}", encoded.join("/"))
+}
+
+/// Список публичного гайда из DTO сервера (#2446).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublicListData {
+    pub guide_title: String,
+    pub docs: Vec<crate::public::PublicEntry>,
+}
+
+/// Путь публичного списка (#2446): без гейта, без состояния.
+pub fn public_list_path() -> String {
+    "/api/public/docs".to_string()
+}
+
+/// Путь публичного документа (#2446): сегменты percent-encoded,
+/// как у вики-вызовов.
+pub fn public_doc_path(slug: &str) -> String {
+    let encoded: Vec<String> = slug.split('/').map(percent_encode).collect();
+    format!("/api/public/docs/{}", encoded.join("/"))
 }
 
 /// Квитанция загрузки вложения для сниппета в тексте поля (#2374).
@@ -188,6 +248,15 @@ pub struct ProjectRow {
     pub description: String,
     #[serde(default)]
     pub device: Option<String>,
+    /// Метрики карточки (S4 #2508, серверный агрегат К4).
+    #[serde(default)]
+    pub needs_attention_count: i64,
+    #[serde(default)]
+    pub in_work_count: i64,
+    #[serde(default)]
+    pub total_count: i64,
+    #[serde(default)]
+    pub last_activity_ms: Option<i64>,
 }
 
 impl ProjectRow {
@@ -196,7 +265,51 @@ impl ProjectRow {
             name: name.to_string(),
             description: String::new(),
             device: None,
+            needs_attention_count: 0,
+            in_work_count: 0,
+            total_count: 0,
+            last_activity_ms: None,
         }
+    }
+}
+
+/// Человекочитаемая давность активности карточки проекта (S4 #2508):
+/// «только что» / «N мин назад» / «N ч назад» / «N дн назад» с
+/// округлением до целой единицы; None при отсутствии метки времени.
+pub fn relative_ru(last_ms: i64, now_ms: i64) -> Option<String> {
+    if last_ms <= 0 {
+        return None;
+    }
+    let diff_s = ((now_ms - last_ms) / 1000).max(0);
+    if diff_s < 45 {
+        return Some("только что".into());
+    }
+    if diff_s < 3599 {
+        let m = ((diff_s + 30) / 60).max(1);
+        return Some(format!("{m} мин назад"));
+    }
+    if diff_s < 86399 {
+        let h = ((diff_s + 1800) / 3600).max(1);
+        return Some(format!("{h} ч назад"));
+    }
+    let d = ((diff_s + 43200) / 86400).max(1);
+    Some(format!("{d} дн назад"))
+}
+
+/// Текущее время в мс эпохи (подпись давности карточки проекта).
+/// #2520: на wasm32-unknown-unknown SystemTime::now() паникует —
+/// время только через JS Date (паттерн dt_parts в widgets.rs).
+pub fn now_ms() -> i64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() as i64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
     }
 }
 
@@ -341,6 +454,11 @@ pub struct CronRow {
     pub name: String,
     pub title: String,
     pub schedule: String,
+    /// Русская подпись расписания сервера (S8 #2508, К5).
+    #[serde(default)]
+    pub schedule_ru: String,
+    #[serde(default)]
+    pub active: bool,
     pub project: String,
     pub agent: Option<String>,
     pub last_fire_ms: Option<i64>,
@@ -365,6 +483,8 @@ pub struct ConnectionRow {
     pub grant_types: Vec<String>,
     #[serde(default)]
     pub authorized: bool,
+    #[serde(default)]
+    pub paused: bool,
     #[serde(default)]
     pub updated_ms: u64,
 }
@@ -571,6 +691,42 @@ impl Api {
             Self::stub(tx);
         }
     }
+
+    /// Публичные спавны (#2446): мок записывает метод/путь дословно,
+    /// ответы тест инжектит каналами Public*.
+    pub fn spawn_public_list(&self, tx: Sender<Msg>) {
+        if !self.record("GET", public_list_path(), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    pub fn spawn_public_doc(&self, tx: Sender<Msg>, slug: String) {
+        if !self.record("GET", public_doc_path(&slug), Value::Null) {
+            Self::stub(tx);
+        }
+    }
+
+    /// Список секретов (#2507): мок записывает GET, ответ — каналом.
+    pub fn spawn_secrets(&self, tx: Sender<Msg>, project: String) {
+        if !self.record("GET", secrets_list_path(&project), Value::Null) {
+            let _ = tx.send(Msg::SecretsFailed(
+                "native transport removed (#2363): интерфейс работает только в браузере".into(),
+            ));
+        }
+    }
+
+    /// Reveal секрета (#2507): мок записывает GET reveal.
+    pub fn spawn_secret_reveal(&self, tx: Sender<Msg>, project: String, key: String) {
+        if !self.record("GET", secrets_reveal_path(&project, &key), Value::Null) {
+            let _ = tx.send(Msg::SecretRevealed {
+                project,
+                key,
+                value: Err(
+                    "native transport removed (#2363): интерфейс работает только в браузере".into(),
+                ),
+            });
+        }
+    }
 }
 
 /// Разборы ответов REST: единственный потребитель — wasm-транспорт.
@@ -585,6 +741,10 @@ pub fn parse_projects(v: &Value) -> Vec<ProjectRow> {
                         name: name.to_string(),
                         description: p["description"].as_str().unwrap_or("").to_string(),
                         device: p["device"].as_str().map(str::to_string),
+                        needs_attention_count: p["needs_attention_count"].as_i64().unwrap_or(0),
+                        in_work_count: p["in_work_count"].as_i64().unwrap_or(0),
+                        total_count: p["total_count"].as_i64().unwrap_or(0),
+                        last_activity_ms: p["last_activity_ms"].as_i64(),
                     })
                 })
                 .collect()
@@ -607,14 +767,38 @@ fn http_error_parts(err: &str) -> (u32, Option<String>) {
     (status, json_error)
 }
 
-/// Человеческий текст ошибки входа (#2416): экран входа показывает
-/// поле `error` JSON-тела сервера, для известных статусов — свою
-/// формулировку, иначе сырую строку.
+/// JSON-поле числового тела транспортной строки (`HTTP N: {…}`):
+/// попытки/ретрай контракта S5 (#2531) живут в теле, потому что
+/// транспортный слой заголовки ответа не пробрасывает.
+fn http_error_num(err: &str, field: &str) -> Option<u32> {
+    let body = err.split_once(": ").map(|x| x.1).unwrap_or("");
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v[field].as_u64().map(|n| n as u32))
+}
+
+/// Человеческий текст ошибки входа (#2416, форма #2531 S5): экран
+/// входа показывает поле `error` JSON-тела сервера; 401 дополняется
+/// остатком попыток («Осталось N попыток» с плюрализацией), 429 —
+/// паузой из retry_after тела.
 pub fn login_error_text(err: &str) -> String {
     let (status, json_error) = http_error_parts(err);
     match status {
-        429 => "Слишком много попыток входа. Повторите позже.".into(),
-        401 => json_error.unwrap_or_else(|| "Неверный пароль".into()),
+        429 => match http_error_num(err, "retry_after") {
+            Some(secs) => format!("Слишком много попыток. Повторите через {secs} сек."),
+            None => "Слишком много попыток. Повторите позже.".into(),
+        },
+        401 => {
+            let text = json_error.unwrap_or_else(|| "Неверный логин или пароль".into());
+            match http_error_num(err, "attempts_left") {
+                Some(left) => {
+                    let plural =
+                        crate::widgets::plural(left as usize, "попытка", "попытки", "попыток");
+                    format!("{text}. Осталось {plural}.")
+                }
+                None => text,
+            }
+        }
         503 => json_error.unwrap_or_else(|| "Логин на этом сервере не настроен.".into()),
         0 => err.to_string(),
         _ => json_error.unwrap_or_else(|| format!("Ошибка входа (HTTP {status})")),
@@ -654,6 +838,40 @@ pub fn parse_wiki_doc(v: &Value) -> Result<crate::wiki::WikiDoc, String> {
         updated: v["updated"].as_str().unwrap_or_default().to_string(),
         body: v["body"].as_str().unwrap_or_default().to_string(),
         blob_sha: v["blob_sha"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+/// Список публичного гайда (#2446): заголовок справочника и строки
+/// без слага отбрасываются, как у соседних разборов.
+pub fn parse_public_list(v: &Value) -> PublicListData {
+    let docs = v["docs"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| {
+                    let slug = d["slug"].as_str()?;
+                    Some(crate::public::PublicEntry {
+                        slug: slug.to_string(),
+                        title: d["title"].as_str().unwrap_or_default().to_string(),
+                        group: d["group"].as_str().unwrap_or_default().to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    PublicListData {
+        guide_title: v["guide_title"].as_str().unwrap_or_default().to_string(),
+        docs,
+    }
+}
+
+/// Публичный документ (#2446): слаг обязателен, текст — как есть.
+pub fn parse_public_doc(v: &Value) -> Result<crate::public::PublicDoc, String> {
+    let slug = v["slug"].as_str().ok_or("public doc: нет slug")?;
+    Ok(crate::public::PublicDoc {
+        slug: slug.to_string(),
+        title: v["title"].as_str().unwrap_or_default().to_string(),
+        body: v["body"].as_str().unwrap_or_default().to_string(),
     })
 }
 
@@ -726,6 +944,44 @@ pub fn parse_connections(v: &Value) -> Result<Vec<ConnectionRow>, String> {
     serde_json::from_value(v["clients"].clone()).map_err(|e| format!("connections: {e}"))
 }
 
+pub fn parse_secrets(v: &Value) -> Result<Vec<SecretRow>, String> {
+    serde_json::from_value(v["secrets"].clone()).map_err(|e| format!("secrets: {e}"))
+}
+
+/// Значение reveal-ответа (#2507): поле `value` обязательно строкой.
+pub fn parse_secret_reveal(v: &Value) -> Result<String, String> {
+    v["value"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "secrets: в ответе reveal нет value".to_string())
+}
+
+/// Человеческий текст ошибки чтения списка секретов (#2507):
+/// тем же приёмом, что список устройств.
+pub fn secrets_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        503 => "Список секретов временно недоступен.".into(),
+        404 if err.contains("ui unavailable") => "Секреты на этом сервере недоступны.".into(),
+        404 => json_error.unwrap_or_else(|| "Проект не найден.".into()),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка загрузки списка (HTTP {status})")),
+    }
+}
+
+/// Человеческий текст ошибки мутации секрета (#2507): модалка
+/// показывает его внутри окна; серверные тексты 400/404 — как пришли.
+pub fn secret_mutation_error_text(err: &str) -> String {
+    let (status, json_error) = http_error_parts(err);
+    match status {
+        400 => json_error.unwrap_or_else(|| "Проверьте имя и значение секрета.".into()),
+        404 => json_error.unwrap_or_else(|| "Секрет уже не в списке.".into()),
+        503 => "Хранилище секретов временно недоступно.".into(),
+        0 => err.to_string(),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка сохранения (HTTP {status})")),
+    }
+}
+
 /// Человеческий текст ошибок контура подключений (#2375): тело
 /// сервера уже человеческое (таблица отказов S1), транспортная
 /// строка — запасной вариант для не-HTTP сбоев.
@@ -736,16 +992,42 @@ pub fn connection_error_text(err: &str) -> String {
             .filter(|e| e != "oauth unavailable")
             .unwrap_or_else(|| "Контур OAuth на этом сервере недоступен.".into()),
         0 => err.to_string(),
-        _ => json_error.unwrap_or_else(|| format!("Ошибка подключений (HTTP {status})")),
+        _ => json_error.unwrap_or_else(|| format!("Ошибка OAuth клиентов (HTTP {status})")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        device_mutation_error_text, devices_error_text, login_error_text, parse_devices,
-        parse_projects, projects_error_text, wiki_doc_path,
+        device_mutation_error_text, devices_error_text, login_error_text, now_ms, parse_devices,
+        parse_projects, parse_secret_reveal, parse_secrets, projects_error_text, relative_ru,
+        secret_mutation_error_text, secrets_error_text, secrets_key_path, wiki_doc_path,
     };
+
+    /// S4 #2508: давность карточки проекта — округление до целой
+    /// единицы, отсутствующая метка — None (подпись пропускается).
+    #[test]
+    fn relative_ru_rounds_and_skips_empty() {
+        let now = 1_800_000_000_000i64;
+        assert_eq!(relative_ru(0, now), None);
+        assert_eq!(
+            relative_ru(now - 10_000, now).as_deref(),
+            Some("только что")
+        );
+        assert_eq!(
+            relative_ru(now - 90_000, now).as_deref(),
+            Some("2 мин назад")
+        );
+        assert_eq!(
+            relative_ru(now - 3 * 3_600_000, now).as_deref(),
+            Some("3 ч назад")
+        );
+        assert_eq!(
+            relative_ru(now - 2 * 86_400_000, now).as_deref(),
+            Some("2 дн назад")
+        );
+        let _ = now_ms();
+    }
 
     /// #2416: форма списка на клиенте — имя обязательно, описание
     /// по умолчанию пустое (конфиг-проекты до реестра #2424).
@@ -779,13 +1061,53 @@ mod tests {
         );
     }
 
+    /// #2507: пути секретов кодируют ключ сегментом, список без
+    /// значений по форме, тексты ошибок — по статусам.
+    #[test]
+    fn secrets_paths_parse_and_error_texts() {
+        assert_eq!(
+            secrets_key_path("uwuwu", "пароль-стенда"),
+            "/api/projects/uwuwu/secrets/%D0%BF%D0%B0%D1%80%D0%BE%D0%BB%D1%8C-%D1%81%D1%82%D0%B5%D0%BD%D0%B4%D0%B0"
+        );
+        let rows = parse_secrets(&serde_json::json!({
+            "secrets": [{"key": "k1", "description": "d"}, {"key": "k2", "description": null}]
+        }))
+        .expect("форма списка");
+        assert_eq!(rows[0].description.as_deref(), Some("d"));
+        assert_eq!(rows[1].description, None);
+        assert_eq!(
+            parse_secret_reveal(&serde_json::json!({ "value": "v" })).unwrap(),
+            "v"
+        );
+        assert!(parse_secret_reveal(&serde_json::json!({})).is_err());
+        assert_eq!(
+            secrets_error_text("HTTP 503: {}"),
+            "Список секретов временно недоступен."
+        );
+        assert_eq!(
+            secret_mutation_error_text("HTTP 400: {\"error\":\"плохой ключ\"}"),
+            "плохой ключ"
+        );
+    }
+
     /// #2416: человеческие тексты ошибок обоих экранов по статусам
     /// и JSON-`error` тела; не-HTTP строка проходит как есть.
     #[test]
     fn human_error_texts_by_status() {
         assert_eq!(
-            login_error_text("HTTP 401: {\"error\":\"Неверный пароль\"}"),
-            "Неверный пароль"
+            login_error_text("HTTP 401: {\"error\":\"Неверный логин или пароль\"}"),
+            "Неверный логин или пароль"
+        );
+        // #2531 S5: остаток попыток из attempts_left, пауза из retry_after.
+        assert_eq!(
+            login_error_text(
+                "HTTP 401: {\"error\":\"Неверный логин или пароль\",\"attempts_left\":1}"
+            ),
+            "Неверный логин или пароль. Осталось 1 попытка."
+        );
+        assert_eq!(
+            login_error_text("HTTP 429: {\"error\":\"rate limited\",\"retry_after\":900}"),
+            "Слишком много попыток. Повторите через 900 сек."
         );
         assert!(login_error_text("HTTP 429: {\"error\":\"rate limited\"}")
             .contains("Слишком много попыток"));

@@ -200,7 +200,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let server_log = stand.dir.join("server.log");
     let dump = |ctx: &str| format!("{ctx}\n{}", log_tail(&server_log));
 
-    // --- Каталог на проводе: 33 тула (пин поверхности в tools.rs), docs_edit есть, формы объявлены.
+    // --- Каталог на проводе: 34 тула (пин поверхности в tools.rs), docs_edit есть, формы объявлены.
     let listed = raw(&http, stand.port, &stand.token, "tools/list", json!({})).await;
     let tools = listed["result"]["tools"]
         .as_array()
@@ -213,7 +213,7 @@ async fn mcp_2270_paths_over_the_wire() {
             .unwrap_or_else(|| panic!("тул {name} в каталоге"))
             .clone()
     };
-    assert_eq!(tools.len(), 33, "контракт поверхности каталога: {listed}");
+    assert_eq!(tools.len(), 34, "контракт поверхности каталога: {listed}");
     let create_desc = by_name("task_create");
     assert!(
         create_desc["description"]
@@ -726,6 +726,71 @@ async fn mcp_2270_paths_over_the_wire() {
     assert!(
         err && text.contains("compact"),
         "compact строкой — отказ: {text}"
+    );
+
+    // --- session_export по снесённой сессии (#2496): клейм пишет строку
+    // журнала, у мок-исполнителя такой сессии нет (404 на экспорте) —
+    // вердикт session_gone успешным ответом вместо isError; неизвестный
+    // id — прежний громкий отказ.
+    let gone_id = "ses_standgone1234567";
+    let (err, text) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "task_claim",
+        json!({ "number": number, "project": "stand", "session": gone_id }),
+    )
+    .await;
+    assert!(!err, "клейм снесённой сессии: {text}");
+    let (err, verdict_text) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "session_export",
+        json!({ "session": gone_id }),
+    )
+    .await;
+    assert!(!err, "вердикт — успешный ответ, не isError: {verdict_text}");
+    let verdict: Value =
+        serde_json::from_str(&verdict_text).expect("вердикт — JSON-объект на проводе");
+    assert_eq!(verdict["verdict"], "session_gone", "{verdict_text}");
+    assert_eq!(verdict["session"], gone_id);
+    assert_eq!(verdict["requested"], gone_id);
+    assert_eq!(verdict["task"], number, "строка-владелец из клейма");
+    assert!(
+        verdict["snapshot"].is_null(),
+        "снимка дампа нет: {verdict_text}"
+    );
+    assert!(
+        !verdict["executors_404"]
+            .as_array()
+            .is_none_or(|a| a.is_empty()),
+        "исполнители-404 поименно: {verdict_text}"
+    );
+    let (err, prefix_verdict) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "session_export",
+        json!({ "session": "ses_standgone" }),
+    )
+    .await;
+    assert!(!err, "префиксный вердикт: {prefix_verdict}");
+    let prefix_verdict: Value =
+        serde_json::from_str(&prefix_verdict).expect("префиксный вердикт — JSON");
+    assert_eq!(prefix_verdict["verdict"], "session_gone");
+    assert_eq!(prefix_verdict["session"], gone_id, "полный id из журнала");
+    let (err, unknown_text) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "session_export",
+        json!({ "session": "ses_standunknown9876" }),
+    )
+    .await;
+    assert!(
+        err && unknown_text.contains("session not found"),
+        "неизвестный id — прежний громкий отказ: {unknown_text}"
     );
 
     // --- docs_edit на проводе: фрагмент, нет якоря, no-op, множественный

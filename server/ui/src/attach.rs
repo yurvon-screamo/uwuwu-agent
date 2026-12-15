@@ -123,9 +123,9 @@ pub fn format_size(bytes: i64) -> String {
     if n < 1024.0 {
         format!("{bytes} Б")
     } else if n < 1024.0 * 1024.0 {
-        format!("{:.1} КиБ", n / 1024.0)
+        format!("{:.1} КБ", n / 1024.0)
     } else {
-        format!("{:.1} МиБ", n / (1024.0 * 1024.0))
+        format!("{:.1} МБ", n / (1024.0 * 1024.0))
     }
 }
 
@@ -376,6 +376,55 @@ pub(crate) struct AttachFieldCfg {
     /// комментарий); в модалках цели/крона/причины кнопка — лишний
     /// шум, а paste в открытую модалку работает и без неё.
     pub attach_button: bool,
+    /// Заголовок блока вложений между полем и чипами (#2531 S6):
+    /// «ВЛОЖЕНИЯ К ПОСТАНОВКЕ» эталона новой задачи; None — без него.
+    pub header: Option<&'static str>,
+}
+
+/// Шапка блока вложений (подпись + кнопка со скрепкой справа).
+fn attach_header_row(
+    ui: &mut egui::Ui,
+    head: &str,
+    attach_button: bool,
+    focus: &mut Option<AttachTarget>,
+    target: AttachTarget,
+    _ctx: &AttachCtx,
+) {
+    // Заголовок блока вложений эталона (#2531 S6): подпись слева,
+    // кнопка прикрепления со скрепкой справа — между полем и чипами.
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(head)
+                .monospace()
+                .size(11.0)
+                .color(theme::TEXT_DIM),
+        );
+        if attach_button {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let btn = egui::Button::new(
+                    egui::RichText::new("    Прикрепить файл или картинку").color(theme::TEXT_DIM),
+                )
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .min_size(egui::vec2(0.0, 30.0));
+                let resp = ui.add(btn);
+                crate::icons::clip_icon_at(
+                    ui.painter(),
+                    egui::Rect::from_min_size(resp.rect.min, egui::vec2(16.0, 16.0))
+                        .translate(egui::vec2(6.0, 7.0)),
+                    16.0,
+                    theme::TEXT_DIM,
+                );
+                if resp.clicked() {
+                    *focus = Some(target);
+                    #[cfg(target_arch = "wasm32")]
+                    crate::web_transport::open_file_picker(_ctx.tx.clone());
+                }
+            });
+        }
+    });
 }
 
 pub(crate) fn attach_field_widget(
@@ -393,6 +442,7 @@ pub(crate) fn attach_field_widget(
         height,
         mono,
         attach_button,
+        header,
     } = cfg;
     let mut edit = egui::TextEdit::multiline(text)
         // Приглушённая подсказка (#2443): строковый hint совпадал по
@@ -421,36 +471,52 @@ pub(crate) fn attach_field_widget(
     if resp.has_focus() {
         *focus = Some(target);
     }
+    // Заголовок блока вложений эталона — отдельным хелпером (Low 3 ревью).
+    if let Some(head) = header {
+        attach_header_row(ui, head, attach_button, focus, target, ctx);
+    }
     let mut retry: Option<usize> = None;
     let mut remove_ready: Option<usize> = None;
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        if attach_button && crate::widgets::ghost_button(ui, "Прикрепить файл") {
-            // Кнопка заявляет своё поле целью paste-маршрутизации:
-            // файл из пикера прилетит именно сюда, а не в дефолт (Common-1).
-            *focus = Some(target);
-            #[cfg(target_arch = "wasm32")]
-            crate::web_transport::open_file_picker(ctx.tx.clone());
-        }
-        for (_, name, _) in &state.uploading {
-            ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
-        }
-        for (i, ready) in state.ready.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&ready.filename).color(theme::MINT));
-                if crate::widgets::text_button(ui, RichText::new("×").color(theme::TEXT_DIM)) {
-                    remove_ready = Some(i);
-                }
-            });
-        }
-        for (i, (_, name, _, err)) in state.failed.iter().enumerate() {
-            ui.label(RichText::new(format!("{name}: {err}")).color(theme::ERROR));
-            if crate::widgets::text_button(ui, RichText::new("Повторить").color(theme::MINT))
+    // Ряд чипов вложений — только когда есть что показать или
+    // кнопка без шапки (#2551 S5): пустой ряд давал фантомную
+    // пустоту под полями модалок (цель/крона/причины).
+    let chips_row = (attach_button && header.is_none())
+        || !state.uploading.is_empty()
+        || !state.ready.is_empty()
+        || !state.failed.is_empty();
+    if chips_row {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if attach_button
+                && header.is_none()
+                && crate::widgets::ghost_button(ui, "Прикрепить файл или картинку")
             {
-                retry = Some(i);
+                // Кнопка заявляет своё поле целью paste-маршрутизации:
+                // файл из пикера прилетит именно сюда, а не в дефолт (Common-1).
+                *focus = Some(target);
+                #[cfg(target_arch = "wasm32")]
+                crate::web_transport::open_file_picker(ctx.tx.clone());
             }
-        }
-    });
+            for (_, name, _) in &state.uploading {
+                ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
+            }
+            for (i, ready) in state.ready.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&ready.filename).color(theme::MINT));
+                    if crate::widgets::text_button(ui, RichText::new("×").color(theme::TEXT_DIM)) {
+                        remove_ready = Some(i);
+                    }
+                });
+            }
+            for (i, (_, name, _, err)) in state.failed.iter().enumerate() {
+                ui.label(RichText::new(format!("{name}: {err}")).color(theme::ERROR));
+                if crate::widgets::text_button(ui, RichText::new("Повторить").color(theme::MINT))
+                {
+                    retry = Some(i);
+                }
+            }
+        });
+    }
     if let Some(i) = remove_ready {
         if i < state.ready.len() {
             // Снимаем и сниппет из текста поля (ревью Low-2): иначе
@@ -483,59 +549,109 @@ pub(crate) fn attach_field_widget(
     }
 }
 
+/// Вложения, привязанные к markdown-тексту блока (C4 #2508):
+/// сниппет вложения живёт в тексте постановки/итога/комментария
+/// ссылкой `/attachments/<id>` — матчим саму ссылку, не голый id
+/// (Low раунда 2: код и комментарий выровнены на ссылку).
+pub(crate) fn attachments_linked_to<'a>(
+    attachments: &'a [crate::api::AttachmentRow],
+    md: &str,
+) -> Vec<&'a crate::api::AttachmentRow> {
+    attachments
+        .iter()
+        .filter(|a| md.contains(&format!("/attachments/{}", a.id)))
+        .collect()
+}
+
+/// Карточка вложения эталона (#2551 S4): одна строка — синяя
+/// иконка документа, имя и размер, «Скачать» в рамке-кнопке справа.
+/// Крестика нет: DELETE-вложения на сервере нет, мёртвый контрол
+/// не вводим.
+pub(crate) fn attachment_card(ui: &mut egui::Ui, att: &crate::api::AttachmentRow) {
+    egui::Frame::new()
+        .fill(theme::alpha(theme::SURFACE, 200))
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                crate::icons::file_icon_colored(ui, 18.0, theme::SKY);
+                ui.add_space(4.0);
+                let name = crate::widgets::soft_breaks(&att.filename);
+                ui.label(RichText::new(name).color(theme::TEXT));
+                let mut meta = String::new();
+                if let Some(size) = att.size {
+                    meta.push_str(&format_size(size));
+                }
+                if let Some(cid) = att.comment_id {
+                    if !meta.is_empty() {
+                        meta.push_str(" · ");
+                    }
+                    meta.push_str(&format!("к комментарию #{cid}"));
+                }
+                if !meta.is_empty() {
+                    ui.label(
+                        RichText::new(meta)
+                            .monospace()
+                            .size(12.0)
+                            .color(theme::TEXT_DIM),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let url = absolute_url(&format!("/attachments/{}", att.id));
+                    let btn = egui::Button::new(
+                        RichText::new("↓ Скачать").size(12.0).color(theme::TEXT_DIM),
+                    )
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(3));
+                    if ui.add(btn).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
+                    }
+                });
+            });
+        });
+    ui.add_space(8.0);
+}
+
 impl App {
-    /// Полоса вложений карточки (#2374 UC-2): имя, размер, привязка к
-    /// комментарию, скачивание одним действием. Пустой список — ничего.
+    /// Полоса непривязанных вложений карточки (C4 #2508): привязанные
+    /// к блокам «Итог»/«Постановка» и комментариям рендерятся в своих
+    /// блоках; здесь остаются только не имеющие привязки. Пусто — ничего.
     pub(crate) fn attachments_strip(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        if card.attachments.is_empty() {
+        let linked_ids: std::collections::HashSet<&str> =
+            attachments_linked_to(&card.attachments, &card.statement)
+                .iter()
+                .chain(attachments_linked_to(&card.attachments, &card.result).iter())
+                .map(|a| a.id.as_str())
+                .collect();
+        let rest: Vec<&crate::api::AttachmentRow> = card
+            .attachments
+            .iter()
+            .filter(|a| a.comment_id.is_none() && !linked_ids.contains(a.id.as_str()))
+            .collect();
+        if rest.is_empty() {
             return;
         }
         ui.add_space(4.0);
         egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 175))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::ZERO)
+            .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Вложения").size(15.0).strong());
-                    crate::widgets::count_chip(
-                        ui,
-                        &card.attachments.len().to_string(),
-                        theme::TEXT,
+                    ui.label(
+                        RichText::new("ВЛОЖЕНИЯ")
+                            .monospace()
+                            .size(12.0)
+                            .color(theme::TEXT_DIM),
                     );
+                    crate::widgets::count_chip(ui, &rest.len().to_string(), theme::TEXT);
                 });
                 ui.separator();
-                for att in &card.attachments {
-                    ui.horizontal_wrapped(|ui| {
-                        let name = crate::widgets::soft_breaks(&att.filename);
-                        ui.label(RichText::new(name).color(theme::TEXT));
-                        if let Some(size) = att.size {
-                            ui.label(
-                                RichText::new(format_size(size))
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                        }
-                        if let Some(cid) = att.comment_id {
-                            ui.label(
-                                RichText::new(format!("к комментарию #{cid}"))
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let url = absolute_url(&format!("/attachments/{}", att.id));
-                            if crate::widgets::text_button(
-                                ui,
-                                RichText::new("Скачать").color(theme::MINT),
-                            ) {
-                                ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
-                            }
-                        });
-                    });
+                for att in &rest {
+                    attachment_card(ui, att);
                 }
             });
         ui.add_space(12.0);
@@ -573,11 +689,40 @@ mod tests {
         assert_eq!(other, "привет\n\n[b.pdf](v)\n");
     }
 
+    /// Привязка к блоку — по ссылке `/attachments/<id>` (C2 раунда 2):
+    /// голый id текстом не привязывает, ссылка привязывает.
+    #[test]
+    fn attachments_linked_to_matches_link_not_bare_id() {
+        let atts = vec![
+            crate::api::AttachmentRow {
+                id: "aaa-111".into(),
+                filename: "a.png".into(),
+                content_type: "image/png".into(),
+                size: Some(1),
+                comment_id: None,
+                created_ms: 0,
+            },
+            crate::api::AttachmentRow {
+                id: "bbb-222".into(),
+                filename: "b.log".into(),
+                content_type: "text/plain".into(),
+                size: Some(2),
+                comment_id: Some(1),
+                created_ms: 0,
+            },
+        ];
+        let md = "текст ![a.png](/attachments/aaa-111) и просто упоминание bbb-222";
+        let linked = attachments_linked_to(&atts, md);
+        assert_eq!(linked.len(), 1, "привязан только по ссылке: {linked:?}");
+        assert_eq!(linked[0].id, "aaa-111");
+        assert!(attachments_linked_to(&atts, "пустой текст").is_empty());
+    }
+
     #[test]
     fn format_size_scales() {
         assert_eq!(format_size(512), "512 Б");
-        assert_eq!(format_size(2048), "2.0 КиБ");
-        assert_eq!(format_size(3 * 1024 * 1024 / 2), "1.5 МиБ");
+        assert_eq!(format_size(2048), "2.0 КБ");
+        assert_eq!(format_size(3 * 1024 * 1024 / 2), "1.5 МБ");
     }
 
     #[test]

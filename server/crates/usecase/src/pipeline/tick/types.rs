@@ -20,6 +20,10 @@ pub struct BoardPlan {
     pub checkout: String,
     /// Корень env задач на исполнителе (~/agents-env).
     pub env_root: String,
+    /// Применимость watcher красного master (uwuwu#2492): явный
+    /// пер-проектный флаг конфига. Доска без него пропускается
+    /// проходом до любой пробы — вендор по строке репо не угадывается.
+    pub master_ci_applies: bool,
 }
 
 impl BoardPlan {
@@ -100,6 +104,11 @@ pub struct TickOutcome {
     pub compaction_running: usize,
     /// Строк, снятых с раунда капом ревью-раундов (#1311).
     pub review_flagged: usize,
+    /// Удержаний и парковок гейта повторного тестирования (#2526):
+    /// вход в Testing на неизменном HEAD после fail не спавнится —
+    /// первое удержание возвращает строку в In Progress, второе
+    /// паркует в Needs attention.
+    pub tester_gate_flagged: usize,
     /// Строк, запаркованных порогом потерянных доставок (#1288).
     pub session_lost_flagged: usize,
     /// Отложенные политикой (пик/CUP) respawn'ы потерянных сессий (#1288):
@@ -114,6 +123,11 @@ pub struct TickOutcome {
     /// Спавнов, удержанных слепотой: список исполнителя проекта недоступен,
     /// спавн без зрения невозможен (#1263).
     pub held_blind: usize,
+    /// Plain-спавнов, удержанных префлайтом MCP (#2519, UC-1): сессия не
+    /// создана, ход не стартовал; ретрай следующим тиком без
+    /// actions_failed. Respawn-путь счётчика не несёт (событие +
+    /// откат луп-гварда в respawn_dead_stage).
+    pub held_mcp_preflight: usize,
     /// Гашений low/empty-активов при отдаче слота кандидату (#1259).
     pub preempts: usize,
     /// Прерванных идущих ходов целевого провайдера в пик-окне (#2206):
@@ -166,4 +180,6 @@ pub struct TickOutcome {
     pub questions_inputs_stale: usize,
     /// Подавленных сталл-пингов: у держателя открыт вопрос (#2007).
     pub stall_question_pending: usize,
+    /// Задач «master красный», заведённых watcher (uwuwu#2492).
+    pub master_red_flagged: usize,
 }

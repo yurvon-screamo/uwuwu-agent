@@ -3,7 +3,7 @@
 
 use super::app::{
     App, ConnectionModal, ConnectionsLoad, CronModal, DeviceDisconnect, DeviceModal, DevicesLoad,
-    GoalModal, ProjectsLoad, ReasonModal, Screen, Tab,
+    GoalModal, ProjectsLoad, ReasonModal, Screen, SecretsLoad, Tab,
 };
 use crate::api::{
     ConnectionRow, CronRow, DeviceRow, GoalRow, ProjectRow, SpawnSettings, TaskCard, TaskRow,
@@ -283,9 +283,11 @@ impl App {
         self.card = None;
         self.connection_modal = ConnectionModal {
             open: true,
-            name: "Тестовое подключение".into(),
+            editing_id: None,
+            name: "Тестовый клиент".into(),
             redirect_uris: "https://example.com/callback".into(),
             scopes: String::new(),
+            secret_ack: false,
         };
         self.registered_secret = None;
     }
@@ -302,6 +304,132 @@ impl App {
         self.screen = Screen::Connections;
         self.card = None;
         self.delete_confirm = Some((client_id.to_string(), name.to_string()));
+    }
+
+    /// Сид гостевого экрана документации (#2446): список гайда и
+    /// открытая первая статья, как после прихода DTO списка.
+    pub fn debug_open_public_docs(&mut self) {
+        self.screen = Screen::PublicDocs;
+        let entry = |slug: &str, title: &str, group: &str| crate::public::PublicEntry {
+            slug: slug.into(),
+            title: title.into(),
+            group: group.into(),
+        };
+        self.public = crate::public::PublicState {
+            guide_title: "Работа в uwuwu".into(),
+            load: crate::public::PublicLoad::Loaded,
+            entries: vec![
+                entry("вход-и-доступ/как-войти-в-первый-раз", "Как войти в первый раз", "Вход и доступ"),
+                entry("вход-и-доступ/если-пароль-не-подошёл", "Если пароль не подошёл", "Вход и доступ"),
+                entry("задачи/как-понять-что-происходит-в-проекте", "Как понять, что происходит в проекте", "Задачи"),
+                entry("задачи/как-принять-решение-по-задаче", "Как принять решение по задаче", "Задачи"),
+                entry("цели/как-поставить-цель", "Как поставить цель", "Цели"),
+            ],
+            active: Some("вход-и-доступ/как-войти-в-первый-раз".into()),
+            doc: Some(crate::public::PublicDoc {
+                slug: "вход-и-доступ/как-войти-в-первый-раз".into(),
+                title: "Как войти в первый раз".into(),
+                body: "1. Откройте адрес сервера в браузере.\n2. В поле «Пароль» введите пароль владельца.\n3. Нажмите «Войти».\n\nОткроется главный экран интерфейса.\n".into(),
+            }),
+            doc_loading: false,
+            doc_error: None,
+            query: String::new(),
+            list_in_flight: false,
+        };
+    }
+
+    /// Сид списка публичного гайда без открытой статьи (#2446):
+    /// группы и счётчик видны, панель чтения пуста.
+    pub fn debug_open_public_docs_list(&mut self) {
+        self.debug_open_public_docs();
+        self.public.active = None;
+        self.public.doc = None;
+    }
+
+    /// Сид чтения статьи публичного гайда с картинкой (#2446):
+    /// рамка `framed_image` по переписанному публичному URL ассета.
+    pub fn debug_open_public_docs_image(&mut self) {
+        self.debug_open_public_docs();
+        self.public.active = Some("задачи/как-понять-что-происходит-в-проекте".into());
+        self.public.doc = Some(crate::public::PublicDoc {
+            slug: "задачи/как-понять-что-происходит-в-проекте".into(),
+            title: "Как понять, что происходит в проекте".into(),
+            body: "Прочитайте счётчики колонок: пустая колонка означает, что задач на этом этапе нет.\n\n![Доска проекта: по одной задаче в каждой колонке, красная колонка «Требует внимания»](/api/public/docs/assets/board-empty.png)\n\nКрасная колонка «Требует внимания» — первое место, куда смотреть.\n".into(),
+        });
+    }
+
+    /// Сид пустого результата клиентского фильтра (#2446).
+    pub fn debug_open_public_docs_search(&mut self) {
+        self.debug_open_public_docs();
+        self.public.query = "несуществующийраздел".into();
+    }
+
+    /// Сид ошибки загрузки публичного списка (#2446).
+    pub fn debug_open_public_docs_error(&mut self) {
+        self.screen = Screen::PublicDocs;
+        self.public = crate::public::PublicState {
+            load: crate::public::PublicLoad::Failed("Сервер недоступен".into()),
+            ..crate::public::PublicState::default()
+        };
+    }
+
+    /// Сид вкладки «Секреты» (#2507): Loaded с заданными строками.
+    pub fn debug_seed_secrets(&mut self, rows: Vec<crate::api::SecretRow>) {
+        self.debug_workspace_seed();
+        self.secrets = rows;
+        self.secrets_load = SecretsLoad::Loaded;
+        self.secrets_in_flight = false;
+        self.tab = Tab::Secrets;
+        self.card = None;
+    }
+
+    /// Сид ошибки чтения списка секретов (#2507).
+    pub fn debug_open_secrets_error(&mut self, error: &str) {
+        self.debug_workspace_seed();
+        self.secrets = Vec::new();
+        self.secrets_load = SecretsLoad::Failed(error.to_string());
+        self.secrets_in_flight = false;
+        self.tab = Tab::Secrets;
+        self.card = None;
+    }
+
+    /// Сид загрузки вкладки секретов (#2507): Loading без списка.
+    pub fn debug_open_secrets_loading(&mut self) {
+        self.debug_workspace_seed();
+        self.secrets = Vec::new();
+        self.secrets_load = SecretsLoad::Loading;
+        self.tab = Tab::Secrets;
+        self.card = None;
+    }
+
+    /// Сид открытой модалки создания секрета (#2507).
+    pub fn debug_open_new_secret(&mut self) {
+        self.secret_modal = crate::app::SecretModal {
+            open: true,
+            editing: false,
+            name: String::new(),
+            description: String::new(),
+            value: String::new(),
+            replace_value: false,
+            show_value: false,
+            error: None,
+        };
+    }
+
+    /// Сид открытой модалки правки секрета (#2507).
+    pub fn debug_open_secret(&mut self, row: crate::api::SecretRow) {
+        self.open_edit_secret(&row);
+    }
+
+    /// Сид показанного значения секрета (#2507): снимок reveal-карты.
+    pub fn debug_reveal_secret(&mut self, key: &str, value: &str) {
+        self.revealed.insert(key.to_string(), value.to_string());
+    }
+
+    /// Сид подтверждения удаления секрета (#2507).
+    pub fn debug_open_secret_delete(&mut self, key: &str) {
+        self.secret_delete = Some(key.to_string());
+        self.secret_delete_error = None;
     }
 
     pub fn debug_open_reason_reopen(&mut self, number: i64) {

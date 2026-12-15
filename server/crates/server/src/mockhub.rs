@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use uwuwu_domain::{Depth, PrUrl, Priority, Slot, Status, Task, TaskFields};
-use uwuwu_usecase::{CommentRef, IssueView, RowRef};
+use uwuwu_usecase::{CommentRef, IssueView, RowRef, SessionOwner};
 use uwuwu_usecase::{IssueFieldStore, TaskBoardRepo};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
@@ -73,8 +73,6 @@ struct HubState {
     body_history: HashMap<u64, Vec<uwuwu_usecase::BodyEdit>>,
     /// number → комменты
     comments: HashMap<u64, Vec<CommentRef>>,
-    /// number → issue closed
-    closed: HashMap<u64, bool>,
     /// number → архивация строки (клин холодного ящика #1293):
     /// архивная строка покидает read_board, но задачи/тела живут
     archived: HashMap<u64, bool>,
@@ -85,8 +83,78 @@ struct HubState {
     /// канон-набор засеивается при первом обращении.
     status_options: Vec<(String, String)>,
     counter: u64,
+    /// Журнал клеймов сессий (#2496): зеркало task_sessions PG —
+    /// set_session снимает прежнюю строку слота (cleared), clear_session
+    /// метит строку; lookup читает все строки включая cleared.
+    session_owners: Vec<SessionOwner>,
     /// Слэг → markdown (вики стенда; seed UWUWU_MOCK_DOCS — JSON-карта).
     docs: HashMap<String, String>,
+}
+
+/// RFC3339 формата карточки (YYYY-MM-DDTHH:MM:SSZ) для журнала
+/// сессий стенда (#2496) — та же форма, что PG to_char в session_lookup.
+fn iso_utc_ms(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let (y, mo, d) = uwuwu_domain::civil_from_days(secs.div_euclid(86400));
+    let tod = secs.rem_euclid(86400);
+    format!(
+        "{y:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        tod / 3600,
+        (tod % 3600) / 60,
+        tod % 60
+    )
+}
+
+fn now_iso_ms() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    iso_utc_ms(ms)
+}
+
+/// Строка журнала сессий для store-пути (#2496): ключ слота семьи + id.
+fn journal_row(slot: Slot, s: &uwuwu_domain::SessionRef) -> (String, String) {
+    (
+        uwuwu_usecase::slot_key(family_cell(slot)).to_string(),
+        s.as_str().to_string(),
+    )
+}
+
+/// Активные строки журнала слота — cleared с отметкой `now` (#2496):
+/// единая точка зеркала PG-семантики для set/clear/store-путей.
+fn mark_session_cleared(state: &mut HubState, number: u64, key: &str, now: &str) {
+    for owner in state
+        .session_owners
+        .iter_mut()
+        .filter(|o| o.number == number && o.slot == key && o.cleared_at.is_none())
+    {
+        owner.cleared_at = Some(now.to_string());
+    }
+}
+
+/// Снятие слота в журнале (#2496): строки не удаляются — lookup обязан
+/// видеть снятые (очистка clear_session).
+fn clear_session_journal(state: &mut HubState, number: u64, key: &str) {
+    let now = now_iso_ms();
+    mark_session_cleared(state, number, key, &now);
+}
+
+/// Применение журнала (#2496): прежняя активная строка того же слота —
+/// cleared, новая — клейм (зеркало set_session_tx PG). Общий путь
+/// set_session и store-пути IssueFieldStore.
+fn apply_session_journal(state: &mut HubState, number: u64, journal: Vec<(String, String)>) {
+    for (key, session_id) in journal {
+        let now = now_iso_ms();
+        mark_session_cleared(state, number, &key, &now);
+        state.session_owners.push(SessionOwner {
+            number,
+            slot: key,
+            session_id,
+            claimed_at: now,
+            cleared_at: None,
+        });
+    }
 }
 
 /// Seed-строка стенда: доска (опционально), номер, стартовый статус,
@@ -577,15 +645,22 @@ impl TaskBoardRepo for MemoryHub {
                     None => true,
                 })
                 .map(|t| {
-                    // Терминальная резолюция (#1403, паритет GitHubHub):
-                    // закрытый мимо task_close issue терминален независимо
-                    // от отставшего поля (UC-07) — гард edit() режет
-                    // фантомные переходы громкой канон-ошибкой
-                    if state.closed.contains_key(&number) {
-                        Status::Done
-                    } else {
-                        t.status()
+                    // Канонична колонка статуса (#2495): внешний
+                    // закрыватель в PG-эпоху отсутствует, close_issue_ext
+                    // ставит Done в поле (прод-зеркало w_close_issue_ext);
+                    // закрытость по дате поверх колонки не читается.
+                    let column = t.status();
+                    let closed = t.closed_at().is_some();
+                    if closed != (column == Status::Done) {
+                        tracing::warn!(
+                            event = "board.status_divergent",
+                            number,
+                            column = %uwuwu_usecase::status_name(column),
+                            closed,
+                            "колонка status расходится с closed_at; канонична колонка"
+                        );
                     }
+                    column
                 }))
         })
     }
@@ -619,7 +694,9 @@ impl TaskBoardRepo for MemoryHub {
                 .fields
                 .entry(number)
                 .or_default()
-                .set_session(family_cell(slot), s);
+                .set_session(family_cell(slot), s.clone());
+            // Журнал (#2496): тот же хелпер, что у store-пути.
+            apply_session_journal(state, number, vec![journal_row(slot, &s)]);
             Ok(())
         })
     }
@@ -718,7 +795,26 @@ impl TaskBoardRepo for MemoryHub {
                 .entry(number)
                 .or_default()
                 .clear_session(family_cell(slot));
+            // Журнал (#2496): снятые строки lookup обязан видеть.
+            clear_session_journal(state, number, uwuwu_usecase::slot_key(family_cell(slot)));
             Ok(())
+        })
+    }
+
+    async fn session_owner_by_id_or_prefix(
+        &self,
+        session: &str,
+    ) -> UsecaseResult<Vec<SessionOwner>> {
+        self.with_state(|state| {
+            // Порядок — новейшая строка первой (PG: ORDER BY id DESC);
+            // журнал pushится по времени клейма, значит reverse.
+            Ok(state
+                .session_owners
+                .iter()
+                .rev()
+                .filter(|o| o.session_id.starts_with(session))
+                .cloned()
+                .collect())
         })
     }
 
@@ -737,7 +833,7 @@ impl TaskBoardRepo for MemoryHub {
         number: u64,
         body: &str,
     ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
-        self.post_comment_in_channel(number, body, uwuwu_usecase::CommentChannel::System)
+        self.post_comment_in_channel(number, body, uwuwu_usecase::CommentChannel::System, None)
             .await
     }
 
@@ -746,6 +842,7 @@ impl TaskBoardRepo for MemoryHub {
         number: u64,
         body: &str,
         channel: uwuwu_usecase::CommentChannel,
+        actor: Option<&str>,
     ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
         // Fault-режим phantom-записей (#1331): «успех» со стандартным id,
         // состояние носителя не меняется — контрольное чтение юзкейса
@@ -767,7 +864,7 @@ impl TaskBoardRepo for MemoryHub {
                 .unwrap_or_default()
                 .as_millis() as u64;
             state.comments.entry(number).or_default().push(CommentRef {
-                actor_kind: "agent".to_string(),
+                actor_kind: actor.unwrap_or("agent").to_string(),
                 channel,
 
                 id: id.clone(),
@@ -893,8 +990,17 @@ impl TaskBoardRepo for MemoryHub {
                 .tasks
                 .get_mut(&number)
                 .ok_or_else(|| UsecaseError::Board(format!("mockhub: #{number} нет")))?;
-            let _ = task.transition(Status::Done);
-            state.closed.insert(number, true);
+            // Прод-зеркало w_close_issue_ext (#2495): Done ставится в
+            // колонку прямым UPDATE мимо transition-канона (ребро в Done
+            // домену запрещено — закрытие идёт только через close).
+            task.override_status(Status::Done);
+            if task.closed_at().is_none() {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                task.set_closed_at(now_ms);
+            }
             Ok(())
         })
     }
@@ -1250,12 +1356,15 @@ impl IssueFieldStore for MemoryHub {
                 task.set_priority(uwuwu_usecase::parse_priority(v));
             }
             let f = state.fields.entry(number).or_default();
+            // Журнал сессий (#2496): применить после цикла (заимствование `f`).
+            let mut journal: Vec<(String, String)> = Vec::new();
             for (name, value) in patch {
                 let legacy = LEGACY_REVIEW_SESSION;
                 let slot = session_field_slot(name)
                     .or_else(|| (*name == legacy.field).then_some(legacy.slot));
                 if let (Some(slot), Some(v)) = (slot, value) {
                     if let Some(s) = uwuwu_domain::SessionRef::parse(v) {
+                        journal.push(journal_row(slot, &s));
                         f.set_session(slot, s);
                     }
                     continue;
@@ -1325,6 +1434,7 @@ impl IssueFieldStore for MemoryHub {
                     _ => {}
                 }
             }
+            apply_session_journal(state, number, journal);
             Ok(())
         })
     }
@@ -1382,10 +1492,10 @@ mod tests {
         );
     }
 
-    /// Расщеплённая строка стенда (#1403, инцидент tool-project #1332): issue
-    /// закрыт мимо task_close — close_issue_ext молча блокирует transition
-    /// (канон: Done — только через close), поле остаётся «Ревью результата»,
-    /// закрытие фиксируется. Живой пример расщепления «поле против state».
+    /// Закрытая строка стенда (#1403 в новой семантике #2495): issue
+    /// закрыт мимо task_close — close_issue_ext стенда зеркалит прод
+    /// (w_close_issue_ext): Done ставится в колонку статуса, внешнего
+    /// закрывателя «поле против state» в PG-эпоху нет.
     async fn split_row() -> (MemoryHub, u64) {
         let hub = MemoryHub::with_seeds(vec![SeedRow {
             board: Some("Задачи uwuwu".into()),
@@ -1408,7 +1518,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn row_status_resolves_closed_issue_over_stale_field() {
+    async fn close_issue_ext_puts_done_in_the_column() {
         let (hub, n) = split_row().await;
         let current = hub
             .row_status("Задачи uwuwu", n)
@@ -1417,8 +1527,34 @@ mod tests {
         assert_eq!(
             current,
             Some(Status::Done),
-            "закрытый issue терминален (UC-07) — гард не должен валидировать \
-             фантомный статус отставшего поля"
+            "Done стоит в колонке: гард и карточка читают одно"
+        );
+        let issue = hub.read_issue("Задачи uwuwu", n).await.expect("карточка");
+        assert_eq!(issue.task.status(), Status::Done);
+    }
+
+    /// Расщеплённый сид (#2495): статус колонки — Needs attention при
+    /// заполненной дате закрытия (days_closed) — row_status возвращает
+    /// колонку, а не Done по дате, как прод после фикса w_row_status.
+    #[tokio::test]
+    async fn row_status_reads_column_over_stale_closed_at() {
+        let hub = MemoryHub::with_seeds(vec![SeedRow {
+            board: Some("Задачи uwuwu".into()),
+            number: 22,
+            status: Status::NeedsAttention,
+            priority: Priority::Empty,
+            days_closed: 1,
+            direct: false,
+            depth: Depth::Full,
+        }]);
+        let current = hub
+            .row_status("Задачи uwuwu", 22)
+            .await
+            .expect("чтение носителя");
+        assert_eq!(
+            current,
+            Some(Status::NeedsAttention),
+            "канонична колонка: дата поверх статуса не подменяет Done"
         );
     }
 
@@ -1824,6 +1960,49 @@ mod tests {
             .await
             .expect("статус архивной строки");
         assert_eq!(status, Some(Status::Done), "статус не потерян");
+    }
+
+    /// Журнал сессий стенда (#2496): клейм пишет строку, повторный клейм
+    /// того же слота и clear_session метят прежнюю cleared (не удаляют),
+    /// lookup по префиксу отдаёт новейшую первой, точный id не цепляем
+    /// чужих префиксов длиннее запрошенного за точный матч (фильтр
+    /// вызывающего сравнивает строки целиком).
+    #[tokio::test]
+    async fn session_owners_journal_keeps_cleared_and_newest_first() {
+        let hub = MemoryHub::with_seeds(parse_seeds("2049:Design"));
+        hub.read_board("Задачи uwuwu")
+            .await
+            .expect("материализация сида");
+        hub.set_session("Задачи uwuwu", 2049, Slot::Dev, "ses_aaaaaaaa111")
+            .await
+            .expect("клейм 1");
+        hub.set_session("Задачи uwuwu", 2049, Slot::Dev, "ses_aaaaaaaa222")
+            .await
+            .expect("клейм 2 снимает первый");
+        let owners = hub
+            .session_owner_by_id_or_prefix("ses_aaaaaaaa")
+            .await
+            .expect("lookup по префиксу");
+        assert_eq!(owners.len(), 2, "cleared-строка сохранена: {owners:?}");
+        assert_eq!(owners[0].session_id, "ses_aaaaaaaa222", "новейшая первой");
+        assert!(owners[0].cleared_at.is_none(), "активная строка жива");
+        assert!(owners[1].cleared_at.is_some(), "прежняя — cleared");
+        assert_eq!(owners[0].slot, "dev");
+        assert!(!owners[0].claimed_at.is_empty(), "claimed_at — RFC3339");
+        hub.clear_session("Задачи uwuwu", 2049, Slot::Dev)
+            .await
+            .expect("clear");
+        let exact = hub
+            .session_owner_by_id_or_prefix("ses_aaaaaaaa222")
+            .await
+            .expect("lookup по точному id");
+        assert_eq!(exact.len(), 1);
+        assert!(exact[0].cleared_at.is_some(), "снятая строка видна lookup");
+        let none = hub
+            .session_owner_by_id_or_prefix("ses_zzzzzzzz")
+            .await
+            .expect("lookup чужого id");
+        assert!(none.is_empty());
     }
 
     /// Семейная семантика носителя стенда (#1237, mirror github/hub.rs):

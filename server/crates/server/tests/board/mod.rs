@@ -4,11 +4,22 @@
 #[path = "../../src/board/mod.rs"]
 pub mod inner;
 
+pub mod tick_state_stub;
+
 // PG-хелперы доски: своя БД на тест (паттерн wiki_pg_contract).
 use crate::db;
-use inner::PostgresBoard;
+pub use inner::PostgresBoard;
 pub async fn pg_board(
     label: &str,
+) -> Option<(PostgresBoard, deadpool_postgres::Pool, String, String)> {
+    pg_board_at(label, None).await
+}
+
+/// Доска на схеме ровно версии `version` (None — голова): нога
+/// до-миграционных дорожек и заполненных апгрейдов (#2495).
+pub async fn pg_board_at(
+    label: &str,
+    version: Option<u32>,
 ) -> Option<(PostgresBoard, deadpool_postgres::Pool, String, String)> {
     let url = match std::env::var("TEST_DATABASE_URL") {
         Ok(v) if !v.trim().is_empty() => v,
@@ -39,7 +50,12 @@ pub async fn pg_board(
     }
     admin.close();
     let test_url = replace_dbname(&url, &dbname);
-    db::migrations::migrate(&test_url).await.expect("миграции");
+    match version {
+        Some(v) => db::migrations::migrate_to(&test_url, v)
+            .await
+            .expect("миграции до версии"),
+        None => db::migrations::migrate(&test_url).await.expect("миграции"),
+    }
     let pool = db::open_pool(&test_url).expect("test pool");
     let board = PostgresBoard::new(
         pool.clone(),

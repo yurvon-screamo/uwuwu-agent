@@ -101,7 +101,16 @@ pub(crate) async fn close_task(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    match crate::board::scoped_actor("owner", ui.writer.close(n as u64, false)).await {
+    // Причина модалки — часть решения о закрытии (#2497): непустая
+    // причина проводит явное отклонение под гардом молчаливого Done;
+    // комментарий причины пишется прежним путём после закрытия.
+    match crate::board::scoped_actor(
+        "owner",
+        ui.writer
+            .close_with_reason(n as u64, false, b.reason.as_deref()),
+    )
+    .await
+    {
         Ok(()) => {
             let mut body = json!({ "number": n, "status": "Done" });
             let mut comment_id = None;
@@ -220,6 +229,13 @@ pub(crate) async fn restore_task(
     };
     match ui.pg.restore_row_repair(n as u64, "owner").await {
         Ok(r) => repair_response(n, r, "restored"),
+        // Отказ предохранителя Review (#2482) — рецепт владельцу, не 500.
+        Err(e)
+            if e.to_string()
+                .contains(crate::board::review_guard::REVIEW_REFUSAL_MARK) =>
+        {
+            err(StatusCode::BAD_REQUEST, &e.to_string())
+        }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
@@ -264,7 +280,7 @@ pub(crate) async fn abort_task(
     let Some(project) = project_of(&ui, n).await else {
         return err(StatusCode::NOT_FOUND, &format!("task #{n}"));
     };
-    let client = match ui.pg.pool().get().await {
+    let client = match crate::db::checkout(ui.pg.pool(), "api.ui_repair").await {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };

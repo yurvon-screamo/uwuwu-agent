@@ -63,6 +63,17 @@ struct RowState {
     /// None — маркера нет (легаси-строки до введения поля).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     automerge_probe_episode: Option<String>,
+    /// Гейт повторного тестирования (#2526): HEAD ветки на момент fail
+    /// тестера; None — fail-состояния нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tester_fail_head: Option<String>,
+    /// Число удержаний входа в Testing на неизменном HEAD (#2526).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    tester_fail_holds: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Владелец seen-курсора (#2016): слот стадии и сессия, которой хвост
@@ -173,6 +184,10 @@ pub(crate) struct StateFile {
     /// хвост иначе не двигает курсор и Q&A всплывает обычным wakeup.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     addressed: BTreeMap<String, u64>,
+    /// Маркеры watcher красного master (uwuwu#2492):
+    /// «board:repo» → эпизод (sha, вердикт, задача).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    master_ci: BTreeMap<String, uwuwu_usecase::MasterCiMark>,
 }
 
 /// Машинный учёт крона на носителе (срез #1480): SERDE-форма CronRow
@@ -692,6 +707,63 @@ impl TickStateStore for StateStore {
                 .class_conflict = true;
         } else if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
             row.class_conflict = false;
+        }
+    }
+
+    fn master_ci_mark(&self, board: &str, repo: &str) -> Option<uwuwu_usecase::MasterCiMark> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .master_ci
+            .get(&format!("{board}:{repo}"))
+            .cloned()
+    }
+
+    fn set_master_ci_mark(
+        &self,
+        board: &str,
+        repo: &str,
+        mark: Option<uwuwu_usecase::MasterCiMark>,
+    ) {
+        let mut guard = self.state.lock().expect("state lock");
+        let key = format!("{board}:{repo}");
+        match mark {
+            Some(m) => {
+                guard.master_ci.insert(key, m);
+            }
+            None => {
+                guard.master_ci.remove(&key);
+            }
+        }
+    }
+
+    fn tester_fail_state(&self, board: &str, number: u64) -> Option<(String, u32)> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .rows
+            .get(&Self::key(board, number))
+            .and_then(|row| {
+                row.tester_fail_head
+                    .clone()
+                    .map(|head| (head, row.tester_fail_holds))
+            })
+    }
+
+    fn set_tester_fail_state(&self, board: &str, number: u64, value: Option<(String, u32)>) {
+        let mut guard = self.state.lock().expect("state lock");
+        match value {
+            Some((head, holds)) => {
+                let row = guard.rows.entry(Self::key(board, number)).or_default();
+                row.tester_fail_head = Some(head);
+                row.tester_fail_holds = holds;
+            }
+            None => {
+                if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
+                    row.tester_fail_head = None;
+                    row.tester_fail_holds = 0;
+                }
+            }
         }
     }
 
@@ -1778,6 +1850,52 @@ mod tests {
         assert!(
             !s.round_reentry_pending("Задачи uwuwu", 9),
             "снятие переживает рестарт"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn tester_fail_state_persists_across_restart_without_noise() {
+        // #2526: fail-состояние гейта повторного тестирования —
+        // факт носителя: (HEAD, удержания) переживают рестарт;
+        // очищенное состояние не шумит в state.json.
+        let dir =
+            std::env::temp_dir().join(format!("uwuwu-state-tester-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        {
+            let s = store(path.clone());
+            s.set_tester_fail_state("Задачи uwuwu", 11, Some(("abc123".into(), 1)));
+            TickStateStore::save(&s).unwrap();
+        }
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            raw.contains("tester_fail_head"),
+            "заданное fail-состояние персистентно в носителе"
+        );
+        let s = store(path.clone());
+        assert_eq!(
+            s.tester_fail_state("Задачи uwuwu", 11),
+            Some(("abc123".to_string(), 1)),
+            "рестарт восстанавливает fail-состояние (факт носителя)"
+        );
+        assert_eq!(
+            s.tester_fail_state("Задачи uwuwu", 12),
+            None,
+            "чужая строка без fail-состояния"
+        );
+        s.set_tester_fail_state("Задачи uwuwu", 11, None);
+        TickStateStore::save(&s).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !raw.contains("tester_fail_head") && !raw.contains("tester_fail_holds"),
+            "очищенное fail-состояние не шумит в носителе"
+        );
+        let s = store(path.clone());
+        assert_eq!(
+            s.tester_fail_state("Задачи uwuwu", 11),
+            None,
+            "очистка переживает рестарт"
         );
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -32,6 +32,7 @@ mod kit;
 mod limit;
 mod loss;
 mod lost;
+mod master_ci;
 mod pass_analyst;
 mod pass_compact;
 mod pass_dreamer;
@@ -46,6 +47,8 @@ mod run;
 mod spawn;
 mod stall;
 mod stall_jobs;
+mod tester_gate;
+mod tester_gate_extra;
 mod wake;
 
 use self::fixtures::*;

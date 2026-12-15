@@ -405,6 +405,18 @@ impl QuestionsUseCase {
         // id известен — запись обязана его сохранить, иначе он лежит в
         // карточке неадресованным и будит держателя (#2007, Low-7).
         // Вопрос живёт в парном канале пары спрашивающий+роль (#2399).
+        // #2546: роль спрашивающего — из его слота в полях строки;
+        // сессию в writer не отдаём (гард канала спрашивающего не
+        // касается: канал вопроса — пара адресата).
+        let asker_actor = uwuwu_domain::Slot::ALL
+            .iter()
+            .copied()
+            .find(|slot| {
+                fields
+                    .session(*slot)
+                    .is_some_and(|s| s.as_str() == req.session)
+            })
+            .map(|slot| slot.actor_kind());
         let posted = self
             .writer
             .comment_verified_stateful_channel(
@@ -413,6 +425,7 @@ impl QuestionsUseCase {
                 None,
                 uwuwu_domain::CommentChannel::of_slot(role.slot()),
                 None,
+                asker_actor,
             )
             .await;
         let (comment_id, stale) = match posted {
@@ -552,6 +565,13 @@ impl QuestionsUseCase {
         // Пост не подтвердился чтением ленты (Stale): коммент отправлен,
         // id известен — запись обязана его сохранить (#2007, Low-7).
         // Ответ — в тот же парный канал, что вопрос (#2399).
+        // #2546: отвечает роль-адресат — её actor_kind; fresh-read
+        // спрашивающего здесь не резолвим (hint пуст, штамп как прежде).
+        let answer_actor = if by == AnswerBy::Role {
+            record.role().map(|r| r.slot().actor_kind())
+        } else {
+            None
+        };
         let posted = self
             .writer
             .comment_verified_stateful_channel(
@@ -562,6 +582,7 @@ impl QuestionsUseCase {
                     .role()
                     .and_then(|r| uwuwu_domain::CommentChannel::of_slot(r.slot())),
                 None,
+                answer_actor,
             )
             .await?;
         let (comment_id, stale) = (posted.0.node_id, posted.1);

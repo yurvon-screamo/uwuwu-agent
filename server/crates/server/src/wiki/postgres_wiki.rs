@@ -25,7 +25,9 @@ impl PostgresWiki {
     }
 
     async fn client(&self) -> UsecaseResult<deadpool_postgres::Object> {
-        self.pool.get().await.map_err(db::map_err)
+        crate::db::checkout(&self.pool, "wiki.postgres_wiki")
+            .await
+            .map_err(db::map_err)
     }
 
     /// Одна строка дока (content, doc_hash) из свежего чтения.

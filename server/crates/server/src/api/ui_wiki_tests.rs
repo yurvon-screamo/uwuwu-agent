@@ -52,6 +52,7 @@ pub(crate) fn stand(wiki: Arc<MemoryWiki>) -> axum::Router {
         crons,
         attachments: att.clone(),
         blobs: blob_usecase(),
+        secrets: crate::api::test_support::secrets_usecase(),
         boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
     });
     let state = Arc::new(crate::api::http::AppState {
@@ -122,4 +123,20 @@ async fn wiki_read_allowlist_and_dto() {
     assert_eq!(st, StatusCode::OK, "{v}");
     let (st, _) = call(&app, "GET", "/api/wiki/docs?prefix=person", None).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
+}
+
+/// S9 #2508: дата документа — фиксированный UTC+9 в месте рождения;
+/// граница полуночи пинится: 15:00Z = 00:00 следующих суток в UTC+9.
+#[test]
+fn format_updated_ru_pins_utc9_midnight() {
+    use crate::api::ui_dates::format_updated_ru;
+    assert_eq!(format_updated_ru("2026-01-01T15:00:00Z"), "02.01 00:00");
+    assert_eq!(
+        format_updated_ru("2026-01-01T00:00:00+09:00"),
+        "01.01 00:00"
+    );
+    assert_eq!(format_updated_ru("2026-12-12 14:20:00"), "12.12 23:20");
+    assert_eq!(format_updated_ru("2026-12-12"), "12.12");
+    assert_eq!(format_updated_ru(""), "");
+    assert_eq!(format_updated_ru("L"), "L");
 }

@@ -29,6 +29,7 @@ struct ConnectionDto {
     default_scopes: Vec<String>,
     grant_types: Vec<String>,
     authorized: bool,
+    paused: bool,
     updated_ms: u64,
 }
 
@@ -50,6 +51,7 @@ fn to_dto(row: &super::file::ClientRow) -> ConnectionDto {
             .map(|g| g.as_str().to_string())
             .collect(),
         authorized: row.authorized,
+        paused: row.paused,
         updated_ms: row.updated_ms,
     }
 }
@@ -305,6 +307,105 @@ async fn delete_connection(
     }
 }
 
+/// Тело PATCH (#2531 S5): правимы только paused/name/scopes.
+/// Разбор вручную (как регистрация): гейт срабатывает до тела, а
+/// чужие ключи (client_id, секрет, endpoints) — честный 400.
+#[derive(Debug, Deserialize)]
+struct PatchBody {
+    #[serde(default)]
+    paused: Option<bool>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    scopes: Option<Vec<String>>,
+}
+
+/// PATCH /api/oauth-clients/{client_id}: пауза, имя, scope тем же
+/// гейтом, что GET/POST/DELETE. Ответ — обновлённая строка списка.
+async fn patch_connection(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(client_id): Path<String>,
+    body_bytes: axum::body::Bytes,
+) -> Response {
+    if let Some(r) = gate(&state, &headers) {
+        return r;
+    }
+    let (paused, name, scopes) = match parse_patch_body(&body_bytes) {
+        Ok(parts) => parts,
+        Err(r) => return *r,
+    };
+    let server = match oauth_server(&state) {
+        Ok(s) => s,
+        Err(r) => return *r,
+    };
+    match server
+        .store()
+        .patch_client(&client_id, paused, name, scopes)
+        .await
+    {
+        Ok(Some(row)) => (StatusCode::OK, Json(serde_json::json!(to_dto(&row)))).into_response(),
+        Ok(None) => err_response(StatusCode::NOT_FOUND, "Подключение не найдено."),
+        Err(e) => {
+            tracing::error!(event = "oauth.admin_patch_failed", error = %e);
+            err_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Правка не выполнена, попробуйте ещё раз.",
+            )
+        }
+    }
+}
+
+/// Части разобранного тела PATCH (#2531 S5).
+type PatchParts = (Option<bool>, Option<String>, Option<oauth_as::ScopeSet>);
+
+/// Разбор тела PATCH (#2531 S5): только paused/name/scopes; чужие
+/// ключи (client_id/секрет/endpoints) и пустое тело — 400.
+/// Ошибка — Box<Response>: размер Err-варианта не триггерит
+/// clippy::result_large_err (паттерн gate()).
+fn parse_patch_body(body_bytes: &[u8]) -> Result<PatchParts, Box<Response>> {
+    let bad = |text: &str| Box::new(err_response(StatusCode::BAD_REQUEST, text));
+    let raw: serde_json::Value =
+        serde_json::from_slice(body_bytes).map_err(|_| bad("Некорректное тело запроса."))?;
+    let obj = raw
+        .as_object()
+        .ok_or_else(|| bad("Некорректное тело запроса."))?;
+    if obj
+        .keys()
+        .any(|k| !matches!(k.as_str(), "paused" | "name" | "scopes"))
+    {
+        return Err(bad("Править можно только паузу, имя и доступы."));
+    }
+    if obj.is_empty() {
+        return Err(bad("Нечего менять: укажите паузу, имя или доступы."));
+    }
+    let body: PatchBody =
+        serde_json::from_value(raw).map_err(|_| bad("Некорректное тело запроса."))?;
+    let name = match body.name.as_deref().map(str::trim) {
+        Some("") => return Err(bad("Имя не может быть пустым.")),
+        Some(n) => Some(n.to_string()),
+        None => None,
+    };
+    let scopes = match &body.scopes {
+        Some(tokens) => {
+            let tokens: Vec<String> = tokens
+                .iter()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+            if tokens.is_empty() {
+                return Err(bad("Нужен хотя бы один скоуп."));
+            }
+            Some(
+                oauth_as::ScopeSet::from_tokens(tokens.iter())
+                    .map_err(|_| bad("Недопустимые скоупы. Проверьте доступы."))?,
+            )
+        }
+        None => None,
+    };
+    Ok((body.paused, name, scopes))
+}
+
 pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route(
@@ -313,7 +414,7 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route(
             "/api/oauth-clients/{client_id}",
-            axum::routing::delete(delete_connection),
+            axum::routing::delete(delete_connection).patch(patch_connection),
         )
         .with_state(state)
 }

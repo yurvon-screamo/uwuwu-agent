@@ -29,6 +29,29 @@ pub trait AttachmentRepo: Send + Sync {
         project: &str,
     ) -> UsecaseResult<()>;
     async fn list_for_task(&self, task: i64) -> UsecaseResult<Vec<AttachmentMeta>>;
+    /// Кандидаты GC (#2484): старше порога, висячие или `pending`.
+    async fn list_gc_candidates(
+        &self,
+        cutoff_ms: i64,
+        limit: usize,
+    ) -> UsecaseResult<Vec<AttachmentMeta>>;
+    /// Захват кандидата под удаление (#2484): охраняемое удаление
+    /// строки с повторной проверкой предиката; None — строка за это
+    /// время связалась/подтвердилась (гонка проиграна, не трогаем).
+    async fn claim_gc_candidate(
+        &self,
+        id: &AttachmentId,
+        cutoff_ms: i64,
+    ) -> UsecaseResult<Option<AttachmentMeta>>;
+}
+
+/// Итог прохода GC вложений (#2484): removed — захвачено строк,
+/// bytes — учтённый объём их объектов, failed — сбои на элемент.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AttachmentGcReport {
+    pub removed: usize,
+    pub bytes: u64,
+    pub failed: usize,
 }
 
 /// Квитанция готовой загрузки (data-режим и UI-upload).
@@ -104,6 +127,10 @@ impl AttachmentUseCase {
 
     pub fn attachment_max_bytes(&self) -> usize {
         self.limits.attachment_max_bytes
+    }
+
+    pub fn attachment_gc_ttl_secs(&self) -> u64 {
+        self.limits.attachment_gc_ttl_secs
     }
 
     pub(crate) fn presign_put_ttl_secs(&self) -> u64 {

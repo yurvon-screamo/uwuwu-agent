@@ -121,10 +121,14 @@ pub(crate) async fn read_doc(
                 Some((f, b)) => (Some(f.to_string()), b.trim_start_matches('\n').to_string()),
                 None => (None, snap.content.clone()),
             };
-            let updated = fm
+            let updated_raw = fm
                 .as_deref()
                 .and_then(|f| fm_value(f, "lastmod").or_else(|| fm_value(f, "date")))
                 .unwrap_or_default();
+            // Дата документа рождается здесь в фиксированном UTC+9
+            // («DD.MM HH:MM», S9 #2508): снимок UI одинаков в любой
+            // зоне машины; непарсимое значение — как есть.
+            let updated = super::ui_dates::format_updated_ru(&updated_raw);
             let title = doc_title(fm.as_deref(), &body, &slug);
             super::ui::ok(json!({
                 "slug": slug, "title": title, "updated": updated,

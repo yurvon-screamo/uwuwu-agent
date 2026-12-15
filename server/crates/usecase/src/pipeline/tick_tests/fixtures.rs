@@ -16,6 +16,7 @@ pub(super) fn board_plan() -> BoardPlan {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     }
 }
 
@@ -65,6 +66,8 @@ pub(super) fn usecase_with_state(
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -75,6 +78,8 @@ pub(super) fn usecase_with_state(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions, prs)
 }
@@ -124,6 +129,8 @@ pub(super) fn fixture_usecase_with_models(
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -134,6 +141,8 @@ pub(super) fn fixture_usecase_with_models(
         models,
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions, prs)
 }
@@ -251,6 +260,8 @@ pub(super) fn usecase_with_sessions(
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -261,6 +272,8 @@ pub(super) fn usecase_with_sessions(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions, prs)
 }
@@ -307,12 +320,16 @@ pub(super) fn routed_usecase(
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock,
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     }
 }
 
@@ -334,6 +351,7 @@ pub(super) fn routed_plan(mode: Mode) -> TickPlan {
             repo: "a/c".into(),
             checkout: "/tmp/checkout".into(),
             env_root: "/tmp/env".into(),
+            master_ci_applies: false,
         }],
     }
 }

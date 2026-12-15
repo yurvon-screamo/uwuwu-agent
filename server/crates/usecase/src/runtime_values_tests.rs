@@ -169,6 +169,7 @@ fn every_snapshot_field_follows_override() {
     check_field!(questions_enabled);
     check_field!(questions_round_cap);
     check_field!(questions_ttl_ms);
+    check_field!(master_ci_reprobe_ms);
 }
 
 // Поведение потребителей на изменённом значении ключа (чистые функции и

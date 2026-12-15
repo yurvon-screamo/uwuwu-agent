@@ -1,8 +1,18 @@
+#![cfg_attr(
+    target_arch = "wasm32",
+    deny(clippy::disallowed_types, clippy::disallowed_methods)
+)]
+
 pub mod api;
 pub mod app;
 pub mod app_board;
 pub mod app_devices;
+pub mod app_public;
+pub mod app_public_view;
 pub mod app_screens;
+pub mod app_secrets;
+pub mod app_secrets_modals;
+pub mod app_secrets_rows;
 pub mod app_seeds;
 pub mod app_topbar;
 pub mod app_views;
@@ -20,6 +30,7 @@ pub mod connections_view;
 pub mod fields;
 pub mod icons;
 pub mod modals;
+pub mod public;
 pub mod theme;
 #[cfg(target_arch = "wasm32")]
 pub mod web_transport;

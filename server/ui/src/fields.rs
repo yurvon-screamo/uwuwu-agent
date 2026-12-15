@@ -24,6 +24,19 @@ pub(crate) fn field(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui
     ui.add_space(12.0);
 }
 
+/// То же поле с подписью обычным регистром (модалка секрета, #2551 S6).
+pub(crate) fn field_plain(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: impl FnOnce(&mut egui::Ui, egui::Id),
+) {
+    let lab = widgets::field_label_plain(ui, label);
+    ui.add_space(4.0);
+    let lab_id = lab.id;
+    value(ui, lab_id);
+    ui.add_space(12.0);
+}
+
 /// Комбобокс со списком известных значений (E3 #2421: проект/агент
 /// расписания — выбор, а не свободный текст); текущее значение вне
 /// списка подмешивается первым, чтобы поле не теряло смысл.
@@ -48,6 +61,8 @@ pub(crate) fn text_combo(
             }
         })
         .response;
+    // Тонкий шеврон пейтером, как у enum-селектов модалок.
+    crate::widgets::combo_chevron(ui, resp.rect);
     if let Some(lab) = cfg.label_id {
         resp.labelled_by(lab);
     }
@@ -63,6 +78,21 @@ pub(crate) struct TextFieldCfg<'a> {
     pub mono: bool,
     pub enabled: bool,
     pub hint: &'a str,
+}
+
+/// Однострочное поле с подписью обычным регистром (секрет, #2551 S6).
+pub(crate) fn text_field_plain(ui: &mut egui::Ui, cfg: TextFieldCfg, value: &mut String) {
+    field_plain(ui, cfg.label, |ui, lab| {
+        ui.add_enabled_ui(cfg.enabled, |ui| {
+            let mut edit = egui::TextEdit::singleline(value)
+                .hint_text(egui::RichText::new(cfg.hint.to_string()).color(crate::theme::TEXT_DIM))
+                .desired_width(f32::INFINITY);
+            if cfg.mono {
+                edit = edit.font(egui::FontId::monospace(13.0));
+            }
+            ui.add(edit).labelled_by(lab);
+        });
+    });
 }
 
 pub(crate) fn text_field(ui: &mut egui::Ui, cfg: TextFieldCfg, value: &mut String) {
@@ -105,28 +135,4 @@ pub(crate) fn enum_field(ui: &mut egui::Ui, cfg: EnumFieldCfg, value: &mut Strin
             );
         });
     });
-}
-
-/// Чекбокс-панель макета (E1 #2425): рамка на две колонки, белый
-/// квадрат вместо тёмного egui — локальный стиль только внутри панели.
-pub(crate) fn panel_checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) {
-    egui::Frame::new()
-        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.scope(|ui| {
-                let st = ui.style_mut();
-                for w in [
-                    &mut st.visuals.widgets.inactive,
-                    &mut st.visuals.widgets.hovered,
-                ] {
-                    w.bg_fill = crate::theme::TEXT;
-                    w.weak_bg_fill = crate::theme::TEXT;
-                    w.corner_radius = egui::CornerRadius::same(2);
-                }
-                ui.checkbox(value, label);
-            });
-        });
 }

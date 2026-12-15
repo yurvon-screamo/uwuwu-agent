@@ -93,6 +93,8 @@ fn fixture_at(
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board,
@@ -103,6 +105,8 @@ fn fixture_at(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, sessions, state)
 }

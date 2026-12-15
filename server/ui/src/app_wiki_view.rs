@@ -12,18 +12,14 @@ use std::collections::BTreeSet;
 
 impl App {
     fn wiki_header_actions(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
-        if widgets::text_button_named(
-            ui,
-            RichText::new("Удалить").color(theme::ERROR),
-            "Удалить документ",
-        ) {
+        // Единый хелпер порядка (#2531 S2/S7): ✎ слева, |, 🗑 справа
+        // на всех ширинах (мобильная инверсия аудита снята).
+        let (edit, delete) =
+            widgets::icon_actions(ui, "Редактировать документ", "Удалить документ");
+        if delete {
             self.wiki_state_mut(ctx).confirm_delete = true;
         }
-        if widgets::text_button_named(
-            ui,
-            RichText::new("Изменить").color(theme::MINT),
-            "Редактировать документ",
-        ) {
+        if edit {
             self.wiki_start_edit(ctx);
         }
     }
@@ -58,48 +54,63 @@ impl App {
             }
             return;
         };
-        // Шапка просмотра по моку: путь · обновлён <дата из DTO> (Low-2);
-        // на узкой ширине действия — отдельной строкой, без наезда.
-        let narrow = ui.available_width() < 620.0;
-        // Путь и дата — отдельными подписями в оборачивающемся ряду:
-        // на 390pt длинный слаг переносится, дата остаётся видимой.
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(&doc.slug)
-                        .size(12.0)
-                        .monospace()
-                        .color(theme::TEXT_DIM),
-                )
-                .wrap_mode(egui::TextWrapMode::Wrap),
-            );
-            if !doc.updated.is_empty() {
-                ui.label(
-                    RichText::new(format!("· обновлён {}", doc.updated))
-                        .size(12.0)
-                        .monospace()
-                        .color(theme::TEXT_DIM),
-                );
-            }
-            if !narrow {
+        // Шапка просмотра: путь и дата слева, иконки справа на той же
+        // строке на любой ширине (#2531 S7, эталон docs_mobile);
+        // путь занимает всю ширину минус ряд иконок и переносится.
+        let prefix = ctx.prefix(&self.project.clone());
+        let rel_path = doc
+            .slug
+            .strip_prefix(&format!("{prefix}/"))
+            .unwrap_or(&doc.slug)
+            .to_string();
+        let updated = doc.updated.clone();
+        // Иконки прижаты к правому краю всегда (#2551 S7): Grid с
+        // явной шириной ячейки пути (прежняя аллокация высотой 0
+        // схлопывалась, иконки липли к дате).
+        let path_w = (ui.available_width() - 70.0).max(90.0);
+        egui::Grid::new(("wiki_header", &doc.slug))
+            .num_columns(2)
+            .spacing([8.0, 0.0])
+            .show(ui, |ui| {
+                ui.scope(|ui| {
+                    ui.set_width(path_w);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(rel_path)
+                                    .size(12.0)
+                                    .monospace()
+                                    .color(theme::MINT),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Wrap),
+                        );
+                        if !updated.is_empty() {
+                            ui.label(
+                                RichText::new(format!("· обновлён {updated}"))
+                                    .size(12.0)
+                                    .monospace()
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                    });
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.wiki_header_actions(ui, ctx);
                 });
-            }
-        });
-        if narrow {
-            ui.horizontal(|ui| self.wiki_header_actions(ui, ctx));
-        }
+                ui.end_row();
+            });
         ui.add_space(10.0);
-        ui.label(
-            RichText::new(&doc.title)
-                .size(24.0)
-                .strong()
-                .color(theme::TEXT),
-        );
+        ui.label(theme::heading(&doc.title, 24.0, theme::TEXT));
+        ui.separator();
         ui.add_space(12.0);
         if doc.body.trim().is_empty() {
-            ui.label(RichText::new("Пустой документ").color(theme::TEXT_DIM));
+            // Пустой документ — карточка пустого состояния (S9 #2508).
+            widgets::empty_state(
+                ui,
+                "◈",
+                "Пустой документ",
+                "Нажмите карандаш, чтобы написать содержимое.",
+            );
         } else {
             widgets::markdown(ui, &mut self.commonmark, &doc.body);
         }
@@ -114,27 +125,62 @@ impl App {
         ui.add_space(16.0);
         ui.separator();
         ui.label(
-            RichText::new("Вложения")
-                .size(15.0)
-                .strong()
-                .color(theme::TEXT),
+            RichText::new("ВЛОЖЕНИЯ")
+                .monospace()
+                .size(12.0)
+                .color(theme::TEXT_DIM),
         );
+        ui.add_space(8.0);
         for att in &atts {
-            ui.horizontal(|ui| {
-                // Картинка подсвечена, файл — обычным текстом (Low-3).
-                let color = if att.image { theme::MINT } else { theme::TEXT };
-                ui.label(RichText::new(&att.name).color(color));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let url = crate::attach::absolute_url(&att.url);
-                    if widgets::text_button_named(
-                        ui,
-                        RichText::new("Открыть").color(theme::MINT),
-                        &format!("Открыть вложение {}", att.name),
-                    ) {
-                        ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
-                    }
+            // Карточка вложения эталона (#2531 S7): рамка, цветная
+            // иконка типа, имя и «↓ Скачать» справа (размера у
+            // производных ссылок нет — строка без него честнее).
+            egui::Frame::new()
+                .fill(theme::alpha(theme::SURFACE, 200))
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        egui::Frame::new()
+                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(4))
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                if att.image {
+                                    crate::icons::image_icon(ui, 16.0, theme::MINT);
+                                } else {
+                                    crate::icons::clip_icon(ui, 16.0, theme::SKY);
+                                }
+                            });
+                        let name_color = if att.image { theme::MINT } else { theme::TEXT };
+                        widgets::wrap_label(
+                            ui,
+                            RichText::new(widgets::soft_breaks(&att.name)).color(name_color),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let url = crate::attach::absolute_url(&att.url);
+                            // «Скачать» в рамке-кнопке эталона (#2551 S7),
+                            // как у карточек вложений задачи.
+                            let btn = egui::Button::new(
+                                RichText::new("↓ Скачать").size(12.0).color(theme::TEXT_DIM),
+                            )
+                            .fill(egui::Color32::TRANSPARENT)
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(3));
+                            if ui
+                                .add(btn)
+                                .accessible_name(format!("Скачать вложение {}", att.name))
+                                .clicked()
+                            {
+                                ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
+                            }
+                        });
+                    });
                 });
-            });
+            ui.add_space(8.0);
         }
     }
     pub(crate) fn wiki_tree_loaded(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, prefix: &str) {

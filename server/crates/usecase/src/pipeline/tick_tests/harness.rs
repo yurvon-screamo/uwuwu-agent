@@ -107,12 +107,16 @@ pub(super) fn tick_over(
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(FixedClock),
         state,
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     }
 }
 
@@ -130,6 +134,7 @@ pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeS
         idle_reply,
         busy_ids: Mutex::default(),
         extra: Mutex::default(),
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
@@ -356,6 +361,8 @@ pub(super) fn quota_stall_usecase(
             merges: Mutex::default(),
             merge_fails: AtomicBool::new(false),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
             probes: Mutex::default(),
         }),
         clock: Arc::new(BigClock),
@@ -363,6 +370,8 @@ pub(super) fn quota_stall_usecase(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota,
+        master_ci: None,
+        writer: None,
     }
 }
 

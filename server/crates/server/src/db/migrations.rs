@@ -25,6 +25,20 @@ pub async fn migrate_to(database_url: &str, version: u32) -> UsecaseResult<()> {
     run(database_url, refinery::Target::Version(version)).await
 }
 
+/// Версии встроенных миграций из embed-реестра refinery без БД
+/// (uwuwu#2492): тестовая матрица сверяет реестр с файлами на диске —
+/// stale-embed (бинарь не пересобрался) виден как расхождение списков.
+#[allow(dead_code)]
+pub fn embedded_versions() -> Vec<u32> {
+    let mut versions: Vec<u32> = migrations::runner()
+        .get_migrations()
+        .iter()
+        .map(|m| m.version())
+        .collect();
+    versions.sort_unstable();
+    versions
+}
+
 async fn run(database_url: &str, target: refinery::Target) -> UsecaseResult<()> {
     let config = tokio_postgres::Config::from_str(database_url)
         .map_err(|e| err(format!("DATABASE_URL не парсится: {e}")))?;

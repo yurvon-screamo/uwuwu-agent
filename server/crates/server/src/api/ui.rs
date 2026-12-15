@@ -13,7 +13,9 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
-use uwuwu_usecase::{CronUseCase, NewTask, SessionRouter, TaskWriteUseCase, TaskWriter, WikiRepo};
+use uwuwu_usecase::{
+    CronUseCase, NewTask, SecretsUseCase, SessionRouter, TaskWriteUseCase, TaskWriter, WikiRepo,
+};
 
 pub struct UiState {
     pub pg: Arc<PostgresBoard>,
@@ -25,6 +27,8 @@ pub struct UiState {
     pub attachments: Arc<uwuwu_usecase::AttachmentUseCase>,
     /// Blob-канал общего delete-пути вики-UI (#2414): бэкап перед сносом.
     pub blobs: Arc<uwuwu_usecase::BlobUseCase>,
+    /// Хранилище секретов (#2507): тот же юзкейс, что у MCP `secret_*`.
+    pub secrets: Arc<SecretsUseCase>,
     /// (project, board)
     pub boards: Vec<(String, String)>,
 }
@@ -103,6 +107,19 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/spawn-settings",
             get(super::ui_spawn_settings::get_spawn_settings)
                 .patch(super::ui_spawn_settings::patch_spawn_settings),
+        )
+        .route(
+            "/api/projects/{p}/secrets",
+            get(super::ui_secrets::list_secrets),
+        )
+        .route(
+            "/api/projects/{p}/secrets/{key}",
+            axum::routing::put(super::ui_secrets::put_secret)
+                .delete(super::ui_secrets::delete_secret),
+        )
+        .route(
+            "/api/projects/{p}/secrets/{key}/reveal",
+            get(super::ui_secrets::reveal_secret),
         )
 }
 
@@ -196,7 +213,22 @@ async fn list_projects(
             );
         }
     }
-    ok(json!({ "projects": project_rows(&ui.boards, &device_of) }))
+    // Метрики карточек проектов (S4 #2508, К4) — агрегат вынесен в
+    // ui_projects (канон размера файла).
+    let metrics = match super::ui_projects::project_metrics(&ui.pg).await {
+        Ok(m) => m,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    };
+    let mut projects = project_rows(&ui.boards, &device_of);
+    for row in &mut projects {
+        let name = row["name"].as_str().unwrap_or_default().to_string();
+        let m = metrics.get(&name).copied().unwrap_or_default();
+        row["needs_attention_count"] = json!(m.needs_attention);
+        row["in_work_count"] = json!(m.in_work);
+        row["total_count"] = json!(m.total);
+        row["last_activity_ms"] = json!(m.last_activity_ms);
+    }
+    ok(json!({ "projects": projects }))
 }
 
 async fn board_view(
@@ -211,7 +243,7 @@ async fn board_view(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    let client = match ui.pg.pool().get().await {
+    let client = match crate::db::checkout(ui.pg.pool(), "api.ui").await {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
@@ -339,7 +371,7 @@ async fn create_task(
 }
 
 pub(crate) async fn project_of(ui: &UiState, number: i64) -> Option<String> {
-    let client = ui.pg.pool().get().await.ok()?;
+    let client = crate::db::checkout(ui.pg.pool(), "api.ui").await.ok()?;
     let row = client
         .query_opt("SELECT project FROM tasks WHERE number = $1", &[&number])
         .await

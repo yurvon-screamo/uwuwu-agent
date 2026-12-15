@@ -6,6 +6,7 @@
 mod attachment_guard;
 mod attachment_meta;
 pub mod attachments;
+mod attachments_gc;
 mod attachments_link;
 mod attachments_write;
 pub mod blobs;
@@ -19,6 +20,8 @@ mod error;
 pub mod fm_guard;
 mod fm_lite;
 pub mod goals;
+#[cfg(any(test, feature = "test-support"))]
+pub mod mem_secret_store;
 #[cfg(test)]
 mod model_alias_map_tests;
 mod model_aliases;
@@ -33,6 +36,8 @@ pub mod runtime_values;
 #[cfg(test)]
 mod runtime_values_tests;
 pub mod secrets;
+#[cfg(any(test, feature = "test-support"))]
+pub use mem_secret_store::MemSecretStore;
 pub use runtime_values::RuntimeValues;
 mod search;
 #[cfg(test)]
@@ -46,11 +51,11 @@ pub mod spawn_models;
 mod tasks;
 
 pub use attachments::{
-    AttachmentMeta, AttachmentReceipt, AttachmentRepo, AttachmentReserveReceipt, AttachmentState,
-    AttachmentUseCase,
+    AttachmentGcReport, AttachmentMeta, AttachmentReceipt, AttachmentRepo,
+    AttachmentReserveReceipt, AttachmentState, AttachmentUseCase,
 };
 pub use blobs::{
-    BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobUseCase,
+    BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobStream, BlobUseCase,
 };
 pub use compact::{compact_verdict, CompactFacts, CompactPolicy, CompactVerdict};
 pub use crons::{
@@ -72,8 +77,8 @@ pub use naming::{
     depth_from_carrier, depth_name, parse_agent, parse_channel, parse_channel_strict,
     parse_complexity, parse_complexity_strict, parse_depth, parse_depth_strict, parse_priority,
     parse_status, parse_task_type, parse_task_type_carrier, priority_name, schedule_label,
-    slot_key, status_name, status_names, task_type_name, task_type_native_name, F_AUTOMERGE,
-    F_COMPLEXITY, F_DEPTH, F_DIRECT, F_FACT_TRACK, F_PRIORITY, TASK_TYPES,
+    schedule_label_ru, slot_key, status_name, status_names, task_type_name, task_type_native_name,
+    F_AUTOMERGE, F_COMPLEXITY, F_DEPTH, F_DIRECT, F_FACT_TRACK, F_PRIORITY, TASK_TYPES,
 };
 pub use pipeline::env_gc;
 pub use pipeline::{
@@ -86,10 +91,11 @@ pub use ports::{
     AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentChannel,
     CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
     DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
-    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, PostCheck, PostedComment,
+    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead,
+    MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, PostCheck, PostedComment,
     PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
-    SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore,
-    WikiRepo,
+    SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore,
+    TickStateStore, WikiRepo,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};

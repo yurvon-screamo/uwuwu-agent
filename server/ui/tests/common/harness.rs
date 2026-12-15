@@ -137,23 +137,40 @@ impl UiTest {
     /// Шаг ввода текста (S4): фокус на поле по доступному имени, затем
     /// `type_text` (Node egui_kittest шлёт Event Text) — образец foilcap.
     pub fn type_into(&mut self, label: &str, text: &str) {
-        // Поля модалок подписаны капсом (field_label в widgets): лейбл
-        // узла — верхний регистр подписи; accessible_name полей формы
-        // комментария капса не имеет. Ищем оба написания.
+        // Подписи полей модалок — обычный регистр эталона (#2551 S6):
+        // лейбл поля (Label-узел) и само поле (labelled_by) несут одно
+        // имя, поэтому комбинированные get_by_label падали на дубле.
+        // Поле в дереве идёт после своего лейбла — берём последний узел.
         let key = if self.harness.query_all_by_label(label).next().is_some() {
             label.to_string()
         } else {
             label.to_uppercase()
         };
-        self.harness.get_by_label(&key).focus();
+        // Узел держит заимствование дерева харнеса: фокус, run() и
+        // печатание — отдельными блоками с повторным запросом.
+        {
+            let field = self
+                .harness
+                .query_all_by_label(&key)
+                .last()
+                .unwrap_or_else(|| panic!("поле «{label}» не найдено"));
+            field.focus();
+        }
         self.harness.run();
-        self.harness.get_by_label(&key).type_text(text);
+        {
+            let field = self
+                .harness
+                .query_all_by_label(&key)
+                .last()
+                .unwrap_or_else(|| panic!("поле «{label}» не найдено"));
+            field.type_text(text);
+        }
         self.settle();
         if !self.has_value(text) {
             // Fallback плана (#2391, S4): тот же узел, доступностное действие.
-            self.harness
-                .get_by_label(&key)
-                .set_text_value_accesskit(text);
+            if let Some(node) = self.harness.query_all_by_label(&key).last() {
+                node.set_text_value_accesskit(text);
+            }
             self.settle();
         }
         assert!(

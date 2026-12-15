@@ -5,67 +5,12 @@
 #[allow(dead_code)]
 #[path = "../src/db/mod.rs"]
 mod db;
-/// Заглушка зеркала ui-роутов (#1531): тесты маршрута вики UI не трогают.
+/// Зеркала соседних модулей http.rs — общий файл PG-харнессов (#2446 Low).
 #[allow(dead_code)]
-mod ui {
-    pub struct UiState {}
-    pub fn router(
-        _state: std::sync::Arc<super::http_api::AppState>,
-    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
-        axum::Router::new()
-    }
-}
-/// Заглушка зеркала web_ui-роутов (#2362): тесты маршрута вики UI не трогают.
+#[path = "common/http_mirror.rs"]
+mod mirror;
 #[allow(dead_code)]
-mod web_ui {
-    pub fn router(
-        _state: std::sync::Arc<super::http_api::AppState>,
-    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
-        axum::Router::new()
-    }
-}
-/// Заглушка зеркала вложений (#2374): тесты маршрута вики их не трогают.
-#[allow(dead_code)]
-mod ui_attachments {
-    pub async fn serve_attachment() -> axum::response::Response {
-        axum::http::StatusCode::NOT_FOUND.into_response()
-    }
-    use axum::response::IntoResponse as _;
-}
-/// Заглушка зеркала oauth (#2383): AppState держит IpLimiter, тесты
-/// маршрута вики лимитер не дёргают — конструктор пустой.
-#[allow(dead_code)]
-mod oauth {
-    pub type FileClientStore = oauth_as::store::MemoryStorage;
-    pub fn admin_router(
-        _state: std::sync::Arc<super::http_api::AppState>,
-    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
-        axum::Router::new()
-    }
-    pub struct IpLimiter {}
-    impl IpLimiter {
-        pub fn new<T>(_limit: u32, _window_ms: u64, _clock: std::sync::Arc<T>) -> Self {
-            Self {}
-        }
-    }
-    pub mod support {
-        pub struct FakeClock {}
-        impl FakeClock {
-            pub fn new(_start_ms: u64) -> Self {
-                Self {}
-            }
-        }
-    }
-}
-/// Заглушка зеркала login-роутов (#2366): тесты маршрута вики UI не трогают.
-#[allow(dead_code)]
-mod login {
-    pub fn router(
-        _state: std::sync::Arc<super::http_api::AppState>,
-    ) -> axum::Router<std::sync::Arc<super::http_api::AppState>> {
-        axum::Router::new()
-    }
-}
+use mirror::{login, oauth, public_docs, ui, ui_attachments, web_ui};
 #[allow(dead_code)]
 #[path = "../src/api/http.rs"]
 mod http_api;
@@ -270,6 +215,22 @@ async fn diff_from_deleted_rev_is_additions_and_unknown_from_is_named() {
         body.contains("unknown revision") && body.contains(unknown),
         "неизвестная from-ревизия названа в отказе: {body}"
     );
+    pg.cleanup().await;
+}
+
+/// #2491 NFT-1: живая БД — GET /ready отвечает 200 {"ready":true}
+/// без гейта; /health при этом прежний liveness.
+#[tokio::test]
+async fn ready_live_db_is_200() {
+    let Some((app, pg)) = seeded_app().await else {
+        return;
+    };
+    let (status, _, body) = get(&app, "/ready", false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).expect("json ready");
+    assert_eq!(json["ready"], true);
+    let (status, _, body) = get(&app, "/health", false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     pg.cleanup().await;
 }
 

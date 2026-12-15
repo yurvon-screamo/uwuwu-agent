@@ -7,8 +7,8 @@ use crate::db;
 use async_trait::async_trait;
 use uwuwu_domain::{BranchName, PrUrl, Slot, Status, Task, TaskFields};
 use uwuwu_usecase::{
-    BodyEdits, CommentRef, IssueView, PostedComment, RowRef, StatusDelivery, TaskBoardRepo,
-    UsecaseResult,
+    BodyEdits, CommentRef, IssueView, PostedComment, RowRef, SessionOwner, StatusDelivery,
+    TaskBoardRepo, UsecaseResult,
 };
 const COLS: &str = "number, project, title, status, kind, priority, complexity, automerge, direct, depth, (extract(epoch from closed_at)*1000)::bigint AS closed_ms, branch, pr_url, prev_status";
 
@@ -82,6 +82,13 @@ impl TaskBoardRepo for PostgresBoard {
         self.w_clear_session(_board, number, slot).await
     }
 
+    async fn session_owner_by_id_or_prefix(
+        &self,
+        session: &str,
+    ) -> UsecaseResult<Vec<SessionOwner>> {
+        self.w_session_owner_by_id_or_prefix(session).await
+    }
+
     async fn post_comment(&self, number: u64, body: &str) -> UsecaseResult<PostedComment> {
         self.w_post_comment(number, body).await
     }
@@ -91,8 +98,10 @@ impl TaskBoardRepo for PostgresBoard {
         number: u64,
         body: &str,
         channel: uwuwu_usecase::CommentChannel,
+        actor: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
-        self.w_post_comment_channel(number, body, channel).await
+        self.w_post_comment_channel(number, body, channel, actor)
+            .await
     }
 
     async fn comments_window_channel(
@@ -182,7 +191,9 @@ impl TaskBoardRepo for PostgresBoard {
 
 impl PostgresBoard {
     pub(crate) async fn task_row(&self, number: u64) -> UsecaseResult<Option<tokio_postgres::Row>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.repo")
+            .await
+            .map_err(db::map_err)?;
         client
             .query_opt(
                 &format!("SELECT {COLS}, statement, result FROM tasks WHERE number = $1"),
@@ -193,7 +204,9 @@ impl PostgresBoard {
     }
 
     pub(crate) async fn comments_of(&self, number: u64) -> UsecaseResult<Vec<CommentRef>> {
-        let client = self.pool().get().await.map_err(db::map_err)?;
+        let client = crate::db::checkout(self.pool(), "board.repo")
+            .await
+            .map_err(db::map_err)?;
         let rows = client
             .query(
                 "SELECT id, node_id, actor_kind, channel, (extract(epoch from created_at)*1000)::bigint AS created_at, body \

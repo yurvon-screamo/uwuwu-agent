@@ -18,7 +18,9 @@ impl PostgresBoard {
         depth: Option<&str>,
         complexity: Option<&str>,
     ) -> UsecaseResult<()> {
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_write")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let exists = tx
@@ -82,7 +84,9 @@ impl PostgresBoard {
         number: u64,
         slot: Slot,
     ) -> UsecaseResult<()> {
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_write")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         tx.execute(
@@ -110,7 +114,9 @@ impl PostgresBoard {
                 "postgres board: пустой комментарий отклонён".into(),
             ));
         }
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_write")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let node_id = format!("task-comment-{}", uuid::Uuid::new_v4());
@@ -156,7 +162,9 @@ impl PostgresBoard {
     ) -> UsecaseResult<()> {
         let s = SessionRef::parse(session)
             .ok_or_else(|| UsecaseError::Board("postgres board: session не ses_…".into()))?;
-        let mut client = self.pool.get().await.map_err(db::map_err)?;
+        let mut client = crate::db::checkout(&self.pool, "board.repo_write")
+            .await
+            .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         tx.execute(

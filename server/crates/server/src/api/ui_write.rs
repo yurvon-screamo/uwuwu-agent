@@ -193,6 +193,16 @@ async fn apply_override(
         }
         Ok(Repair::NotFound) => err(StatusCode::NOT_FOUND, &format!("task #{n}")),
         Ok(_) => err(StatusCode::BAD_REQUEST, "override не применён"),
+        // Отказ предохранителей Review (#2482) / молчаливого Done
+        // (#2497) — рецепт владельцу, не 500.
+        Err(e)
+            if e.to_string()
+                .contains(crate::board::review_guard::REVIEW_REFUSAL_MARK)
+                || e.to_string()
+                    .contains(crate::board::close_guard::CLOSE_REFUSAL_MARK) =>
+        {
+            err(StatusCode::BAD_REQUEST, &e.to_string())
+        }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
