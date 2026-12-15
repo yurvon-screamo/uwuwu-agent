@@ -129,7 +129,7 @@
 "server/crates/usecase/src/pipeline/stall_action.rs" = 271
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
 "server/crates/usecase/src/pipeline/tick/delivery.rs" = 259
-"server/crates/usecase/src/pipeline/tick/master_ci.rs" = 264
+"server/crates/usecase/src/pipeline/tick/master_ci.rs" = 291
 "server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1456
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 348
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
@@ -140,7 +140,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1891
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201
 "server/crates/usecase/src/pipeline/tick_tests/lost.rs" = 1077
-"server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 487
+"server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 624
 "server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 911
 "server/crates/usecase/src/pipeline/tick_tests/pass_compact.rs" = 324
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 862
