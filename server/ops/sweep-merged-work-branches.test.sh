@@ -59,13 +59,14 @@ EOF
 
 OUT="$(UWUWU_SWEEP_LSREMOTE_FILE="$WORK/lsr.txt" UWUWU_SWEEP_PRS_FILE="$WORK/prs.json" bash "$SCRIPT" 2>&1)"
 RC=$?
-check "dry-run завершается успешно" "$([ $RC -eq 0 ]; echo $?)"
-echo "$OUT" | grep -q "^CANDIDATE: 2$"; check "CANDIDATE=2 (cand + twomerged с tip большего PR)" "$?"
-echo "$OUT" | grep -q "^OPEN_HEAD: 2$"; check "OPEN_HEAD=2 (openhead + div-open пересечение)" "$?"
-echo "$OUT" | grep -q "^OPEN_BASE: 1$"; check "OPEN_BASE=1" "$?"
-echo "$OUT" | grep -q "^DIVERGED: 2$"; check "DIVERGED=2 (diverged + twomerged-oldtip)" "$?"
-echo "$OUT" | grep -q "^CLOSED: 1$"; check "CLOSED=1" "$?"
-echo "$OUT" | grep -q "^NOPR: 1$"; check "NOPR=1" "$?"
+if [ $RC -eq 0 ]; then RES=0; else RES=1; fi
+check "dry-run завершается успешно" "$RES"
+grep -q "^CANDIDATE: 2$" <<<"$OUT"; check "CANDIDATE=2 (cand + twomerged с tip большего PR)" "$?"
+grep -q "^OPEN_HEAD: 2$" <<<"$OUT"; check "OPEN_HEAD=2 (openhead + div-open пересечение)" "$?"
+grep -q "^OPEN_BASE: 1$" <<<"$OUT"; check "OPEN_BASE=1" "$?"
+grep -q "^DIVERGED: 2$" <<<"$OUT"; check "DIVERGED=2 (diverged + twomerged-oldtip)" "$?"
+grep -q "^CLOSED: 1$" <<<"$OUT"; check "CLOSED=1" "$?"
+grep -q "^NOPR: 1$" <<<"$OUT"; check "NOPR=1" "$?"
 
 # --- Усечённая лента: stub gh всегда возвращает ровно --limit ----------
 STUB="$WORK/bin"; mkdir -p "$STUB"
@@ -80,9 +81,11 @@ STUBEOF
 chmod +x "$STUB/gh"
 OUT="$(PATH="$STUB:$PATH" UWUWU_SWEEP_LSREMOTE_FILE="$WORK/lsr.txt" bash "$SCRIPT" 2>&1)"
 RC=$?
-check "усечённая лента останавливает запуск (exit != 0)" "$([ $RC -ne 0 ]; echo $?)"
-echo "$OUT" | grep -q "стоп без классификации"; check "усечённая лента: стоп без классификации в выводе" "$?"
-echo "$OUT" | grep -q "CANDIDATE:"; check "усечённая лента: классификации нет" "$([ $? -ne 0 ]; echo $?)"
+if [ $RC -ne 0 ]; then RES=0; else RES=1; fi
+check "усечённая лента останавливает запуск (exit != 0)" "$RES"
+grep -q "стоп без классификации" <<<"$OUT"; check "усечённая лента: стоп без классификации в выводе" "$?"
+if grep -q "CANDIDATE:" <<<"$OUT"; then RES=1; else RES=0; fi
+check "усечённая лента: классификации нет" "$RES"
 
 # --- Apply: локальный bare origin ---------------------------------------
 make_remote() { # $1 — имя; печатает путь клона
@@ -115,8 +118,9 @@ EOF
 (cd "$CLONE" && UWUWU_SWEEP_LSREMOTE_FILE="$WORK/lsr2.txt" UWUWU_SWEEP_PRS_FILE="$WORK/prs2.json" bash "$SCRIPT" --apply > "$WORK/apply-ok.log" 2>&1)
 RC=$?
 check "apply успешный: exit 0" "$RC"
-git -C "$CLONE" ls-remote --heads origin 'work/cand' | grep -q .; check "apply успешный: CANDIDATE удалён с origin" "$([ $? -ne 0 ]; echo $?)"
-git -C "$CLONE" ls-remote --heads origin 'work/diverged' | grep -q 'refs/heads/work/diverged'; check "apply успешный: DIVERGED остался" "$?"
+if grep -q . < <(git -C "$CLONE" ls-remote --heads origin 'work/cand'); then RES=1; else RES=0; fi
+check "apply успешный: CANDIDATE удалён с origin" "$RES"
+grep -q 'refs/heads/work/diverged' < <(git -C "$CLONE" ls-remote --heads origin 'work/diverged'); check "apply успешный: DIVERGED остался" "$?"
 
 # Пропуск батча: перепроверка видит другой tip — пуша нет, ветка цела.
 CLONE2="$(make_remote apply-skip)"
@@ -134,7 +138,7 @@ EOF
 RC=$?
 check "apply-пропуск: exit 0" "$RC"
 grep -q "БАТЧ ПРОПУЩЕН" "$WORK/apply-skip.log"; check "apply-пропуск: батч назван пропущенным" "$?"
-git -C "$CLONE2" ls-remote --heads origin 'work/cand' | grep -q 'refs/heads/work/cand'; check "apply-пропуск: ветка цела на origin" "$?"
+grep -q 'refs/heads/work/cand' < <(git -C "$CLONE2" ls-remote --heads origin 'work/cand'); check "apply-пропуск: ветка цела на origin" "$?"
 
 if [ "$FAILURES" -gt 0 ]; then
   echo "ИТОГО: провалов $FAILURES"
