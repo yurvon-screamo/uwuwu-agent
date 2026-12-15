@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use super::{EnvGcGone, EnvGcOutcome};
+use super::{EnvGcGone, EnvGcOutcome, EnvGcResidue, ResidueVerdict};
 use crate::router::Gateway;
 use uwuwu_domain::{sighting_is_live, SessionSighting, Task};
 
@@ -12,6 +12,7 @@ use uwuwu_domain::{sighting_is_live, SessionSighting, Task};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Swept,
+    Untracked,
     Dirty,
     NoRepo,
     Foreign,
@@ -23,6 +24,7 @@ impl Verdict {
     fn parse(verb: &str) -> Option<Self> {
         match verb {
             "SWEPT" => Some(Self::Swept),
+            "UNTRACKED" => Some(Self::Untracked),
             "DIRTY" => Some(Self::Dirty),
             "NOREPO" => Some(Self::NoRepo),
             "FOREIGN" => Some(Self::Foreign),
@@ -200,6 +202,8 @@ pub(super) struct VerdictCtx<'a> {
     pub board_name: &'a str,
     pub targets: &'a [&'a Task],
     pub gone: &'a EnvGcGone,
+    pub residue: &'a EnvGcResidue,
+    pub now_ms: u64,
     pub out: &'a mut EnvGcOutcome,
     /// Бюджет POST и путь скрипта — из `[pipeline]` (uwuwu#1798).
     pub deadline_ms: u64,
@@ -264,12 +268,24 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
         match parse_verdict(&text, &row) {
             Some(Verdict::Swept) => {
                 gone.mark_gone(board_name, t.number(), t.closed_at());
+                ctx.residue.clear_row(board_name, t.number());
                 out.swept += 1;
                 tracing::info!(
                     event = "env.swept",
                     board = board_name,
                     number = t.number(),
                     "env снесён"
+                );
+            }
+            Some(Verdict::Untracked) => {
+                gone.mark_gone(board_name, t.number(), t.closed_at());
+                ctx.residue.clear_row(board_name, t.number());
+                out.untracked += 1;
+                tracing::info!(
+                    event = "env.untracked_swept",
+                    board = board_name,
+                    number = t.number(),
+                    "env снесён: только untracked-грязь (#2359 NFT-3)"
                 );
             }
             Some(Verdict::Dirty) => {
@@ -280,6 +296,13 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                     number = t.number(),
                     "env грязный — не снесён, разбор владельца по логам"
                 );
+                record_residue(
+                    ctx.residue,
+                    board_name,
+                    t,
+                    ResidueVerdict::Dirty,
+                    ctx.now_ms,
+                );
             }
             Some(Verdict::NoRepo) => {
                 out.norepo += 1;
@@ -288,6 +311,13 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                     board = board_name,
                     number = t.number(),
                     "env без repo — не снесён, ручной разбор"
+                );
+                record_residue(
+                    ctx.residue,
+                    board_name,
+                    t,
+                    ResidueVerdict::NoRepo,
+                    ctx.now_ms,
                 );
             }
             Some(Verdict::Foreign) => {
@@ -298,9 +328,17 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                     number = t.number(),
                     "env не принадлежит чекауту проекта — не снесён"
                 );
+                record_residue(
+                    ctx.residue,
+                    board_name,
+                    t,
+                    ResidueVerdict::Foreign,
+                    ctx.now_ms,
+                );
             }
             Some(Verdict::Absent) => {
                 gone.mark_gone(board_name, t.number(), t.closed_at());
+                ctx.residue.clear_row(board_name, t.number());
                 out.absent += 1;
                 tracing::info!(
                     event = "env.absent",
@@ -319,6 +357,34 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                 );
             }
         }
+    }
+}
+
+/// Эпизод остатка (#2359 срез 2): запись в след процесса; warn
+/// `env.gc_residue` — только на первом эпизоде ключа (board, number,
+/// closed_at), повторы инкрементят repeats молча (их видно в полях
+/// residue/residue_repeats completed-сводки).
+fn record_residue(
+    residue: &EnvGcResidue,
+    board_name: &str,
+    task: &Task,
+    verdict: ResidueVerdict,
+    now_ms: u64,
+) {
+    if residue.record(board_name, task.number(), task.closed_at(), verdict) {
+        let age_hours = task
+            .closed_at()
+            .map(|closed_at| now_ms.saturating_sub(closed_at) / 3_600_000)
+            .unwrap_or(0);
+        tracing::warn!(
+            event = "env.gc_residue",
+            board = board_name,
+            number = task.number(),
+            verdict = verdict.name(),
+            age_hours,
+            "env-остаток: вердикт скрипта не даёт снести env закрытой строки \
+             (первый эпизод в процессе; размер даёт инвентаризация крона)"
+        );
     }
 }
 

@@ -18,8 +18,11 @@
 #             автоснос исключён, ручной разбор);
 #   FOREIGN — ворктри не зарегистрирован в чекауте проекта (cwd вызова):
 #             env_root общий у нескольких проектов, чужое не трогаем;
-#   DIRTY   — git status --porcelain непуст (незакоммиченная работа);
-#   SWEPT   — env снесён; FAIL — мутация не доведена до конца.
+#   DIRTY   — трекнутая грязь в git status --porcelain (строки не «??»);
+#   UNTRACKED — только untracked-грязь: env снесён с --force (#2359 NFT-3:
+#             untracked работу места не несёт, строку не держит);
+#   SWEPT   — env чист и снесён; FAIL — status неуспешен / мутация не
+#             доведена до конца.
 #
 # Контракт per-row функции: страховка цикла `|| echo FAIL-вердикт`
 # ловит только не-ноль статуса самой функции (явный return ≠ 0; `||`
@@ -72,15 +75,40 @@ sweep_one() {
     return 0
   fi
 
-  # Чистота: незакоммиченная работа, включая untracked, блокирует снос.
-  if [ -n "$(git -C "$repo" status --porcelain)" ]; then
+  # Чистота (#2359 NFT-3): porcelain захватывается вместе с кодом
+  # выхода — status неуспешен (битый индекс, недоступный репозиторий)
+  # означает «чистоту не знаю»: FAIL без мутаций и без --force, как
+  # «не знаю» ≠ «можно сносить» на сервере. Строки «??» — untracked:
+  # снос не блокируют (вердикт UNTRACKED). Всё остальное — трекнутая
+  # грязь: жёсткий DIRTY без сноса.
+  local porcelain=""
+  if ! porcelain="$(git -C "$repo" status --porcelain 2>/dev/null)"; then
+    echo "ENV-GC $safe FAIL (status)"
+    return 0
+  fi
+  local tracked
+  tracked="$(printf '%s\n' "$porcelain" | grep -v '^?? ' || true)"
+  if [ -n "$tracked" ]; then
     echo "ENV-GC $safe DIRTY"
     return 0
   fi
+  local untracked_only=0
+  if [ -n "$porcelain" ]; then
+    untracked_only=1
+  fi
 
-  # worktree remove без --force: porcelain пуст проверен выше — ignored
-  # (target/node_modules) уходит сам, вторая грязь-защита остаётся живой.
-  if ! git -C "$src" worktree remove "$repo"; then
+  # worktree remove без --force на чистом env: porcelain пуст проверен
+  # выше — ignored (target/node_modules) уходит сам, вторая грязь-защита
+  # остаётся живой. Untracked-only путь идёт с --force: git без него
+  # отказывает («contains modified or untracked files»), а разрушительная
+  # сила форса ограничена проверкой «трекутой грязи нет» за миг до remove
+  # в том же проходе (#2359).
+  if [ "$untracked_only" -eq 1 ]; then
+    if ! git -C "$src" worktree remove --force "$repo"; then
+      echo "ENV-GC $safe FAIL (worktree remove)"
+      return 0
+    fi
+  elif ! git -C "$src" worktree remove "$repo"; then
     echo "ENV-GC $safe FAIL (worktree remove)"
     return 0
   fi
@@ -95,7 +123,11 @@ sweep_one() {
     echo "ENV-GC $safe FAIL (rm -rf не довёл)"
     return 0
   fi
-  echo "ENV-GC $safe SWEPT"
+  if [ "$untracked_only" -eq 1 ]; then
+    echo "ENV-GC $safe UNTRACKED"
+  else
+    echo "ENV-GC $safe SWEPT"
+  fi
   return 0
 }
 

@@ -5,6 +5,7 @@
 
 use super::env_gc::{
     env_gc_bootstrap_title, sweep_envs, EnvGcCtx, EnvGcGone, EnvGcOutcome, EnvGcPolicy,
+    EnvGcResidue,
 };
 const TASK_ENV_GC_SCRIPT: &str = "$HOME/uwuwu-agent/server/ops/task-env-gc.sh";
 const ENV_GC_BATCH_CAP: usize = 20;
@@ -455,6 +456,7 @@ struct Pass<'a> {
     now: u64,
     observe: bool,
     gone: &'a EnvGcGone,
+    residue: &'a EnvGcResidue,
 }
 
 async fn run_pass_on_board(board_name: &str, pass: &Pass<'_>) -> EnvGcOutcome {
@@ -480,6 +482,7 @@ async fn run_pass_on_board_with(
         board: pass.board.as_ref(),
         task_dreams: dreams,
         gone: pass.gone,
+        residue: pass.residue,
     };
     sweep_envs(&ctx, policy(pass.now, pass.observe))
         .await
@@ -500,6 +503,7 @@ async fn run(
     observe: bool,
 ) -> EnvGcOutcome {
     let gone = EnvGcGone::default();
+    let residue = EnvGcResidue::default();
     run_pass(&Pass {
         tasks,
         gw,
@@ -507,6 +511,7 @@ async fn run(
         now,
         observe,
         gone: &gone,
+        residue: &residue,
     })
     .await
 }
@@ -540,6 +545,46 @@ async fn mature_done_row_dispatches_sweep_and_is_swept() {
         ["ses_gc_1"],
         "bootstrap-сессия гасится в конце прохода"
     );
+}
+
+#[tokio::test]
+async fn untracked_verdict_counts_separately_and_marks_gone() {
+    // #2359 NFT-3: отдельный глагол — swept не растёт, строка помечена
+    // gone и снята с остатков.
+    let gw = fake(Vec::new());
+    verdict_default(&gw, "UNTRACKED");
+    let tasks = [done_closed(2359, THREE_DAYS, NOW)];
+    let out = run(&tasks, &gw, &FakeBoard::all_done(), NOW, false).await;
+    assert_eq!(out.untracked, 1);
+    assert_eq!(out.swept, 0);
+    assert_eq!(out.residue, 0);
+}
+
+#[tokio::test]
+async fn dirty_residue_repeats_count_across_passes() {
+    // #2359 срез 2: DIRTY не помечает gone — строка возвращается каждый
+    // проход; первый эпизод даёт residue=1/repeats=0, второй — repeats=1
+    // в completed-сводке того же процесса.
+    let gw = fake(Vec::new());
+    verdict_default(&gw, "DIRTY");
+    let tasks = [done_closed(2359, THREE_DAYS, NOW)];
+    let board = FakeBoard::all_done();
+    let gone = EnvGcGone::default();
+    let residue = EnvGcResidue::default();
+    let pass = Pass {
+        tasks: &tasks,
+        gw: &gw,
+        board: &board,
+        now: NOW,
+        observe: false,
+        gone: &gone,
+        residue: &residue,
+    };
+    let first = run_pass(&pass).await;
+    assert_eq!(first.dirty, 1);
+    assert_eq!((first.residue, first.residue_repeats), (1, 0));
+    let second = run_pass(&pass).await;
+    assert_eq!((second.residue, second.residue_repeats), (1, 1));
 }
 
 #[tokio::test]
@@ -670,6 +715,7 @@ async fn absent_rows_do_not_starve_next_batch() {
 
     // Act
     let gone = EnvGcGone::default();
+    let residue = EnvGcResidue::default();
     let board = FakeBoard::all_done();
     let pass = Pass {
         tasks: &tasks,
@@ -678,6 +724,7 @@ async fn absent_rows_do_not_starve_next_batch() {
         now: NOW,
         observe: false,
         gone: &gone,
+        residue: &residue,
     };
     let first = run_pass(&pass).await;
     assert_eq!(first.absent, ENV_GC_BATCH_CAP);
@@ -744,6 +791,7 @@ async fn non_terminal_outcomes_are_retried_on_next_pass() {
         outcome.configure(&gw);
         let tasks = [done_closed(55, THREE_DAYS, NOW)];
         let gone = EnvGcGone::default();
+        let residue = EnvGcResidue::default();
         let board = FakeBoard::all_done();
         let pass = Pass {
             tasks: &tasks,
@@ -752,6 +800,7 @@ async fn non_terminal_outcomes_are_retried_on_next_pass() {
             now: NOW,
             observe: false,
             gone: &gone,
+            residue: &residue,
         };
 
         let first = run_pass(&pass).await;
@@ -782,6 +831,7 @@ async fn swept_rows_are_excluded_from_next_batch() {
     verdict_default(&gw, "SWEPT");
     let tasks = [done_closed(88, THREE_DAYS, NOW)];
     let gone = EnvGcGone::default();
+    let residue = EnvGcResidue::default();
     let board = FakeBoard::all_done();
     let pass = Pass {
         tasks: &tasks,
@@ -790,6 +840,7 @@ async fn swept_rows_are_excluded_from_next_batch() {
         now: NOW,
         observe: false,
         gone: &gone,
+        residue: &residue,
     };
 
     let first = run_pass(&pass).await;
@@ -808,6 +859,7 @@ async fn row_with_new_closed_at_is_a_candidate_again() {
     let gw = fake(Vec::new());
     verdict_default(&gw, "ABSENT");
     let gone = EnvGcGone::default();
+    let residue = EnvGcResidue::default();
     let board = FakeBoard::all_done();
     let old = done_closed(77, THREE_DAYS, NOW);
     let old_pass = Pass {
@@ -817,6 +869,7 @@ async fn row_with_new_closed_at_is_a_candidate_again() {
         now: NOW,
         observe: false,
         gone: &gone,
+        residue: &residue,
     };
     run_pass(&old_pass).await;
 
@@ -829,6 +882,7 @@ async fn row_with_new_closed_at_is_a_candidate_again() {
         now: NOW,
         observe: false,
         gone: &gone,
+        residue: &residue,
     };
     let out = run_pass(&new_pass).await;
 
@@ -1201,6 +1255,7 @@ async fn gone_mark_is_scoped_to_board() {
     let gw = fake(Vec::new());
     verdict_default(&gw, "SWEPT");
     let gone = EnvGcGone::default();
+    let residue = EnvGcResidue::default();
     let board = FakeBoard::all_done();
 
     let tasks_a = [done_closed(77, THREE_DAYS, NOW)];
@@ -1211,6 +1266,7 @@ async fn gone_mark_is_scoped_to_board() {
         now: NOW,
         observe: false,
         gone: &gone,
+        residue: &residue,
     };
     let first = run_pass_on_board("Задачи uwuwu", &pass_a).await;
     assert_eq!(first.swept, 1);
@@ -1223,6 +1279,7 @@ async fn gone_mark_is_scoped_to_board() {
         now: NOW,
         observe: false,
         gone: &gone,
+        residue: &residue,
     };
     let second = run_pass_on_board("Задачи demo-project", &pass_b).await;
     assert_eq!(
@@ -1245,6 +1302,7 @@ async fn gone_mark_is_scoped_to_row_number() {
     // обе: 77 отсекается, 78 диспатчится и сносится.
     let gw = fake(Vec::new());
     let gone = EnvGcGone::default();
+    let residue = EnvGcResidue::default();
     let board = FakeBoard::all_done();
 
     verdict_on(&gw, "77", "ABSENT");
@@ -1256,6 +1314,7 @@ async fn gone_mark_is_scoped_to_row_number() {
         now: NOW,
         observe: false,
         gone: &gone,
+        residue: &residue,
     };
     let first = run_pass(&pass_first).await;
     assert_eq!(first.absent, 1);
@@ -1272,6 +1331,7 @@ async fn gone_mark_is_scoped_to_row_number() {
         now: NOW,
         observe: false,
         gone: &gone,
+        residue: &residue,
     };
     let second = run_pass(&pass_second).await;
     assert_eq!(second.gone, 1, "отсекается только помеченная строка 77");
@@ -1358,6 +1418,7 @@ async fn run_with_dreams(
     dreams: &dyn TaskDreamerStore,
 ) -> EnvGcOutcome {
     let gone = EnvGcGone::default();
+    let residue = EnvGcResidue::default();
     run_pass_on_board_with(
         "Задачи uwuwu",
         &Pass {
@@ -1367,6 +1428,7 @@ async fn run_with_dreams(
             now,
             observe: false,
             gone: &gone,
+            residue: &residue,
         },
         dreams,
     )
