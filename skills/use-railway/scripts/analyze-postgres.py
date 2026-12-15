@@ -97,8 +97,126 @@ def run_psql_query_safe(service: str, query: str, timeout: int = 60) -> Tuple[in
     return run_ssh_query(service, command, timeout)
 
 
-def build_analysis_query() -> str:
-    """Build a single SQL query that returns all analysis data as JSON."""
+def _column_exists_sql(relname: str, attname: str) -> str:
+    return (
+        "EXISTS (SELECT 1 FROM pg_class c "
+        "JOIN pg_attribute a ON a.attrelid = c.oid "
+        f"WHERE c.relname = '{relname}' AND a.attname = '{attname}' "
+        "AND a.attnum > 0 AND NOT a.attisdropped)"
+    )
+
+
+# Capability probe (Low-1): pg_catalog only — information_schema visibility
+# depends on object ownership and must not decide fragment selection.
+CAPABILITY_PROBE_QUERY = f"""
+SELECT json_build_object(
+    'has_checkpointer', EXISTS (SELECT 1 FROM pg_class WHERE relname = 'pg_stat_checkpointer'),
+    'blk_style', CASE
+        WHEN {_column_exists_sql("pg_stat_statements", "shared_blk_read_time")} THEN 'shared'
+        WHEN {_column_exists_sql("pg_stat_statements", "blk_read_time")} THEN 'plain'
+        ELSE 'none' END,
+    'vacuum_style', CASE
+        WHEN {_column_exists_sql("pg_stat_progress_vacuum", "max_dead_tuple_bytes")} THEN 'bytes'
+        WHEN {_column_exists_sql("pg_stat_progress_vacuum", "max_dead_tuples")} THEN 'tuples'
+        ELSE 'none' END
+)::text;
+"""
+
+
+def _json_from_stdout(stdout: str) -> Any:
+    """Parse the JSON object in ssh stdout, tolerating noise before '{'."""
+    idx = stdout.find("{")
+    if idx < 0:
+        raise ValueError("no JSON object in output")
+    return json.loads(stdout[idx:])
+
+
+def fetch_server_capabilities(service: str, timeout: int = 60) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Probe actual server columns via pg_catalog before building the batch.
+
+    Returns (caps, "") on success. On probe error or empty/incomplete
+    result returns (None, reason) — the caller must surface this as
+    database_query=error instead of guessing fragments (Low-1).
+    """
+    code, stdout, stderr = run_psql_query_safe(service, CAPABILITY_PROBE_QUERY, timeout=timeout)
+    if code != 0 or not stdout or not stdout.strip():
+        detail = (stderr or stdout or "").strip() or "empty probe result"
+        return None, f"capability probe failed: {detail}"
+    try:
+        data = _json_from_stdout(stdout)
+    except (ValueError, json.JSONDecodeError) as e:
+        return None, f"capability probe failed: unparseable probe output: {e}"
+    if not isinstance(data, dict) or not {"has_checkpointer", "blk_style", "vacuum_style"} <= set(data):
+        return None, "capability probe failed: empty or incomplete probe result"
+    return data, ""
+
+
+# Legacy defaults when caps are not probed (direct callers/tests).
+_LEGACY_CAPS = {"has_checkpointer": False, "blk_style": "plain", "vacuum_style": "tuples"}
+
+
+def build_analysis_query(caps: Optional[Dict[str, Any]] = None) -> str:
+    """Build a single SQL query that returns all analysis data as JSON.
+
+    Fragments adapt to the probed server columns (PG 17 renamed
+    blk_read_time -> shared_blk_* and split pg_stat_bgwriter into
+    pg_stat_checkpointer + pg_stat_io). Internal result keys stay the
+    same (normalised in parse_batched_analysis), except progress_vacuum
+    on new-style servers, where dead-tuple counts became byte counts.
+    """
+    caps = caps or _LEGACY_CAPS
+
+    if caps.get("blk_style") == "shared":
+        # Low-2: sum shared+local+temp so the key keeps its pre-17 meaning.
+        blk_read_expr = "(COALESCE(shared_blk_read_time, 0) + COALESCE(local_blk_read_time, 0) + COALESCE(temp_blk_read_time, 0))"
+        blk_write_expr = "(COALESCE(shared_blk_write_time, 0) + COALESCE(local_blk_write_time, 0) + COALESCE(temp_blk_write_time, 0))"
+    elif caps.get("blk_style") == "none":
+        blk_read_expr = "0"
+        blk_write_expr = "0"
+    else:
+        blk_read_expr = "blk_read_time"
+        blk_write_expr = "blk_write_time"
+
+    if caps.get("has_checkpointer"):
+        bgwriter_fragment = """'bgwriter', (
+        SELECT json_build_object(
+            'checkpoints_timed', (SELECT COALESCE(num_timed, 0) FROM pg_stat_checkpointer),
+            'checkpoints_req', (SELECT COALESCE(num_requested, 0) FROM pg_stat_checkpointer),
+            'buffers_checkpoint', (SELECT COALESCE(buffers_written, 0) FROM pg_stat_checkpointer),
+            'buffers_clean', (SELECT COALESCE(buffers_clean, 0) FROM pg_stat_bgwriter),
+            'buffers_backend', (SELECT COALESCE(SUM(writes), 0) FROM pg_stat_io WHERE backend_type = 'client backend' AND context = 'normal' AND object = 'relation'),
+            'buffers_backend_fsync', (SELECT COALESCE(SUM(fsyncs), 0) FROM pg_stat_io WHERE backend_type = 'client backend' AND context = 'normal' AND object = 'relation'),
+            'maxwritten_clean', (SELECT COALESCE(maxwritten_clean, 0) FROM pg_stat_bgwriter),
+            'stats_reset', COALESCE((SELECT stats_reset::text FROM pg_stat_bgwriter), 'never')
+        )
+    ),"""
+    else:
+        bgwriter_fragment = """'bgwriter', (
+        SELECT json_build_object(
+            'checkpoints_timed', checkpoints_timed,
+            'checkpoints_req', checkpoints_req,
+            'buffers_checkpoint', buffers_checkpoint,
+            'buffers_clean', buffers_clean,
+            'buffers_backend', buffers_backend,
+            'buffers_backend_fsync', buffers_backend_fsync,
+            'maxwritten_clean', maxwritten_clean,
+            'stats_reset', COALESCE(stats_reset::text, 'never')
+        )
+        FROM pg_stat_bgwriter
+    ),"""
+
+    if caps.get("vacuum_style") == "bytes":
+        vacuum_dead_fields = """'max_dead_tuple_bytes', p.max_dead_tuple_bytes,
+            'dead_tuple_bytes', p.dead_tuple_bytes,
+            'num_dead_item_ids', p.num_dead_item_ids"""
+    elif caps.get("vacuum_style") == "none":
+        vacuum_dead_fields = """'max_dead_tuple_bytes', 0,
+            'dead_tuple_bytes', 0,
+            'num_dead_item_ids', 0"""
+    else:
+        vacuum_dead_fields = """'max_dead_tuples', p.max_dead_tuples,
+            'num_dead_tuples', p.num_dead_tuples"""
+
     return """
 SELECT json_build_object(
     'connections', (
@@ -355,8 +473,8 @@ SELECT json_build_object(
                 local_blks_read,
                 temp_blks_read,
                 temp_blks_written,
-                ROUND(blk_read_time::numeric, 1) as blk_read_time_ms,
-                ROUND(blk_write_time::numeric, 1) as blk_write_time_ms,
+                ROUND((__BLK_READ_EXPR__)::numeric, 1) as blk_read_time_ms,
+                ROUND((__BLK_WRITE_EXPR__)::numeric, 1) as blk_write_time_ms,
                 wal_records,
                 wal_bytes
             FROM pg_stat_statements s
@@ -446,19 +564,7 @@ SELECT json_build_object(
             FROM pg_stat_replication
         ) t
     ),
-    'bgwriter', (
-        SELECT json_build_object(
-            'checkpoints_timed', checkpoints_timed,
-            'checkpoints_req', checkpoints_req,
-            'buffers_checkpoint', buffers_checkpoint,
-            'buffers_clean', buffers_clean,
-            'buffers_backend', buffers_backend,
-            'buffers_backend_fsync', buffers_backend_fsync,
-            'maxwritten_clean', maxwritten_clean,
-            'stats_reset', COALESCE(stats_reset::text, 'never')
-        )
-        FROM pg_stat_bgwriter
-    ),
+    __BGWRITER_FRAGMENT__
     'invalid_indexes', (
         SELECT COALESCE(json_agg(json_build_object(
             'schema', n.nspname,
@@ -493,8 +599,7 @@ SELECT json_build_object(
             'heap_blks_scanned', p.heap_blks_scanned,
             'heap_blks_vacuumed', p.heap_blks_vacuumed,
             'index_vacuum_count', p.index_vacuum_count,
-            'max_dead_tuples', p.max_dead_tuples,
-            'num_dead_tuples', p.num_dead_tuples
+            __VACUUM_DEAD_FIELDS__
         )), '[]'::json)
         FROM pg_stat_progress_vacuum p
         JOIN pg_database d ON p.datid = d.oid
@@ -511,7 +616,10 @@ SELECT json_build_object(
         )
     )
 )::text;
-"""
+""".replace("__BLK_READ_EXPR__", blk_read_expr).replace(
+        "__BLK_WRITE_EXPR__", blk_write_expr).replace(
+        "__BGWRITER_FRAGMENT__", bgwriter_fragment).replace(
+        "__VACUUM_DEAD_FIELDS__", vacuum_dead_fields)
 
 
 def parse_batched_analysis(data: Dict[str, Any], result: AnalysisResult) -> None:
@@ -871,10 +979,14 @@ def parse_batched_analysis(data: Dict[str, Any], result: AnalysisResult) -> None
             "stats_reset": archiver.get("stats_reset", "never"),
         }
 
-    # Vacuum progress
+    # Vacuum progress. PG 17+ counts dead tuples in bytes, not tuples:
+    # new-style rows carry max_dead_tuple_bytes/dead_tuple_bytes/
+    # num_dead_item_ids instead of max_dead_tuples/num_dead_tuples, and
+    # the result keys follow the server style actually returned.
     progress_vac = data.get("progress_vacuum", [])
-    result.progress_vacuum = [
-        {
+    result.progress_vacuum = []
+    for t in progress_vac:
+        entry = {
             "pid": t.get("pid"),
             "datname": t.get("datname"),
             "relname": t.get("relname"),
@@ -883,11 +995,15 @@ def parse_batched_analysis(data: Dict[str, Any], result: AnalysisResult) -> None
             "heap_blks_scanned": t.get("heap_blks_scanned", 0),
             "heap_blks_vacuumed": t.get("heap_blks_vacuumed", 0),
             "index_vacuum_count": t.get("index_vacuum_count", 0),
-            "max_dead_tuples": t.get("max_dead_tuples", 0),
-            "num_dead_tuples": t.get("num_dead_tuples", 0),
         }
-        for t in progress_vac
-    ]
+        if "max_dead_tuple_bytes" in t or "dead_tuple_bytes" in t or "num_dead_item_ids" in t:
+            entry["max_dead_tuple_bytes"] = t.get("max_dead_tuple_bytes", 0)
+            entry["dead_tuple_bytes"] = t.get("dead_tuple_bytes", 0)
+            entry["num_dead_item_ids"] = t.get("num_dead_item_ids", 0)
+        else:
+            entry["max_dead_tuples"] = t.get("max_dead_tuples", 0)
+            entry["num_dead_tuples"] = t.get("num_dead_tuples", 0)
+        result.progress_vacuum.append(entry)
 
     # SSL connection stats
     ssl = data.get("ssl_stats")
@@ -941,7 +1057,7 @@ def get_disk_usage_from_api(environment_id: str, service_id: str) -> Optional[Di
 
     try:
         result = subprocess.run(
-            [api_script, query, variables],
+            ["bash", api_script, query, variables],
             capture_output=True,
             text=True,
             timeout=30
@@ -962,7 +1078,7 @@ def get_disk_usage_from_api(environment_id: str, service_id: str) -> Optional[Di
                         "used_gb": round(latest, 2),
                         "used": f"{latest:.1f} GB",
                     }
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError, PermissionError):
         pass
 
     return None
@@ -1059,7 +1175,7 @@ def get_cluster_logs(
 
     try:
         result = subprocess.run(
-            [api_script, deployment_query, json.dumps({"environmentId": environment_id})],
+            ["bash", api_script, deployment_query, json.dumps({"environmentId": environment_id})],
             capture_output=True,
             text=True,
             timeout=30
@@ -1099,7 +1215,7 @@ def get_cluster_logs(
             }'''
 
             log_result = subprocess.run(
-                [api_script, log_query, json.dumps({
+                ["bash", api_script, log_query, json.dumps({
                     "deploymentId": deployment_id,
                     "limit": limit
                 })],
@@ -1119,7 +1235,7 @@ def get_cluster_logs(
                         "logs": logs[-limit:],  # Last N logs
                     })
 
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError, PermissionError):
         pass
 
     return cluster_logs
@@ -1148,7 +1264,7 @@ def is_postgres_ha_service(service_id: Optional[str]) -> bool:
 
     try:
         result = subprocess.run(
-            [api_script, query, json.dumps({"id": service_id})],
+            ["bash", api_script, query, json.dumps({"id": service_id})],
             capture_output=True,
             text=True,
             timeout=10
@@ -1159,7 +1275,7 @@ def is_postgres_ha_service(service_id: Optional[str]) -> bool:
         data = json.loads(result.stdout)
         repo = data.get("data", {}).get("service", {}).get("source", {}).get("repo", "")
         return "postgres-ha" in repo.lower() if repo else False
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError, PermissionError):
         return False
 
 
@@ -1249,8 +1365,6 @@ def analyze_postgres(service: str, timeout: int = 300, quiet: bool = False,
     # Run metrics API, database query, and logs in parallel (~17-27s down to ~max of the three)
     progress(3, 4, "Running analysis (metrics, query, logs in parallel)...", quiet)
 
-    analysis_query = build_analysis_query()
-
     # Define parallel tasks
     def task_metrics():
         """Fetch all metrics (disk, CPU, memory) in one API call."""
@@ -1262,6 +1376,10 @@ def analyze_postgres(service: str, timeout: int = 300, quiet: bool = False,
         """Run the batched database analysis query with retry."""
         if not ssh_available:
             return (1, "", f"SSH not available: {ssh_stderr or 'connection failed'}")
+        caps, probe_err = fetch_server_capabilities(service)
+        if probe_err:
+            return (1, "", probe_err)
+        analysis_query = build_analysis_query(caps)
         code, stdout, stderr = run_psql_query_safe(service, analysis_query, timeout=timeout)
         if code != 0:
             # Retry once — SSH sessions can drop mid-query
@@ -1335,10 +1453,10 @@ def analyze_postgres(service: str, timeout: int = 300, quiet: bool = False,
     code, stdout, stderr = db_result
     if code == 0 and stdout:
         try:
-            data = json.loads(stdout.strip())
+            data = _json_from_stdout(stdout)
             parse_batched_analysis(data, result)
             result.collection_status["database_query"] = {"status": "success"}
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, ValueError) as e:
             result.errors.append(f"Failed to parse batched analysis JSON: {e}")
             result.collection_status["database_query"] = {
                 "status": "error",
@@ -1445,46 +1563,37 @@ def generate_recommendations(result: AnalysisResult) -> List[Dict[str, str]]:
             # Fallback: estimate total as ~2x current usage
             system_memory_gb = result.cpu_memory["memory_gb"] * 2  # rough estimate
 
-        # shared_buffers check (should be ~25% of RAM, max ~40%)
+        # shared_buffers check. No fixed % of RAM target on Railway:
+        # billed memory quota includes page cache, so shared_buffers
+        # competes with the OS cache inside the same quota (#2635).
         shared_buffers = mem.get("shared_buffers", {})
         if shared_buffers and shared_buffers.get("mb"):
             sb_mb = shared_buffers["mb"]
+            sb_note = (
+                "Note on Railway billing: the memory quota includes page cache "
+                "(memory.current), so shared_buffers competes with the OS cache "
+                "inside the same quota - do not size it as a fixed % of RAM. "
+                "Size against the working set and cache-hit evidence instead."
+            )
             # Flag if shared_buffers is very low (< 128MB) - likely default
             if sb_mb < 128:
-                # Calculate recommended value based on system memory or default to 1GB
-                rec_sb = "1GB"
-                if system_memory_gb:
-                    rec_sb_mb = int(system_memory_gb * 1024 * 0.25)
-                    rec_sb = f"{rec_sb_mb}MB" if rec_sb_mb < 1024 else f"{round(rec_sb_mb/1024, 1)}GB"
                 recommendations.append({
                     "priority": "immediate",
                     "issue": f"shared_buffers is only {sb_mb}MB (likely default)",
-                    "action": f"Increase shared_buffers to {rec_sb} (25% of RAM)",
+                    "action": "Investigate whether shared_buffers is undersized for the working set before increasing it",
                     "explanation": "shared_buffers is PostgreSQL's main data cache - pages read from disk are stored here. "
                                    f"At {sb_mb}MB, your entire working set cannot fit in memory, forcing repeated disk reads. "
-                                   "The rule of thumb is 25% of total RAM, up to 40% for read-heavy workloads.",
-                    "commands": [
-                        f"ALTER SYSTEM SET shared_buffers = '{rec_sb}';",
-                        "-- Requires database restart to take effect"
-                    ],
-                    "restart_required": True,
+                                   + sb_note,
+                    "restart_required": False,
                 })
             elif sb_mb < 256:
-                rec_sb = "512MB"
-                if system_memory_gb:
-                    rec_sb_mb = int(system_memory_gb * 1024 * 0.25)
-                    rec_sb = f"{rec_sb_mb}MB" if rec_sb_mb < 1024 else f"{round(rec_sb_mb/1024, 1)}GB"
                 recommendations.append({
                     "priority": "short-term",
                     "issue": f"shared_buffers is {sb_mb}MB - may be undersized",
-                    "action": f"Consider increasing shared_buffers to {rec_sb} (25% of RAM)",
+                    "action": "Consider whether the working set warrants a larger shared_buffers, weighed against OS cache",
                     "explanation": "shared_buffers holds cached data pages. A larger buffer pool means more data stays in memory, "
-                                   "reducing disk I/O. Current size may be limiting cache hit ratio.",
-                    "commands": [
-                        f"ALTER SYSTEM SET shared_buffers = '{rec_sb}';",
-                        "-- Requires database restart to take effect"
-                    ],
-                    "restart_required": True,
+                                   "reducing disk I/O. Current size may be limiting cache hit ratio. " + sb_note,
+                    "restart_required": False,
                 })
 
         # effective_cache_size check (should be 50-75% of RAM)
@@ -2304,6 +2413,13 @@ def format_report(result: AnalysisResult) -> str:
     lines.append(f"Type: {result.db_type}")
     lines.append(f"Generated: {result.timestamp}")
     lines.append(f"Status: {result.deployment_status}")
+    db_status = result.collection_status.get("database_query", {})
+    if db_status.get("status") == "error":
+        lines.append(
+            f"PARTIAL REPORT: database query failed - "
+            f"{db_status.get('error', 'unknown error')}"
+        )
+        lines.append("Database sections below are empty or incomplete.")
     lines.append("")
 
     # Collection status table
@@ -2530,7 +2646,7 @@ def format_report(result: AnalysisResult) -> str:
             sb = mem["shared_buffers"]
             mb = sb.get("mb", 0)
             status = "Low" if mb < 128 else "Default" if mb < 256 else "OK"
-            lines.append(f"| shared_buffers | {mb} MB | 25% of RAM | {status} |")
+            lines.append(f"| shared_buffers | {mb} MB | sized to working set (no fixed % on Railway) | {status} |")
 
         if "effective_cache_size" in mem:
             ec = mem["effective_cache_size"]
@@ -2993,6 +3109,10 @@ def main():
     else:
         print(format_report(result))
 
+    # A failed database batch makes the report partial, not successful:
+    # full output is already printed above, exit code says so loudly.
+    if result.collection_status.get("database_query", {}).get("status") == "error":
+        return 1
     return 0
 
 
@@ -3014,18 +3134,24 @@ def run_single_step(args) -> int:
 
     elif args.step == "query":
         print(f"Running analysis query on: {service}", file=sys.stderr)
-        query = build_analysis_query()
+        caps, probe_err = fetch_server_capabilities(service)
+        if probe_err:
+            print(f"Error: {probe_err}")
+            return 1
+        query = build_analysis_query(caps)
         code, stdout, stderr = run_psql_query_safe(service, query, timeout=args.timeout)
         print(f"Exit code: {code}")
         if code == 0 and stdout:
             try:
-                data = json.loads(stdout.strip())
+                data = _json_from_stdout(stdout)
                 print(json.dumps(data, indent=2))
-            except json.JSONDecodeError:
+                return code
+            except (json.JSONDecodeError, ValueError):
                 print(f"Raw output:\n{stdout}")
+                return 1
         else:
             print(f"Error: {stderr or stdout}")
-        return code
+        return code if code != 0 else 1
 
     elif args.step == "logs":
         print(f"Fetching logs for: {service}", file=sys.stderr)
