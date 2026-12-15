@@ -94,7 +94,8 @@ impl PostgresBoard {
             &format!("{{\"comment\":{id}}}"),
         )
         .await?;
-        self.commit_wake(tx).await?;
+        let analys = self.row_is_analys(&tx, number).await;
+        self.commit_wake_analys(tx, analys).await?;
         Ok(PostedComment {
             node_id,
             database_id: Some(id as u64),
@@ -157,7 +158,8 @@ impl PostgresBoard {
             &format!("{{\"status\":\"{name}\"}}"),
         )
         .await?;
-        self.commit_wake(tx).await?;
+        let analys = matches!(status, Status::Analys | Status::ReviewAnalys);
+        self.commit_wake_analys(tx, analys).await?;
         Ok(Repair::Done)
     }
 
@@ -259,7 +261,8 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event_as(&tx, Some(number as i64), actor_kind, None, "restore", "{}").await?;
-        self.commit_wake(tx).await?;
+        let analys = self.row_is_analys(&tx, number).await;
+        self.commit_wake_analys(tx, analys).await?;
         Ok(Repair::Done)
     }
 }
@@ -287,7 +290,8 @@ impl PostgresBoard {
             return Err(not_found(number));
         }
         event(&tx, Some(number as i64), op, "{}").await?;
-        self.commit_wake(tx).await?;
+        let analys = self.row_is_analys(&tx, number).await;
+        self.commit_wake_analys(tx, analys).await?;
         Ok(())
     }
 }

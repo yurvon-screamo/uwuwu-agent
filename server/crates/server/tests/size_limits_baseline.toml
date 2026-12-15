@@ -34,10 +34,10 @@
 "server/crates/server/src/board/fields_goals.rs" = 222
 "server/crates/server/src/board/mod.rs" = 338
 "server/crates/server/src/board/repo.rs" = 230
-"server/crates/server/src/board/repo_read.rs" = 212
-"server/crates/server/src/board/repo_repair.rs" = 293
-"server/crates/server/src/board/repo_write.rs" = 224
-"server/crates/server/src/board/repo_write2.rs" = 238
+"server/crates/server/src/board/repo_read.rs" = 213
+"server/crates/server/src/board/repo_repair.rs" = 297
+"server/crates/server/src/board/repo_write.rs" = 226
+"server/crates/server/src/board/repo_write2.rs" = 241
 "server/crates/server/src/config.rs" = 2106
 "server/crates/server/src/db/mod.rs" = 242
 "server/crates/server/src/diag.rs" = 204
@@ -49,7 +49,7 @@
 "server/crates/server/src/gitea_tests.rs" = 292
 "server/crates/server/src/github/prgate.rs" = 655
 "server/crates/server/src/github/prgate_tests.rs" = 777
-"server/crates/server/src/main.rs" = 1755
+"server/crates/server/src/main.rs" = 1768
 "server/crates/server/src/mockhub.rs" = 2283
 "server/crates/server/src/prgate.rs" = 325
 "server/crates/server/src/quota_tests.rs" = 270
@@ -186,7 +186,7 @@ lines = 603
 file = "server/crates/server/src/board/fields_store.rs"
 name = "store_impl"
 ordinal = 1
-lines = 145
+lines = 146
 
 [[functions]]
 file = "server/crates/server/src/gitea.rs"
@@ -210,7 +210,7 @@ lines = 357
 file = "server/crates/server/src/main.rs"
 name = "tick_loop"
 ordinal = 1
-lines = 129
+lines = 142
 
 [[functions]]
 file = "server/crates/server/src/mockhub.rs"
