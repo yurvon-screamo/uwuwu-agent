@@ -121,11 +121,14 @@ impl PostgresBoard {
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
         let node_id = format!("task-comment-{}", uuid::Uuid::new_v4());
+        // #2605 S3: scoped-актор контура (тик — «tick»), а не литерал
+        // «agent»: без скоупа current_actor() даёт прежний дефолт.
+        let actor_kind = super::current_actor();
         let row = tx
             .query_one(
                 "INSERT INTO task_comments (node_id, number, actor_kind, body) \
-             VALUES ($1, $2, 'agent', $3) RETURNING id",
-                &[&node_id, &(number as i64), &body],
+             VALUES ($1, $2, $3, $4) RETURNING id",
+                &[&node_id, &(number as i64), &actor_kind, &body],
             )
             .await
             .map_err(db::map_err)?;

@@ -276,10 +276,14 @@ impl App {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(actor_label(&c.actor_kind))
-                                    .monospace()
-                                    .size(13.0)
-                                    .color(theme::TEXT),
+                                RichText::new(actor_caption(
+                                    &c.actor_kind,
+                                    c.actor_ref.as_deref(),
+                                    &c.channel_name(),
+                                ))
+                                .monospace()
+                                .size(13.0)
+                                .color(theme::TEXT),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -347,6 +351,27 @@ fn comment_tab_kinds(comments: &[crate::api::CommentRow]) -> Vec<String> {
 /// канал отдельно первым, дальше пары исполнитель+ревьювер по стадиям.
 const TAB_CHANNELS: [&str; 6] = ["user", "analys", "design", "dev", "test", "system"];
 
+/// Подпись автора комментария (#2605): роль — по kind; OAuth —
+/// снимок имени клиента; неразрешённый автор (`agent`/`unknown`)
+/// в парном канале несёт пояс стадии словами вкладок, роль внутри
+/// пары не утверждается. Канал `user` пояса не получает.
+pub(crate) fn actor_caption(kind: &str, actor_ref: Option<&str>, channel: &str) -> String {
+    match kind {
+        "oauth" => actor_ref
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| "Агент".to_string()),
+        "agent" | "unknown" | "" => match channel {
+            "analys" | "design" | "dev" | "test" | "system" => {
+                format!("Агент · {}", tab_label(channel))
+            }
+            _ => "Агент".to_string(),
+        },
+        other => actor_label(other).to_string(),
+    }
+}
+
 /// Подписи вкладок каналов — формулировки макета Stitch.
 pub(crate) fn tab_label(channel: &str) -> &'static str {
     match channel {
@@ -364,10 +389,12 @@ pub(crate) fn tab_label(channel: &str) -> &'static str {
 /// линейной иконкой `icons::actor_icon`, цвет роли сохранён.
 fn actor_tint(kind: &str) -> egui::Color32 {
     match kind {
-        "owner" | "analyst" => theme::SKY,
+        // #2605: ревьюер аналитики — в семью аналитика.
+        "owner" | "analyst" | "analyst-reviewer" => theme::SKY,
         "developer" | "tester" => theme::MINT,
         "design" | "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => theme::LAVENDER,
-        "system" => theme::ERROR,
+        "dreamer" => theme::AMBER,
+        "system" | "tick" => theme::ERROR,
         _ => theme::TEXT_DIM,
     }
 }
@@ -386,6 +413,78 @@ mod tests {
             body: String::new(),
             reply_to: None,
             created_ms: 0,
+        }
+    }
+
+    /// #2605: подписи поименованных ролей не падают в родовое «Агент».
+    #[test]
+    fn actor_labels_name_every_pipeline_role() {
+        use super::super::app::actor_label;
+        assert_eq!(actor_label("analyst-reviewer"), "Ревью аналитики");
+        assert_eq!(actor_label("dreamer"), "Дример");
+        assert_eq!(actor_label("tick"), "Система");
+    }
+
+    /// #2605: OAuth-автор — снимок имени; исторический неразрешённый
+    /// автор в парном канале несёт пояс стадии, в user — нет.
+    #[test]
+    fn actor_caption_oauth_snapshot_and_historical_belt() {
+        use super::actor_caption;
+        assert_eq!(actor_caption("oauth", Some("Grok"), "user"), "Grok");
+        assert_eq!(actor_caption("oauth", None, "user"), "Агент");
+        assert_eq!(actor_caption("agent", None, "analys"), "Агент · Аналитика");
+        assert_eq!(actor_caption("agent", None, "user"), "Агент");
+        assert_eq!(actor_caption("tick", None, "system"), "Система");
+        assert_eq!(
+            actor_caption("analyst-reviewer", None, "analys"),
+            "Ревью аналитики"
+        );
+    }
+
+    /// #2605 (пин тестера): пояс исторического автора — по всем
+    /// парным каналам и всем неразрешённым kind; названный OAuth
+    /// пояса не получает, пустой снимок честно деградирует в «Агент».
+    #[test]
+    fn actor_caption_belt_covers_every_pair_channel() {
+        use super::actor_caption;
+        for (channel, belt) in [
+            ("analys", "Агент · Аналитика"),
+            ("design", "Агент · Системный дизайн"),
+            ("dev", "Агент · Разработка"),
+            ("test", "Агент · Тестирование"),
+            ("system", "Агент · Система"),
+        ] {
+            assert_eq!(actor_caption("agent", None, channel), belt, "{channel}");
+            assert_eq!(actor_caption("unknown", None, channel), belt, "{channel}");
+            assert_eq!(actor_caption("", None, channel), belt, "{channel}");
+        }
+        assert_eq!(actor_caption("oauth", Some("Grok"), "analys"), "Grok");
+        assert_eq!(actor_caption("oauth", Some("  "), "dev"), "Агент");
+        assert_eq!(actor_caption("oauth", Some(""), "user"), "Агент");
+        assert_eq!(actor_caption("dreamer", None, "analys"), "Дример");
+    }
+
+    /// #2605 Low-2 ревью плана: полнота таблицы подписей пинится по
+    /// канону domain — каждый агент и слот обязан иметь свою подпись,
+    /// иначе новый kind молча станет «Агентом».
+    #[test]
+    fn every_canon_kind_has_own_label() {
+        use super::super::app::actor_label;
+        for a in uwuwu_domain::Agent::ALL {
+            assert_ne!(
+                actor_label(a.name()),
+                "Агент",
+                "kind {} без подписи в UI",
+                a.name()
+            );
+        }
+        for s in uwuwu_domain::Slot::ALL {
+            assert_ne!(
+                actor_label(s.actor_kind()),
+                "Агент",
+                "kind {} без подписи в UI",
+                s.actor_kind()
+            );
         }
     }
 

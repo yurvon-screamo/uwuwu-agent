@@ -16,6 +16,23 @@ fn card_comments_channels_snapshot() {
     run_snapshot_by_id("card-comments");
 }
 
+/// #2605: подписи авторов по каналам — OAuth-снимок, пара аналитики
+/// с историческим поясом и системный tick.
+#[test]
+fn card_authors_user_snapshot() {
+    run_snapshot_by_id("card-authors-user");
+}
+
+#[test]
+fn card_authors_analys_snapshot() {
+    run_snapshot_by_id("card-authors-analys");
+}
+
+#[test]
+fn card_authors_system_snapshot() {
+    run_snapshot_by_id("card-authors-system");
+}
+
 #[test]
 fn card_mobile_snapshot() {
     run_snapshot_by_id("card-mobile");

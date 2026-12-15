@@ -86,6 +86,7 @@ async fn boundary_compacts_and_delivers_verdict_to_same_session() {
     let comments = vec![
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "old".into(),
             created_ms: 1000,
@@ -94,6 +95,7 @@ async fn boundary_compacts_and_delivers_verdict_to_same_session() {
         },
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "verdict".into(),
             created_ms: 3000,
@@ -205,6 +207,7 @@ async fn admitted_retry_delivers_verdict_without_second_compact() {
     state.set_dev_boundary("B", 75, Some((1, true)));
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -245,6 +248,7 @@ async fn admission_give_up_posts_without_duplicating_verdict() {
     state.set_dev_boundary("B", 73, Some((2, false)));
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -427,6 +431,7 @@ async fn post_failure_keeps_record_at_limit_and_retries_only_post() {
     sessions.idle_reply = true;
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -594,6 +599,7 @@ async fn approve_after_pause_marks_boundary_without_adjacent_phase() {
     sessions.activity_ms = Some(5000);
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -637,6 +643,7 @@ async fn plan_reviewer_activity_at_verdict_time_marks_boundary() {
     sessions.activity_ms = Some(3000);
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -678,6 +685,7 @@ async fn assert_no_boundary_compaction(number: u64, prev: Status, with_verdict: 
     sessions.activity_ms = Some(5000);
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -729,6 +737,7 @@ async fn needs_attention_return_delivers_prompt_without_compaction() {
     let comments = vec![
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "old".into(),
             created_ms: 1000,
@@ -737,6 +746,7 @@ async fn needs_attention_return_delivers_prompt_without_compaction() {
         },
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "owner".into(),
             created_ms: 3000,
@@ -947,6 +957,7 @@ async fn resume_give_up_at_limit_posts_fallback_and_clears_record() {
     let comments = vec![
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "old".into(),
             created_ms: 1000,
@@ -955,6 +966,7 @@ async fn resume_give_up_at_limit_posts_fallback_and_clears_record() {
         },
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "owner".into(),
             created_ms: 3000,
@@ -1134,6 +1146,7 @@ async fn result_review_approve_after_pause_does_not_compact_dev() {
     sessions.activity_ms = Some(5000);
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -1280,6 +1293,7 @@ async fn unreadable_reviewer_probe_does_not_compact_dev() {
         .push("ses_result".into());
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -1336,6 +1350,7 @@ async fn stale_plan_reviewer_does_not_compact_dev() {
     sessions.activity_ms = Some(1000);
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -1366,6 +1381,7 @@ async fn tail_read_failure_keeps_record_at_limit_and_posts_next_tick() {
     sessions.idle_reply = true;
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -1418,6 +1434,7 @@ async fn admitted_give_up_post_carries_verdict_and_plan_reference() {
     state.set_dev_boundary("B", 94, Some((3, true)));
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -1505,6 +1522,7 @@ async fn agent_pin_failure_keeps_record_and_sends_no_prompt() {
     sessions.agent_pin_fails.store(true, Ordering::SeqCst);
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -1550,6 +1568,7 @@ async fn running_compaction_blocks_second_admission() {
     sessions.compaction_ms.lock().unwrap().replace(1000);
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "verdict".into(),
         created_ms: 3000,
@@ -1619,6 +1638,7 @@ async fn boundary_prompt_advances_seen_cursor() {
     let comments = vec![
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "old".into(),
             created_ms: 1000,
@@ -1627,6 +1647,7 @@ async fn boundary_prompt_advances_seen_cursor() {
         },
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "verdict".into(),
             created_ms: 3000,
@@ -1667,6 +1688,7 @@ async fn boundary_prompt_carries_whole_tail_after_dev_seen() {
     let comments = vec![
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "old".into(),
             created_ms: 1000,
@@ -1675,6 +1697,7 @@ async fn boundary_prompt_carries_whole_tail_after_dev_seen() {
         },
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "first".into(),
             created_ms: 2000,
@@ -1683,6 +1706,7 @@ async fn boundary_prompt_carries_whole_tail_after_dev_seen() {
         },
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "second".into(),
             created_ms: 3000,

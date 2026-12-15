@@ -175,6 +175,7 @@ pub(super) fn review_window_comments() -> Vec<CommentRef> {
     vec![
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "old-seen".into(),
             created_ms: 1000,
@@ -183,6 +184,7 @@ pub(super) fn review_window_comments() -> Vec<CommentRef> {
         },
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "verdict".into(),
             created_ms: 3000,
@@ -256,6 +258,7 @@ impl TaskBoardRepo for CommentBoard {
         let id = format!("fakec-{}", c.len() + 1);
         c.push(CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: id.clone(),
             created_ms: 0,

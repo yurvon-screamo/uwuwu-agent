@@ -415,6 +415,8 @@ pub(crate) fn analyst_prompt(project: &str, rows: &[&Task]) -> String {
          (the analyst wave has no slot cell, so the session default cannot resolve the pair);\n\
          owner communication — channel \"user\". Read context with task_get comments_channel:\n\
          \"analys\" for the pair thread and \"user\" for the owner thread.\n\
+         Pass session (echo $OPENCODE_SESSION_ID) in every task_comment — the server\n\
+         stamps the wave role as the comment author (#2605).\n\
          Act per that methodology for every row.\n\
          After an owner reply in chat, fix it verbatim in the body/thread and pass\n\
          owner_answer with the source status when clearing Needs attention."
