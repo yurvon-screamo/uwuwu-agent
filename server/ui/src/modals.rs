@@ -461,6 +461,9 @@ impl App {
         let title = title.as_str();
         let picker_ready =
             self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
+        // #2608: окно есть — причина обязательная: подтверждение
+        // недоступно при пустой причине для всех действий модалки.
+        let reason_ready = !self.reason_modal.reason.trim().is_empty();
         // Мятное подтверждение NA-пикера — «В работу» (S7 #2508);
         // доступное имя отличается от кнопки шапки «В работу».
         let primary_text = if delete {
@@ -536,7 +539,7 @@ impl App {
                         // Пикер без выбранной стадии не подтверждается (#2409);
                         // picker_ready — снимок до отрисовки тела, кнопка
                         // догонит выбранную стадию следующим кадром.
-                        primary_enabled: picker_ready && !attach_busy,
+                        primary_enabled: picker_ready && reason_ready && !attach_busy,
                     },
                     |_| {},
                 );
@@ -552,7 +555,20 @@ impl App {
         match self.reason_modal.action.as_str() {
             "delete" => format!("Удалить задачу #{}", self.reason_modal.number),
             "close" => format!("Закрыть задачу #{}", self.reason_modal.number),
-            a if a.starts_with("status:") => "Причина выхода из Требует внимания".to_string(),
+            a if a.starts_with("status:") => {
+                // Заголовок по исходному статусу карточки (#2608):
+                // UserReview → In Progress — возврат в работу, не NA-выход.
+                let from_review = self
+                    .card
+                    .as_ref()
+                    .filter(|c| c.number == self.reason_modal.number)
+                    .is_some_and(|c| c.status == "Review");
+                if from_review {
+                    "Вернуть в работу".to_string()
+                } else {
+                    "Причина выхода из Требует внимания".to_string()
+                }
+            }
             _ => "Вернуть в работу".to_string(),
         }
     }
