@@ -1244,19 +1244,6 @@ pub fn field_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
 }
 
-/// Кегль подписи поля секрета — дробный, по строке эталона; вне шкалы.
-const SECRET_LABEL_SIZE: f32 = 12.5;
-
-/// Подпись поля модалки секрета: обычный регистр эталона
-/// (`font-label text-label-md` без uppercase, #2551 S6).
-pub fn field_label_plain(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.label(
-        RichText::new(text)
-            .size(SECRET_LABEL_SIZE)
-            .color(theme::TEXT_DIM),
-    )
-}
-
 /// Нативный чекбокс egui с пустой подписью: узел дерева несёт
 /// checked-состояние и имя (#2551-ревью Common), квадрат красится
 /// скоупом в мятный с тёмной галочкой эталона. Подпись рисует

@@ -70,6 +70,9 @@ impl App {
                 count: |n| widgets::plural(n, "устройство", "устройства", "устройств"),
                 chip_zero: true,
                 action: Some(("+ Подключить", "Подключить устройство")),
+                action_always: false,
+                inline_action_mobile: false,
+                action_mobile_hidden: false,
             },
             &devices,
             |ui, rows| {

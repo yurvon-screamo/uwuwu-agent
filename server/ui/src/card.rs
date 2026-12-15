@@ -673,6 +673,7 @@ impl App {
                     eyebrow: None,
                     separator: false,
                     inline_action_mobile: false,
+                    action_mobile_hidden: false,
                 },
             );
             let result_md = if card.result.trim().is_empty() {

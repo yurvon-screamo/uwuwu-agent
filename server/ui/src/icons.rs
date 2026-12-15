@@ -58,7 +58,7 @@ pub fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
 /// Тот же глаз с доступным именем вызывающего (#2551 S6: глаз
 /// внутри поля «Значение» модалки секрета).
 pub fn eye_button_named(ui: &mut egui::Ui, shown: bool, name: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), Sense::click());
     let resp = resp.accessible_name(name);
     resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
     let color = if resp.hovered() {

@@ -270,7 +270,19 @@ impl App {
     }
 
     /// Квадратная «[+]» мобильной шапки (S2 #2508): только на «Доске».
+    /// На вкладке секретов там же компактная «+ Новый» эталона
+    /// secrets_mobile (#2654 S8; из шапки страницы скрыта).
     fn new_task_button_compact(&mut self, ui: &mut egui::Ui) {
+        if self.tab == Tab::Secrets {
+            if Btn::new("+  Новый")
+                .height(28.0)
+                .name("Новый секрет")
+                .show(ui)
+            {
+                self.open_new_secret();
+            }
+            return;
+        }
         if self.tab != Tab::Board {
             return;
         }

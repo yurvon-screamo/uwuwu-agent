@@ -57,6 +57,7 @@ impl App {
                             eyebrow: Some(("◈", "OBJECTIVES // ВЕКТОРЫ РАЗВИТИЯ")),
                             separator: true,
                             inline_action_mobile: true,
+                            action_mobile_hidden: false,
                         },
                     ) {
                         self.goal_modal = GoalModal {
@@ -319,6 +320,7 @@ impl App {
                             eyebrow: Some(("⌘", "CRON // ПЛАНИРОВЩИК ЗАДАЧ")),
                             separator: true,
                             inline_action_mobile: false,
+                            action_mobile_hidden: false,
                         },
                     ) {
                         self.cron_modal = CronModal {

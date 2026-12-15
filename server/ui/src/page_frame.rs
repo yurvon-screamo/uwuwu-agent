@@ -70,6 +70,9 @@ pub struct PageHead<'a> {
     /// ширине (goals_mobile эталона: кнопка справа от «Цели»);
     /// прочие экраны на мобильной держат действие под заголовком.
     pub inline_action_mobile: bool,
+    /// Действие шапки скрыто на мобильной ширине (кнопка живёт
+    /// в мобильном топбаре приложения, #2654 S8).
+    pub action_mobile_hidden: bool,
 }
 
 /// Рисует [`PageHead`]; возвращает клик по действию. На планшете и
@@ -150,11 +153,11 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
                 title_row,
             );
             match head.action {
-                Some((text, name)) => {
+                Some((text, name)) if !head.action_mobile_hidden => {
                     ui.add_space(ACTION_GAP);
                     Btn::new(text).name(name).show(ui)
                 }
-                None => false,
+                _ => false,
             }
         }
     };

@@ -113,6 +113,7 @@ impl App {
                 eyebrow: None,
                 separator: true,
                 inline_action_mobile: false,
+                action_mobile_hidden: false,
             },
         );
     }

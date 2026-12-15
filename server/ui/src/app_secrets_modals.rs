@@ -3,7 +3,7 @@
 //! счётчик `modal_window` равен четырём).
 
 use super::app::{App, SaveKind};
-use crate::fields::{field_plain, text_field_plain, TextFieldCfg};
+use crate::fields::{field, text_field, TextFieldCfg};
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -38,7 +38,7 @@ impl App {
             &mut self.secret_modal.open,
             512.0,
             |ui, _out| {
-                text_field_plain(
+                text_field(
                     ui,
                     TextFieldCfg {
                         label: "Название",
@@ -60,7 +60,7 @@ impl App {
                     );
                     ui.add_space(theme::SPACE_4);
                 }
-                text_field_plain(
+                text_field(
                     ui,
                     TextFieldCfg {
                         label: "Описание",
@@ -98,7 +98,7 @@ impl App {
                 }
                 let show = &mut self.secret_modal.show_value;
                 if !editing || replace {
-                    field_plain(ui, "Значение", |ui, lab| {
+                    field(ui, "Значение", |ui, lab| {
                         // Глаз внутри рамки поля у правого края эталона
                         // (#2551-ревью Common): единая рамка поля, глаз
                         // внутри неё — как поле пароля экрана входа.
@@ -108,6 +108,10 @@ impl App {
                             .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
                             .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_5))
                             .show(ui, |ui| {
+                                // Высота ряда — по глазу (22), рамку дают
+                                // поля: плейсхолдер по центру, не вверху
+                                // поля высотой 1.5× остальных (#2654 S8).
+                                ui.style_mut().spacing.interact_size.y = 22.0;
                                 let w = ui.available_width();
                                 ui.horizontal(|ui| {
                                     ui.add(
@@ -182,10 +186,8 @@ impl App {
             &mut is_open,
             448.0,
             |ui, _out| {
-                ui.vertical_centered(|ui| {
-                    crate::icons::warning_icon(ui, 36.0);
-                });
-                ui.add_space(theme::SPACE_10);
+                // Красного треугольника предупреждения в эталоне
+                // удаления секрета нет (#2654 S8) — только текст.
                 // Текст приглушённый, белое — только имя (#2551 S6).
                 {
                     let mut job = egui::text::LayoutJob::default();

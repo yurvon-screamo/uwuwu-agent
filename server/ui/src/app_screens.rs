@@ -796,6 +796,9 @@ impl App {
                 count: |n| widgets::plural(n, "проект", "проекта", "проектов"),
                 chip_zero: true,
                 action: None,
+                action_always: false,
+                inline_action_mobile: false,
+                action_mobile_hidden: false,
             },
             &projects,
             |ui, rows| {
