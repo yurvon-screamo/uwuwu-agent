@@ -84,13 +84,25 @@ async fn secret_file_mode_transient_get_returns_reservation() {
         1,
         "staged жив под повторный confirm"
     );
-    call(
+    let not_yet = call(
+        &tools,
+        "secret_get",
+        json!({ "project": "origa", "key": "api_token" }),
+    )
+    .await
+    .expect_err("первая попытка ничего не записала");
+    assert!(not_yet.contains("не найден"), "{not_yet}");
+    let done = call(
         &tools,
         "secret_confirm",
         json!({ "id": id, "project": "origa", "key": "api_token" }),
     )
     .await
     .expect("повторный confirm");
+    assert!(
+        done.contains("secret created: secret:origa:api_token"),
+        "{done}"
+    );
     assert!(
         objects.lock().expect("lock").is_empty(),
         "staged удалён после успеха"

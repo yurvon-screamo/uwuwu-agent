@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// `curl` из shell по presigned URL; значение в аргументы не попадает.
 /// `spawn_blocking`: тест на current-thread runtime, блокирующий
 /// `output()` голодал бы фейк бакета на том же потоке.
-pub(crate) async fn agent_put_curl(url: &str, content_type: &str, bytes: &[u8]) {
+async fn agent_put_curl(url: &str, content_type: &str, bytes: &[u8]) {
     let url = url.to_string();
     let content_type = content_type.to_string();
     let bytes = bytes.to_vec();
@@ -30,6 +30,7 @@ pub(crate) async fn agent_put_curl(url: &str, content_type: &str, bytes: &[u8]) 
         let out = std::process::Command::new("curl")
             .args([
                 "-sS",
+                "--fail",
                 "--noproxy",
                 "*",
                 "--max-time",
