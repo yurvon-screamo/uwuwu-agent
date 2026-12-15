@@ -110,7 +110,7 @@ impl PostgresBoard {
     pub(crate) async fn w_close_issue_ext(
         &self,
         number: u64,
-        _not_planned: bool,
+        not_planned: bool,
     ) -> UsecaseResult<()> {
         let mut client = crate::db::checkout(&self.pool, "board.repo_write2")
             .await
@@ -128,7 +128,15 @@ impl PostgresBoard {
         if n == 0 {
             return Err(not_found(number));
         }
-        event(&tx, Some(number as i64), "close", "{}").await?;
+        // Флаг отклонения — в журнале (#2497): закрытие не по
+        // результату обязано быть видно, а не немым событием.
+        event(
+            &tx,
+            Some(number as i64),
+            "close",
+            &format!("{{\"not_planned\":{not_planned}}}"),
+        )
+        .await?;
         self.commit_wake(tx).await?;
         Ok(())
     }

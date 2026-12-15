@@ -3,6 +3,7 @@
 //! Порты прежние; семантика — как у MemoryHub, носитель — SQL.
 
 pub mod attachments;
+pub mod close_guard;
 pub mod comments_channel;
 pub mod fields;
 pub mod fields_device_bindings;

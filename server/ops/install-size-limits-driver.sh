@@ -10,13 +10,14 @@
 set -euo pipefail
 
 root="$(git -C "${1:-.}" rev-parse --show-toplevel)"
-driver="$root/server/ops/size-limits-merge-driver.sh"
-if [ ! -x "$driver" ]; then
-  # Целевой ворктри ещё без драйвера (env от старой ветки) — путь из места
-  # самого установщика (мастер-чекаут), где скрипт уже лежит.
-  driver="$(cd "$(dirname "$0")" && pwd)/size-limits-merge-driver.sh"
-fi
-[ -x "$driver" ] || { echo "install-size-limits-driver: нет исполняемого $driver" >&2; exit 1; }
+# Первичен драйвер из места самого установщика: при спавне task-env зовёт
+# установщик из мастер-чекаута, а git-конфиг общий на все ворктри — путь из
+# эфемерного env стал бы висячим после его сноса (uwuwu#2518). Драйвер
+# целевого дерева — fallback для установщика без собственного драйвера.
+own_driver="$(cd "$(dirname "$0")" && pwd)/size-limits-merge-driver.sh"
+driver="$own_driver"
+[ -x "$driver" ] || driver="$root/server/ops/size-limits-merge-driver.sh"
+[ -x "$driver" ] || { echo "install-size-limits-driver: нет исполняемого $own_driver или $driver" >&2; exit 1; }
 
 case "$driver" in
   *" "*|*'"'*) driver_cmd="\"$driver\" %O %A %B %L %P" ;;

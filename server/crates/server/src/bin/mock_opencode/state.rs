@@ -71,6 +71,11 @@ pub(super) struct Store {
     /// попадает в фазу. Форма фаз от окон не зависит (пин #1254).
     pub(super) turn_stream_ms: u64,
     pub(super) turn_trap_ms: u64,
+    /// Статус записи `uwuwu` в GET /mcp (#2519): дефолт connected
+    /// (env MOCK_MCP_STATUS при старте; пустая строка Store::default —
+    /// тот же connected в хендлере). Переключение посреди сценария —
+    /// контрольный POST /api/mcp/status (прецедент set_compaction_marker).
+    pub(super) mcp_status: Mutex<String>,
 }
 
 pub(super) fn now_ms() -> u64 {

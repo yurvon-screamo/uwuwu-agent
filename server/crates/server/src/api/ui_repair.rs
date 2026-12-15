@@ -101,7 +101,16 @@ pub(crate) async fn close_task(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    match crate::board::scoped_actor("owner", ui.writer.close(n as u64, false)).await {
+    // Причина модалки — часть решения о закрытии (#2497): непустая
+    // причина проводит явное отклонение под гардом молчаливого Done;
+    // комментарий причины пишется прежним путём после закрытия.
+    match crate::board::scoped_actor(
+        "owner",
+        ui.writer
+            .close_with_reason(n as u64, false, b.reason.as_deref()),
+    )
+    .await
+    {
         Ok(()) => {
             let mut body = json!({ "number": n, "status": "Done" });
             let mut comment_id = None;

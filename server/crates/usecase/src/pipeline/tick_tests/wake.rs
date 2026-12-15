@@ -424,6 +424,7 @@ async fn empty_node_id_post_is_not_marked() {
     let board = Arc::new(CloseBoard {
         boards: vec![("B".into(), vec![61])],
         log: Mutex::default(),
+        unreadable: false,
     });
     let state = Arc::new(MemState(Mutex::default()));
     let writer = crate::tasks::write::TaskWriteUseCase {
@@ -795,6 +796,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             live: Mutex::default(),
             busy_ids: Mutex::default(),
             extra: Mutex::default(),
+            create_preflight_fails: AtomicBool::new(false),
             prompt_fails: false,
             prompt_lost: Mutex::default(),
             prompt_lost_all: false,
@@ -898,6 +900,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         live: Mutex::default(),
         busy_ids: Mutex::default(),
         extra: Mutex::default(),
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
@@ -1018,6 +1021,7 @@ async fn multi_comment_tail_delivered_together() {
         live: Mutex::default(),
         busy_ids: Mutex::default(),
         extra: Mutex::default(),
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
@@ -1120,6 +1124,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
         agent_pin_fails: AtomicBool::new(false),
         activity_ms: Some(5000),
         idle_reply: true,
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,

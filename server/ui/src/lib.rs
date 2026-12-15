@@ -1,3 +1,8 @@
+#![cfg_attr(
+    target_arch = "wasm32",
+    deny(clippy::disallowed_types, clippy::disallowed_methods)
+)]
+
 pub mod api;
 pub mod app;
 pub mod app_board;

@@ -255,6 +255,8 @@ jobs:
       - name: cargo clippy (ui native)
         run: cd server/ui && cargo clippy --all-targets -- -D warnings
       - name: cargo clippy (ui wasm)
+        env:
+          CLIPPY_CONF_DIR: clippy-wasm
         run: cd server/ui && cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings
       # Софтверный Vulkan (lavapipe): без адаптера снимковые тесты в CI
       # краснеют, а не скипаются (#2391, S1) — скип без адаптера был

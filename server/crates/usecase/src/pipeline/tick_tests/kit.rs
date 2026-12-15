@@ -322,6 +322,11 @@ pub(super) struct FakeSessions {
     /// хода, непайплайн-агенты) — попадают в список как есть.
     pub(super) extra: Mutex<Vec<crate::ports::SessionInfo>>,
 
+    /// Отказ префлайта MCP на не-bootstrap create (#2519): create
+    /// возвращает McpPreflight до записи спека/спавна (сессия не
+    /// создавалась — симуляция декоратора ветки A).
+    pub(super) create_preflight_fails: AtomicBool,
+
     /// Отказ prompt (сирота спавна #1163).
     pub(super) prompt_fails: bool,
 
@@ -454,6 +459,7 @@ impl FakeSessions {
             idle_reply: false,
             busy_ids: Mutex::default(),
             extra: Mutex::default(),
+            create_preflight_fails: AtomicBool::new(false),
             prompt_fails: false,
             prompt_lost: Mutex::default(),
             prompt_lost_all: false,
@@ -541,6 +547,11 @@ impl FakeSessions {
 #[async_trait]
 impl AgentSessionGateway for FakeSessions {
     async fn create_session(&self, spec: &SessionSpec) -> UsecaseResult<String> {
+        if self.create_preflight_fails.load(Ordering::SeqCst) && !spec.bootstrap {
+            return Err(UsecaseError::McpPreflight(
+                "uwuwu MCP needs_auth (мок префлайта #2519)".into(),
+            ));
+        }
         self.specs.lock().unwrap().push(spec.clone());
         let id = format!("ses_{}", self.spawned.lock().unwrap().len() + 1);
         self.spawned.lock().unwrap().push(id.clone());
