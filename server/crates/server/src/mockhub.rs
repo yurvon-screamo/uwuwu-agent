@@ -1156,6 +1156,40 @@ impl TaskBoardRepo for MemoryHub {
             })
         })
     }
+
+    /// Самая ранняя ревизия тела стенда (#2637): минимум по записанным
+    /// после-образам истории номера; номер без истории в карту не попадает.
+    async fn body_first_edits(
+        &self,
+        _board: &str,
+        numbers: &[u64],
+    ) -> UsecaseResult<std::collections::BTreeMap<u64, u64>> {
+        self.with_state(|state| {
+            let mut out = std::collections::BTreeMap::new();
+            for number in numbers {
+                if let Some(first) = state
+                    .body_history
+                    .get(number)
+                    .and_then(|h| h.iter().map(|e| e.edited_ms).min())
+                {
+                    out.insert(*number, first);
+                }
+            }
+            Ok(out)
+        })
+    }
+}
+
+impl MemoryHub {
+    /// Тестовая фикстура (#2637): строка без записанных ревизий тела —
+    /// носитель null-контракта поля body_first_edit_at.
+    #[cfg(test)]
+    pub(crate) fn clear_body_history_for_test(&self, number: u64) {
+        let _ = self.with_state(|state| {
+            state.body_history.remove(&number);
+            Ok(())
+        });
+    }
 }
 
 /// Запись после-образа в историю мока (#2270) с монотонной synthetic

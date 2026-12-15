@@ -1217,3 +1217,55 @@ async fn filled_upgrade_to_v14_backfills_done_without_date() {
     assert_eq!(row.get::<_, String>("statement"), "Тело done-строки");
     cleanup(pool, dbname, admin).await;
 }
+
+/// #2637: body_first_edits на живом носителе — минимум по id выдачи
+/// истории (не по created_at и не по максимуму), номер без ревизий
+/// отсутствует в карте. Ревизии с расходящимися id/created_at вставляются
+/// напрямую: первая по id несёт более поздний created_at.
+#[tokio::test]
+async fn body_first_edits_picks_earliest_by_id() {
+    let Some((board, pool, dbname, admin)) = pg_board("first-edit").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Первая правка тела 2637",
+            "тело",
+            None,
+        )
+        .await
+        .expect("create");
+    client
+        .execute(
+            "DELETE FROM task_body_revisions WHERE number = $1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("clear revisions");
+    // id меньше у строки с created_at 2026-01-02; минимум по id — она,
+    // хотя по времени раньше строка 2026-01-01 со старшим id.
+    for at in ["2026-01-02 00:00:00+00", "2026-01-01 00:00:00+00"] {
+        client
+            .execute(
+                &format!(
+                    "INSERT INTO task_body_revisions (number, editor, content, created_at) \
+                     VALUES ($1, '', 'тело', '{at}')"
+                ),
+                &[&(n as i64)],
+            )
+            .await
+            .expect("seed revision");
+    }
+    drop(client);
+    let map = board
+        .body_first_edits("Задачи uwuwu", &[n, 4242424242])
+        .await
+        .expect("first edits");
+    // 2026-01-02T00:00:00Z в мс; номер без ревизий в карту не попал.
+    assert_eq!(map.len(), 1, "карта только по номерам с ревизиями: {map:?}");
+    assert_eq!(map.get(&n), Some(&1_767_312_000_000u64), "минимум по id");
+    cleanup(pool, dbname, admin).await;
+}

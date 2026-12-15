@@ -2513,6 +2513,92 @@ async fn task_list_returns_json_rows_with_two_word_status_intact() {
     );
 }
 
+/// #2637: поле body_first_edit_at в строках task_list равно метке
+/// «(earliest recorded)» полной истории той же строки; строка только
+/// с созданием несёт метку создания; строка без записанных ревизий —
+/// null. Создание входит как первая ревизия обоих носителей.
+#[tokio::test]
+async fn task_list_body_first_edit_at_matches_earliest_recorded() {
+    let (tools, memory) = hub();
+    let create = |title: &'static str, body: &'static str| {
+        let tools = tools.clone();
+        async move {
+            let created = call(
+                &tools,
+                "task_create",
+                json!({ "project": "uwuwu", "title": title, "body": body, "direct": true }),
+            )
+            .await
+            .expect("create");
+            class_receipt_number(&created)
+        }
+    };
+    let edited = create("t: first edit stamp", "первая версия").await;
+    for body in ["вторая версия", "третья версия"] {
+        call(
+            &tools,
+            "task_body",
+            json!({ "project": "uwuwu", "number": edited, "body": body }),
+        )
+        .await
+        .expect("replace body");
+    }
+    let fresh = create("t: create only stamp", "единственная версия").await;
+    let bare = create("t: no revisions stamp", "без ревизий").await;
+    memory.clear_body_history_for_test(bare);
+
+    let earliest_stamp = |number: u64| {
+        let tools = tools.clone();
+        async move {
+            let card = call(
+                &tools,
+                "task_get",
+                json!({ "project": "uwuwu", "number": number, "history": true }),
+            )
+            .await
+            .expect("card with history");
+            let line = card
+                .lines()
+                .find(|l| l.contains("(earliest recorded)"))
+                .unwrap_or_else(|| panic!("метка earliest recorded в истории: {card}"));
+            line.split_whitespace()
+                .next()
+                .expect("метка — первый токен")
+                .to_string()
+        }
+    };
+    let edited_stamp = earliest_stamp(edited).await;
+    let fresh_stamp = earliest_stamp(fresh).await;
+
+    let list = call(&tools, "task_list", json!({ "project": "uwuwu" }))
+        .await
+        .expect("list");
+    let rows: Value = serde_json::from_str(&list).expect("ответ — JSON-массив");
+    let by_number = |n: u64| {
+        rows.as_array()
+            .expect("массив")
+            .iter()
+            .find(|r| r["number"] == json!(n))
+            .unwrap_or_else(|| panic!("строка #{n} в списке: {rows}"))
+            .clone()
+    };
+    assert_eq!(
+        by_number(edited)["body_first_edit_at"],
+        json!(edited_stamp),
+        "поле равно метке «(earliest recorded)» той же строки"
+    );
+    assert_eq!(
+        by_number(fresh)["body_first_edit_at"],
+        json!(fresh_stamp),
+        "только создание — метка создания (первой ревизии), не null"
+    );
+    assert_eq!(
+        by_number(bare)["body_first_edit_at"],
+        Value::Null,
+        "нет записанных ревизий — null по контракту дескриптора"
+    );
+}
+
 /// #1604 (срез 1): «доска пуста» программно отличима от «ответ не читается» —
 /// пустая доска отдаёт JSON `[]`; отказ чтения идёт isError-конвертом и
 /// бросается в скрипте (вне этой поверхности).
