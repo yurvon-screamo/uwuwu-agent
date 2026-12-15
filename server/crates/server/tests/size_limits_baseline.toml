@@ -5,7 +5,7 @@
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
-"server/crates/domain/src/status_tests.rs" = 571
+"server/crates/domain/src/status_tests.rs" = 602
 "server/crates/domain/src/task.rs" = 1427
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 589

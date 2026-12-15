@@ -499,6 +499,37 @@ fn primary_action_table() {
     );
     assert_eq!(S::primary_action(S::Done, false, f, None), None);
     assert_eq!(S::primary_action(S::Deleted, false, f, None), None);
+    // Инвариант (#2608 tester): залитая GoTo-цель обязана быть
+    // разрешена судьёй перехода при тех же классах — для всех
+    // комбинаций from × direct × depth × prev.
+    for from in S::ALL {
+        for direct in [false, true] {
+            for depth in [Depth::Full, Depth::Lite, Depth::Fast] {
+                for prev in [
+                    None,
+                    Some(S::Design),
+                    Some(S::ReviewPlan),
+                    Some(S::UserReview),
+                ] {
+                    if let Some(P::GoTo(to)) = S::primary_action(from, direct, depth, prev) {
+                        assert!(
+                            S::can_transition_with(from, to, direct, depth)
+                                || (from == S::NeedsAttention
+                                    && S::can_transition_with_answer(
+                                        from,
+                                        to,
+                                        direct,
+                                        depth,
+                                        Some("ответ"),
+                                        prev,
+                                    )),
+                            "залитая цель запрещена судьёй: {from:?} → {to:?} direct={direct} depth={depth:?} prev={prev:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -76,7 +76,15 @@ impl Status {
                 }
             }
             S::Wait => go(S::Todo),
-            S::Design => go(S::ReviewPlan),
+            // Вход в ReviewPlan при Direct/Fast запрещён судьёй — для
+            // таких классов из Design доступна только InProgress (#2608).
+            S::Design => {
+                if direct || depth == Depth::Fast {
+                    go(S::InProgress)
+                } else {
+                    go(S::ReviewPlan)
+                }
+            }
             S::ReviewPlan => go(S::InProgress),
             S::InProgress => {
                 if direct || depth.is_short() {
