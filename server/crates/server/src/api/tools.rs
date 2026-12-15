@@ -3341,12 +3341,14 @@ mod tests {
         // PR-CI не видит: добавление secret_confirm (#2621) подняло
         // каталог до 36 и красный всплыл только на master-push.
         // Юнит-пин обязан держать значение стенда равным поверхности.
+        // Берём последнее вхождение литерала: assert — последний
+        // носитель, комментарии о пине обычно раньше него (Low #2643).
         let stand_path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcp_2270_stand_e2e.rs");
         let stand_src = std::fs::read_to_string(stand_path)
             .unwrap_or_else(|e| panic!("стенд-тест каталога читается ({stand_path}): {e}"));
         let pin_tail = stand_src
-            .split("tools.len(), ")
-            .nth(1)
+            .rsplit("tools.len(), ")
+            .next()
             .expect("пин счётчика каталога в стенде");
         let stand_len: usize = pin_tail
             .chars()
