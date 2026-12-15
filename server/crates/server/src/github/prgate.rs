@@ -97,6 +97,32 @@ fn probe_outcome(
     }
 }
 
+/// Чистая классификация отказа merge-API (#2631): HTTP 405 с сообщением
+/// «Merge already in progress» в теле — гонка уже идущего мержа,
+/// типизированный класс `PrMergeInProgress` (диспозицию решает перепроба
+/// в usecase); прочие отказы — прежний `Pr` с прежним форматом текста
+/// байт-в-байт. Один лишь статус 405 классом не является: прочие 405
+/// обязаны bounce-иться, иначе настоящий отказ при живом Open зависнет
+/// в Review. Сообщение читается из поля `message` JSON-тела; при
+/// не-JSON теле — поиск по сырому телу (fallback как у classify_merge
+/// в gitea.rs).
+fn merge_failure(status: reqwest::StatusCode, number: u64, body: &str) -> UsecaseError {
+    let detail: String = body.chars().take(120).collect();
+    let message = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["message"].as_str().map(str::to_string));
+    let in_progress = message
+        .as_deref()
+        .unwrap_or(body)
+        .contains("Merge already in progress");
+    let text = format!("merge #{number}: HTTP {status}: {detail}");
+    if status.as_u16() == 405 && in_progress {
+        UsecaseError::PrMergeInProgress(text)
+    } else {
+        UsecaseError::Pr(text)
+    }
+}
+
 /// Статусы GET-запросов `base_fresh`, при которых проба целиком
 /// инфраструктурно отказала (#2466, граница варианта 1): 401/403/429/5xx
 /// пробрасываются как PrTransient; прочие не-success (404 и подобные)
@@ -620,10 +646,7 @@ impl GhPrGateway {
         }
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
-            return Err(UsecaseError::Pr(format!(
-                "merge #{number}: HTTP {status}: {}",
-                text.chars().take(120).collect::<String>()
-            )));
+            return Err(merge_failure(status, number, &text));
         }
         let _ = project_repo;
         Ok(())

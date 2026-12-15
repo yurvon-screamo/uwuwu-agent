@@ -471,9 +471,35 @@ async fn automerge_merge_failure_bounces_with_counter() {
 /// Гонка мержа (#2440, инстанс #2425): первая проба — зелёный Open,
 /// merge-API отвечает 405 «already in progress», перепроба видит
 /// `second` — bounce нет, строка остаётся в Review.
+/// Параметризация (#2631): `merge_error` — класс отказа merge-API
+/// (прежний Pr-текст по умолчанию, чтобы пины #2440/#2613/#2439 не
+/// ослабли); `second_error` — отказ самой перепробы.
 struct RaceProbe {
     calls: std::sync::atomic::AtomicUsize,
+    merges: std::sync::atomic::AtomicUsize,
     second: PrState,
+    second_error: Option<UsecaseError>,
+    merge_error: UsecaseError,
+}
+
+const RACE_405_TEXT: &str = "merge #84: HTTP 405 Method Not Allowed: Merge already in progress";
+
+fn race_probe(second: PrState) -> RaceProbe {
+    RaceProbe {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        merges: std::sync::atomic::AtomicUsize::new(0),
+        second,
+        second_error: None,
+        merge_error: UsecaseError::Pr(RACE_405_TEXT.into()),
+    }
+}
+
+/// Та же гонка, но отказ мержа — типизированный класс #2631.
+fn race_probe_class(second: PrState) -> RaceProbe {
+    RaceProbe {
+        merge_error: UsecaseError::PrMergeInProgress(RACE_405_TEXT.into()),
+        ..race_probe(second)
+    }
 }
 
 #[async_trait]
@@ -485,6 +511,11 @@ impl PrGateway for RaceProbe {
         _branch: Option<&str>,
     ) -> crate::error::UsecaseResult<PrProbe> {
         let n = self.calls.fetch_add(1, Ordering::Relaxed);
+        if n > 0 {
+            if let Some(e) = &self.second_error {
+                return Err(e.clone());
+            }
+        }
         let state = if n == 0 {
             PrState::Open {
                 mergeable: true,
@@ -503,9 +534,8 @@ impl PrGateway for RaceProbe {
     }
 
     async fn merge(&self, _repo: &str, _pr: &str) -> crate::error::UsecaseResult<()> {
-        Err(UsecaseError::Pr(
-            "merge #84: HTTP 405 Method Not Allowed: Merge already in progress".into(),
-        ))
+        self.merges.fetch_add(1, Ordering::Relaxed);
+        Err(self.merge_error.clone())
     }
 }
 
@@ -530,10 +560,7 @@ async fn automerge_merge_race_already_merged_no_bounce() {
     let u = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions)),
-        prs: Arc::new(RaceProbe {
-            calls: std::sync::atomic::AtomicUsize::new(0),
-            second: PrState::Merged,
-        }),
+        prs: Arc::new(race_probe(PrState::Merged)),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
@@ -558,12 +585,9 @@ async fn automerge_merge_race_reprobe_own_closed_bounces() {
     // с головой ветки строки: bounce с исходной причиной отказа мержа.
     let (u, board) = usecase_with_prs(
         115,
-        Arc::new(RaceProbe {
-            calls: std::sync::atomic::AtomicUsize::new(0),
-            second: PrState::Closed {
-                head_ref: Some("work/task-115".into()),
-            },
-        }),
+        Arc::new(race_probe(PrState::Closed {
+            head_ref: Some("work/task-115".into()),
+        })),
     );
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -588,12 +612,9 @@ async fn automerge_merge_race_reprobe_foreign_closed_terminal() {
     // терминально без bounce, один эпизодный комментарий.
     let (u, board) = usecase_with_prs(
         116,
-        Arc::new(RaceProbe {
-            calls: std::sync::atomic::AtomicUsize::new(0),
-            second: PrState::Closed {
-                head_ref: Some("work/task-409".into()),
-            },
-        }),
+        Arc::new(race_probe(PrState::Closed {
+            head_ref: Some("work/task-409".into()),
+        })),
     );
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -611,6 +632,147 @@ async fn automerge_merge_race_reprobe_foreign_closed_terminal() {
             && l.contains("work/task-409")
             && l.contains("work/task-116")),
         "комментарий называет голову PR и ветку строки: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_merge_race_reprobe_open_no_bounce() {
+    // #2631 (инстанс #2359): класс already-in-progress + перепроба ещё
+    // видит PR открытым — строка остаётся в Review без bounce, без
+    // второго merge-вызова в тике, один эпизодный след на эпизод;
+    // следующим тиком мерж предлагается снова.
+    let green_open = PrState::Open {
+        mergeable: true,
+        ci_green: true,
+        ci_verified: true,
+        base_fresh: true,
+    };
+    let probe = Arc::new(race_probe_class(green_open.clone()));
+    let prs: Arc<dyn PrGateway> = probe.clone();
+    let (u, board) = usecase_with_prs(117, prs);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 0,
+        "класс + перепроба Open — ожидание без bounce (#2631)"
+    );
+    assert_eq!(out.automerge_accepted, 0, "мерж не наш — не accepted");
+    assert_eq!(
+        probe.merges.load(Ordering::Relaxed),
+        1,
+        "второго merge-вызова в тике нет"
+    );
+    assert_eq!(comment_posts(&board, 117), 1, "один след на эпизод");
+    {
+        let log = board.log.lock().unwrap();
+        assert!(
+            !log.iter().any(|l| l.contains("status#117")),
+            "строка остаётся в Review: {log:?}"
+        );
+        assert!(
+            log.iter()
+                .any(|l| l.starts_with("comment#117=")
+                    && l.contains("https://github.com/a/c/pull/84")),
+            "след называет PR: {log:?}"
+        );
+    }
+    // Следующий тик: мерж предлагается снова, эпизод тот же — молчим.
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_bounced, 0);
+    assert_eq!(
+        probe.merges.load(Ordering::Relaxed),
+        2,
+        "следующим тиком мерж предлагается снова"
+    );
+    assert_eq!(
+        comment_posts(&board, 117),
+        1,
+        "второй тик эпизода коммента не добавляет"
+    );
+}
+
+#[tokio::test]
+async fn automerge_merge_race_reprobe_transient_no_bounce() {
+    // #2631, граница 3 плана (прецедент #2466): класс already-in-progress
+    // + перепроба отказала PrTransient — состояние PR неизвестно,
+    // ожидание без bounce, один эпизодный след.
+    let probe = Arc::new(RaceProbe {
+        second_error: Some(UsecaseError::PrTransient(
+            "probe pulls/84: HTTP 401 Unauthorized".into(),
+        )),
+        ..race_probe_class(PrState::Pending)
+    });
+    let prs: Arc<dyn PrGateway> = probe.clone();
+    let (u, board) = usecase_with_prs(120, prs);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 0,
+        "класс + transient-перепроба — не bounce (#2631)"
+    );
+    assert_eq!(comment_posts(&board, 120), 1, "один след на эпизод");
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("status#120")),
+        "строка остаётся в Review: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_merge_race_class_reprobe_own_closed_bounces() {
+    // #2631, таблица диспозиции: класс + перепроба Closed с головой
+    // ветки строки — bounce с исходной причиной мержа, как прочие руки.
+    let (u, board) = usecase_with_prs(
+        118,
+        Arc::new(race_probe_class(PrState::Closed {
+            head_ref: Some("work/task-118".into()),
+        })),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 1,
+        "класс + своя голова Closed — bounce (#2631)"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.contains("status#118=InProgress")),
+        "строка отбита в работу: {log:?}"
+    );
+    assert!(
+        log.iter().any(|l| l.starts_with("comment#118=")
+            && l.contains("merge failed: pr: merge #84: HTTP 405")),
+        "исходная причина отказа мержа (Display класса = прежний Pr): {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_merge_failure_reprobe_open_bounces() {
+    // #2631, страж среза 4: обычный Pr-отказ мержа + перепроба Open —
+    // bounce с причиной. Мутация «no-bounce на Open для любого Err»
+    // обязана краснить именно этот тест: настоящий отказ при живом Open
+    // иначе зависнет в Review навсегда.
+    let green_open = PrState::Open {
+        mergeable: true,
+        ci_green: true,
+        ci_verified: true,
+        base_fresh: true,
+    };
+    let probe = Arc::new(race_probe(green_open));
+    let prs: Arc<dyn PrGateway> = probe.clone();
+    let (u, board) = usecase_with_prs(119, prs);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 1,
+        "обычный отказ мержа + Open — bounce (#2631 страж)"
+    );
+    assert_eq!(probe.merges.load(Ordering::Relaxed), 1);
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.contains("status#119=InProgress")),
+        "строка отбита в работу: {log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("comment#119=") && l.contains("merge failed")),
+        "причина отказа мержа в bounce: {log:?}"
     );
 }
 
@@ -685,13 +847,10 @@ async fn automerge_merge_race_reprobe_deferred_no_bounce() {
     // #2439: перепроба гонки мержа Deferred — как Pending, не bounce.
     let (u, board) = usecase_with_prs(
         91,
-        Arc::new(RaceProbe {
-            calls: std::sync::atomic::AtomicUsize::new(0),
-            second: PrState::Deferred {
-                reset_epoch: None,
-                retry_after_secs: Some(300),
-            },
-        }),
+        Arc::new(race_probe(PrState::Deferred {
+            reset_epoch: None,
+            retry_after_secs: Some(300),
+        })),
     );
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.automerge_bounced, 0, "гонка + Deferred — не bounce");
@@ -707,10 +866,7 @@ async fn automerge_cached_merge_race_reprobe_is_fresh() {
     // #2439 Common-1: сквозь CachedPrGateway перепроба #2440 после
     // отказа мержа обязана дойти до фейка (Merged), а не получить
     // до-мержевый кэш Open — иначе bounce по ложному «merge failed».
-    let inner = Arc::new(RaceProbe {
-        calls: std::sync::atomic::AtomicUsize::new(0),
-        second: PrState::Merged,
-    });
+    let inner = Arc::new(race_probe(PrState::Merged));
     let cached = Arc::new(crate::CachedPrGateway::new(inner));
     let (u, board) = usecase_with_prs(92, cached);
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();

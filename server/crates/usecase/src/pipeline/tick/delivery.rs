@@ -96,6 +96,29 @@ impl TickUseCase {
             .await;
     }
 
+    /// Тело коммента уже идущего мержа (#2631): стабильный текст без
+    /// счётчиков и длительностей — ключ эпизода не должен плавать
+    /// между тиками; называет URL PR.
+    pub(crate) fn automerge_merge_in_progress_comment(url: &str) -> String {
+        format!(
+            "автомерж: мерж PR уже идёт в форже — {url}, строка остаётся в Review, мерж будет предложен следующим тиком"
+        )
+    }
+
+    /// Эпизодная публикация уже идущего мержа (#2631): тот же маркер
+    /// и дедуп, что у probe-failure (#2382) и closed-terminal (#2613).
+    pub(crate) async fn report_automerge_merge_in_progress(
+        &self,
+        board: &str,
+        out: &mut TickOutcome,
+        task: &Task,
+        url: &str,
+    ) {
+        let body = Self::automerge_merge_in_progress_comment(url);
+        self.publish_automerge_episode(board, out, task, &body)
+            .await;
+    }
+
     /// Общая эпизодная публикация (#2382): ровно один след на ключ тела.
     pub(crate) async fn publish_automerge_episode(
         &self,
@@ -195,6 +218,14 @@ impl TickUseCase {
                 head_ref.as_deref(),
             )
             .await;
+            return Ok(());
+        }
+        // #2631: мерж уже идёт в форже — эпизодная публикация у
+        // вызывающего; маркер НЕ очищается в Some("") (его ставит
+        // публикация), иначе коммент переопубликовывался бы каждый тик.
+        if let AutomergeOutcome::MergeInProgress { url } = &outcome {
+            self.report_automerge_merge_in_progress(&view.board.board, effects.out, task, url)
+                .await;
             return Ok(());
         }
         // #2382: успешная проба (Ok шлюза любого исхода) закрывает эпизод —

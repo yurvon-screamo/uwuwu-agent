@@ -97,6 +97,58 @@ fn probe_outcome_other_non_2xx_non_404_are_transient_both_templates() {
 }
 
 #[test]
+fn merge_failure_405_already_in_progress_is_typed_class() {
+    // #2631: HTTP 405 + сообщение «Merge already in progress» — класс
+    // PrMergeInProgress с текстом прежнего Pr-формата байт-в-байт
+    // (Display «pr: …»); мутация класса краснит этот тест.
+    use reqwest::StatusCode;
+    let body = r#"{"message":"Merge already in progress","documentation_url":"https://docs.github.com/rest"}"#;
+    let err = merge_failure(StatusCode::METHOD_NOT_ALLOWED, 813, body);
+    assert!(
+        err.is_pr_merge_in_progress(),
+        "ожидался класс гонки мержа, получено {err:?}"
+    );
+    assert_eq!(
+        err,
+        UsecaseError::PrMergeInProgress(format!("merge #813: HTTP 405 Method Not Allowed: {body}"))
+    );
+    assert_eq!(
+        err.to_string(),
+        format!("pr: merge #813: HTTP 405 Method Not Allowed: {body}")
+    );
+}
+
+#[test]
+fn merge_failure_other_statuses_and_messages_stay_plain_pr() {
+    // #2631, граница класса: 405 с иным сообщением, 405 с пустым телом
+    // и 422 с той же фразой — прежний Pr с прежним форматом текста.
+    use reqwest::StatusCode;
+    let other = r#"{"message":"Pull Request is not mergeable"}"#;
+    assert_eq!(
+        merge_failure(StatusCode::METHOD_NOT_ALLOWED, 7, other),
+        UsecaseError::Pr(format!("merge #7: HTTP 405 Method Not Allowed: {other}"))
+    );
+    assert_eq!(
+        merge_failure(StatusCode::METHOD_NOT_ALLOWED, 7, ""),
+        UsecaseError::Pr("merge #7: HTTP 405 Method Not Allowed: ".into())
+    );
+    let in_progress = r#"{"message":"Merge already in progress"}"#;
+    assert_eq!(
+        merge_failure(StatusCode::UNPROCESSABLE_ENTITY, 7, in_progress),
+        UsecaseError::Pr(format!(
+            "merge #7: HTTP 422 Unprocessable Entity: {in_progress}"
+        ))
+    );
+    // Не-JSON тело с фразой: класс по сырому телу (fallback)
+    assert!(merge_failure(
+        StatusCode::METHOD_NOT_ALLOWED,
+        7,
+        "Merge already in progress"
+    )
+    .is_pr_merge_in_progress());
+}
+
+#[test]
 fn base_fresh_transient_statuses_are_infrastructure_only() {
     // #2466: 401/403/429/5xx на GET свежести — transient; прочие
     // не-success (404 и подобные) остаются fail-closed false
