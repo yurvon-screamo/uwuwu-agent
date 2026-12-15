@@ -18,6 +18,7 @@ impl PostgresBoard {
         body: &str,
         channel: CommentChannel,
         actor: Option<&str>,
+        actor_ref: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
         if body.trim().is_empty() {
             return Err(UsecaseError::Board(
@@ -35,12 +36,13 @@ impl PostgresBoard {
             .unwrap_or_else(super::current_actor);
         let row = tx
             .query_one(
-                "INSERT INTO task_comments (node_id, number, actor_kind, channel, body) \
-             VALUES ($1, $2, $3, $4, $5) RETURNING id",
+                "INSERT INTO task_comments (node_id, number, actor_kind, actor_ref, channel, body) \
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
                 &[
                     &node_id,
                     &(number as i64),
                     &actor_kind,
+                    &actor_ref,
                     &channel_name(channel).to_string(),
                     &body,
                 ],
@@ -88,7 +90,7 @@ impl PostgresBoard {
         let total = total_row.get::<_, i64>("n") as usize;
         let rows = client
             .query(
-                "SELECT id, node_id, actor_kind, channel, \
+                "SELECT id, node_id, actor_kind, actor_ref, channel, \
                  (extract(epoch from created_at)*1000)::bigint AS created_at, body \
                  FROM task_comments WHERE number = $1 AND channel = $2 \
                  ORDER BY id DESC LIMIT $3 OFFSET $4",
@@ -100,6 +102,7 @@ impl PostgresBoard {
             .iter()
             .map(|r| CommentRef {
                 actor_kind: r.get("actor_kind"),
+                actor_ref: r.get("actor_ref"),
                 channel: uwuwu_usecase::parse_channel(r.get::<_, String>("channel").as_str()),
                 id: r.get("node_id"),
                 database_id: Some(r.get::<_, i64>("id") as u64),

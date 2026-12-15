@@ -15,6 +15,8 @@ pub mod cron_journal;
 mod crons;
 pub mod docs_delete;
 pub mod docs_grep;
+pub mod docs_ids;
+pub mod docs_insert;
 pub mod docs_write;
 mod error;
 pub mod fm_guard;
@@ -70,6 +72,10 @@ pub use docs_grep::{
     format_report, prefix_matches, BulkDoc, DocsGrepUseCase, GrepError, GrepHit, GrepReport,
     GrepRequest, GrepSnapshot, DEFAULT_TOP, MAX_PATTERN_CHARS, MAX_TOP,
 };
+pub use docs_insert::{
+    apply_insert, doc_hash40, duplicate_message, duplicate_worsening, outcome_of, plan_insert,
+    DuplicateWorsening, IdClass, InsertOutcome, InsertPlan, InsertRefusal,
+};
 pub use docs_write::{DocsWriteError, DocsWriteUseCase, ExpectedSha, WriteOutcome, WriteRequest};
 pub use error::{humanize_retry_secs, UsecaseError, UsecaseResult, ViewError};
 pub use goals::{gist_of, Goal, GoalsRepo, GoalsView};
@@ -90,14 +96,15 @@ pub use pipeline::{
     STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
-    AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentChannel,
-    CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
-    DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
-    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead,
-    MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, PostCheck, PostedComment,
-    PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
-    SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore,
-    TickStateStore, WikiRepo,
+    comment_oauth_author, scoped_comment_oauth_author, AgentSessionGateway, AppendOutcome,
+    AssistantReply, BodyEdit, BodyEdits, Clock, CommentAuthor, CommentChannel, CommentRef,
+    CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute, DeviceRouteSource,
+    DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest, IssueDigest,
+    IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead, MasterCiMark,
+    MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup, PostCheck,
+    PostedComment, PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef,
+    SessionInfo, SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream,
+    TaskDreamerStore, TickStateStore, WikiRepo,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};

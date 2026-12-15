@@ -331,3 +331,116 @@ async fn file_and_folder_twins_coexist_in_listing() {
     );
     cleanup(pool, dbname, admin).await;
 }
+
+/// #2614 (UC-1/NFT-1): два одновременных insert после одного якоря на
+/// живом PG получают разные последовательные ID (множество и уникальность;
+/// физический порядок пары за один якорь контрактом не обещан); явный
+/// дубль-шаблон и append дублем — отказы с неизменным документом.
+#[tokio::test]
+async fn concurrent_insert_row_issues_distinct_ids() {
+    let Some((wiki, pool, dbname, admin)) = pg_wiki("insert").await else {
+        return;
+    };
+    let body = "---\ntitle: Спека\nlastmod: 2026-12-01T00:00:00+09:00\n---\n\n\
+                # Спека\n\n| ID | Рамка |\n|---|---|\n| UC-1 | а |\n";
+    wiki.write_doc(SLUG, body, "seed").await.expect("seed");
+    let other = PostgresWiki::new(pool.clone());
+    let a = wiki.insert_numbered_row(
+        SLUG,
+        "| UC-1 |",
+        uwuwu_usecase::IdClass::Uc,
+        "| {id} | первая |",
+        "ins a",
+        "2026-12-15T00:00:00+09:00",
+    );
+    let b = other.insert_numbered_row(
+        SLUG,
+        "| UC-1 |",
+        uwuwu_usecase::IdClass::Uc,
+        "| {id} | вторая |",
+        "ins b",
+        "2026-12-15T00:00:00+09:00",
+    );
+    let (ra, rb) = tokio::join!(a, b);
+    let mut ids = vec![
+        ra.expect("insert a").issued_id,
+        rb.expect("insert b").issued_id,
+    ];
+    ids.sort();
+    assert_eq!(
+        ids,
+        vec!["UC-2".to_string(), "UC-3".to_string()],
+        "множество ID"
+    );
+    let doc = wiki.read_doc(SLUG).await.expect("read").expect("doc");
+    assert_eq!(doc.matches("| UC-2 |").count(), 1, "{doc}");
+    assert_eq!(doc.matches("| UC-3 |").count(), 1, "{doc}");
+    let err = wiki
+        .insert_numbered_row(
+            SLUG,
+            "| UC-1 |",
+            uwuwu_usecase::IdClass::Uc,
+            "| UC-2 | дубль |",
+            "dup",
+            "2026-12-15T00:00:00+09:00",
+        )
+        .await
+        .expect_err("явный дубль");
+    assert!(err.to_string().contains("id-placeholder"), "{err}");
+    assert_eq!(
+        wiki.read_doc(SLUG).await.expect("read").as_deref(),
+        Some(doc.as_str())
+    );
+    let err = wiki
+        .append_doc(SLUG, "| UC-2 | дубль |", "a", "2026-12-15T00:00:00+09:00")
+        .await
+        .expect_err("append дубль");
+    assert!(err.to_string().contains("duplicate-id"), "{err}");
+    assert_eq!(
+        wiki.read_doc(SLUG).await.expect("read").as_deref(),
+        Some(doc.as_str())
+    );
+    // Plan S5: каждый отказ — без записи ревизии (сид+2 insert = 3).
+    let client = pool.get().await.expect("client");
+    let revs: i64 = client
+        .query_one(
+            "SELECT count(*) FROM wiki_doc_revisions WHERE slug = $1",
+            &[&SLUG],
+        )
+        .await
+        .expect("revisions count")
+        .get(0);
+    assert_eq!(revs, 3, "отказы ревизий не писали");
+    drop(client);
+    cleanup(pool, dbname, admin).await;
+}
+
+/// #2614 (тестер): PG-insert в несуществующий док — громкий отказ
+/// insert-nonexistent, документа не появляется.
+#[tokio::test]
+async fn insert_row_into_missing_doc_refused() {
+    let Some((wiki, pool, dbname, admin)) = pg_wiki("insertabsent").await else {
+        return;
+    };
+    let err = wiki
+        .insert_numbered_row(
+            SLUG,
+            "| UC-1 |",
+            uwuwu_usecase::IdClass::Uc,
+            "| {id} | новая |",
+            "ins",
+            "2026-12-15T00:00:00+09:00",
+        )
+        .await
+        .expect_err("нет дока");
+    assert!(
+        err.to_string().contains("insert-nonexistent"),
+        "ветка PG-адаптера: {err}"
+    );
+    assert_eq!(
+        wiki.read_doc(SLUG).await.expect("read"),
+        None,
+        "док не создался"
+    );
+    cleanup(pool, dbname, admin).await;
+}

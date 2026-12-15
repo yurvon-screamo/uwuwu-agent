@@ -182,6 +182,19 @@ pub trait TaskBoardRepo: Send + Sync {
     ) -> UsecaseResult<PostedComment> {
         self.post_comment(number, body).await
     }
+    /// Опубликовать коммент с разрешённым автором целиком (#2605):
+    /// kind + снимок ссылки. Дефолт несёт только kind прежним портом;
+    /// носители с колонкой `actor_ref` переопределяют.
+    async fn post_comment_authored(
+        &self,
+        number: u64,
+        body: &str,
+        channel: CommentChannel,
+        author: Option<&CommentAuthor>,
+    ) -> UsecaseResult<PostedComment> {
+        self.post_comment_in_channel(number, body, channel, author.map(|a| a.kind.as_str()))
+            .await
+    }
     /// Закрыть issue (Done по канону = closed).
     async fn close_issue(&self, number: u64) -> UsecaseResult<()>;
     /// Хвост комментов задачи (для wakeup: новые против последнего).
@@ -508,6 +521,27 @@ pub trait WikiRepo: Send + Sync {
         now: &str,
     ) -> UsecaseResult<AppendOutcome>;
 
+    /// Атомарная вставка строки таблицы с серверной выдачей глобального
+    /// ID (#2614, UC-1): чтение свежего контента, max по классу и запись
+    /// — под блокировкой строки дока в одной транзакции адаптера, окно
+    /// между чтением агента и записью отсутствует по построению.
+    /// Номер от вызывающего не принимается: шаблон несёт `{id}`.
+    /// Дефолт громкий — адаптер без реализации не выдаёт «успех».
+    async fn insert_numbered_row(
+        &self,
+        slug: &str,
+        anchor: &str,
+        class: crate::docs_insert::IdClass,
+        row_template: &str,
+        message: &str,
+        now: &str,
+    ) -> UsecaseResult<crate::docs_insert::InsertOutcome> {
+        let _ = (anchor, class, row_template, message, now);
+        Err(UsecaseError::Board(format!(
+            "wiki {slug}: insert_numbered_row is not implemented"
+        )))
+    }
+
     /// Удаление файла дока ff-only коммитом; old_blob_sha — снимок живой
     /// версии из квитанции. Несовпадение blob в дереве коммита — явный
     /// RaceRef, без ретрая; файла уже нет — DocAbsentAtRef; дерево
@@ -537,7 +571,55 @@ pub struct CommentRef {
     pub created_ms: u64,
     pub body: String,
     pub actor_kind: String,
+    /// Снимок прикладной ссылки автора (#2605): имя OAuth-клиента
+    /// при kind `oauth`; у ролевых авторов — None.
+    pub actor_ref: Option<String>,
     pub channel: CommentChannel,
+}
+
+/// Автор комментария одним типом (#2605): kind — роль или литерал
+/// `oauth`, `actor_ref` — снимок имени OAuth-клиента на момент
+/// записи (переименование клиента строки не переписывает).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentAuthor {
+    pub kind: String,
+    pub actor_ref: Option<String>,
+}
+
+impl CommentAuthor {
+    pub fn role(kind: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            actor_ref: None,
+        }
+    }
+
+    pub fn oauth(snapshot: impl Into<String>) -> Self {
+        Self {
+            kind: "oauth".to_string(),
+            actor_ref: Some(snapshot.into()),
+        }
+    }
+}
+
+tokio::task_local! {
+    /// Снимок имени OAuth-клиента текущего MCP-вызова (#2605):
+    /// ставит диспетчер /mcp после гейта, читает только резолв
+    /// автора комментария. Никогда не берётся из аргументов тула.
+    pub static COMMENT_OAUTH_AUTHOR: String;
+}
+
+/// Снимок OAuth-автора транспорта текущего вызова, если гейт его дал.
+pub fn comment_oauth_author() -> Option<String> {
+    COMMENT_OAUTH_AUTHOR.try_with(|s| s.clone()).ok()
+}
+
+/// Выполнить будущую работу под OAuth-автором транспорта (#2605).
+pub async fn scoped_comment_oauth_author<Fut: std::future::Future>(
+    name: &str,
+    fut: Fut,
+) -> Fut::Output {
+    COMMENT_OAUTH_AUTHOR.scope(name.to_string(), fut).await
 }
 
 /// Результат публикации коммента (#2270): все три идентичности из
@@ -811,7 +893,7 @@ pub struct SessionInfo {
 }
 
 /// Состояние PR проекта: источник вердиктов автомержа.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrState {
     /// PR не найден ни по ячейке, ни по ветке.
     Missing,
@@ -849,7 +931,14 @@ pub enum PrState {
         base_fresh: bool,
     },
     Merged,
-    Closed,
+    /// PR закрыт без мержа (#2613): `head_ref` — голова PR из тела пробы.
+    /// Демон различает по ней собственный закрытый PR строки (голова ==
+    /// ветка строки → bounce в работу) от целевого закрытого PR в ячейке
+    /// (чужая/неизвестная голова или пустая ветка строки → терминально
+    /// в Review). Веточная проба по построению даёт равенство.
+    Closed {
+        head_ref: Option<String>,
+    },
 }
 
 /// Вердикт пробы вместе с PR, о котором вердикт (#1519): url — конкретная
@@ -1099,6 +1188,16 @@ pub enum DreamerMark {
     UpTo(u64),
     /// Не источник опыта (боты): никогда не дримить.
     Forever,
+}
+
+/// Обратный резолв мастер-роли сессии (#2605): сначала привязка
+/// проекта строки, иначе единственная роль по всем проектам;
+/// две роли на одну сессию — неоднозначность, не угадайка.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MasterRoleLookup {
+    Found(String),
+    Ambiguous,
+    NotFound,
 }
 
 /// Персистентное состояние тика (wakeup-дедуп, дример-инвариант).
@@ -1393,6 +1492,17 @@ pub trait TickStateStore: Send + Sync {
     /// Мастер-привязка роли проекта (#1634, форма роль x проект общая
     /// с #1607): (session, model_raw provider/id[#variant], checkout).
     fn master_binding(&self, role: &str, project: &str) -> Option<(String, String, String)>;
+    /// Роль волны этой сессии обратным поиском по мастер-привязкам
+    /// (#2605): проект строки в приоритете, единственная роль по
+    /// всем проектам — иначе. Дефолт — не найдена (двойки без волн).
+    fn master_role_of_session(&self, _session: &str, _project: Option<&str>) -> MasterRoleLookup {
+        MasterRoleLookup::NotFound
+    }
+    /// Эта сессия — дример-сессия по отдельной привязке источника
+    /// (#2605, Low-3 ревью плана): `dreamer_links` источник→дример.
+    fn is_dreamer_session(&self, _session: &str) -> bool {
+        false
+    }
     fn set_master_binding(
         &self,
         role: &str,

@@ -137,9 +137,16 @@ async fn boot_locked(
             None => snapshot.push((section, vec![(key, json)])),
         }
     }
+    // #2605: реестр своих постов восстанавливается по конвейерным
+    // kind целиком — комментарии несут разрешённую роль, а не только
+    // легаси-«agent»; owner и внешние oauth сюда не входят (их
+    // посты обязаны будить конвейер, а не глушиться как своё эхо).
     let own_rows = client
         .query(
-            "SELECT node_id FROM task_comments WHERE actor_kind = 'agent' \
+            "SELECT node_id FROM task_comments WHERE actor_kind IN \
+             ('agent', 'tick', 'system', 'developer', 'design', 'plan-reviewer', \
+              'code-quality-reviewer', 'tester', 'test-reviewer', 'dreamer', \
+              'analyst', 'analyst-reviewer') \
              AND created_at >= to_timestamp($1::double precision / 1000.0)",
             &[&(own_since_ms as f64)],
         )
