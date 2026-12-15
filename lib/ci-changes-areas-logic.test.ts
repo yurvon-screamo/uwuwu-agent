@@ -135,6 +135,7 @@ describe("ci.yml changes — логика областей исполняетс�
     }
     const oc = runOne("opencode.json", "changed\n", "pull_request")
     expect(oc.rust).toBe("true")
+    expect(oc.plugins).toBe("false")
   })
 
   test("pull_request: skills/rules-qlty → rust=true и scripts=true", () => {
