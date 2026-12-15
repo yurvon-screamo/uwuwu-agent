@@ -6,7 +6,8 @@
 use super::app::{App, DeviceDisconnect, DeviceModal, SaveKind};
 use crate::api::DeviceRow;
 use crate::fields::field;
-use crate::page::{self, PageHead};
+use crate::list_screen::{list_screen, ListHead};
+use crate::page;
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -57,28 +58,27 @@ impl App {
     /// действие показываются по данным: у пустого списка единственная
     /// кнопка живёт в карточке пустого состояния (#2551 S6).
     fn devices_body(&mut self, ui: &mut egui::Ui) {
+        // Шапка и тело — общий каркас экрана-списка: счётчик и действие
+        // показываются по прочитанным данным, у пустого списка кнопка
+        // живёт в карточке пустого состояния (#2551 S6).
         let devices = self.devices.clone();
-        let count = devices
-            .get()
-            .map(|rows| widgets::plural(rows.len(), "устройство", "устройства", "устройств"));
-        let action = devices
-            .get()
-            .filter(|rows| !rows.is_empty())
-            .map(|_| ("+ Подключить", "Подключить устройство"));
-        let connect = page::page_header(
+        let connect = list_screen(
             ui,
-            PageHead {
+            ListHead {
                 title: "Устройства",
                 glitch: true,
-                count_text: count,
-                action,
-                eyebrow: None,
+                count: |n| widgets::plural(n, "устройство", "устройства", "устройств"),
+                action: Some(("+ Подключить", "Подключить устройство")),
+            },
+            &devices,
+            |ui, rows| {
+                if rows.is_empty() {
+                    self.devices_empty(ui);
+                } else {
+                    self.devices_list(ui, rows);
+                }
             },
         );
-        widgets::load_body(ui, &devices, |ui, devices| match devices.is_empty() {
-            true => self.devices_empty(ui),
-            false => self.devices_list(ui, devices),
-        });
         if connect {
             self.open_new_device();
         }

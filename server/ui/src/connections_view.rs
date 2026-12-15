@@ -7,8 +7,9 @@
 use super::app::{App, ConnectionModal, SaveKind};
 use crate::api::ConnectionRow;
 use crate::fields::{field, text_field, TextFieldCfg};
+use crate::list_screen::{list_screen, ListHead};
 use crate::load::Load;
-use crate::page::{self, page_scroll, PageHead};
+use crate::page::page_scroll;
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -136,8 +137,7 @@ impl App {
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
                 page_scroll(ui, "connections-page-scroll", |ui| {
-                    self.connections_header(ui);
-                    self.connections_body(ui);
+                    self.connections_screen(ui);
                 });
             });
     }
@@ -148,26 +148,23 @@ impl App {
     /// действие показываются по данным: у пустого списка кнопка живёт
     /// в карточке пустого состояния (#2551 S6). Заголовок экрана —
     /// «OAuth клиенты» (S11 #2508), без eyebrow.
-    fn connections_header(&mut self, ui: &mut egui::Ui) {
-        let loaded = self.connections.is_done();
-        let count = loaded.then(|| {
-            widgets::plural(
-                self.connections.get().map_or(0, Vec::len),
-                "клиент",
-                "клиента",
-                "клиентов",
-            )
-        });
-        let action = (loaded && !self.connections.get().is_some_and(Vec::is_empty))
-            .then_some(("+  Новый клиент", "＋ OAuth клиент"));
-        let clicked = page::page_header(
+    fn connections_screen(&mut self, ui: &mut egui::Ui) {
+        let connections = self.connections.clone();
+        let clicked = list_screen(
             ui,
-            PageHead {
+            ListHead {
                 title: "OAuth клиенты",
                 glitch: true,
-                count_text: count,
-                action,
-                eyebrow: None,
+                count: |n| widgets::plural(n, "клиент", "клиента", "клиентов"),
+                action: Some(("+  Новый клиент", "＋ OAuth клиент")),
+            },
+            &connections,
+            |ui, rows| {
+                if rows.is_empty() {
+                    self.connections_empty(ui);
+                } else {
+                    self.connections_list(ui, rows);
+                }
             },
         );
         if clicked {
@@ -182,14 +179,6 @@ impl App {
             self.registered_secret = None;
             self.connection_error = None;
         }
-    }
-
-    fn connections_body(&mut self, ui: &mut egui::Ui) {
-        let rows = self.connections.clone();
-        widgets::load_body(ui, &rows, |ui, rows| match rows.is_empty() {
-            true => self.connections_empty(ui),
-            false => self.connections_list(ui, rows),
-        });
     }
 
     fn connections_list(&mut self, ui: &mut egui::Ui, rows: &[ConnectionRow]) {

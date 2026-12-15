@@ -5,8 +5,9 @@
 
 use super::app::{App, Screen};
 use crate::button::Btn;
+use crate::list_screen::{list_screen, ListHead};
 use crate::load::Load;
-use crate::page::{self, PageHead};
+use crate::page;
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -762,28 +763,27 @@ impl App {
             });
     }
 
-    /// Рамка страницы (заголовок, разделитель) не зависит от состояния
-    /// чтения; счётчик — по данным, чтобы загрузка не показывала «0
-    /// проектов».
+    /// Каркас экрана-списка (`list_screen`): рамка страницы не зависит
+    /// от состояния чтения; действия в шапке нет (#2424).
     fn projects_body(&mut self, ui: &mut egui::Ui) {
         let projects = self.projects.clone();
-        let count = projects
-            .get()
-            .map(|rows| widgets::plural(rows.len(), "проект", "проекта", "проектов"));
-        page::page_header(
+        list_screen(
             ui,
-            PageHead {
+            ListHead {
                 title: "Проекты",
                 glitch: true,
-                count_text: count,
+                count: |n| widgets::plural(n, "проект", "проекта", "проектов"),
                 action: None,
-                eyebrow: None,
+            },
+            &projects,
+            |ui, rows| {
+                if rows.is_empty() {
+                    self.projects_empty(ui);
+                } else {
+                    self.projects_list(ui, rows);
+                }
             },
         );
-        widgets::load_body(ui, &projects, |ui, projects| match projects.is_empty() {
-            true => self.projects_empty(ui),
-            false => self.projects_list(ui, projects),
-        });
     }
 
     /// Пустое состояние (#2416): без кнопки создания — модалка и

@@ -5,8 +5,9 @@
 use super::app::{App, Screen, SecretModal};
 use crate::api::SecretRow;
 use crate::app_secrets_rows::SecretAction;
+use crate::list_screen::{list_screen, ListHead};
 use crate::load::Load;
-use crate::page::{self, page_scroll, PageHead};
+use crate::page::page_scroll;
 use crate::widgets;
 
 impl App {
@@ -27,28 +28,25 @@ impl App {
     /// показываются по данным: действие скрыто у пустого списка (кнопка
     /// живёт в карточке пустого состояния, #2551 S6).
     fn secrets_body(&mut self, ui: &mut egui::Ui) {
+        // Шапка и тело — общий каркас экрана-списка (list_screen).
         let secrets = self.secrets.clone();
-        let count = secrets
-            .get()
-            .map(|rows| widgets::plural(rows.len(), "секрет", "секрета", "секретов"));
-        let action = secrets
-            .get()
-            .filter(|rows| !rows.is_empty())
-            .map(|_| ("+ Новый секрет", "Новый секрет"));
-        let create = page::page_header(
+        let create = list_screen(
             ui,
-            PageHead {
+            ListHead {
                 title: "Секреты",
                 glitch: false,
-                count_text: count,
-                action,
-                eyebrow: None,
+                count: |n| widgets::plural(n, "секрет", "секрета", "секретов"),
+                action: Some(("+ Новый секрет", "Новый секрет")),
+            },
+            &secrets,
+            |ui, rows| {
+                if rows.is_empty() {
+                    self.secrets_empty(ui);
+                } else {
+                    self.secrets_list(ui, rows);
+                }
             },
         );
-        widgets::load_body(ui, &secrets, |ui, secrets| match secrets.is_empty() {
-            true => self.secrets_empty(ui),
-            false => self.secrets_list(ui, secrets),
-        });
         if create {
             self.open_new_secret();
         }
