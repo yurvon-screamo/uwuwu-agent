@@ -3878,6 +3878,80 @@ fn return_form_trap_hints_present() {
     }
 }
 
+/// uwuwu#2563: шаблон блочного embed у семейства blob/attachment. Пин
+/// шире разработческого: подстановка фактического URL вместо литерала
+/// `<URL>`, условная bare-ссылка, presigned-оговорка у blob_put,
+/// текстовый путь не-картинок. Снос любой фразы краснит тест.
+#[test]
+fn blob_attachment_embed_template_hints_present() {
+    // Arrange
+    let embed_common = [
+        "![alt](<URL>)",
+        "on its own line",
+        "in place of <URL>",
+        "a bare link only when the image itself is not needed",
+    ];
+    let specific: &[(&str, &[&str])] = &[
+        (
+            "blob_put",
+            &[
+                "A presigned URL with a TTL is never evidence for an image",
+                "evidence is an eternal attachment URL (attachment_put)",
+                "For non-images, the key and link text path stays unchanged",
+            ],
+        ),
+        (
+            "attachment_put",
+            &[
+                "never a bare presigned link with its key as a wall of text",
+                "For non-images the key/URL text path stays",
+            ],
+        ),
+    ];
+    let catalog = super::tools::tool_descriptors();
+    let tools = catalog.as_array().expect("каталог — массив");
+    let embed_family = [
+        "blob_put",
+        "blob_get",
+        "attachment_put",
+        "attachment_confirm",
+        "attachment_get",
+    ];
+
+    // Act + Assert
+    for name in embed_family {
+        let tool = tools
+            .iter()
+            .find(|t| t["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("{name}: нет в tools/list"));
+        let description = tool["description"].as_str().unwrap_or_default();
+        for phrase in embed_common {
+            assert!(
+                description.contains(phrase),
+                "{name}: описание потеряло подсказку {phrase}: {description}"
+            );
+        }
+        assert_eq!(
+            description.matches("![alt](<URL>)").count(),
+            1,
+            "{name}: embed-шаблон ровно один раз: {description}"
+        );
+    }
+    for (name, phrases) in specific {
+        let tool = tools
+            .iter()
+            .find(|t| t["name"].as_str() == Some(*name))
+            .unwrap_or_else(|| panic!("{name}: нет в tools/list"));
+        let description = tool["description"].as_str().unwrap_or_default();
+        for phrase in *phrases {
+            assert!(
+                description.contains(phrase),
+                "{name}: описание потеряло подсказку {phrase}: {description}"
+            );
+        }
+    }
+}
+
 /// Живой диспетчер на мок-хабе: сводка первой строкой и ровно три
 /// табуляции в строке хита (форма возврата #2010, NFT-1).
 #[tokio::test]
