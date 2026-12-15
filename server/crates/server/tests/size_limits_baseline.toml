@@ -29,7 +29,8 @@
 "server/crates/server/src/api/ui_repair_tests.rs" = 744
 "server/crates/server/src/api/ui_write.rs" = 208
 "server/crates/server/src/api/web_ui.rs" = 232
-"server/crates/server/src/bin/mock_opencode/tests.rs" = 258
+"server/crates/server/src/bin/mock_opencode/tail.rs" = 236
+"server/crates/server/src/bin/mock_opencode/tests.rs" = 295
 "server/crates/server/src/board/attachments.rs" = 221
 "server/crates/server/src/board/fields_goals.rs" = 222
 "server/crates/server/src/board/mod.rs" = 338
@@ -42,7 +43,9 @@
 "server/crates/server/src/db/mod.rs" = 242
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 434
-"server/crates/server/src/executor/opencode_tests.rs" = 1334
+"server/crates/server/src/executor/opencode/export.rs" = 288
+"server/crates/server/src/executor/opencode/parse.rs" = 254
+"server/crates/server/src/executor/opencode_tests.rs" = 1620
 "server/crates/server/src/gherr.rs" = 239
 "server/crates/server/src/gherr_tests.rs" = 376
 "server/crates/server/src/gitea.rs" = 303
@@ -151,8 +154,8 @@
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1362
 "server/crates/usecase/src/ports.rs" = 1429
 "server/crates/usecase/src/pr_cache.rs" = 345
-"server/crates/usecase/src/router.rs" = 598
-"server/crates/usecase/src/router_tests.rs" = 765
+"server/crates/usecase/src/router.rs" = 660
+"server/crates/usecase/src/router_tests.rs" = 949
 "server/crates/usecase/src/runtime_values_tests.rs" = 247
 "server/crates/usecase/src/secrets.rs" = 377
 "server/crates/usecase/src/spawn_model_tests.rs" = 593
