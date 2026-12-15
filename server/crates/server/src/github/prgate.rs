@@ -117,6 +117,28 @@ fn pr_head_sha(pr: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Ранние вердикты тела PR вместе с HEAD (#2526, пин проводки среза 1).
+/// Классификатор отдаёт Merged/Closed/Pending (mergeable=null —
+/// GitHub ещё считает, #1232) плюс `head.sha` из того же тела;
+/// возврат `None` означает «нужен полный путь с CI-вердиктом».
+/// HEAD живёт внутри классификатора, а не рядом с возвратами
+/// `probe_pull`, — мутация «Pending-ветка без HEAD» краснит пин
+/// классификатора.
+fn classify_pull_early(pr: &Value) -> Option<(PrState, Option<String>)> {
+    let head_sha = pr_head_sha(pr);
+    if pr["merged"].as_bool() == Some(true) {
+        return Some((PrState::Merged, head_sha));
+    }
+    if pr["state"].as_str() == Some("closed") {
+        return Some((PrState::Closed, head_sha));
+    }
+    // mergeable=null — pending, не ложный конфликт (#1232)
+    pr["mergeable"]
+        .as_bool()
+        .is_none()
+        .then_some((PrState::Pending, head_sha))
+}
+
 fn pr_node_id(pr: &Value) -> UsecaseResult<&str> {
     pr["node_id"]
         .as_str()
@@ -415,21 +437,13 @@ impl GhPrGateway {
             ProbeOutcome::Failed(e) => return Err(e),
             ProbeOutcome::Proceed => {}
         }
-        // HEAD извлекается до ранних возвратов Merged/Closed/Pending
-        // (#2526): иначе гейт молча разоружается ровно в окне сразу
-        // после пуша (mergeable=null пока GitHub считает).
-        let head_sha = pr_head_sha(&pr);
-        if pr["merged"].as_bool() == Some(true) {
-            return Ok(Some((PrState::Merged, head_sha)));
+        // Ранние возвраты — только через классификатор (#2526): HEAD
+        // едет внутри него, гейт не разоружается в окне после пуша.
+        if let Some(early) = classify_pull_early(&pr) {
+            return Ok(Some(early));
         }
-        if pr["state"].as_str() == Some("closed") {
-            return Ok(Some((PrState::Closed, head_sha)));
-        }
-        // mergeable=null — GitHub ещё считает: pending, не ложный конфликт
-        // (#1232: прежний `unwrap_or(false)` давал ложный bounce)
-        let Some(mergeable) = pr["mergeable"].as_bool() else {
-            return Ok(Some((PrState::Pending, head_sha)));
-        };
+        // mergeable здесь задан: None ушёл в Pending классификатором.
+        let mergeable = pr["mergeable"].as_bool().unwrap_or(false);
         let pr_node_id = pr_node_id(&pr)?;
         // `mergeable_state` — verdict GitHub; required-чеки адаптера дают
         // красный/pending, но зелёный ветки не должен оборачиваться в
@@ -447,7 +461,7 @@ impl GhPrGateway {
         };
         Ok(Some((
             compose_pr_state(mergeable, state, verdict, base_fresh, failed),
-            head_sha,
+            pr_head_sha(&pr),
         )))
     }
 

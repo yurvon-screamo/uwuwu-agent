@@ -47,6 +47,12 @@ pub(crate) fn pr_head_sha(body: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Полная проводка успешной пробы тела PR (#2526): вердикт и HEAD
+/// одним классификатором — единственная точка, которую зовёт probe.
+pub(crate) fn pr_probe_parts(body: &Value) -> (PrState, Option<String>) {
+    (classify_pr(body), pr_head_sha(body))
+}
+
 pub(crate) fn classify_pr(body: &Value) -> PrState {
     if body["merged"].as_bool() == Some(true) {
         return PrState::Merged;
@@ -209,11 +215,14 @@ impl PrGateway for GiteaPrGateway {
             .await?;
         match status {
             200..=299 => match body {
-                Some(body) => Ok(PrProbe {
-                    state: classify_pr(&body),
-                    url,
-                    head_sha: pr_head_sha(&body),
-                }),
+                Some(body) => {
+                    let (state, head_sha) = pr_probe_parts(&body);
+                    Ok(PrProbe {
+                        state,
+                        url,
+                        head_sha,
+                    })
+                }
                 None => {
                     tracing::warn!(
                         event = "gitea.not_json",
