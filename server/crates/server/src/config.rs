@@ -1570,7 +1570,7 @@ env_root = "/tmp/env"
              без флага механика #2492 молча инертна; снять флаг — \
              осознанный откат правкой этого пина тем же PR"
         );
-        let ex = parse_test_config(&example()).expect("пример валиден");
+        let ex = parse_test_config(example()).expect("пример валиден");
         let p = ex
             .project
             .iter()
