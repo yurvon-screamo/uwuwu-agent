@@ -2895,6 +2895,76 @@ async fn oauth_scope_stamps_oauth_author() {
     );
 }
 
+/// #2605 (пин тестера): мастер-роль волны сильнее OAuth-клиента
+/// транспорта — общий клиент конвейера не схлопывает роль волны.
+#[tokio::test]
+async fn master_role_beats_oauth_snapshot() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.set_master_binding("analyst-reviewer", "uwuwu", "ses_wave2605", "m", "/c");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    crate::scoped_comment_oauth_author(
+        "Grok",
+        u.comment_verified_channel(
+            7,
+            "вердикт тем же транспортом",
+            None,
+            Some(crate::ports::CommentChannel::Analys),
+            Some("ses_wave2605"),
+        ),
+    )
+    .await
+    .expect("коммент мастер-сессии");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(
+        comments[0].actor_kind, "analyst-reviewer",
+        "роль волны побеждает снимок"
+    );
+    assert_eq!(
+        comments[0].actor_ref, None,
+        "oauth-снимок роль не перетирает"
+    );
+}
+
+/// #2605 (пин тестера): пробельный OAuth-снимок автора не разрешает —
+/// честный неразрешённый автор, а не kind oauth с пустой ссылкой.
+#[tokio::test]
+async fn blank_oauth_snapshot_leaves_author_unresolved() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    crate::scoped_comment_oauth_author(
+        "  ",
+        u.comment_verified_channel(
+            7,
+            "привет без имени",
+            None,
+            Some(crate::ports::CommentChannel::User),
+            None,
+        ),
+    )
+    .await
+    .expect("коммент проходит, автор не разрешён");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert!(
+        comments[0].actor_kind.is_empty(),
+        "пробельный снимок не штампует oauth: {:?}",
+        comments[0].actor_kind
+    );
+}
+
 // ── direct-флаг на существующей строке (MCP task_edit) ──
 
 fn class_fields() -> Arc<FakeFields> {

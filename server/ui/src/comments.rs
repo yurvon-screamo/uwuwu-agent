@@ -441,6 +441,29 @@ mod tests {
         );
     }
 
+    /// #2605 (пин тестера): пояс исторического автора — по всем
+    /// парным каналам и всем неразрешённым kind; названный OAuth
+    /// пояса не получает, пустой снимок честно деградирует в «Агент».
+    #[test]
+    fn actor_caption_belt_covers_every_pair_channel() {
+        use super::actor_caption;
+        for (channel, belt) in [
+            ("analys", "Агент · Аналитика"),
+            ("design", "Агент · Системный дизайн"),
+            ("dev", "Агент · Разработка"),
+            ("test", "Агент · Тестирование"),
+            ("system", "Агент · Система"),
+        ] {
+            assert_eq!(actor_caption("agent", None, channel), belt, "{channel}");
+            assert_eq!(actor_caption("unknown", None, channel), belt, "{channel}");
+            assert_eq!(actor_caption("", None, channel), belt, "{channel}");
+        }
+        assert_eq!(actor_caption("oauth", Some("Grok"), "analys"), "Grok");
+        assert_eq!(actor_caption("oauth", Some("  "), "dev"), "Агент");
+        assert_eq!(actor_caption("oauth", Some(""), "user"), "Агент");
+        assert_eq!(actor_caption("dreamer", None, "analys"), "Дример");
+    }
+
     /// #2605 Low-2 ревью плана: полнота таблицы подписей пинится по
     /// канону domain — каждый агент и слот обязан иметь свою подпись,
     /// иначе новый kind молча станет «Агентом».
