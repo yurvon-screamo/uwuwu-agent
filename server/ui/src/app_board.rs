@@ -65,6 +65,10 @@ struct ColumnCfg<'a> {
     card_col_w: f32,
 }
 
+/// Воздух между шапкой приложения и колонками доски (p-4 эталона
+/// board_empty): доска плотнее страниц чтения, но не липнет к шапке.
+const BOARD_PAD_TOP: i8 = 16;
+
 /// Позиция колонки с переключателем этапов в данных доски.
 fn work_toggle_at(columns_data: &[(String, Vec<TaskRow>)], ci: usize, detail: bool) -> bool {
     if detail {
@@ -130,11 +134,17 @@ impl App {
             .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
-                // Поля доски макета (#2370): колонки не упираются в края экрана.
-                // Тоггл детализации живёт в шапке колонки «В работе»
-                // (S5 #2508) — отдельной полосы над доской больше нет.
+                // Доска — во всю ширину окна (канбан, не колонка чтения),
+                // но на общих направляющих: боковое поле — как у страницы
+                // и шапки ([`crate::page::gutter`]), над колонками —
+                // воздух p-4 эталона board. Тоггл детализации живёт в
+                // шапке колонки «В работе» (S5 #2508) — отдельной полосы
+                // над доской нет.
                 let (c, t) = egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(12, 0))
+                    .inner_margin(egui::Margin::symmetric(
+                        crate::page::gutter(ui.available_width()) as i8,
+                        BOARD_PAD_TOP,
+                    ))
                     .show(ui, |ui| self.board_columns(ui, &columns_data, detail))
                     .inner;
                 clicked = c;

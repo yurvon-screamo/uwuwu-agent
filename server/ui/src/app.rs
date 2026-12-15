@@ -1011,11 +1011,15 @@ impl eframe::App for App {
             Screen::PublicDocs => self.public_view(ui),
             Screen::Workspace => {
                 // Открытая карточка задачи несёт контекстный топбар
-                // вместо проектного (S7 #2508, card_view).
-                if self.card.is_none() {
+                // вместо проектного (S7 #2508, card_top_bar); баннер
+                // ошибки — общий для обоих (ошибки действий карточки
+                // раньше не показывались вовсе).
+                if let Some(card) = self.card.clone() {
+                    self.card_top_bar(ui, &card);
+                } else {
                     self.top_bar(ui);
-                    self.error_banner(ui);
                 }
+                self.error_banner(ui);
                 match self.tab {
                     Tab::Board => self.board_view(ui),
                     Tab::Goals => self.goals_view(ui),
