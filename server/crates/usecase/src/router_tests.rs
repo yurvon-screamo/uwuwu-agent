@@ -5,6 +5,7 @@ use crate::ports::{AgentSessionGateway, AssistantReply, Liveness, SessionInfo, S
 use crate::router::SessionRouter;
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// Фейк исполнителя: create_session метит id именем (доказательство
@@ -16,6 +17,12 @@ struct FakeGw {
     /// Класс отказа экспорта отсутствующей сессии (#2496): Session —
     /// прежний; NotFound — typed dead-session; Transport — отказ связи.
     miss: MissKind,
+    /// Число вызовов экспорта (#2562): пины ретрая держателя в веере
+    /// утверждают счётчики, не только исход.
+    calls: Arc<AtomicUsize>,
+    /// Сколько предстоящих вызовов экспорта отдать транспортным
+    /// отказом прежде штатной логики (#2562, скрипт флапа держателя).
+    transport_fails_left: Arc<AtomicUsize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,6 +56,8 @@ impl FakeGw {
                 .map(|id| ((*id).to_string(), format!("export-of-{id}")))
                 .collect(),
             miss: MissKind::Session,
+            calls: Arc::new(AtomicUsize::new(0)),
+            transport_fails_left: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -58,6 +67,8 @@ impl FakeGw {
             list: None,
             exports: HashMap::new(),
             miss: MissKind::Session,
+            calls: Arc::new(AtomicUsize::new(0)),
+            transport_fails_left: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -68,7 +79,17 @@ impl FakeGw {
             list: Some(vec![]),
             exports: HashMap::new(),
             miss,
+            calls: Arc::new(AtomicUsize::new(0)),
+            transport_fails_left: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Держатель сессии, флапающий транспортом первые `fails` вызовов
+    /// экспорта, затем отдающий штатное тело (#2562).
+    fn flaky(name: &'static str, ids: &[&str], fails: usize) -> Self {
+        let mut gw = Self::serving(name, ids);
+        gw.transport_fails_left = Arc::new(AtomicUsize::new(fails));
+        gw
     }
 }
 
@@ -105,6 +126,22 @@ impl AgentSessionGateway for FakeGw {
         }
     }
     async fn export_session(&self, s: &str) -> UsecaseResult<String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self
+            .transport_fails_left
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                if left > 0 {
+                    Some(left - 1)
+                } else {
+                    None
+                }
+            })
+            .is_ok()
+        {
+            return Err(crate::error::UsecaseError::ExecutorTransport(
+                "error decoding response body".into(),
+            ));
+        }
         match self.exports.get(s).cloned() {
             Some(text) => Ok(text),
             None => Err(match self.miss {
@@ -750,6 +787,153 @@ async fn dynamic_router_without_usable_default_fails_loudly() {
         .await
         .expect_err("привязанный проект без адреса не спавнится");
     assert!(err2.to_string().contains("node-b"), "{err2}");
+}
+
+/// #2562 пин (а): держатель флапает транспортом один раз — веер
+/// повторяет к нему же и успешен; второй исполнитель не нужен.
+#[tokio::test]
+async fn export_retries_holder_once_on_transport_then_succeeds() {
+    let a = FakeGw::flaky("node-a", &["ses_aaaaaaaa111"], 1);
+    let a_calls = a.calls.clone();
+    let b = FakeGw::missing("node-b", MissKind::NotFound);
+    let b_calls = b.calls.clone();
+    let text = two(a, b)
+        .export_session_any("ses_aaaaaaaa111")
+        .await
+        .expect("транспортный флап держателя переживается повтором");
+    assert_eq!(text, "export-of-ses_aaaaaaaa111");
+    assert_eq!(a_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(b_calls.load(Ordering::SeqCst), 0);
+}
+
+/// #2562 пин (б): держатель транспортно мёртв, второй — 404. Бюджет
+/// исчерпан (3 попытки держателя), смешанный веер — прежний Session,
+/// не typed session_gone.
+#[tokio::test]
+async fn export_transport_exhaustion_stays_session_not_typed() {
+    let a = FakeGw::flaky("node-a", &["ses_aaaaaaaa111"], 99);
+    let a_calls = a.calls.clone();
+    let b = FakeGw::missing("node-b", MissKind::NotFound);
+    let b_calls = b.calls.clone();
+    let err = two(a, b)
+        .export_session_any("ses_aaaaaaaa111")
+        .await
+        .expect_err("все транспортные попытки держателя мертвы — отказ");
+    assert!(
+        matches!(err, crate::error::UsecaseError::Session(_)),
+        "{err:?}"
+    );
+    assert_eq!(a_calls.load(Ordering::SeqCst), 3, "кап бюджета — 3 попытки");
+    assert_eq!(b_calls.load(Ordering::SeqCst), 1);
+}
+
+/// Пара отсутствующих исполнителей одного класса отказа (#2562):
+/// ошибка веера и счётчики вызовов обоих.
+async fn export_missing_pair(miss: MissKind) -> (crate::error::UsecaseError, usize, usize) {
+    let a = FakeGw::missing("node-a", miss);
+    let a_calls = a.calls.clone();
+    let b = FakeGw::missing("node-b", miss);
+    let b_calls = b.calls.clone();
+    let err = two(a, b)
+        .export_session_any("ses_zzzzzzzz")
+        .await
+        .expect_err("веер отсутствующих — отказ");
+    (
+        err,
+        a_calls.load(Ordering::SeqCst),
+        b_calls.load(Ordering::SeqCst),
+    )
+}
+
+/// #2562 пин (в) + NFT-1: весь веер NotFound — typed, и ни одного
+/// ретрая: держателя нет, повторять некого.
+#[tokio::test]
+async fn export_all_not_found_makes_no_retry_calls() {
+    let (err, a_calls, b_calls) = export_missing_pair(MissKind::NotFound).await;
+    assert!(
+        matches!(err, crate::error::UsecaseError::SessionNotFound(_)),
+        "{err:?}"
+    );
+    assert_eq!((a_calls, b_calls), (1, 1));
+}
+
+/// #2562 пин (г): не-транспортный отказ (Session) ретрая не получает —
+/// бюджет счётчика транспортных отказов он не тратит и не ждёт.
+#[tokio::test]
+async fn export_session_error_is_not_retried() {
+    let (err, a_calls, b_calls) = export_missing_pair(MissKind::Session).await;
+    assert!(
+        matches!(err, crate::error::UsecaseError::Session(_)),
+        "{err:?}"
+    );
+    assert_eq!((a_calls, b_calls), (1, 1));
+}
+
+/// #2562 пин (д): транспортный отказ не первого исполнителя — повтор
+/// идёт к нему же, после штатного 404 первого.
+#[tokio::test]
+async fn export_retries_second_executor_on_its_transport() {
+    let a = FakeGw::missing("node-a", MissKind::NotFound);
+    let a_calls = a.calls.clone();
+    let b = FakeGw::flaky("node-b", &["ses_bbbbbbbb222"], 1);
+    let b_calls = b.calls.clone();
+    let text = two(a, b)
+        .export_session_any("ses_bbbbbbbb222")
+        .await
+        .expect("второй держатель флапает один раз и отдаёт тело");
+    assert_eq!(text, "export-of-ses_bbbbbbbb222");
+    assert_eq!(a_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(b_calls.load(Ordering::SeqCst), 2);
+}
+
+/// #2562 пин (е): граница бюджета — успех на третьей попытке
+/// (третья транспортная неудача капом не становится, пока не случилась).
+#[tokio::test]
+async fn export_succeeds_on_third_attempt_at_budget_boundary() {
+    let a = FakeGw::flaky("node-a", &["ses_aaaaaaaa111"], 2);
+    let a_calls = a.calls.clone();
+    let text = two(a, FakeGw::missing("node-b", MissKind::NotFound))
+        .export_session_any("ses_aaaaaaaa111")
+        .await
+        .expect("успех на третьей попытке в бюджете");
+    assert_eq!(text, "export-of-ses_aaaaaaaa111");
+    assert_eq!(a_calls.load(Ordering::SeqCst), 3);
+}
+
+/// #2562 пин (ж): исчерпавший бюджет в точном веере держатель в
+/// префиксном веере повторно не вызывается; его финальная транспортная
+/// ошибка входит в агрегат повторного веера, и исход остаётся
+/// громким Session, а не typed session_gone.
+#[tokio::test]
+async fn export_prefix_fan_reuses_exhausted_holder_final_error() {
+    let mut a = FakeGw::flaky("node-a", &["ses_aaaaaaaa111"], 99);
+    a.exports.clear();
+    let a_calls = a.calls.clone();
+    let b = FakeGw::missing("node-b", MissKind::NotFound);
+    let b_calls = b.calls.clone();
+    let err = two(a, b)
+        .export_session_any("ses_aaaaaaaa")
+        .await
+        .expect_err("префиксный веер смешан — громкий отказ");
+    assert!(
+        matches!(err, crate::error::UsecaseError::Session(_)),
+        "{err:?}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("ses_aaaaaaaa111") && text.contains("«node-a»"),
+        "{text}"
+    );
+    assert_eq!(
+        a_calls.load(Ordering::SeqCst),
+        3,
+        "исчерпанный держатель в префиксном веере не дёргается"
+    );
+    assert_eq!(
+        b_calls.load(Ordering::SeqCst),
+        2,
+        "точный + префиксный веер"
+    );
 }
 
 fn spec() -> SessionSpec {

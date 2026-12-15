@@ -92,7 +92,9 @@ use prompt::prompt;
 use routes::{build_router, RouteCtx};
 use sessions::{create_session, switch_agent, switch_model};
 use state::{cfg, now_ms, session_is_lost, MockSession, Store};
+#[cfg(test)]
 use tail::message_tail;
+use tail::{message_tail_q, MessageQuery};
 
 type Resp = (StatusCode, Json<Value>);
 
