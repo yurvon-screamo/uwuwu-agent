@@ -1,11 +1,17 @@
 """2459: any canvas-node .html (any prefix) is a screen; criterion is the
 canvas node in canvas_list (#2394), not the path prefix.
 
+Plus uwuwu#2627 no-op finalize / etag-carry cases (ported from
+foilcap#2626, commit ded2a5e).
+
 FakeMcp stubs the external Stitch MCP transport; everything else is real.
 Run: python3 -m unittest discover -s design/tests -v
 """
 
+import copy
+import hashlib
 import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -239,6 +245,206 @@ class BuildJobsTest(unittest.TestCase):
             self.assertEqual(entry["htmlSha256"],
                              sync.hashlib.sha256(
                                  html.read_bytes()).hexdigest())
+
+    def test_unchanged_html_carries_previous_etag(self):
+        # uwuwu#2627 NFT-1: Stitch hands out fresh node etags for unchanged
+        # HTML; the manifest entry must keep the previous etag.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            html = out / "html" / "A.html"
+            html.parent.mkdir(parents=True)
+            html.write_text("<html>a</html>", encoding="utf-8")
+            (out / "html" / "A.png").write_bytes(b"\x89PNG")
+            screens = [{"sourceUri": "html/A.html", "title": "A",
+                        "etag": "fresh-node-etag", "width": 10, "height": 20,
+                        "canvasNode": True}]
+            old = {"html/A.html": {
+                "htmlSha256": hashlib.sha256(html.read_bytes()).hexdigest(),
+                "etag": "previous-etag"}}
+            new_manifest = {}
+            sync.build_jobs(screens, out, old, new_manifest,
+                            force=False, no_render=False)
+            self.assertEqual(new_manifest["html/A.html"]["etag"],
+                             "previous-etag")
+
+    def test_changed_html_gets_fresh_node_etag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            html = out / "html" / "A.html"
+            html.parent.mkdir(parents=True)
+            html.write_text("<html>v2</html>", encoding="utf-8")
+            (out / "html" / "A.png").write_bytes(b"\x89PNG")
+            screens = [{"sourceUri": "html/A.html", "title": "A",
+                        "etag": "fresh-node-etag", "width": 10, "height": 20,
+                        "canvasNode": True}]
+            old = {"html/A.html": {"htmlSha256": "stale",
+                                   "etag": "previous-etag"}}
+            new_manifest = {}
+            sync.build_jobs(screens, out, old, new_manifest,
+                            force=False, no_render=False)
+            self.assertEqual(new_manifest["html/A.html"]["etag"],
+                             "fresh-node-etag")
+
+
+PROJECT = "3911757777371676503"  # uwuwu.agent (canon default)
+OLD_SYNC = "2026-12-15T13:02:05+00:00"
+NEW_SYNC = "2026-12-16T00:00:00+00:00"
+
+
+def make_entry(uri, title, etag, png="html/x.png"):
+    return {"sourceUri": uri, "title": title, "etag": etag, "width": 10,
+            "height": 20, "html": uri, "png": png, "htmlSha256": "sha-" + uri,
+            "canvasNode": True}
+
+
+class FinalizeSyncTest(unittest.TestCase):
+    """uwuwu#2627: finalize path (decision + write + log), hermetic."""
+
+    def seed(self, out):
+        (out / "html").mkdir(parents=True, exist_ok=True)
+        screens = {
+            "html/A.html": make_entry("html/A.html", "A", "old-a",
+                                      "html/A.png"),
+            "html/B.html": make_entry("html/B.html", "B", "old-b",
+                                      "html/B.png"),
+        }
+        (out / "html" / "A.html").write_text("<html>a</html>", encoding="utf-8")
+        (out / "html" / "B.html").write_text("<html>b</html>", encoding="utf-8")
+        (out / "html" / "A.png").write_bytes(b"\x89PNG")
+        (out / "html" / "B.png").write_bytes(b"\x89PNG")
+        raw = {"projectId": PROJECT, "syncedAt": OLD_SYNC, "screens": screens}
+        (out / "manifest.json").write_text(
+            json.dumps(raw, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+        sync.write_index(out, PROJECT, OLD_SYNC, screens)
+        return raw, screens
+
+    def finalize(self, out, candidate, raw, project=PROJECT, rendered=0,
+                 failed=None, synced_at=NEW_SYNC):
+        return sync.finalize_sync(out, candidate, raw, project, rendered,
+                                  failed or [], synced_at=synced_at)
+
+    def test_a_unchanged_run_is_noop_and_bytes_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            before_m = (out / "manifest.json").read_bytes()
+            before_i = (out / "INDEX.md").read_bytes()
+
+            written, applied = self.finalize(
+                out, copy.deepcopy(screens), raw)
+
+            self.assertFalse(written)
+            self.assertEqual(applied, OLD_SYNC)
+            self.assertEqual((out / "manifest.json").read_bytes(), before_m)
+            self.assertEqual((out / "INDEX.md").read_bytes(), before_i)
+
+    def test_a_force_rendered_writes_even_when_candidate_equal(self):
+        # --force consequence of the predicate: rendered > 0 forbids no-op.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            written, applied = self.finalize(
+                out, copy.deepcopy(screens), raw, rendered=1)
+            self.assertTrue(written)
+            self.assertEqual(applied, NEW_SYNC)
+
+    def test_b_mixed_run_fresh_etag_only_for_changed_screen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            # Align old shas with the seeded files, B changed on disk.
+            for uri in screens:
+                p = out / uri
+                screens[uri]["htmlSha256"] = hashlib.sha256(
+                    p.read_bytes()).hexdigest()
+            (out / "html" / "B.html").write_text(
+                "<html>b v2</html>", encoding="utf-8")
+            raw = {"projectId": PROJECT, "syncedAt": OLD_SYNC,
+                   "screens": screens}
+            (out / "manifest.json").write_text(
+                json.dumps(raw, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8")
+            nodes = [
+                {"sourceUri": "html/A.html", "title": "A",
+                 "etag": "fresh-a", "width": 10, "height": 20,
+                 "canvasNode": True},
+                {"sourceUri": "html/B.html", "title": "B",
+                 "etag": "fresh-b", "width": 10, "height": 20,
+                 "canvasNode": True},
+            ]
+            candidate = {}
+            jobs, _skipped = sync.build_jobs(
+                nodes, out, screens, candidate, force=False, no_render=False)
+            self.assertEqual(len(jobs), 1)  # only B re-renders
+
+            written, applied = self.finalize(candidate=candidate, out=out,
+                                             raw=raw, rendered=len(jobs))
+
+            self.assertTrue(written)
+            self.assertEqual(applied, NEW_SYNC)
+            self.assertEqual(candidate["html/A.html"]["etag"], "old-a")
+            self.assertEqual(candidate["html/B.html"]["etag"], "fresh-b")
+            on_disk = json.loads(
+                (out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["syncedAt"], NEW_SYNC)
+            self.assertEqual(on_disk["screens"]["html/A.html"]["etag"],
+                             "old-a")
+
+    def test_b_no_render_png_none_differs_and_writes(self):
+        # --no-render consequence: candidate png=None != previous path.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            candidate = copy.deepcopy(screens)
+            candidate["html/A.html"]["png"] = None
+            written, _applied = self.finalize(out, candidate, raw)
+            self.assertTrue(written)
+
+    def test_c_screen_deleted_from_canvas_is_not_noop(self):
+        # Guard on raw (pre-prune) comparison: candidate without B differs.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            candidate = {"html/A.html": copy.deepcopy(screens["html/A.html"])}
+            written, _applied = self.finalize(out, candidate, raw)
+            self.assertTrue(written)
+            on_disk = json.loads(
+                (out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertNotIn("html/B.html", on_disk["screens"])
+
+    def test_d_other_project_is_not_noop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            written, _applied = self.finalize(
+                out, copy.deepcopy(screens), raw, project="999")
+            self.assertTrue(written)
+            on_disk = json.loads(
+                (out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["projectId"], "999")
+
+    def test_e_stale_index_is_not_noop_and_heals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            with open(out / "INDEX.md", "a", encoding="utf-8") as fh:
+                fh.write("\nSTALE-MARKER\n")
+            written, _applied = self.finalize(
+                out, copy.deepcopy(screens), raw)
+            self.assertTrue(written)
+            self.assertNotIn(
+                "STALE-MARKER",
+                (out / "INDEX.md").read_text(encoding="utf-8"))
+
+    def test_g_failed_run_is_not_noop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            written, _applied = self.finalize(
+                out, copy.deepcopy(screens), raw,
+                failed=[("html/A.html", "boom")])
+            self.assertTrue(written)
 
 
 if __name__ == "__main__":

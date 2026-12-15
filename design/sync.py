@@ -17,6 +17,10 @@ serves the CDN/fonts across screens) and caches the PNG next to the HTML.
 Rendering needs
 network access (Tailwind CDN + Google Fonts referenced by the screens).
 Re-runs skip screens whose HTML hash is unchanged (design/manifest.json).
+An unchanged-content run is a no-op for git (foilcap#2626): manifest.json
+and INDEX.md are not rewritten, so previous etag/syncedAt values survive;
+a screen whose htmlSha256 matches the old manifest keeps its previous
+etag (Stitch hands out fresh node etags for unchanged HTML).
 
 Auth: STITCH_API_KEY from the environment (Stitch Settings -> API Keys).
 Fallback for interactive shells: an `export STITCH_API_KEY=...` line in
@@ -224,9 +228,9 @@ def find_chromium(explicit: str | None) -> str:
     raise SystemExit("no chromium binary found (install chromium or pass --chromium)")
 
 
-def write_index(out_dir: Path, project_id: str, synced_at: str,
-                screens: dict[str, dict]) -> Path:
-    """Auto-generated gallery: every screen with its PNG in one markdown file."""
+def render_index(out_dir: Path, project_id: str, synced_at: str,
+                 screens: dict[str, dict]) -> str:
+    """INDEX.md text (pure): gallery of every screen with its PNG."""
     lines = [
         "# Эталоны Stitch — все экраны",
         "",
@@ -250,8 +254,15 @@ def write_index(out_dir: Path, project_id: str, synced_at: str,
             lines.append(f"- etag ноды: `{entry['etag']}`")
         lines.append(f"- sha256 HTML: `{str(entry.get('htmlSha256', ''))[:12]}...`")
         lines.append("")
+    return "\n".join(lines)
+
+
+def write_index(out_dir: Path, project_id: str, synced_at: str,
+                screens: dict[str, dict]) -> Path:
+    """Auto-generated gallery: every screen with its PNG in one markdown file."""
     index_path = out_dir / "INDEX.md"
-    index_path.write_text("\n".join(lines), encoding="utf-8")
+    index_path.write_text(
+        render_index(out_dir, project_id, synced_at, screens), encoding="utf-8")
     return index_path
 
 
@@ -480,6 +491,65 @@ def load_manifest(manifest_path: Path) -> dict:
         return {}
 
 
+def load_raw_manifest(manifest_path: Path) -> dict | None:
+    """Whole on-disk manifest (projectId/syncedAt/screens), or None."""
+    if not manifest_path.exists():
+        return None
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def finalize_sync(out_dir: Path, new_manifest: dict, old_raw: dict | None,
+                  project_id: str, rendered: int, failed: list,
+                  synced_at: str | None = None) -> tuple[bool, str]:
+    """Write manifest.json + INDEX.md, unless the run changed nothing.
+
+    No-op (foilcap#2626) iff: no failures, nothing rendered, the candidate
+    screens equal the RAW (pre-prune) old manifest screens, the old
+    top-level projectId matches this run's project, and INDEX.md on disk
+    byte-equals the text rendered from the raw old manifest. Anything
+    else (missing/stale files, project change, canvas deletion) falls
+    back to today's unconditional write with a fresh syncedAt.
+    Returns (written, applied_synced_at).
+    """
+    manifest_path = out_dir / "manifest.json"
+    index_path = out_dir / "INDEX.md"
+    old_screens = old_raw.get("screens") if isinstance(old_raw, dict) else None
+    is_noop = False
+    if (not failed and rendered == 0 and isinstance(old_screens, dict)
+            and old_raw.get("projectId") == project_id
+            and new_manifest == old_screens
+            and manifest_path.exists() and index_path.exists()):
+        try:
+            expected_index = render_index(
+                out_dir, old_raw.get("projectId", ""),
+                old_raw.get("syncedAt", ""), old_screens)
+            is_noop = index_path.read_text(encoding="utf-8") == expected_index
+        except (OSError, ValueError, AttributeError, TypeError):
+            is_noop = False
+    if is_noop:
+        applied = str(old_raw.get("syncedAt", ""))
+        print("no-op: screen set, htmlSha256 and project unchanged; "
+              f"manifest.json/INDEX.md not rewritten "
+              f"(syncedAt={applied} and previous etags preserved)")
+        return False, applied
+    applied = synced_at or datetime.now(timezone.utc).isoformat()
+    manifest = {
+        "projectId": project_id,
+        "syncedAt": applied,
+        "screens": new_manifest,
+    }
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=1) + "\n",
+        encoding="utf-8")
+    write_index(out_dir, project_id, applied, new_manifest)
+    return True, applied
+
+
 def prune_manifest(old_manifest: dict, canvas_uris: set[str]) -> dict:
     """Entries for screens outside this run survive (--only), orphans do not."""
     return {
@@ -500,10 +570,18 @@ def build_jobs(screens: list[dict], out_dir: Path, old_manifest: dict,
         digest = hashlib.sha256(html_path.read_bytes()).hexdigest() if html_path.exists() else ""
         width = int(node.get("width") or 1280)
         height = int(node.get("height") or 1024)
+        old_entry = old_manifest.get(uri, {})
+        # foilcap#2626: unchanged HTML keeps the previous etag (Stitch
+        # hands out fresh node etags even when the HTML is identical);
+        # changed/new screens take the fresh node etag.
+        carry_etag = (
+            old_entry.get("etag") if digest
+            and old_entry.get("htmlSha256") == digest else None
+        )
         new_manifest[uri] = {
             "sourceUri": uri,
             "title": node.get("title"),
-            "etag": node.get("etag"),
+            "etag": carry_etag or node.get("etag"),
             "width": width,
             "height": height,
             "html": uri,
@@ -579,6 +657,7 @@ def main() -> int:
 
     manifest_path = out_dir / "manifest.json"
     old_manifest = load_manifest(manifest_path)
+    old_raw = load_raw_manifest(manifest_path)
     new_manifest = prune_manifest(old_manifest, canvas_uris)
     jobs, skipped = build_jobs(screens, out_dir, old_manifest, new_manifest,
                                args.force, args.no_render)
@@ -586,15 +665,9 @@ def main() -> int:
     if jobs:
         rendered, failed = run_jobs(find_chromium(args.chromium), jobs)
 
-    synced_at = datetime.now(timezone.utc).isoformat()
-    manifest = {
-        "projectId": args.project,
-        "syncedAt": synced_at,
-        "screens": new_manifest,
-    }
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    index_path = write_index(out_dir, args.project, synced_at, new_manifest)
+    _written, _synced_at = finalize_sync(
+        out_dir, new_manifest, old_raw, args.project, rendered, failed)
+    index_path = out_dir / "INDEX.md"
 
     print(f"done: rendered={rendered} skipped={skipped} failed={len(failed)} "
           f"manifest={manifest_path} index={index_path}")
