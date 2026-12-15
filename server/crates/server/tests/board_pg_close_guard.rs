@@ -96,6 +96,44 @@ async fn close_guard_covers_override_done() {
             .expect("override с веткой проходит"),
         board::inner::Repair::Done
     );
+    // Мусорные ячейки — пустая тройка (пин tester #2497): непарсящие
+    // PR-ячейка и Branch закрытие не узаконивают; валидная PR-ячейка
+    // проводит прежним путём.
+    let g = board
+        .create_issue("Задачи uwuwu", "uwuwu", "Гард Done мусор", "Тело.", None)
+        .await
+        .expect("create garbage");
+    client
+        .execute(
+            "UPDATE tasks SET pr_url = 'не ссылка', branch = 'bad branch' WHERE number = $1",
+            &[&(g as i64)],
+        )
+        .await
+        .expect("arrange garbage cells");
+    let err = board
+        .override_status(g, Status::Done, "owner")
+        .await
+        .expect_err("override с мусорными ячейками отказывается");
+    assert!(err.to_string().contains("#2497"), "рецепт назван: {err}");
+    assert_eq!(
+        board.row_status("Задачи uwuwu", g).await.expect("status"),
+        Some(Status::Analys),
+        "отказ до UPDATE — статус не сменён"
+    );
+    client
+        .execute(
+            "UPDATE tasks SET pr_url = 'https://github.com/yurvon-screamo/uwuwu-agent/pull/1' WHERE number = $1",
+            &[&(g as i64)],
+        )
+        .await
+        .expect("arrange valid pr");
+    assert_eq!(
+        board
+            .override_status(g, Status::Done, "owner")
+            .await
+            .expect("override с валидной PR-ячейкой проходит"),
+        board::inner::Repair::Done
+    );
     // Флаг отклонения виден в журнале close (#2497).
     let k = board
         .create_issue("Задачи uwuwu", "uwuwu", "Гард Done событие", "Тело.", None)

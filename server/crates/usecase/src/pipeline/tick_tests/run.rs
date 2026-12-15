@@ -396,6 +396,83 @@ async fn task_close_silent_done_of_empty_row_is_refused() {
 }
 
 #[tokio::test]
+async fn task_close_unreadable_row_silent_refused_but_explained_passes_without_read() {
+    // #2497 (пин tester): нечитаемая на молчаливом пути строка не
+    // закрывается молча — громкий отказ с маркером и исходной
+    // причиной чтения, доска не мутирована; явные отклонения
+    // (not_planned, непустая причина) чтения не платят и проходят,
+    // пробельная причина отклонением не считается.
+    let board = Arc::new(CloseBoard {
+        boards: vec![("B3".into(), vec![99])],
+        log: Mutex::default(),
+    });
+    let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
+    let writer = crate::tasks::write::TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: vec![("uwuwu".into(), "B3".into())],
+        clock: Arc::new(FixedClock),
+        state: Arc::new(MemState(Mutex::default())),
+    };
+    use crate::tasks::write::TaskWriter;
+
+    // Arrange у писателя один: строка №99 в CloseBoard нечитаема.
+    let err = writer
+        .close(99, false)
+        .await
+        .expect_err("молчаливое закрытие нечитаемой строки отказывается");
+    let err = err.to_string();
+    assert!(err.contains("#2497"), "отказ назван маркером: {err}");
+    assert!(
+        err.contains("носитель недоступен #99"),
+        "исходная причина чтения в отказе: {err}"
+    );
+    assert!(
+        board.log.lock().unwrap().is_empty(),
+        "отказ до мутаций — статус не тронут"
+    );
+
+    let err = writer
+        .close_with_reason(99, false, Some("  "))
+        .await
+        .expect_err("пробельная причина — не отклонение");
+    assert!(
+        err.to_string().contains("#2497"),
+        "пробельная причина судится как молчаливое закрытие: {err}"
+    );
+    assert!(board.log.lock().unwrap().is_empty(), "всё ещё без мутаций");
+
+    writer
+        .close(99, true)
+        .await
+        .expect("not_planned проходит без чтения строки");
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == "status#99=Done"),
+        "строка закрыта явным отклонением"
+    );
+    board.log.lock().unwrap().clear();
+
+    writer
+        .close_with_reason(99, false, Some("дубль"))
+        .await
+        .expect("причина модалки проходит без чтения строки");
+    assert!(
+        board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == "status#99=Done"),
+        "строка закрыта с причиной"
+    );
+}
+
+#[tokio::test]
 async fn enrichment_failure_skips_row() {
     // отказ enrichment (#1163): строка пропущена тиком — решение по
     // невидимым ячейкам не принимается, дубль-спавн не случается

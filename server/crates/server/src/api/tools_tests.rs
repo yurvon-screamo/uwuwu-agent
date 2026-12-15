@@ -2557,6 +2557,68 @@ async fn task_list_excludes_closed_unless_include_closed() {
     let _ = open_n;
 }
 
+/// #2497 UC-1 (пин tester): главный пользовательский вход — MCP
+/// `task_close` — молчаливое Done пустой pre-dev строки отклоняет
+/// громко с маркером #2497 и рецептом, строка остаётся открытой;
+/// явное отклонение `not_planned=true` закрывает прежним путём.
+#[tokio::test]
+async fn task_close_silent_done_of_empty_row_refused_via_mcp_2497() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "t: silent close row 2497", "body": "Тело без итога.", "direct": true }),
+    )
+    .await
+    .expect("create");
+    let n: u64 = created
+        .trim()
+        .split('#')
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .expect("номер в ответе");
+
+    // Act: молчаливое закрытие пустой строки через MCP.
+    let err = call(
+        &tools,
+        "task_close",
+        json!({ "number": n, "not_planned": false }),
+    )
+    .await
+    .expect_err("молчаливое Done пустой строки отказывается");
+    assert!(err.contains("#2497"), "отказ назван маркером: {err}");
+    assert!(
+        err.contains("not_planned"),
+        "рецепт называет явное отклонение: {err}"
+    );
+
+    // Assert: строка не закрыта — видна в открытом списке.
+    let list = call(&tools, "task_list", json!({ "project": "uwuwu" }))
+        .await
+        .expect("list");
+    assert!(
+        list.contains("t: silent close row 2497"),
+        "строка осталась открытой после отказа: {list}"
+    );
+
+    // Явное отклонение проводит прежним путём и прячет строку.
+    call(
+        &tools,
+        "task_close",
+        json!({ "number": n, "not_planned": true }),
+    )
+    .await
+    .expect("not_planned закрывает");
+    let list = call(&tools, "task_list", json!({ "project": "uwuwu" }))
+        .await
+        .expect("list after");
+    assert!(
+        !list.contains("t: silent close row 2497"),
+        "строка закрыта явным отклонением: {list}"
+    );
+}
+
 /// #2422: вход в Review на automerge-строке без явного PR запрещён;
 /// тот же переход с PR в патче проходит.
 #[tokio::test]

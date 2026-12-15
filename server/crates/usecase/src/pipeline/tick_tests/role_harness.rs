@@ -609,7 +609,15 @@ impl TaskBoardRepo for CloseBoard {
     async fn read_issue(&self, _: &str, n: u64) -> UsecaseResult<crate::ports::IssueView> {
         // Гард молчаливого закрытия (#2497) читает строку одним
         // read_issue: строка №1 несёт результат (легальный финиш),
-        // остальные — пустую тройку PR/Branch/результат.
+        // остальные — пустую тройку PR/Branch/результат; строка №99 —
+        // нечитаемый носитель (пин tester #2497: молчаливый путь на
+        // нечитаемой строке отказывает громко, явные отклонения
+        // чтения не платят).
+        if n == 99 {
+            return Err(crate::error::UsecaseError::Board(
+                "носитель недоступен #99".into(),
+            ));
+        }
         Ok(crate::ports::IssueView {
             task: Task::new(n, format!("строка {n}"), Status::Todo),
             body: String::new(),
