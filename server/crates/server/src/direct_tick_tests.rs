@@ -44,6 +44,7 @@ impl PrGateway for StubPrs {
         Ok(PrProbe {
             state: PrState::Missing,
             url: None,
+            head_sha: None,
         })
     }
 

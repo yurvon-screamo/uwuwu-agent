@@ -66,6 +66,8 @@ pub(super) fn usecase_with_state(
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -127,6 +129,8 @@ pub(super) fn fixture_usecase_with_models(
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -256,6 +260,8 @@ pub(super) fn usecase_with_sessions(
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -314,6 +320,8 @@ pub(super) fn routed_usecase(
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock,
         state: Arc::new(MemState(Mutex::default())),
