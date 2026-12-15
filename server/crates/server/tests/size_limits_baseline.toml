@@ -48,8 +48,8 @@
 "server/crates/server/src/executor/opencode_tests.rs" = 1785
 "server/crates/server/src/gherr.rs" = 239
 "server/crates/server/src/gherr_tests.rs" = 376
-"server/crates/server/src/gitea.rs" = 438
-"server/crates/server/src/gitea_tests.rs" = 409
+"server/crates/server/src/gitea.rs" = 515
+"server/crates/server/src/gitea_tests.rs" = 673
 "server/crates/server/src/github/prgate.rs" = 660
 "server/crates/server/src/github/prgate_tests.rs" = 796
 "server/crates/server/src/main.rs" = 1768
@@ -196,7 +196,7 @@ lines = 146
 file = "server/crates/server/src/gitea.rs"
 name = "probe"
 ordinal = 1
-lines = 156
+lines = 141
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
