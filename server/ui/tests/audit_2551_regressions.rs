@@ -1,0 +1,171 @@
+//! Регрессионные пины свежего аудита UI (#2551): классы, которые
+//! снимок ловит ненадёжно, — свечение primary по состояниям, форма
+//! скрепки, базовая линия мобильных вкладок, ширина мобильных
+//! карточек секретов, отсутствие дублей кнопок пустых состояний,
+//! иконки действий у правого края (расписание, вики).
+
+mod common;
+
+use common::{seed_for_screen, UiTest};
+use egui_kittest::kittest::Queryable;
+
+/// Прямоугольник ПЕРВОГО узла по подстроке метки.
+fn first_rect(ui: &UiTest, needle: &str) -> egui::Rect {
+    ui.harness
+        .query_all_by_label_contains(needle)
+        .next()
+        .unwrap_or_else(|| panic!("узел «{needle}» не найден"))
+        .rect()
+}
+
+/// S1: свечение primary только на hover (тень HTML-эталона
+/// `0 0 20px rgba(143,209,181,0.28)`); в покое ореола нет —
+/// статичные пары PNG именно это и ловят.
+#[test]
+fn primary_glow_only_on_hover() {
+    let rest = uwuwu_ui::widgets::primary_glow_layers(false);
+    assert!(
+        rest.iter().all(|&(_, _, a)| a == 0),
+        "покой без ореола: {rest:?}"
+    );
+    let hover = uwuwu_ui::widgets::primary_glow_layers(true);
+    assert!(
+        hover.iter().all(|&(_, _, a)| a > 0),
+        "hover-тень эталона на месте: {hover:?}"
+    );
+}
+
+/// S1: скрепка — ломаная в духе lucide-paperclip эталона, а не
+/// круг с хвостом (глиф «Марс» прежней версии).
+#[test]
+fn paperclip_is_not_mars_glyph() {
+    let pts = uwuwu_ui::icons::paperclip_points();
+    let min_x = pts.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+    let max_x = pts.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max);
+    let min_y = pts.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+    let max_y = pts.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        max_x - min_x > 14.0 && max_y - min_y > 14.0,
+        "диагональная вытянутая скрепка, bbox {}x{}",
+        max_x - min_x,
+        max_y - min_y
+    );
+    // Старт и конец ломаной — разные концы витков эталона.
+    assert!(
+        (pts[0].0 - 21.4).abs() < 0.5 && (pts[pts.len() - 1].0 - 15.0).abs() < 0.5,
+        "концы paperclip: {:?}…{:?}",
+        pts[0],
+        pts[pts.len() - 1]
+    );
+}
+
+/// S2: мобильные вкладки топбара на одной базовой линии
+/// (прежняя «лесенка» — аллокация ячеек высотой 0).
+#[test]
+fn mobile_tabs_share_baseline() {
+    let mut ui = UiTest::new(egui::vec2(390.0, 884.0));
+    ui.seed(|app| seed_for_screen(app, "board-mobile"));
+    ui.settle();
+    let ys: Vec<f32> = ["Доска", "Цели", "Расписание", "Документация", "Секреты"]
+        .iter()
+        .map(|name| first_rect(&ui, name).center().y)
+        .collect();
+    let spread = ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max)
+        - ys.iter().cloned().fold(f32::INFINITY, f32::min);
+    assert!(spread < 6.0, "вкладки лесенкой, разброс центров y: {ys:?}");
+}
+
+/// S6: мобильная карточка секрета тянется на всю ширину колонки
+/// (прежняя форма сжималась по контенту до ~60%).
+#[test]
+fn secret_mobile_card_full_width() {
+    let mut ui = UiTest::new(egui::vec2(390.0, 884.0));
+    ui.seed(|app| {
+        app.debug_seed_secrets(vec![
+            uwuwu_ui::api::SecretRow {
+                key: "OPENAI_API_KEY".into(),
+                description: Some("Ключ OpenAI".into()),
+            },
+            uwuwu_ui::api::SecretRow {
+                key: "SENTRY_AUTH_TOKEN".into(),
+                description: Some("Токен Sentry для стенда".into()),
+            },
+        ]);
+    });
+    ui.settle();
+    let name = first_rect(&ui, "OPENAI_API_KEY");
+    assert!(
+        name.right() > 320.0,
+        "имя у правого края широкой карточки (viewport 390): {name:?}"
+    );
+    // Копирование доступно и у скрытого секрета (эталон).
+    assert!(
+        ui.has_label_contains("Копировать секрет: OPENAI_API_KEY"),
+        "кнопка копирования у скрытого секрета"
+    );
+}
+
+/// S6: пустые состояния без дубля кнопки «подключить/создать» —
+/// в шапке её нет, одна внутри пустой карточки.
+#[test]
+fn empty_states_have_single_create_button() {
+    let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "devices-empty"));
+    ui.settle();
+    let n = ui
+        .harness
+        .query_all_by_label("Подключить устройство")
+        .count();
+    assert_eq!(n, 1, "кнопка подключения одна: {n}");
+
+    let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "connections-empty"));
+    ui.settle();
+    let n = ui.harness.query_all_by_label("＋ OAuth клиент").count();
+    assert_eq!(n, 1, "кнопка нового OAuth-клиента одна: {n}");
+}
+
+/// S5: иконки действий карточки расписания у правого края
+/// (прежняя аллокация заголовка схлопывалась следом за текстом).
+#[test]
+fn schedule_row_icons_at_right_edge() {
+    let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "schedule"));
+    ui.settle();
+    let edit = first_rect(&ui, "Редактировать расписание:");
+    assert!(
+        edit.center().x > 1000.0,
+        "карандаш у правого края карточки: {edit:?}"
+    );
+}
+
+/// S7: иконки правки/удаления статьи вики прижаты вправо и при
+/// наличии даты (прежде липли к дате из-за той же аллокации).
+#[test]
+fn wiki_article_icons_at_right_edge() {
+    let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "docs-read"));
+    ui.settle();
+    let edit = first_rect(&ui, "Редактировать документ");
+    assert!(
+        edit.center().x > 1000.0,
+        "карандаш статьи у правого края: {edit:?}"
+    );
+}
+
+/// S3: на планшетной ширине 700px карточки доски не уезжают за
+/// правый край вьюпорта и не налезают на соседнюю колонку
+/// (значение «средний» в карточке «Требует внимания» — репро аудита).
+#[test]
+fn tablet_board_cards_fit_viewport() {
+    let mut ui = UiTest::new(egui::vec2(700.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "board"));
+    ui.settle();
+    for node in ui.harness.query_all_by_label_contains("средний") {
+        let r = node.rect();
+        assert!(
+            r.right() <= 690.0,
+            "значение за правым краем вьюпорта 700: {r:?}"
+        );
+    }
+}
