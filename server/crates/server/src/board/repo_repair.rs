@@ -218,9 +218,13 @@ impl PostgresBoard {
             return Ok(Repair::WrongStatus);
         }
         self.guard_review_entry(&tx, number, restored).await?;
+        // Исполнитель пишет вычисленный судьёй статус, а не сырой
+        // prev_status: невалидный prev (пустой/мусор/Deleted) обязан
+        // уходить в Todo по доменному обещанию can_restore (#2608).
+        let restored_name = uwuwu_usecase::status_name(restored);
         tx.execute(
-            "UPDATE tasks SET status = COALESCE(prev_status, 'Todo'), closed_at = CASE WHEN COALESCE(prev_status, 'Todo') = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, prev_status = NULL, updated_at = now() WHERE number = $1 AND status = 'Deleted'",
-            &[&(number as i64)],
+            "UPDATE tasks SET status = $2, closed_at = CASE WHEN $2 = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, prev_status = NULL, updated_at = now() WHERE number = $1 AND status = 'Deleted'",
+            &[&(number as i64), &restored_name],
         )
         .await
         .map_err(db::map_err)?;

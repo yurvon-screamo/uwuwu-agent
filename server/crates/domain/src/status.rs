@@ -161,12 +161,16 @@ impl Status {
         } else if to == Status::Deleted {
             Self::can_delete(from, yes)
         } else if from == Status::NeedsAttention {
-            to == Status::UserReview
-                || (yes
-                    && match valid_prev(prev).filter(|p| Self::can_resume_after_answer(*p)) {
-                        Some(source) => to == source,
-                        None => Self::can_resume_after_answer(to),
-                    })
+            // Вход в дизайн-стадии закрыт Direct/Fast и на resume (#2608).
+            let design_banned = matches!(to, Status::Design | Status::ReviewPlan)
+                && (direct || depth == Depth::Fast);
+            !design_banned
+                && (to == Status::UserReview
+                    || (yes
+                        && match valid_prev(prev).filter(|p| Self::can_resume_after_answer(*p)) {
+                            Some(source) => to == source,
+                            None => Self::can_resume_after_answer(to),
+                        }))
         } else if Self::reason_required(from, to, prev) {
             yes && Self::can_transition_with(from, to, direct, depth)
         } else {

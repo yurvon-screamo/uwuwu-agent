@@ -1,9 +1,10 @@
 use super::*;
 
 impl TaskWriteUseCase {
-    /// Классы строки с носителя (#1357, #2163): direct гвардит ребро
-    /// In Progress → Review, глубина — ReviewResult → UserReview и
-    /// запрет тест-контура. На этих рёбрах (и только на них) классы
+    /// Классы строки с носителя (#1357, #2163, #2608): direct гвардит
+    /// ребро In Progress → Review и вход в Design/ReviewPlan, глубина —
+    /// ReviewResult → UserReview, запрет тест-контура, Todo → In Progress
+    /// и вход в дизайн-стадии. На этих рёбрах (и только на них) классы
     /// читаются свежим fields.load, на остальных — (false, Full).
     /// Отдельный метод: edit не несёт редкой читающей ветки
     /// (smell-гигиена дельты).
@@ -18,14 +19,19 @@ impl TaskWriteUseCase {
         Option<std::collections::HashMap<String, String>>,
     ) {
         use Status as S;
-        let relevant = matches!(
-            (current, to),
-            (S::Todo, S::InProgress)
-                | (S::InProgress, S::UserReview)
-                | (S::ReviewResult, S::UserReview)
-                | (S::InProgress, S::Testing)
-                | (S::ReviewResult, S::Testing)
-        );
+        // Вход в дизайн-стадии гвардит direct/depth на любом исходящем
+        // статусе, включая resume NA → Design/ReviewPlan (#2608 ревью):
+        // без настоящих классов доменный запрет не срабатывает.
+        let design_entry = current != to && matches!(to, S::Design | S::ReviewPlan);
+        let relevant = design_entry
+            || matches!(
+                (current, to),
+                (S::Todo, S::InProgress)
+                    | (S::InProgress, S::UserReview)
+                    | (S::ReviewResult, S::UserReview)
+                    | (S::InProgress, S::Testing)
+                    | (S::ReviewResult, S::Testing)
+            );
         if !relevant {
             return (false, Depth::Full, None);
         }

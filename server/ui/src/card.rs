@@ -851,8 +851,12 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
         return Vec::new();
     };
     if current == S::NeedsAttention {
+        // Дверь в UserReview всегда есть, но не дублем источника
+        // (prev = Review — та же кнопка, #2608 ревью).
         let mut targets = prev_of(card).into_iter().collect::<Vec<_>>();
-        targets.push(S::UserReview);
+        if !targets.contains(&S::UserReview) {
+            targets.push(S::UserReview);
+        }
         return targets;
     }
     let depth = App::depth_of(card);
@@ -869,7 +873,84 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
 
 #[cfg(test)]
 mod tests {
-    use super::pr_link_label;
+    use super::{pr_link_label, prev_of, transition_targets};
+    use uwuwu_domain::{Depth, PrimaryAction, Status};
+
+    fn card(
+        status: Status,
+        direct: bool,
+        depth: &str,
+        prev_status: Option<&str>,
+    ) -> crate::api::TaskCard {
+        crate::api::TaskCard {
+            number: 1,
+            project: "uwuwu".into(),
+            title: "t".into(),
+            status: status.name().to_string(),
+            kind: None,
+            priority: "medium".into(),
+            complexity: "regular".into(),
+            depth: depth.into(),
+            automerge: false,
+            direct,
+            branch: None,
+            pr: None,
+            prev_status: prev_status.map(str::to_string),
+            statement: String::new(),
+            result: String::new(),
+            comments: Vec::new(),
+            sessions: Vec::new(),
+            attachments: Vec::new(),
+        }
+    }
+
+    /// Пин перебором (#2608, срез 6): для каждого статуса × direct ×
+    /// глубины × prev цели кнопки уникальны, залитых действий не
+    /// больше одного (GoTo по целям + Close), в ReviewResult — ни
+    /// одного. NA-ветка без prev рендерит только пикер (как
+    /// status_primary), поэтому перебору целей не подлежит.
+    #[test]
+    fn transition_targets_unique_and_at_most_one_filled() {
+        for from in Status::ALL {
+            for direct in [false, true] {
+                for depth_name in ["full", "lite", "fast"] {
+                    for prev in [None, Some("Review"), Some("In Progress"), Some("Done")] {
+                        let card = card(from, direct, depth_name, prev);
+                        let depth = Depth::from_name(depth_name).unwrap_or(Depth::Full);
+                        let primary = Status::primary_action(from, direct, depth, prev_of(&card));
+                        let targets: Vec<Status> =
+                            if from == Status::NeedsAttention && prev_of(&card).is_none() {
+                                Vec::new()
+                            } else {
+                                transition_targets(&card)
+                            };
+                        for (i, to) in targets.iter().enumerate() {
+                            assert!(
+                                !targets[..i].contains(to),
+                                "дубль целей: from={from:?} direct={direct} depth={depth_name} prev={prev:?} targets={targets:?}"
+                            );
+                        }
+                        let filled_go = targets
+                            .iter()
+                            .filter(|to| primary == Some(PrimaryAction::GoTo(**to)))
+                            .count();
+                        let filled_close = usize::from(primary == Some(PrimaryAction::Close));
+                        assert!(
+                            filled_go + filled_close <= 1,
+                            "больше одной залитой: from={from:?} direct={direct} depth={depth_name} prev={prev:?}"
+                        );
+                        if from == Status::ReviewResult {
+                            assert_eq!(
+                                filled_go + filled_close,
+                                0,
+                                "ReviewResult без залитых: direct={direct} depth={depth_name}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn pr_link_label_shortens_pull_url() {

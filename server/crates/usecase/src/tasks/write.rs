@@ -166,13 +166,11 @@ impl TaskWriteUseCase {
             if self.board.row_exists(board, number).await? {
                 // #2608: закрытие без результата — только из статусов
                 // списка кнопки «Закрыть» (доменный can_close, один
-                // судья для MCP и REST). Идемпотентное Done не судится;
-                // нечитаемый статус (None/Empty) — прежняя ветка гарда.
+                // судья для MCP и REST, включая Empty — исходящих рёбер
+                // у Empty нет). Идемпотентное Done не судится; None
+                // (нечитаемый носитель) — прежняя ветка гарда.
                 if let Some(current) = self.board.row_status(board, number).await? {
-                    if current != Status::Done
-                        && current != Status::Empty
-                        && !Status::can_close(current)
-                    {
+                    if current != Status::Done && !Status::can_close(current) {
                         return Err(UsecaseError::Board(format!(
                             "close #{number} refused (#2608): status {} is not closable — \
                              «Закрыть» opens only from Todo/Wait/Needs attention/Review; \

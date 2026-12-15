@@ -243,6 +243,31 @@ fn needs_attention_exits() {
             prev
         ));
     }
+    // вход в дизайн-стадии запрещён Direct/Fast и на resume (#2608 ревью)
+    assert!(!S::can_transition_with_answer(
+        S::NeedsAttention,
+        S::Design,
+        true,
+        Depth::Full,
+        a,
+        Some(S::Design)
+    ));
+    assert!(!S::can_transition_with_answer(
+        S::NeedsAttention,
+        S::ReviewPlan,
+        false,
+        Depth::Fast,
+        a,
+        None
+    ));
+    assert!(S::can_transition_with_answer(
+        S::NeedsAttention,
+        S::Design,
+        false,
+        Depth::Lite,
+        a,
+        Some(S::Design)
+    ));
     // базовые NA→InProgress/Analys без ответа удалены из базы
     assert!(!S::can_transition(S::NeedsAttention, S::InProgress));
     assert!(!S::can_transition(S::NeedsAttention, S::Analys));
