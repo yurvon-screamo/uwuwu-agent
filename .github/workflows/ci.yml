@@ -204,6 +204,7 @@ jobs:
   scripts-shell:
     # strict-YAML-гейт шапок skills/*/SKILL.md (#2152) — ловит «двоеточие
     # + пробел» в plain scalar до строгого консьюмера; python3+PyYAML на раннере.
+    # Плюс контракт сканера текста scripts/uwu-text-scan.mjs (#2567, ADR-118).
     # Карликовая джоба — только checkout+bash, node предустановлен на раннере.
     name: scripts shell tests
     needs: changes
@@ -214,6 +215,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: skills frontmatter tests
         run: bash scripts/skills-frontmatter.test.sh
+      - name: uwu-text-scan tests
+        run: bash scripts/uwu-text-scan.test.sh
 
   design-sync:
     # design/sync.py (Stitch-синк): python3 на раннере есть всегда, тесты
