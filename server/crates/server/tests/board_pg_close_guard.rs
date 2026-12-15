@@ -194,9 +194,11 @@ async fn close_guard_refuses_override_done_with_garbage_cells() {
         Some(Status::Todo),
         "отказ до UPDATE — статус не сменён"
     );
+    // Валидная PR-ячейка при снятой мусорной ветке: fields_of читает
+    // пару (branch, pr_url) — мусорная ветка с валидным PR даёт Local.
     client
         .execute(
-            "UPDATE tasks SET pr_url = 'https://github.com/yurvon-screamo/uwuwu-agent/pull/1' WHERE number = $1",
+            "UPDATE tasks SET pr_url = 'https://github.com/yurvon-screamo/uwuwu-agent/pull/1', branch = NULL WHERE number = $1",
             &[&(g as i64)],
         )
         .await
