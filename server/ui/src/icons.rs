@@ -450,6 +450,12 @@ pub fn device_icon(ui: &mut egui::Ui, size: f32) {
     device_icon_colored(ui, size, theme::TEXT_DIM);
 }
 
+/// Мятная стойка пустого состояния устройств эталона
+/// (`text-primary` dns, #2654 S7).
+pub fn device_icon_mint(ui: &mut egui::Ui, size: f32) {
+    device_icon_colored(ui, size, theme::MINT);
+}
+
 /// Онлайн-устройство красится мятным (#2531 S8, эталон devices).
 pub fn device_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
@@ -457,16 +463,26 @@ pub fn device_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     let p = ui.painter();
     let unit = size / 24.0;
     let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
-    // Без субпиксельных кружков-точек: они растеризуются по-разному
-    // между GPU и lavapipe CI (#2415 ревью раунда: дифф снимка
-    // devices-mobile только на точках иконки).
-    // Две секции стойки эталона (#2551 S6).
+    // Две секции стойки эталона (#2551 S6) с точками-индикаторами
+    // (#2654 S7): точки — осевые квадраты 2×2 по сетке unit, без
+    // субпиксельных кружков (их растеризация расходилась между
+    // GPU и lavapipe CI, #2415).
     for top in [4.0, 13.0] {
         p.rect_stroke(
             egui::Rect::from_min_max(at(3.0, top), at(21.0, top + 6.0)),
             egui::CornerRadius::same(theme::RADIUS_HAIR),
             stroke,
             egui::StrokeKind::Inside,
+        );
+        p.rect_filled(
+            egui::Rect::from_min_max(at(6.0, top + 2.0), at(8.0, top + 4.0)),
+            egui::CornerRadius::ZERO,
+            color,
+        );
+        p.rect_filled(
+            egui::Rect::from_min_max(at(16.0, top + 2.0), at(18.0, top + 4.0)),
+            egui::CornerRadius::ZERO,
+            color,
         );
     }
 }

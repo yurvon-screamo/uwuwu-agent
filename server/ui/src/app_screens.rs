@@ -887,7 +887,8 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
         for (text, color) in items {
             ui.label(
                 RichText::new(text.as_str())
-                    .size(theme::TEXT_12)
+                    .monospace()
+                    .size(theme::TEXT_11)
                     .color(*color),
             );
         }
@@ -900,7 +901,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 .map(|(t, _)| {
                     f.layout_no_wrap(
                         t.clone(),
-                        egui::FontId::proportional(theme::TEXT_12),
+                        egui::FontId::monospace(theme::TEXT_11),
                         egui::Color32::WHITE,
                     )
                     .size()
@@ -918,7 +919,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
             let need = if line_w <= 0.0 {
                 s.x
             } else {
-                line_w + 12.0 + s.x
+                line_w + 8.0 + s.x
             };
             if need > width && line_w > 0.0 {
                 lines += 1.0;
@@ -937,8 +938,8 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
             .layout_no_wrap(
                 p.name.clone(),
                 egui::FontId::new(
-                    theme::TEXT_16,
-                    egui::FontFamily::Name(theme::HEADING_FAMILY.into()),
+                    theme::TEXT_18,
+                    egui::FontFamily::Name(theme::MEDIUM_FAMILY.into()),
                 ),
                 egui::Color32::WHITE,
             )
@@ -954,22 +955,6 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
             .y;
         name_h.max(glyph_h).max(16.0)
     });
-    let desc_h = |ui: &egui::Ui, width: f32| {
-        if p.description.is_empty() {
-            0.0
-        } else {
-            ui.ctx().fonts_mut(|f| {
-                f.layout(
-                    p.description.clone(),
-                    body_font.clone(),
-                    egui::Color32::WHITE,
-                    width,
-                )
-                .size()
-                .y
-            })
-        }
-    };
     let arrow = |ui: &mut egui::Ui| {
         ui.label(
             RichText::new("→")
@@ -986,14 +971,19 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let header = |ui: &mut egui::Ui| {
-                ui.label(RichText::new("◈").monospace().color(theme::MINT));
-                ui.label(theme::heading(&p.name, theme::TEXT_16, theme::TEXT));
+                ui.label(
+                    RichText::new("◈")
+                        .monospace()
+                        .size(theme::TEXT_11)
+                        .color(theme::MINT),
+                );
+                ui.label(theme::medium(&p.name, theme::TEXT_18, theme::TEXT));
                 if let Some(device) = &p.device {
                     crate::icons::monitor_icon(ui, 16.0);
                     ui.label(
                         RichText::new(device.clone())
                             .monospace()
-                            .size(theme::TEXT_12)
+                            .size(theme::TEXT_11)
                             .color(theme::SKY),
                     );
                 }
@@ -1018,7 +1008,11 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 header_row(ui, total_w);
                 if !p.description.is_empty() {
                     ui.add_space(theme::SPACE_4);
-                    ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
+                    ui.label(
+                        RichText::new(&p.description)
+                            .size(theme::TEXT_12)
+                            .color(theme::TEXT_DIM),
+                    );
                 }
                 ui.add_space(theme::SPACE_8);
                 ui.separator();
@@ -1039,20 +1033,35 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 // базовой линии, а отдельная ячейка стрелки ставила
                 // её выше текста (fallback-шрифт «→» иной метрики) —
                 // доказано снимком projects-mobile.
-                let mut all_sizes = sizes.clone();
-                all_sizes.push(egui::vec2(arrow_w, line_h));
-                let row_h = wrapped_h(&all_sizes, line_h, total_w);
+                // Стрелка у правого края строки метрик (#2654 S7,
+                // justify-between эталона; прежняя — вплотную к
+                // тексту времени в общем wrapped-ряду).
+                let metrics_w = (total_w - arrow_w - theme::SPACE_8).max(80.0);
+                let row_h = wrapped_h(&sizes, line_h, metrics_w);
                 ui.allocate_ui_with_layout(
                     egui::vec2(total_w, row_h),
-                    egui::Layout::top_down(egui::Align::Min),
+                    egui::Layout::left_to_right(egui::Align::Min),
                     |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.scope(|ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(12.0, 0.0);
-                                metric_labels(ui, &items);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(metrics_w, row_h),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.scope(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+                                        metric_labels(ui, &items);
+                                    });
+                                });
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(arrow_w, row_h),
+                            egui::Layout::top_down(egui::Align::Center),
+                            |ui| {
+                                ui.add_space((row_h - line_h) / 2.0);
                                 arrow(ui);
-                            });
-                        });
+                            },
+                        );
                     },
                 );
             } else {
@@ -1065,7 +1074,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 let items = metric_items(p, false);
                 let (sizes, line_h) = measure(ui, &items);
                 let mw: f32 = sizes.iter().map(|s| s.x).sum::<f32>()
-                    + 12.0 * (sizes.len().saturating_sub(1) as f32);
+                    + 8.0 * (sizes.len().saturating_sub(1) as f32);
                 let arrow_w = ui.ctx().fonts_mut(|f| {
                     f.layout_no_wrap(
                         "→".to_string(),
@@ -1075,51 +1084,54 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                     .size()
                     .x
                 });
-                let zone_w = mw + 12.0 + arrow_w;
+                let zone_w = mw + 8.0 + arrow_w;
                 let total_w = ui.available_width();
                 let left_w = (total_w - zone_w - 8.0).max(120.0);
-                let left_h = header_h
-                    + if p.description.is_empty() {
-                        0.0
-                    } else {
-                        2.0 + desc_h(ui, left_w)
-                    };
-                let row_h = left_h.max(line_h);
                 // Сетка (#2551 S5) держит правую колонку у края
                 // (вложенная аллокация левого блока сжималась по
                 // контенту — снимок #2598); центровка метрик по высоте
                 // строки — отступ половины разницы внутри ячейки
                 // фиксированной высоты row_h.
-                egui::Grid::new(("project_card", p.name.clone()))
-                    .num_columns(2)
-                    .spacing([8.0, 0.0])
-                    .show(ui, |ui| {
-                        ui.scope(|ui| {
-                            ui.set_width(left_w);
-                            ui.vertical(|ui| {
-                                header_row(ui, left_w);
-                                if !p.description.is_empty() {
-                                    ui.add_space(theme::SPACE_2);
-                                    ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
-                                }
-                            });
-                        });
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(zone_w, row_h),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.add_space((row_h - line_h) / 2.0);
-                                ui.horizontal(|ui| {
-                                    ui.scope(|ui| {
-                                        ui.spacing_mut().item_spacing.x = theme::SPACE_12;
-                                        metric_labels(ui, &items);
-                                    });
-                                    arrow(ui);
-                                });
-                            },
-                        );
-                        ui.end_row();
+                // Левый блок рендерится первым — его фактическая
+                // высота центрирует метрики (#2654 S7): прежняя
+                // Grid-мера занижала шапку, метрики уезжали вниз,
+                // а карточка без описания получала пустую полосу.
+                ui.horizontal_top(|ui| {
+                    let left_resp = ui.vertical(|ui| {
+                        ui.set_max_width(left_w);
+                        header_row(ui, left_w);
+                        if !p.description.is_empty() {
+                            ui.add_space(theme::SPACE_2);
+                            ui.label(
+                                RichText::new(&p.description)
+                                    .size(theme::TEXT_12)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
                     });
+                    let left_h = left_resp.response.rect.height();
+                    // Добивка левого блока до заданной ширины:
+                    // vertical сжимается по контенту, метрики обязаны
+                    // стоять у правого края карточки (#2654 S7).
+                    let used_w = left_resp.response.rect.width();
+                    ui.add_space((left_w - used_w).max(0.0));
+                    ui.add_space(theme::SPACE_8);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(zone_w, left_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.add_space((left_h - line_h) / 2.0);
+                            ui.horizontal(|ui| {
+                                ui.scope(|ui| {
+                                    ui.spacing_mut().item_spacing.x = theme::SPACE_8;
+                                    metric_labels(ui, &items);
+                                });
+                                ui.add_space(theme::SPACE_8);
+                                arrow(ui);
+                            });
+                        },
+                    );
+                });
             }
             false
         });

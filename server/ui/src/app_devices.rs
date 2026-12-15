@@ -105,11 +105,12 @@ impl App {
         // Пустое состояние эталона (#2531 S8): иконка стойки в квадратном
         // боксе и «+ Подключить».
         let empty = crate::empty::Empty::new("Нет подключённых устройств")
-            .painted(crate::icons::device_icon)
+            .painted(crate::icons::device_icon_mint)
             .subtitle(
                 "Подключите локальную машину или удалённый сервер, \
                  чтобы отслеживать их статус в контуре.",
             )
+            .subtitle_max_w(448.0)
             .action("+ Подключить устройство", "Подключить устройство");
         if crate::empty::empty_state(ui, empty) {
             self.open_new_device();

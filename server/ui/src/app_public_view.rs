@@ -3,7 +3,7 @@
 
 use super::app::App;
 use crate::button::Btn;
-use crate::doc_browser::{DocBrowser, DocPane, PUBLIC_LIST};
+use crate::doc_browser::PUBLIC_LIST;
 use crate::public::entry_matches;
 use crate::theme;
 use crate::widgets;

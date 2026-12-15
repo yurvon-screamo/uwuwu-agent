@@ -1273,6 +1273,10 @@ fn native_checkbox(ui: &mut egui::Ui, value: &mut bool, name: &str) -> egui::Res
     };
     ui.scope(|ui| {
         let st = ui.style_mut();
+        // Единый квадрат обоих состояний (#2654 S7): без этого
+        // отмеченный чекбокс (галочка) оказывался вдвое крупнее
+        // неотмеченного на снимке модалки устройства.
+        st.spacing.icon_width = 16.0;
         st.visuals.override_text_color = Some(check_color);
         st.visuals.selection.bg_fill = box_fill;
         for w in [
@@ -1293,11 +1297,11 @@ fn native_checkbox(ui: &mut egui::Ui, value: &mut bool, name: &str) -> egui::Res
         if *value {
             let r = resp.rect;
             let p = ui.painter();
-            p.rect_filled(
-                r.shrink(1.0),
-                CornerRadius::same(theme::RADIUS_TAG),
-                theme::MINT,
-            );
+            // Квадрат по центру виджета размером icon_width (#2654 S7):
+            // заливка всего resp.rect делала отмеченный чекбокс
+            // заметно крупнее неотмеченного.
+            let square = egui::Rect::from_center_size(r.center(), egui::vec2(16.0, 16.0));
+            p.rect_filled(square, CornerRadius::same(theme::RADIUS_TAG), theme::MINT);
             let c = r.center();
             let st = Stroke::new(2.0, theme::ON_MINT);
             p.line_segment(
