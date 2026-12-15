@@ -329,6 +329,93 @@ async fn sync_capacity_guard_limits_tick_to_19_docs() {
     pg.cleanup().await;
 }
 
+/// Дедуп чанков при переиндексации (#2612): неизменный абзац не
+/// переписывается (тот же ctid кортежа), изменившийся — новый кортеж
+/// с новым текстом. Прежняя семантика «DELETE+INSERT всех чанков»
+/// этот тест не проходит.
+#[tokio::test]
+async fn reindex_reuses_unchanged_chunks() {
+    let Some(pg) = pg_test("dedup-chunks").await else {
+        return;
+    };
+    let slug = "Experience/platform/Дедуп чанков";
+    // Заголовок — чанк 0; два абзаца длиннее chunk_chars (1200) —
+    // чанки 1 и 2. Меняется только чанк 2.
+    let para1 = format!("# Дедуп\n\n{}", "первый абзац про деплой. ".repeat(80));
+    let para2_old = "второй абзац про поиск. ".repeat(80);
+    let para2_new = "второй абзац, переписанный про хранение. ".repeat(80);
+    let doc = |para2: &str| format!("{para1}\n\n{para2}");
+    let wiki_of = |md: String, sha: &str| {
+        Arc::new(FakeWiki {
+            docs: HashMap::from([(slug.to_string(), (md, sha.to_string()))]),
+        })
+    };
+    let ctids = |pool: &deadpool_postgres::Pool| {
+        let pool = pool.clone();
+        let slug = slug.to_string();
+        async move {
+            let client = pool.get().await.expect("client");
+            let rows = client
+                .query(
+                    "SELECT idx, ctid::text, text FROM search_chunks WHERE slug = $1 ORDER BY idx",
+                    &[&slug],
+                )
+                .await
+                .expect("chunks");
+            rows.iter()
+                .map(|r| {
+                    (
+                        r.get::<_, i32>(0),
+                        r.get::<_, String>(1),
+                        r.get::<_, String>(2),
+                    )
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+
+    let backend = PgSemanticBackend::open(
+        pg.pool.clone(),
+        wiki_of(doc(&para2_old), "sha-v1"),
+        None,
+        Arc::new(FixedEmbedder),
+    )
+    .await
+    .expect("open v1");
+    assert_eq!(backend.sync_index(10).await.expect("тик v1"), 1);
+    let before = ctids(&pg.pool).await;
+    assert_eq!(before.len(), 3, "три чанка (заголовок + два абзаца)");
+
+    let backend = PgSemanticBackend::open(
+        pg.pool.clone(),
+        wiki_of(doc(&para2_new), "sha-v2"),
+        None,
+        Arc::new(FixedEmbedder),
+    )
+    .await
+    .expect("open v2");
+    assert_eq!(backend.sync_index(10).await.expect("тик v2"), 1);
+    let after = ctids(&pg.pool).await;
+    assert_eq!(after.len(), 3, "три чанка после правки");
+    for idx in [0usize, 1] {
+        assert_eq!(
+            after[idx].1, before[idx].1,
+            "неизменный чанк {idx} не переписан (ctid тот же)"
+        );
+        assert_eq!(after[idx].2, before[idx].2, "текст чанка {idx} цел");
+    }
+    assert_ne!(
+        after[2].1, before[2].1,
+        "изменившийся чанк переписан (новый кортеж)"
+    );
+    assert!(
+        after[2].2.contains("переписанный про хранение"),
+        "новый текст в индексе: {}",
+        &after[2].2[..after[2].2.len().min(120)]
+    );
+    pg.cleanup().await;
+}
+
 // ——— событие полноты индекса ———
 
 #[derive(Clone, Default)]
@@ -572,7 +659,7 @@ async fn deleted_doc_is_pruned_from_index_but_task_digest_survives() {
         let literal = format!("[{}]", vec!["0"; search_dims()].join(","));
         client
             .execute(
-                "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ('task-777', 0, 'дайджест задачи', $1::text::vector)",
+                "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ('task-777', 0, 'дайджест задачи', $1::text::halfvec)",
                 &[&literal.as_str()],
             )
             .await

@@ -4134,7 +4134,7 @@ async fn docs_grep_over_mcp_wire_refuses_port_without_snapshot() {
     let text = answer["result"]["content"][0]["text"]
         .as_str()
         .unwrap_or_default();
-    assert!(text.contains("read_docs is not implemented"), "{text}");
+    assert!(text.contains("grep_docs is not implemented"), "{text}");
     assert!(!text.contains("matches:"), "{text}");
 }
 

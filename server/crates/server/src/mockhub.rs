@@ -1194,18 +1194,35 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
     }
 
     /// Снимок стенда для точного поиска: sha фиктивен, содержимое живое.
-    async fn read_docs(&self) -> UsecaseResult<(String, Vec<uwuwu_usecase::BulkDoc>)> {
+    /// Фильтр иглы и префикса — тем же контрактом, что у PG-адаптера:
+    /// тела только доков с иглой под префиксом, счётчики отдельно.
+    async fn grep_docs(
+        &self,
+        pattern: &str,
+        prefix: &str,
+    ) -> UsecaseResult<uwuwu_usecase::GrepSnapshot> {
         self.with_state(|state| {
-            let mut docs: Vec<_> = state
-                .docs
-                .iter()
-                .map(|(slug, content)| uwuwu_usecase::BulkDoc {
-                    slug: slug.clone(),
-                    content: content.clone(),
-                })
-                .collect();
+            let mut docs_seen = 0usize;
+            let mut docs: Vec<_> = Vec::new();
+            for (slug, content) in &state.docs {
+                if !uwuwu_usecase::prefix_matches(slug, prefix) {
+                    continue;
+                }
+                docs_seen += 1;
+                if content.contains(pattern) {
+                    docs.push(uwuwu_usecase::BulkDoc {
+                        slug: slug.clone(),
+                        content: content.clone(),
+                    });
+                }
+            }
             docs.sort_by(|a, b| a.slug.cmp(&b.slug));
-            Ok(("0000000000000000000000000000000000000000".into(), docs))
+            Ok(uwuwu_usecase::GrepSnapshot {
+                sha: "0000000000000000000000000000000000000000".into(),
+                total_docs: state.docs.len(),
+                docs_seen,
+                docs,
+            })
         })
     }
 

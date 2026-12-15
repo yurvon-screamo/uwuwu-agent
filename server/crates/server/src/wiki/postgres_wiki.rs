@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use deadpool_postgres::Pool;
 use sha2::Digest;
 use uwuwu_usecase::{
-    AppendOutcome, BulkDoc, DocDeleteCommit, DocSnapshot, PostCheck, UsecaseError, UsecaseResult,
-    WikiRepo,
+    AppendOutcome, BulkDoc, DocDeleteCommit, DocSnapshot, GrepSnapshot, PostCheck, UsecaseError,
+    UsecaseResult, WikiRepo,
 };
 
 pub struct PostgresWiki {
@@ -95,18 +95,25 @@ impl WikiRepo for PostgresWiki {
         self.read_doc_with_sha(slug).await
     }
 
-    /// Снимок корпуса для docs_grep (#2053+#2216): отпечаток — 40 hex sha256
-    /// сортированных пар (slug, version); порядок строк — COLLATE "C".
-    /// Капы [github] docs_grep_docs_cap/docs_grep_text_cap_bytes держат
-    /// громкий отказ при раздутом корпусе (обещание дескриптора тула):
-    /// сначала агрегаты без тел (count/sum по метаданным), тела читаются
-    /// только после прохождения капов; один раздутый док всё равно
-    /// придёт в память целиком — кап ограничивает корпус, не единый док.
-    async fn read_docs(&self) -> UsecaseResult<(String, Vec<BulkDoc>)> {
+    /// Снимок для docs_grep (#2053+#2216; фильтр в SQL #2612): корпус
+    /// целиком в память не читается — игла и префикс отбирают строки в
+    /// SQL, тела в процесс приходят только для доков с иглой. Отпечаток —
+    /// 40 hex sha256 сортированных пар (slug, version) всего корпуса
+    /// (метаданные без тел); порядок строк — COLLATE "C". Капы [github]
+    /// docs_grep_docs_cap/docs_grep_text_cap_bytes держат громкий отказ
+    /// при раздутом корпусе (обещание дескриптора тула): сначала агрегаты
+    /// без тел (count/sum по метаданным), тела читаются только после
+    /// прохождения капов. Все чтения — в одной REPEATABLE READ
+    /// транзакции: снимок атомарен, как прежнее полное чтение корпуса.
+    async fn grep_docs(&self, pattern: &str, prefix: &str) -> UsecaseResult<GrepSnapshot> {
         let docs_cap = uwuwu_usecase::runtime_values::docs_grep_docs_cap() as i64;
         let text_cap = uwuwu_usecase::runtime_values::docs_grep_text_cap_bytes() as i64;
-        let client = self.client().await?;
-        let totals = client
+        let mut client = self.client().await?;
+        let tx = client.transaction().await.map_err(db::map_err)?;
+        tx.batch_execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .await
+            .map_err(db::map_err)?;
+        let totals = tx
             .query_one(
                 "SELECT count(*), coalesce(sum(octet_length(content)), 0) FROM wiki_docs",
                 &[],
@@ -125,28 +132,58 @@ impl WikiRepo for PostgresWiki {
                 "wiki snapshot: text cap {text_cap} bytes exceeded (corpus {total_bytes} bytes)"
             )));
         }
-        let rows = client
+        let pair_rows = tx
             .query(
-                "SELECT slug, content, doc_hash FROM wiki_docs ORDER BY slug COLLATE \"C\"",
+                "SELECT slug, doc_hash FROM wiki_docs ORDER BY slug COLLATE \"C\"",
                 &[],
             )
             .await
             .map_err(db::map_err)?;
         let mut fingerprint_input = String::new();
-        let mut docs = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let slug: String = row.get(0);
-            let content: String = row.get(1);
-            let hash: String = row.get(2);
-            fingerprint_input.push_str(&slug);
+        for row in &pair_rows {
+            fingerprint_input.push_str(&row.get::<_, String>(0));
             fingerprint_input.push('\0');
-            fingerprint_input.push_str(&hash);
+            fingerprint_input.push_str(&row.get::<_, String>(1));
             fingerprint_input.push('\0');
-            docs.push(BulkDoc { slug, content });
         }
         let digest = sha2::Sha256::digest(fingerprint_input.as_bytes());
         let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-        Ok((hex[..40].to_string(), docs))
+        let sha = hex[..40].to_string();
+        let prefix_pred = "($2 = '' OR slug = $2 OR left(slug, length($2) + 1) = $2 || '/')";
+        let seen_row = tx
+            .query_one(
+                "SELECT count(*) FROM wiki_docs \
+                 WHERE ($1 = '' OR slug = $1 OR left(slug, length($1) + 1) = $1 || '/')",
+                &[&prefix],
+            )
+            .await
+            .map_err(db::map_err)?;
+        let docs_seen: i64 = seen_row.get(0);
+        let rows = tx
+            .query(
+                &format!(
+                    "SELECT slug, content FROM wiki_docs \
+                     WHERE {prefix_pred} AND strpos(content, $1) > 0 \
+                     ORDER BY slug COLLATE \"C\""
+                ),
+                &[&pattern, &prefix],
+            )
+            .await
+            .map_err(db::map_err)?;
+        let docs: Vec<BulkDoc> = rows
+            .iter()
+            .map(|r| BulkDoc {
+                slug: r.get(0),
+                content: r.get(1),
+            })
+            .collect();
+        tx.commit().await.map_err(db::map_err)?;
+        Ok(GrepSnapshot {
+            sha,
+            total_docs: total_docs.max(0) as usize,
+            docs_seen: docs_seen.max(0) as usize,
+            docs,
+        })
     }
 
     async fn list_docs(&self, prefix: &str) -> UsecaseResult<Vec<String>> {

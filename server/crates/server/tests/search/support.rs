@@ -58,18 +58,41 @@ impl WikiRepo for FakeWiki {
     }
 }
 
-/// Фиксированный мок-эмбеддер: нулевые векторы нужной размерности.
+/// Фиксированный мок-эмбеддер: детерминированный вектор по тексту
+/// (splitmix64 от FNV-1a). Нулевые векторы здесь вырождены (#2612):
+/// косинус нулевого вектора не определён, HNSW-граф на тождественных
+/// нулях не связывается до VACUUM — и прежняя фикстура маскировала это
+/// синхронным VACUUM в проде. Реальный эмбеддер нулей не возвращает.
 /// Эмбеддинги — внешний unmanaged-dep, мок трейта — штатный приём тестов.
 pub struct FixedEmbedder;
+
+fn vec_for(text: &str) -> Vec<f32> {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut x = h;
+    let mut next = move || {
+        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = x;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    (0..search_dims())
+        .map(|_| (next() % 2000) as f32 / 1000.0 - 1.0)
+        .collect()
+}
 
 #[async_trait]
 impl Embedder for FixedEmbedder {
     async fn embed_docs(&self, docs: &[(String, String)]) -> UsecaseResult<Vec<Vec<f32>>> {
-        Ok(docs.iter().map(|_| vec![0.0f32; search_dims()]).collect())
+        Ok(docs.iter().map(|(_, text)| vec_for(text)).collect())
     }
 
-    async fn embed_query(&self, _query: &str) -> UsecaseResult<Vec<f32>> {
-        Ok(vec![0.0f32; search_dims()])
+    async fn embed_query(&self, query: &str) -> UsecaseResult<Vec<f32>> {
+        Ok(vec_for(query))
     }
 }
 
