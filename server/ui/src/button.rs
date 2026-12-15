@@ -1,10 +1,7 @@
-//! Единая кнопочная система (аудит лэйаута, P1-9): одна штатная кнопка
-//! egui с вариантами. Прежде первичную кнопку писали пять раз, три —
-//! пейтером с ручным хит-эреалом через `Sense::click` (вход, «Отправить»,
-//! опасные подтверждения) и ещё одна ветка — пейтером для широкой. Теперь
-//! хит-эреал, hover, курсор и дерево доступности ведёт egui: иконки —
-//! атомы `Paint` внутри кнопки, ширина — `add_sized` (текст по центру
-//! раскладкой, не пейтером).
+//! Единая кнопочная система (аудит лэйаута, P1-9): штатная кнопка egui с
+//! вариантами. Прежде первичную кнопку писали пять раз, четыре — пейтером
+//! с ручным хит-эреалом через `Sense::click`. Теперь хит-эреал, hover, курсор
+//! и дерево доступности ведёт egui: иконки — атомы `Paint`, ширина — `add_sized`.
 
 use crate::theme::{self, CONTROL_H, SPACE_6};
 use egui::{Color32, CornerRadius, RichText, Stroke};
@@ -30,10 +27,9 @@ enum Variant {
     Ghost,
 }
 
-/// Кнопка макета: штатный `egui::Button` высотой [`CONTROL_H`],
-/// вариант заливки, необязательная иконка и минимальная ширина.
-/// Недоступная кнопка рисуется приглушённой палитрой (не «болотом»
-/// `add_enabled(false)`, #2443) и не ловит клик, оставаясь в дереве.
+/// Кнопка макета: штатный `egui::Button` высотой [`CONTROL_H`] с вариантом
+/// заливки, необязательной иконкой и минимальной шириной. Недоступная
+/// рисуется приглушённой палитрой (#2443), не ловит клик и остаётся в дереве.
 pub struct Btn<'a> {
     text: &'a str,
     name: Option<&'a str>,
@@ -61,13 +57,18 @@ impl<'a> Btn<'a> {
         self
     }
 
+    /// Доступное имя, если оно есть (иначе — видимый текст).
+    pub fn name_opt(mut self, name: Option<&'a str>) -> Self {
+        self.name = name;
+        self
+    }
+
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
-    /// Сплошная красная — деструктивное подтверждение («Отозвать»,
-    /// «Удалить задачу»).
+    /// Сплошная красная — деструктивное подтверждение.
     pub fn danger(mut self) -> Self {
         self.variant = Variant::Danger;
         self
@@ -90,8 +91,7 @@ impl<'a> Btn<'a> {
         self
     }
 
-    /// Минимальная ширина (форма входа — на всю колонку): текст и
-    /// иконка встают по центру раскладкой.
+    /// Минимальная ширина (форма входа): содержимое встаёт по центру.
     pub fn wide(mut self, min_w: f32) -> Self {
         self.min_w = min_w;
         self
@@ -127,8 +127,7 @@ impl<'a> Btn<'a> {
         if glowing {
             primary_hover_glow(ui, &resp);
         }
-        // Disabled не выглядит кликабельной (#2443 ревью L4): виджет
-        // добавлен включённым в egui-смысле, курсор глушим явно.
+        // Disabled не выглядит кликабельной (#2443 ревью L4).
         let cursor = if self.enabled {
             egui::CursorIcon::PointingHand
         } else {
@@ -177,10 +176,8 @@ fn icon_atom(icon: Icon) -> egui::Atom<'static> {
     }
 }
 
-/// Слои свечения primary-кнопки макета (#2551 S1): тень эталона только
-/// на hover (`hover:shadow-[0_0_20px_rgba(143,209,181,0.28)]`); в покое
-/// кнопка плоская. CSS box-shadow egui не умеет — три слоя
-/// полупрозрачных обводок убывающей альфы приближают blur.
+/// Слои свечения primary-кнопки (#2551 S1): тень эталона только на
+/// hover; три полупрозрачные обводки приближают CSS box-shadow.
 pub fn primary_glow_layers(hovered: bool) -> [(f32, f32, u8); 3] {
     if !hovered {
         return [(0.0, 0.0, 0); 3];
@@ -200,103 +197,4 @@ fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
             egui::StrokeKind::Inside,
         );
     }
-}
-
-/// Первичная кнопка: сплошной mint, тёмный текст.
-pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
-    Btn::new(text).show(ui)
-}
-
-/// Первичная кнопка с явным доступным именем (видимый текст — макетный).
-pub fn primary_button_named(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
-    Btn::new(text).name(name).show(ui)
-}
-
-/// Первичная кнопка с условием доступности (форма не заполнена и т.п.);
-/// `danger` — сплошная красная (E4 #2425).
-pub fn primary_button_enabled(
-    ui: &mut egui::Ui,
-    text: &str,
-    enabled: bool,
-    name: Option<&str>,
-    danger: bool,
-) -> bool {
-    let btn = Btn::new(text).enabled(enabled);
-    let btn = match name {
-        Some(name) => btn.name(name),
-        None => btn,
-    };
-    if danger {
-        btn.danger().show(ui)
-    } else {
-        btn.show(ui)
-    }
-}
-
-/// Та же кнопка минимальной ширины `width` (форма входа — во всю
-/// колонку, S3 #2508).
-pub fn primary_button_enabled_wide(
-    ui: &mut egui::Ui,
-    text: &str,
-    enabled: bool,
-    name: Option<&str>,
-    danger: bool,
-    width: f32,
-) -> bool {
-    let btn = Btn::new(text).enabled(enabled).wide(width);
-    let btn = match name {
-        Some(name) => btn.name(name),
-        None => btn,
-    };
-    if danger {
-        btn.danger().show(ui)
-    } else {
-        btn.show(ui)
-    }
-}
-
-/// Опасное действие: красная рамка, заливка-тинт, красный текст.
-pub fn danger_button(ui: &mut egui::Ui, text: &str, name: Option<&str>) -> bool {
-    let btn = Btn::new(text).danger_outline();
-    match name {
-        Some(name) => btn.name(name).show(ui),
-        None => btn.show(ui),
-    }
-}
-
-/// Вторичная кнопка футера: рамка + обычный текст.
-pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> bool {
-    Btn::new(text).ghost().show(ui)
-}
-
-/// Mint-кнопка «Войти» публичной шапки (#2551 S7): иконка входа слева
-/// от текста.
-pub fn login_primary_button(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
-    Btn::new(text).name(name).icon(Icon::Logout).show(ui)
-}
-
-/// Primary-кнопка с самолётиком (#2551 S4): «Отправить» формы комментария.
-pub fn send_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
-    Btn::new(text)
-        .name(name)
-        .enabled(enabled)
-        .icon(Icon::Send)
-        .show(ui)
-}
-
-/// Красная первичная кнопка подтверждения (#2531 S1/S8): сплошная
-/// заливка, тёмный текст без иконок.
-pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
-    Btn::new(text).name(name).enabled(enabled).danger().show(ui)
-}
-
-/// Опасная кнопка подтверждения удаления эталона (#2551 S4/S6): тинт
-/// `bg-error/15`, рамка, красный текст и корзина.
-pub fn danger_outline_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
-    Btn::new(text)
-        .name(name)
-        .enabled(enabled)
-        .danger_outline()
-        .icon(Icon::Trash)
-        .show(ui)
 }

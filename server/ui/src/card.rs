@@ -5,6 +5,7 @@ use super::app::{
     App, ReasonModal, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS, PRIORITY_OPTIONS,
 };
 use crate::app_board::status_label;
+use crate::button::Btn;
 use crate::theme;
 use egui::RichText;
 
@@ -18,7 +19,11 @@ struct EnumParamCfg<'a> {
 
 impl App {
     fn close_button(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        if crate::button::danger_button(ui, "◎  Закрыть", Some("Закрыть")) {
+        if Btn::new("◎  Закрыть")
+            .danger_outline()
+            .name("Закрыть")
+            .show(ui)
+        {
             // #2587: пустая pre-dev строка (нет Branch, нет PR-ячейки,
             // пуст результат) молча в Done не закроется — гард #2497
             // отказывает с рецептом «Close with a reason», а путь без
@@ -106,7 +111,7 @@ impl App {
         // причины (resume-набор остаётся доступен, ряда из девяти
         // статусов в шапке больше нет).
         if card.status == "Needs attention" && prev_of(card).is_none() {
-            if crate::button::primary_button(ui, "В работу") {
+            if Btn::new("В работу").show(ui) {
                 self.reason_modal = ReasonModal {
                     attach: Default::default(),
                     open: true,
@@ -123,9 +128,9 @@ impl App {
             let name = status_name(to);
             let label = status_label(name);
             let clicked = if first {
-                crate::button::primary_button(ui, label)
+                Btn::new(label).show(ui)
             } else {
-                crate::button::ghost_button(ui, label)
+                Btn::new(label).ghost().show(ui)
             };
             first = false;
             if clicked {
@@ -143,8 +148,7 @@ impl App {
                 }
             }
         }
-        if card.status == "Done" && crate::button::primary_button(ui, "▷  Вернуть в работу")
-        {
+        if card.status == "Done" && Btn::new("▷  Вернуть в работу").show(ui) {
             self.reopen_modal(card);
         }
     }

@@ -2,6 +2,7 @@
 //! справочника, список разделов и чтение статьи.
 
 use super::app::App;
+use crate::button::Btn;
 use crate::doc_browser::{DocBrowser, DocPane, PUBLIC_LIST};
 use crate::public::entry_matches;
 use crate::theme;
@@ -23,7 +24,7 @@ impl App {
                 crate::load::Load::Failed(e) => {
                     ui.label(RichText::new(e).color(theme::ERROR));
                     ui.add_space(theme::SPACE_8);
-                    if crate::button::ghost_button(ui, "Повторить") {
+                    if Btn::new("Повторить").ghost().show(ui) {
                         self.ensure_public_loaded(true);
                     }
                 }
@@ -184,7 +185,7 @@ impl App {
                 if let Some(err) = self.public.doc_error.clone() {
                     ui.label(RichText::new(err).color(theme::ERROR));
                     ui.add_space(theme::SPACE_8);
-                    if crate::button::ghost_button(ui, "Повторить") {
+                    if Btn::new("Повторить").ghost().show(ui) {
                         if let Some(slug) = self.public.active.clone() {
                             self.open_public_doc(slug);
                         }

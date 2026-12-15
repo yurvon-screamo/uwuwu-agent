@@ -255,9 +255,8 @@ pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
     resp.clicked()
 }
 
-/// Рисунок входа/выхода (дверь + стрелка) в прямоугольнике 18×22
-/// (logout_button и login_primary_button, #2551 S7).
-/// Глиф входа (стрелка к двери) в прямоугольнике `rect`.
+/// Рисунок входа/выхода (дверь + стрелка) в прямоугольнике `rect`
+/// (logout_button и атом `Icon::Logout` кнопки «Войти», #2551 S7).
 pub(crate) fn logout_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
     let stroke = Stroke::new(1.3, color);
     let x = rect.left() + 2.0;
@@ -754,7 +753,7 @@ pub(crate) fn send_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
 /// Опасная кнопка футера модалки («Удалить…») видна только когда есть
 /// что удалять (редактируемая запись): вызовы в футерах целей/крона.
 pub fn danger_delete_button(ui: &mut egui::Ui, visible: bool, label: &str) -> bool {
-    visible && crate::button::danger_button(ui, label, None)
+    visible && crate::button::Btn::new(label).danger_outline().show(ui)
 }
 
 /// Корзина в прямоугольнике `rect` — сетка 24 (координаты icon_button,

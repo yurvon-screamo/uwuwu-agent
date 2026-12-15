@@ -3,6 +3,7 @@
 //! (брейки, поля, [`crate::page::PAD_TOP`], [`crate::page::TITLE_SIZE`]),
 //! здесь — только зазоры самих шапок.
 
+use crate::button::Btn;
 use crate::page::{gutter, is_mobile, PAD_TOP, TITLE_SIZE};
 use crate::theme;
 use crate::widgets;
@@ -102,9 +103,7 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
             egui::Sides::new()
                 .height(ROW_H)
                 .spacing(ACTION_GAP)
-                .show(ui, title_row, |ui| {
-                    crate::button::primary_button_named(ui, text, name)
-                })
+                .show(ui, title_row, |ui| Btn::new(text).name(name).show(ui))
                 .1
         }
         _ => {
@@ -117,7 +116,7 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
             match head.action {
                 Some((text, name)) => {
                     ui.add_space(ACTION_GAP);
-                    crate::button::primary_button_named(ui, text, name)
+                    Btn::new(text).name(name).show(ui)
                 }
                 None => false,
             }

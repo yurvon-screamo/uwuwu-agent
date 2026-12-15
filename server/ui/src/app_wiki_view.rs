@@ -3,6 +3,7 @@
 
 use super::app::App;
 use super::app_wiki_tree::{TreeOut, TreeRender};
+use crate::button::Btn;
 use crate::theme;
 use crate::widgets;
 use crate::wiki::WikiCtx;
@@ -32,7 +33,7 @@ impl App {
         }
         if let Some(err) = &st.doc_error {
             ui.label(RichText::new(err).color(theme::ERROR));
-            if crate::button::ghost_button(ui, "Повторить") {
+            if Btn::new("Повторить").ghost().show(ui) {
                 if let Some(slug) = st.active.clone() {
                     let st = self.wiki_state_mut(ctx);
                     st.doc_error = None;

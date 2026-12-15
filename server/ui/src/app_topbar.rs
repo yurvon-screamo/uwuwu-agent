@@ -2,6 +2,7 @@
 //! проектов, вкладки и кнопка новой задачи.
 
 use super::app::{App, Screen, Tab};
+use crate::button::Btn;
 use crate::page;
 use crate::theme;
 use egui::RichText;
@@ -263,8 +264,7 @@ impl App {
     fn new_task_button(&mut self, ui: &mut egui::Ui) {
         // «+ Новая задача» живёт только на вкладке «Доска» (S2 #2508);
         // статус-строка ошибок уехала в баннер под топбаром.
-        if self.tab == Tab::Board && crate::button::primary_button(ui, "+  Новая задача")
-        {
+        if self.tab == Tab::Board && Btn::new("+  Новая задача").show(ui) {
             // Свежая модалка — чистый фокус (ревью раунда 3 Low-2): paste
             // без клика в поле уходит в дефолт «Постановка», не в поле
             // прошлой сессии.

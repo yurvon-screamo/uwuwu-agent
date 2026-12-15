@@ -4,6 +4,7 @@
 //! «активен» не рендерятся — таких данных у сервера нет (план #2416).
 
 use super::app::{App, Screen};
+use crate::button::Btn;
 use crate::load::Load;
 use crate::page::{self, PageHead};
 use crate::theme;
@@ -220,8 +221,7 @@ impl App {
         // кликают по «Войти». Кнопка всегда мятная эталона (#2531 S3):
         // пустоту пароля гейтит клик, не серая заливка.
         let form_w = ui.available_width();
-        let clicked =
-            crate::button::primary_button_enabled_wide(ui, text, true, Some(name), false, form_w);
+        let clicked = Btn::new(text).name(name).wide(form_w).show(ui);
         if (clicked && can) || (enter && can) {
             self.submit_login();
         }

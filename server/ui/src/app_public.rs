@@ -5,6 +5,7 @@
 
 use super::app::{App, Screen};
 use crate::api::PublicListData;
+use crate::button::{Btn, Icon};
 use crate::theme;
 use egui::RichText;
 
@@ -143,7 +144,7 @@ impl App {
                     ui.label(RichText::new("Документация").color(theme::SKY));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::button::login_primary_button(ui, "Войти", "Войти") {
+                    if Btn::new("Войти").icon(Icon::Logout).show(ui) {
                         self.screen = Screen::Login;
                     }
                     if wide {

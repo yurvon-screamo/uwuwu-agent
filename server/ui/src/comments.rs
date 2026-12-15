@@ -1,6 +1,7 @@
 //! Комментарии карточки задачи (#2370): вкладки по ролям, лента, форма.
 
 use super::app::{actor_label, App};
+use crate::button::{Btn, Icon};
 use crate::theme;
 use egui::RichText;
 
@@ -149,12 +150,10 @@ impl App {
                     ui.add_space(theme::SPACE_6);
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            send_clicked = crate::button::send_primary_button(
-                                ui,
-                                "Отправить",
-                                "Отправить",
-                                can_send,
-                            );
+                            send_clicked = Btn::new("Отправить")
+                                .enabled(can_send)
+                                .icon(Icon::Send)
+                                .show(ui);
                         });
                     });
                 });
@@ -162,12 +161,10 @@ impl App {
                 ui.horizontal(|ui| {
                     clip_clicked = Self::attach_clip_button(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        send_clicked = crate::button::send_primary_button(
-                            ui,
-                            "Отправить",
-                            "Отправить",
-                            can_send,
-                        );
+                        send_clicked = Btn::new("Отправить")
+                            .enabled(can_send)
+                            .icon(Icon::Send)
+                            .show(ui);
                     });
                 });
             }

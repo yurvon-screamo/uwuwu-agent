@@ -6,6 +6,7 @@
 //! Канонический вид — S2 #2508; без иконки — компактная плашка одной
 //! строкой (эталон secrets_empty).
 
+use crate::button::Btn;
 use crate::theme;
 use egui::{CornerRadius, RichText, Stroke};
 
@@ -130,7 +131,7 @@ pub fn empty_state(ui: &mut egui::Ui, empty: Empty) -> bool {
                 }
                 if let Some((text, name)) = empty.action {
                     ui.add_space(theme::SPACE_16);
-                    clicked = crate::button::primary_button_named(ui, text, name);
+                    clicked = Btn::new(text).name(name).show(ui);
                 }
             });
         });

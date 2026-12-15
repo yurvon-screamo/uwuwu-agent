@@ -2,6 +2,7 @@
 //! инлайн-форма правки/создания, подтверждения chrome `modals`.
 
 use super::app::App;
+use crate::button::Btn;
 use crate::fields::{text_field, TextFieldCfg};
 use crate::theme;
 use crate::widgets;
@@ -191,17 +192,15 @@ impl App {
         let mut save = false;
         // Отмена/Сохранить — в правом нижнем углу (S9 #2508).
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::button::primary_button_enabled(
-                ui,
-                "Сохранить",
-                can_save,
-                Some("Сохранить документ"),
-                false,
-            ) {
+            if Btn::new("Сохранить")
+                .enabled(can_save)
+                .name("Сохранить документ")
+                .show(ui)
+            {
                 save = true;
             }
             ui.add_space(theme::SPACE_8);
-            if crate::button::ghost_button(ui, "Отмена") {
+            if Btn::new("Отмена").ghost().show(ui) {
                 cancel = true;
             }
         });

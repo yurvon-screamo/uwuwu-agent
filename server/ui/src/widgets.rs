@@ -3,6 +3,7 @@
 //! Геометрия — только нативные примитивы egui (Frame/horizontal/Grid),
 //! ручной раскладки по пикселям здесь нет, кроме самого окна модалки.
 
+use crate::button::{Btn, Icon};
 use crate::theme::{self, Pill};
 use egui::{
     Align2, Area, Color32, CornerRadius, Id, Label, Layout, Margin, Pos2, Rect, RichText, Sense,
@@ -1433,26 +1434,18 @@ pub fn modal_footer(
     ui.horizontal(|ui| {
         left(ui);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            let danger_hit = if cfg.danger_outline {
-                crate::button::danger_outline_button(
-                    ui,
-                    cfg.primary_text,
-                    cfg.primary_name.unwrap_or(cfg.primary_text),
-                    cfg.primary_enabled,
-                )
-            } else {
-                crate::button::primary_button_enabled(
-                    ui,
-                    cfg.primary_text,
-                    cfg.primary_enabled,
-                    cfg.primary_name,
-                    cfg.danger_primary,
-                )
+            let btn = Btn::new(cfg.primary_text)
+                .enabled(cfg.primary_enabled)
+                .name_opt(cfg.primary_name);
+            let danger_hit = match (cfg.danger_outline, cfg.danger_primary) {
+                (true, _) => btn.danger_outline().icon(Icon::Trash).show(ui),
+                (_, true) => btn.danger().show(ui),
+                _ => btn.show(ui),
             };
             if danger_hit {
                 outcome.primary = true;
             }
-            if cfg.show_cancel && crate::button::ghost_button(ui, "Отмена") {
+            if cfg.show_cancel && Btn::new("Отмена").ghost().show(ui) {
                 outcome.cancel = true;
             }
         });

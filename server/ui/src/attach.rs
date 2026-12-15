@@ -5,6 +5,7 @@
 
 use super::app::App;
 use crate::api::AttachReceipt;
+use crate::button::Btn;
 use crate::theme;
 use egui::RichText;
 
@@ -489,7 +490,7 @@ pub(crate) fn attach_field_widget(
         ui.horizontal_wrapped(|ui| {
             if attach_button
                 && header.is_none()
-                && crate::button::ghost_button(ui, "Прикрепить файл или картинку")
+                && Btn::new("Прикрепить файл или картинку").ghost().show(ui)
             {
                 // Кнопка заявляет своё поле целью paste-маршрутизации:
                 // файл из пикера прилетит именно сюда, а не в дефолт (Common-1).
