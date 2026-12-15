@@ -55,7 +55,7 @@ impl TaskWriteUseCase {
         text: &str,
         reply_to: Option<&str>,
     ) -> UsecaseResult<(PostedComment, bool)> {
-        self.comment_verified_stateful_channel(number, text, reply_to, None, None)
+        self.comment_verified_stateful_channel(number, text, reply_to, None, None, None)
             .await
     }
 
@@ -69,7 +69,7 @@ impl TaskWriteUseCase {
         session: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
         let (posted, stale) = self
-            .comment_verified_stateful_channel(number, text, reply_to, channel, session)
+            .comment_verified_stateful_channel(number, text, reply_to, channel, session, None)
             .await?;
         if stale {
             return Err(stale_comment_error(number));
@@ -92,28 +92,6 @@ impl TaskWriteUseCase {
             .find(|slot| fields.session(*slot).is_some_and(|s| s.as_str() == session))
     }
 
-    /// Канал сессии по умолчанию: парный канал её слота.
-    async fn session_channel(&self, number: u64, session: Option<&str>) -> Option<CommentChannel> {
-        self.session_slot(number, session)
-            .await
-            .and_then(CommentChannel::of_slot)
-    }
-
-    /// Допустимые парные каналы сессии для гарда записи: дев-семья
-    /// участвует в обеих своих парах (Design и Dev), прочие слоты —
-    /// в своей одной. Аналитическая волна ячейки слота не имеет —
-    /// множество пусто, и запись идёт только явным каналом или
-    /// наследованием цели ответа (см. гард ниже).
-    async fn session_channels(&self, number: u64, session: Option<&str>) -> Vec<CommentChannel> {
-        match self.session_slot(number, session).await {
-            Some(uwuwu_domain::Slot::Design) | Some(uwuwu_domain::Slot::Dev) => {
-                vec![CommentChannel::Design, CommentChannel::Dev]
-            }
-            Some(slot) => CommentChannel::of_slot(slot).into_iter().collect(),
-            None => Vec::new(),
-        }
-    }
-
     pub async fn comment_verified_stateful_channel(
         &self,
         number: u64,
@@ -121,6 +99,7 @@ impl TaskWriteUseCase {
         reply_to: Option<&str>,
         channel: Option<CommentChannel>,
         session: Option<&str>,
+        actor_hint: Option<&str>,
     ) -> UsecaseResult<(PostedComment, bool)> {
         if text.trim().is_empty() {
             return Err(UsecaseError::Board("the comment is empty".into()));
@@ -169,8 +148,22 @@ impl TaskWriteUseCase {
         // сессии допустимы только пользовательский и каналы её пары
         // (дев-семья — Design и Dev); чужой парный — громкий отказ до
         // поста, а не молчаливая запись в чужой канал через reply_to.
-        let own = self.session_channel(number, session).await;
-        let allowed = self.session_channels(number, session).await;
+        let slot = self.session_slot(number, session).await;
+        let own = slot.and_then(CommentChannel::of_slot);
+        let allowed = match slot {
+            Some(uwuwu_domain::Slot::Design) | Some(uwuwu_domain::Slot::Dev) => {
+                vec![CommentChannel::Design, CommentChannel::Dev]
+            }
+            Some(s) => CommentChannel::of_slot(s).into_iter().collect(),
+            None => Vec::new(),
+        };
+        // #2546: actor_kind комментария — роль слота сессии (или явный
+        // hint для вопросов, где сессия спрашивающего не участвует в
+        // гарде канала); без того и другого носитель штампует scoped-
+        // актор/«agent» как прежде.
+        let actor = actor_hint
+            .map(str::to_string)
+            .or_else(|| slot.map(|s| s.actor_kind().to_string()));
         // Правило допустимости — доменное (единственный владелец);
         // здесь только множество пар текущей сессии.
         let writable = |ch: CommentChannel| ch.allows_agent_write(&allowed);
@@ -196,7 +189,7 @@ impl TaskWriteUseCase {
         };
         let posted = self
             .board
-            .post_comment_in_channel(number, &body, effective)
+            .post_comment_in_channel(number, &body, effective, actor.as_deref())
             .await?;
         let id = posted.node_id.clone();
         // Пустой id — нестандартный ответ носителя: маркировка и

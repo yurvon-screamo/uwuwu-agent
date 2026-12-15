@@ -94,6 +94,8 @@ Before the review you are OBLIGED to:
 
 **Start with the tests** — they reveal the developer's intent and coverage. Reviewing tests before the implementation gives context for the whole rest of the analysis.
 
+Every claimed pin must exercise the production path: the seed must reach the pin's production mechanism (for example an SQL query, a matcher, or rendering), not sit as a DTO seed bypassing it. Probe: mutating the production mechanism outside the tree (in a copy) must flip the test; if it does not flip, the seed bypasses the path — a finding in the same round, not coverage. Apply this to the pins claimed in the developer's report: a «covered by test» claim without an exercised production path is **Common** (an unkept promise per the severity table); if the main claimed behavior stays unprotected — **High** («решение не адресует исходную проблему»). The mutation probe runs in a copy of the tree per the probes above; the report's verification slot carries one line per claimed pin: pin → mechanism → mutation flipped it or not.
+
 **Per-language checklist**: if Step 1 collected rules via `ocr delegate rule`, apply them to each file per its language/type (Rust, TS/JS, Go, Python, C#, dependency manifests, CI YAML etc.). The criteria below are general, they **complement** the per-language rules, not replace them. Review EVERY changed part of the code.
 
 Check the relevant files against the stated criteria, including the machine layer (the CI status + `qlty_review`), OCR rules and the goal of the changes in your analysis.
