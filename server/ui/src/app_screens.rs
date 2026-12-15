@@ -50,7 +50,10 @@ impl App {
                             egui::pos2(0.0, rect.top()),
                             egui::vec2(total, h),
                         );
-                        crate::backdrop::paint_scaled(&painter, full, 3.4, 2.2);
+                        // Масштабы по CSS эталона входа (#2654 S1):
+                        // стеклянные без opacity (×~2.45 к базе
+                        // доски), гало-диски bg-*/10 (×1.0).
+                        crate::backdrop::paint_scaled(&painter, full, 2.45, 1.0);
                         // Вертикальный 1px-разделитель панели — поверх
                         // фона (#2531 S3): раньше фон перекрывал кромку.
                         ui.painter().line_segment(
@@ -80,7 +83,7 @@ impl App {
                         egui::pos2(0.0, 0.0),
                         egui::vec2(total, rect.bottom()),
                     );
-                    crate::backdrop::paint_scaled(&painter, full, 3.4, 2.2);
+                    crate::backdrop::paint_scaled(&painter, full, 2.45, 1.0);
                 }
             });
     }
@@ -538,7 +541,7 @@ impl App {
         // глиф ◈ фолбэком шрифта рисуется залитым. Геометрия эталона
         // (#2598): зазор ромб→подпись 8, подпись mono 13 medium;
         // strong() в egui вес не меняет, а только цвет, — убран.
-        crate::icons::diamond_icon(ui, 13.0, theme::MINT);
+        crate::icons::diamond_icon(ui, 10.0, theme::MINT);
         ui.add_space(theme::SPACE_8);
         ui.label(
             RichText::new("uwuwu")
@@ -773,6 +776,7 @@ impl App {
                 title: "Проекты",
                 glitch: true,
                 count: |n| widgets::plural(n, "проект", "проекта", "проектов"),
+                chip_zero: true,
                 action: None,
             },
             &projects,

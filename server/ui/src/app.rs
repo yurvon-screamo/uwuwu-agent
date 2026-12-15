@@ -900,15 +900,13 @@ pub(crate) fn enum_combo_w(
     let resp = egui::ComboBox::from_id_salt(id)
         .selected_text(selected)
         .width(width)
+        .icon(crate::widgets::combo_icon)
         .show_ui(ui, |ui| {
             for (v, label) in opts {
                 ui.selectable_value(value, (*v).to_string(), *label);
             }
         })
         .response;
-    // Тонкий шеврон пейтером вместо залитого треугольника egui
-    // во всех модальных селектах (#2551-ревью Common).
-    crate::widgets::combo_chevron(ui, resp.rect);
     match label_id {
         Some(id) => {
             resp.labelled_by(id);

@@ -254,14 +254,13 @@ impl App {
                 let resp = egui::ComboBox::from_id_salt(cfg.id)
                     .selected_text(RichText::new(selected).color(color))
                     .width(132.0)
+                    .icon(crate::widgets::combo_icon)
                     .show_ui(ui, |ui| {
                         for (val, label) in cfg.opts {
                             ui.selectable_value(&mut v, (*val).to_string(), *label);
                         }
                     })
                     .response;
-                // Тонкий шеврон пейтером (общий хелпер комбобоксов).
-                crate::widgets::combo_chevron(ui, resp.rect);
                 resp
             })
             .inner;
@@ -681,6 +680,7 @@ impl App {
                     title: &crate::widgets::soft_breaks(&card.title),
                     glitch: false,
                     count_text: None,
+                    count_chip_zero: false,
                     action: None,
                     eyebrow: None,
                 },

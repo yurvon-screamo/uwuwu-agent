@@ -74,10 +74,7 @@ fn login_brand_is_compact() {
 #[test]
 fn login_password_field_present_by_label() {
     let ui = seeded(egui::vec2(1440.0, 900.0), "login");
-    let n = ui
-        .harness
-        .query_all_by_label_contains("ПАРОЛЬ")
-        .count();
+    let n = ui.harness.query_all_by_label_contains("ПАРОЛЬ").count();
     assert!(n >= 1, "поле пароля не найдено по подписи: {n}");
 }
 
@@ -128,10 +125,7 @@ fn cron_badge_is_compact() {
         .next()
         .map(|n| n.rect());
     if let Some(badge) = badge {
-        assert!(
-            badge.height() <= 26.0,
-            "бейдж cron выше 26pt: {badge:?}"
-        );
+        assert!(badge.height() <= 26.0, "бейдж cron выше 26pt: {badge:?}");
     }
 }
 

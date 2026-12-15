@@ -55,6 +55,12 @@ pub fn alpha(c: Color32, a: u8) -> Color32 {
 /// variation-координат не expose-ит, variable-файл вес задать не даёт.
 pub const HEADING_FAMILY: &str = "GeistSemi";
 
+/// Имя семейства medium-текста (Geist Medium, вес 500, #2654 S1):
+/// эталонные карточки/модалки — `font-medium`, старицы — semibold.
+/// Отдельный инстанс wght=500 из того же variable-файла (прецедент
+/// SemiBold выше); FONTS.md дополнен в том же срезе.
+pub const MEDIUM_FAMILY: &str = "GeistMedium";
+
 /// Заголовок макета: Geist SemiBold (600 по DESIGN.md) заданного
 /// кегля и цвета. Заменяет прежний `.strong()` (он меняет только
 /// цвет, вес оставался Regular).
@@ -63,6 +69,17 @@ pub fn heading(text: &str, size: f32, color: Color32) -> egui::RichText {
         .font(egui::FontId::new(
             size,
             FontFamily::Name(HEADING_FAMILY.into()),
+        ))
+        .color(color)
+}
+
+/// Текст веса medium (500) эталона: заголовки модалок и карточек
+/// (`font-headline ... font-medium` в HTML экранов, #2654 S1).
+pub fn medium(text: &str, size: f32, color: Color32) -> egui::RichText {
+    egui::RichText::new(text)
+        .font(egui::FontId::new(
+            size,
+            FontFamily::Name(MEDIUM_FAMILY.into()),
         ))
         .color(color)
 }
@@ -78,6 +95,10 @@ pub fn apply(ctx: &egui::Context) {
         FontData::from_static(include_bytes!("../../GeistSemiBold.ttf")).into(),
     );
     fonts.font_data.insert(
+        MEDIUM_FAMILY.into(),
+        FontData::from_static(include_bytes!("../../GeistMedium.ttf")).into(),
+    );
+    fonts.font_data.insert(
         "JetBrainsMono".into(),
         FontData::from_static(include_bytes!("../../JetBrainsMono.ttf")).into(),
     );
@@ -86,6 +107,11 @@ pub fn apply(ctx: &egui::Context) {
         .entry(FontFamily::Name(HEADING_FAMILY.into()))
         .or_default()
         .push(HEADING_FAMILY.into());
+    fonts
+        .families
+        .entry(FontFamily::Name(MEDIUM_FAMILY.into()))
+        .or_default()
+        .push(MEDIUM_FAMILY.into());
     fonts
         .families
         .entry(FontFamily::Proportional)

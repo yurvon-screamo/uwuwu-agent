@@ -7,11 +7,22 @@ use crate::page;
 use crate::theme;
 use egui::RichText;
 
+/// Кегль ромба переключателя/логотипа эталона: label-sm 10pt
+/// (TEXT_11 лестницы крупнее; #2654 S1).
+const SWITCHER_DIAMOND_SIZE: f32 = 10.0;
+
 /// Текст переключателя проектов макета: ◈ + ИМЯ ПРОЕКТА (mint) + шеврон.
 fn project_label(name: &str) -> egui::text::LayoutJob {
     use egui::text::{ByteIndex, LayoutSection};
     let fmt = |color| egui::TextFormat {
         font_id: egui::FontId::monospace(theme::TEXT_13),
+        color,
+        ..Default::default()
+    };
+    // Ромб эталона — label-sm (10pt), имя — label-lg 13pt (#2654 S1:
+    // прежде ромб тем же кеглем, что имя, — почти вдвое крупнее).
+    let fmt_diamond = |color| egui::TextFormat {
+        font_id: egui::FontId::monospace(SWITCHER_DIAMOND_SIZE),
         color,
         ..Default::default()
     };
@@ -25,7 +36,15 @@ fn project_label(name: &str) -> egui::text::LayoutJob {
             format: fmt(color),
         });
     };
-    push(&mut job, "◈ ", theme::MINT);
+    {
+        let start = job.text.len();
+        job.text.push_str("◈ ");
+        job.sections.push(LayoutSection {
+            leading_space: 0.0,
+            byte_range: ByteIndex(start)..ByteIndex(start + "◈ ".len()),
+            format: fmt_diamond(theme::MINT),
+        });
+    }
     // Имя проекта — как есть, без капса (S2 #2508).
     push(&mut job, name, theme::MINT);
     // Кастомный попап (#2416) рисует шеврон сам — ComboBox больше нет.

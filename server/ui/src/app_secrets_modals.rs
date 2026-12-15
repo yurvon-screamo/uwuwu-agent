@@ -36,7 +36,7 @@ impl App {
             ctx,
             title,
             &mut self.secret_modal.open,
-            560.0,
+            512.0,
             |ui, _out| {
                 text_field_plain(
                     ui,
@@ -180,7 +180,7 @@ impl App {
             ctx,
             "Удалить секрет?",
             &mut is_open,
-            440.0,
+            448.0,
             |ui, _out| {
                 ui.vertical_centered(|ui| {
                     crate::icons::warning_icon(ui, 36.0);

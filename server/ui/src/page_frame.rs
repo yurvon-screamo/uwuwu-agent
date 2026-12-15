@@ -50,8 +50,13 @@ pub fn page_title(ui: &mut egui::Ui, text: &str, glitch: bool) {
 pub struct PageHead<'a> {
     pub title: &'a str,
     pub glitch: bool,
-    /// Счётчик plain-текстом рядом с заголовком; `None` — пока нет данных.
+    /// Счётчик рядом с заголовком; `None` — пока нет данных.
     pub count_text: Option<String>,
+    /// Счётчик нулевого списка — тёмной плашкой эталона пустых
+    /// экранов (projects/devices/connections-empty: `px-2.5 py-0.5
+    /// rounded bg-surface-container border`); ненулевой счётчик и
+    /// экраны goals/schedule/secrets эталон держит plain-текстом.
+    pub count_chip_zero: bool,
     /// Первичное действие (видимый текст, доступное имя).
     pub action: Option<(&'a str, &'a str)>,
     /// Мобильный eyebrow (глиф, текст) — только у экранов эталона
@@ -95,7 +100,31 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
         ui.spacing_mut().item_spacing.x = TITLE_GAP;
         page_title(ui, head.title, head.glitch);
         if let Some(count) = &head.count_text {
-            ui.label(RichText::new(count).color(theme::TEXT_DIM));
+            if head.count_chip_zero && count.starts_with("0 ") {
+                // Плашка счётчика пустого состояния (#2654 S1,
+                // разворот plain #2607 по HTML *_empty эталонов).
+                egui::Frame::new()
+                    .fill(theme::SURFACE)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_2))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(count)
+                                .monospace()
+                                .size(theme::TEXT_11)
+                                .color(theme::TEXT_DIM),
+                        );
+                    });
+            } else {
+                // Счётчик эталона — font-label label-md mono (#2654 S1).
+                ui.label(
+                    RichText::new(count)
+                        .monospace()
+                        .size(theme::TEXT_11)
+                        .color(theme::TEXT_DIM),
+                );
+            }
         }
     };
     let clicked = match head.action {

@@ -71,7 +71,11 @@ pub fn eye_button_named(ui: &mut egui::Ui, shown: bool, name: &str) -> bool {
 }
 
 /// Рисунок глаза-миндаля в прямоугольнике (eye_button и
-/// reveal_toggle_button делят одну форму, #2551 S6).
+/// reveal_toggle_button делят одну форму, #2551 S6). Семантика
+/// эталона (#2654, JS secrets/login): иконка — целевое действие —
+/// скрыто показывает открытый глаз (`visibility`), раскрыто —
+/// перечёркнутый (`visibility_off`); параметр `shown` = «значение
+/// сейчас видно», диагональ рисуется при `shown`.
 fn eye_glyph(p: &egui::Painter, rect: egui::Rect, shown: bool, color: Color32) {
     let stroke = Stroke::new(1.3, color);
     let c = rect.center();
@@ -108,7 +112,7 @@ fn eye_glyph(p: &egui::Painter, rect: egui::Rect, shown: bool, color: Color32) {
         stroke,
     );
     p.circle_stroke(c, 2.6, stroke);
-    if !shown {
+    if shown {
         p.line_segment(
             [
                 Pos2::new(c.x - w - 1.0, c.y + h + 1.0),

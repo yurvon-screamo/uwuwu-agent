@@ -55,14 +55,13 @@ pub(crate) fn text_combo(
     let resp = egui::ComboBox::from_id_salt(cfg.id)
         .selected_text(selected)
         .width(cfg.width)
+        .icon(crate::widgets::combo_icon)
         .show_ui(ui, |ui| {
             for opt in &options {
                 ui.selectable_value(value, opt.clone(), opt.clone());
             }
         })
         .response;
-    // Тонкий шеврон пейтером, как у enum-селектов модалок.
-    crate::widgets::combo_chevron(ui, resp.rect);
     if let Some(lab) = cfg.label_id {
         resp.labelled_by(lab);
     }

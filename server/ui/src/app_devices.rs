@@ -68,6 +68,7 @@ impl App {
                 title: "Устройства",
                 glitch: true,
                 count: |n| widgets::plural(n, "устройство", "устройства", "устройств"),
+                chip_zero: true,
                 action: Some(("+ Подключить", "Подключить устройство")),
             },
             &devices,
@@ -380,7 +381,7 @@ impl App {
             ctx,
             title,
             &mut self.device_modal.open,
-            560.0,
+            512.0,
             |ui, _out| {
                 field(ui, "Имя устройства", |ui, lab| {
                     ui.add(
@@ -495,7 +496,7 @@ impl App {
             ctx,
             "⚠ Отключить устройство?",
             &mut self.device_disconnect.open,
-            560.0,
+            448.0,
             |ui, _out| {
                 // Большой ⚠ по центру тела нет (#2531 S8): одна
                 // красная иконка в заголовке (modal_header).
@@ -609,13 +610,13 @@ impl App {
                         ui.label(RichText::new(agent.clone()).color(theme::TEXT_DIM));
                         let resp = egui::ComboBox::from_id_salt(format!("spawn-asn-{agent}"))
                             .selected_text(alias.clone())
+                            .icon(crate::widgets::combo_icon)
                             .show_ui(ui, |ui| {
                                 for option in ["flash", "common", "smart"] {
                                     ui.selectable_value(alias, option.to_string(), option);
                                 }
                             })
                             .response;
-                        crate::widgets::combo_chevron(ui, resp.rect);
                         resp.accessible_name(format!("Назначение: {agent}"));
                     });
                 }

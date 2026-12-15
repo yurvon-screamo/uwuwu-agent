@@ -97,6 +97,7 @@ impl App {
                             title,
                             glitch: true,
                             count_text: None,
+                            count_chip_zero: false,
                             action: None,
                             eyebrow: None,
                         },

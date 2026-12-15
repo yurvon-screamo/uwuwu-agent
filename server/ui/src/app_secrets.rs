@@ -36,6 +36,7 @@ impl App {
                 title: "Секреты",
                 glitch: false,
                 count: |n| widgets::plural(n, "секрет", "секрета", "секретов"),
+                chip_zero: false,
                 action: Some(("+ Новый секрет", "Новый секрет")),
             },
             &secrets,

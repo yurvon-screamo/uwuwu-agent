@@ -156,6 +156,7 @@ impl App {
                 title: "OAuth клиенты",
                 glitch: true,
                 count: |n| widgets::plural(n, "клиент", "клиента", "клиентов"),
+                chip_zero: true,
                 action: Some(("+  Новый клиент", "＋ OAuth клиент")),
             },
             &connections,
@@ -410,7 +411,7 @@ impl App {
             ctx,
             title,
             &mut self.connection_modal.open,
-            560.0,
+            512.0,
             |ui, _out| {
                 if let Some(err) = &self.connection_error {
                     ui.label(egui::RichText::new(err.clone()).color(crate::theme::ERROR));
@@ -523,7 +524,7 @@ impl App {
             ctx,
             "OAuth клиент создан",
             &mut open,
-            560.0,
+            512.0,
             |ui, _out| {
                 // Янтарный баннер (#2531 S8): иконка и текст янтарные,
                 // текст переносится (раньше одна строка распирала
@@ -603,7 +604,7 @@ impl App {
             ctx,
             "⚠ Отозвать OAuth клиент?",
             &mut open,
-            480.0,
+            448.0,
             |ui, _out| {
                 if let Some(err) = &self.connection_error {
                     ui.label(egui::RichText::new(err.clone()).color(crate::theme::ERROR));

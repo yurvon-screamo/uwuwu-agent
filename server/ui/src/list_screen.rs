@@ -12,6 +12,9 @@ pub(crate) struct ListHead<'a> {
     pub glitch: bool,
     /// Счётчик строк («3 устройства»).
     pub count: fn(usize) -> String,
+    /// Нулевой счётчик — плашкой пустого экрана эталона (проекты,
+    /// устройства, OAuth; у секретов эталон держит plain).
+    pub chip_zero: bool,
     /// Первичное действие шапки; скрыто, пока список пуст — кнопка
     /// живёт в карточке пустого состояния (#2551 S6).
     pub action: Option<(&'a str, &'a str)>,
@@ -37,6 +40,7 @@ pub(crate) fn list_screen<T>(
             title: head.title,
             glitch: head.glitch,
             count_text,
+            count_chip_zero: head.chip_zero,
             action,
             eyebrow: None,
         },

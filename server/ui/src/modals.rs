@@ -43,7 +43,7 @@ impl App {
             ctx,
             "Новая задача",
             &mut self.new_task.open,
-            640.0,
+            768.0,
             |ui, _out| {
                 text_field(
                     ui,
@@ -185,7 +185,7 @@ impl App {
             ctx,
             title,
             &mut self.goal_modal.open,
-            640.0,
+            672.0,
             |ui, _out| {
                 enum_field(
                     ui,
@@ -283,7 +283,7 @@ impl App {
             ctx,
             title,
             &mut self.cron_modal.open,
-            640.0,
+            672.0,
             |ui, _out| {
                 // Порядок и виджеты макета (E3 #2421): Название+Имя,
                 // Проект+Агент комбобоксами, Крон, Инструкция моноширинно.
@@ -483,7 +483,7 @@ impl App {
             ctx,
             title,
             &mut self.reason_modal.open,
-            560.0,
+            448.0,
             |ui, _out| {
                 if self.reason_modal.action == "status:" {
                     Self::reason_picker(ui, &mut self.reason_modal.target);

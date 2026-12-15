@@ -58,6 +58,7 @@ impl App {
                 title: &title,
                 glitch: false,
                 count_text: None,
+                count_chip_zero: false,
                 action: None,
                 eyebrow: None,
             },

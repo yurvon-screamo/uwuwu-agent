@@ -1026,31 +1026,31 @@ fn lerp_mint_sky(t: f32) -> Color32 {
 /// полупрозрачных обводок убывающей альфы приближают blur.
 /// Слои свечения по состояниям (#2551 S1): покой — пусто, hover —
 /// три слоя приближения к `0 0 20px rgba(143,209,181,0.28)`.
-/// Тонкий шеврон комбобокса пейтером поверх штатной стрелки
-/// (#2551-ревью Common): подложка строго внутри рамки поля —
-/// квадратный артефакт на скруглённой рамке запрещён.
-pub fn combo_chevron(ui: &egui::Ui, r: egui::Rect) {
-    ui.painter().rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(r.right() - 20.0, r.top() + 1.0),
-            egui::pos2(r.right() - 2.0, r.bottom() - 1.0),
-        ),
-        CornerRadius::same(theme::RADIUS_TAG.saturating_sub(1)),
-        theme::FIELD_BG,
-    );
-    let cy = r.center().y;
-    let stroke = Stroke::new(1.3, theme::TEXT_DIM);
+/// Тонкий шеврон комбобокса кастомной иконкой ComboBox (#2654 S1):
+/// штатная залитая стрелка egui заменяется целиком (`.icon()`),
+/// без пейтерного оверлея поверх неё — оверлей (#2551) давал
+/// артефакт «··∨» слева от шеврона на всех селектах.
+pub fn combo_icon(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    visuals: &egui::style::WidgetVisuals,
+    _open: bool,
+) {
+    let c = rect.center();
+    let half_w = rect.width() * 0.32;
+    let half_h = rect.height() * 0.18;
+    let stroke = Stroke::new(1.3, visuals.fg_stroke.color);
     ui.painter().line_segment(
         [
-            egui::pos2(r.right() - 16.0, cy - 2.0),
-            egui::pos2(r.right() - 11.0, cy + 2.5),
+            egui::pos2(c.x - half_w, c.y - half_h),
+            egui::pos2(c.x, c.y + half_h),
         ],
         stroke,
     );
     ui.painter().line_segment(
         [
-            egui::pos2(r.right() - 11.0, cy + 2.5),
-            egui::pos2(r.right() - 6.0, cy - 2.0),
+            egui::pos2(c.x, c.y + half_h),
+            egui::pos2(c.x + half_w, c.y - half_h),
         ],
         stroke,
     );
@@ -1382,15 +1382,17 @@ pub struct ModalOutcome {
 /// глифа ⚠ в Geist нет, текстовый вариант был тофу/белым).
 fn modal_header(ui: &mut egui::Ui, title: &str, outcome: &mut ModalOutcome) {
     ui.horizontal(|ui| {
+        // Заголовок модалки эталона — headline-md (18pt) font-medium
+        // (#2654 S1; прежде SemiBold 19 — «bold вместо medium» аудита).
         if let Some(rest) = title.strip_prefix("⚠ ") {
             crate::icons::warning_icon(ui, 18.0);
-            ui.label(theme::heading(rest, theme::TEXT_19, theme::TEXT));
+            ui.label(theme::medium(rest, theme::TEXT_18, theme::TEXT));
         } else if title == "OAuth клиент создан" {
             // Экран секрета (#2531 S8): мятный щит перед заголовком.
             crate::icons::shield_check_icon(ui, 20.0, theme::MINT);
-            ui.label(theme::heading(title, theme::TEXT_19, theme::TEXT));
+            ui.label(theme::medium(title, theme::TEXT_18, theme::TEXT));
         } else {
-            ui.label(theme::heading(title, theme::TEXT_19, theme::TEXT));
+            ui.label(theme::medium(title, theme::TEXT_18, theme::TEXT));
         }
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             if text_button(
