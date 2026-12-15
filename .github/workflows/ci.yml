@@ -88,6 +88,8 @@ jobs:
                 # Бэкап-скрипт (#2276): retention.test.sh едет в scripts-shell,
                 # без этой ветки тест в CI не ходит никогда.
                 server/ops/wiki-backup/*) scripts=true ;;
+                # Проба доставки ветки (#2610): shell-тест в scripts-shell.
+                server/ops/branch-delivery-probe.*) scripts=true ;;
                 scripts/*|skills/*) scripts=true ;;
                 server/ui/*|server/Dockerfile) ui=true ;;
                 design/sync.py|design/tests/*) designsync=true ;;
@@ -222,6 +224,8 @@ jobs:
         run: bash server/ops/wiki-backup/retention.test.sh
       - name: wiki-backup script contract tests
         run: bash server/ops/wiki-backup/backup.test.sh
+      - name: branch-delivery-probe tests
+        run: bash server/ops/branch-delivery-probe.test.sh
       - name: uwu-text-scan tests
         run: bash scripts/uwu-text-scan.test.sh
 

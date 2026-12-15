@@ -6,6 +6,7 @@
 mod attachment_guard;
 mod attachment_meta;
 pub mod attachments;
+pub mod branch_probe;
 mod attachments_gc;
 mod attachments_link;
 mod attachments_write;
@@ -88,7 +89,8 @@ pub use pipeline::{
     STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
-    AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentChannel,
+    AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, BranchDelivery,
+    BranchDeliveryProbe, Clock, CommentChannel,
     CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
     DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
     IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead,

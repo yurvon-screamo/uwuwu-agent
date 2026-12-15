@@ -41,6 +41,39 @@ pub type QuestionMutator = Box<
         + Send,
 >;
 
+/// Исход фактической пробы доставки ветки (#2610): сервер живёт на
+/// Railway и чекаутов исполнителя не видит — факт добывает адаптер на
+/// канале исполнителя (bootstrap-сессия + run_shell скрипта пробы).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchDelivery {
+    /// Ветка не впереди main ни в одной форме (ahead равен нулю).
+    Delivered,
+    /// Ветка впереди main: недоставленные коммиты молчаливое закрытие
+    /// теряют (инстанс #2208).
+    Undelivered {
+        /// Число коммитов впереди (максимум по формам).
+        ahead: u64,
+        /// Форма рефа-победителя: remote/local (как в выводе скрипта).
+        form: String,
+        /// Резолв main скриптом (master/main/…).
+        main: String,
+    },
+    /// Проба недоступна (сессия не создана, shell без вывода, fetch
+    /// упал, ref не найден, вывод не распарсился) — гейт fail-closed.
+    Unknown {
+        /// Названная причина по грамматике скрипта/адаптера.
+        reason: String,
+    },
+}
+
+/// Порт пробы доставки ветки (#2610): одна реализация на доску
+/// (Gateway исполнителя + чекаут из проводки main), носитель только
+/// проводит Arc в адаптеры досок.
+#[async_trait]
+pub trait BranchDeliveryProbe: Send + Sync {
+    async fn probe(&self, board: &str, branch: &str) -> BranchDelivery;
+}
+
 /// Доска задач: чтение строк + мутации носителя (поля+fm синхронны —
 /// инвариант «fm ≡ поля» держит реализация).
 #[async_trait]
@@ -188,6 +221,12 @@ pub trait TaskBoardRepo: Send + Sync {
     async fn latest_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>>;
     /// Полная карта задачи: агрегат + тело issue + все комменты.
     async fn read_issue(&self, board: &str, number: u64) -> UsecaseResult<IssueView>;
+    /// Проба доставки ветки (#2610) для доски: носитель, не знающий
+    /// исполнителя (memory-стенд, фейки), отвечает None — гейт зовёт
+    /// это Unknown (fail-closed), а не тихим «доставлено».
+    fn delivery_probe(&self, _board: &str) -> Option<std::sync::Arc<dyn BranchDeliveryProbe>> {
+        None
+    }
     /// Окно ленты комментариев от свежего края (#2331): offset новейших
     /// пропускается, берутся ещё limit; возврат — окно по возрастанию
     /// времени внутри окна + честный total носителя. Дефолт — громкий
