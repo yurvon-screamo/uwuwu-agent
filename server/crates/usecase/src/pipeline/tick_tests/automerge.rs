@@ -612,7 +612,10 @@ async fn automerge_merge_race_reprobe_foreign_closed_terminal() {
 
 /// Тик Review-строки с произвольной пробой (пины #2439: Deferred и
 /// перепроба гонки через кэш).
-fn usecase_with_prs(number: u64, prs: Arc<dyn PrGateway>) -> (TickUseCase, Arc<FakeBoard>) {
+pub(super) fn usecase_with_prs(
+    number: u64,
+    prs: Arc<dyn PrGateway>,
+) -> (TickUseCase, Arc<FakeBoard>) {
     let mut t = task(number, Status::UserReview);
     carrier(&mut t, number, true);
     let board = Arc::new(FakeBoard {

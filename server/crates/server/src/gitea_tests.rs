@@ -80,6 +80,11 @@ fn classifies_pr_body() {
         "#2613: тела без head.ref — None"
     );
     assert_eq!(
+        classify_pr(&json!({ "state": "closed", "merged": false, "head": { "ref": "" } })),
+        PrState::Closed { head_ref: None },
+        "#2613: пустой head.ref — None, не Some(\"\")"
+    );
+    assert_eq!(
         classify_pr(&json!({ "state": "open", "mergeable": true })),
         PrState::Open {
             mergeable: true,

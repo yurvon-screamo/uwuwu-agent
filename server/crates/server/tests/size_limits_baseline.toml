@@ -46,9 +46,9 @@
 "server/crates/server/src/gherr.rs" = 239
 "server/crates/server/src/gherr_tests.rs" = 376
 "server/crates/server/src/gitea.rs" = 340
-"server/crates/server/src/gitea_tests.rs" = 302
+"server/crates/server/src/gitea_tests.rs" = 307
 "server/crates/server/src/github/prgate.rs" = 669
-"server/crates/server/src/github/prgate_tests.rs" = 792
+"server/crates/server/src/github/prgate_tests.rs" = 802
 "server/crates/server/src/main.rs" = 1768
 "server/crates/server/src/mockhub.rs" = 2300
 "server/crates/server/src/prgate.rs" = 325
@@ -125,7 +125,7 @@
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
 "server/crates/usecase/src/pipeline/tick/delivery.rs" = 259
 "server/crates/usecase/src/pipeline/tick/master_ci.rs" = 264
-"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1441
+"server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1444
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 347
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1266

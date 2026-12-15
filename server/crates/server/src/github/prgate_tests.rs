@@ -258,6 +258,16 @@ fn pull_early_classification_carries_head_on_every_early_return() {
             Some("closed-head".into())
         ))
     );
+    // #2613: пустой head.ref — None, не Some("")
+    let closed_empty_ref =
+        json!({ "state": "closed", "merged": false, "head": { "sha": "closed-head", "ref": "" } });
+    assert_eq!(
+        classify_pull_early(&closed_empty_ref),
+        Some((
+            PrState::Closed { head_ref: None },
+            Some("closed-head".into())
+        ))
+    );
     // открытый PR с заданным mergeable — полный путь, не ранний возврат
     let open =
         json!({ "state": "open", "merged": false, "mergeable": true, "head": { "sha": "h" } });
