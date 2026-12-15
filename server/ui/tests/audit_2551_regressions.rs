@@ -219,6 +219,25 @@ fn secret_copy_when_hidden_reveals_once() {
         key: "SENTRY_AUTH_TOKEN".into(),
         value: Ok("sentryvalue2507".into()),
     });
+    // Один кадр: poll обрабатывает ответ и копирует в буфер именно
+    // в этом кадре (команда CopyText последнего FullOutput).
+    ui.harness.run();
+    let copied: Vec<String> = ui
+        .harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::CopyText(s) => Some(s.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        copied,
+        vec!["sentryvalue2507".to_string()],
+        "значение в буфере обмена сразу по приходу reveal, без второго клика"
+    );
     ui.settle();
     assert!(
         ui.has_label_contains("sentryvalue"),
