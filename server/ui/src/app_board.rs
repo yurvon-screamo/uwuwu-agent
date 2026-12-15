@@ -170,11 +170,11 @@ impl App {
                 // Карточка «Требует внимания» эталона (#2531 S3):
                 // рамка border-error/40 + лёгкая красная тонировка
                 // фона вместо сплошной красной заливки/рамки.
-                theme::alpha(theme::ERROR, 24),
-                theme::alpha(theme::ERROR, 102),
+                theme::alpha(theme::ERROR, 64),
+                theme::alpha(theme::ERROR, 190),
             )
         } else {
-            (theme::alpha(theme::SURFACE, 195), theme::BORDER)
+            (theme::SURFACE, theme::BORDER)
         };
         let resp = egui::Frame::new()
             .fill(fill)
@@ -415,7 +415,7 @@ impl App {
                                     .size(11.0)
                                     .color(theme::TEXT_DIM),
                             )
-                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .fill(theme::SURFACE_HIGH)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
                             .corner_radius(egui::CornerRadius::same(3));
                             if col.add(btn).accessible_name(accessible).clicked() {

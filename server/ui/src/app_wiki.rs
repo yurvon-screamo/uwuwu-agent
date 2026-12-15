@@ -78,7 +78,7 @@ impl App {
     /// поверхность с рамкой поверх орб, не глухая полноэкранная сетка.
     fn wiki_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::new()
-            .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 175))
+            .fill(crate::theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))

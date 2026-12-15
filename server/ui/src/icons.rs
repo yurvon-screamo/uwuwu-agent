@@ -198,34 +198,53 @@ fn copy_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
     p.line_segment([at(11.0, 3.0), at(11.0, 9.0)], stroke);
 }
 
-/// Кнопка выхода эталона (#2508 S2): иконка logout пейтером
-/// (дверь + стрелка наружу) и, на широкой шапке, текст «Выйти»;
-/// компактная форма — только иконка (мобильная первая строка).
+/// Кнопка выхода эталона (#2508 S2, геометрия #2598): иконка logout
+/// пейтером (дверь + стрелка наружу) и, на широкой шапке, текст
+/// «Выйти» кеглем 12; поля 10/8, высота 26, hover — заливка
+/// surface-container-high эталона. Компактная форма — только иконка
+/// (мобильная первая строка).
 pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
-    // Ширина подписи 14pt ≈ 44px; точный замер шрифта в egui 0.37
-    // требует mutable-доступ к Fonts, которого у Ui нет.
-    let text_w = if compact { 0.0 } else { 44.0 };
-    let w = 18.0 + if compact { 0.0 } else { 6.0 + text_w };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::click());
+    let font = egui::FontId::proportional(12.0);
+    // Ширина подписи замеряется шрифтом (паттерн reveal_toggle_button):
+    // прежняя константа 44 под кегль 14 давала чужой запас под 12.
+    let text_w = if compact {
+        0.0
+    } else {
+        ui.ctx()
+            .fonts_mut(|f| f.layout_no_wrap("Выйти".to_string(), font.clone(), Color32::WHITE))
+            .size()
+            .x
+    };
+    let pad_x = if compact { 8.0 } else { 10.0 };
+    let icon_w = 16.0;
+    let gap = 6.0;
+    let w = pad_x * 2.0 + icon_w + if compact { 0.0 } else { gap + text_w };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
     let resp = resp.accessible_name("Выйти");
     resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(4), theme::SURFACE_HIGH);
+    }
     let color = if resp.hovered() {
         theme::TEXT
     } else {
         theme::TEXT_DIM
     };
     logout_glyph(
-        ui.painter(),
-        egui::Rect::from_min_size(rect.min, egui::vec2(18.0, 22.0)),
+        p,
+        egui::Rect::from_min_size(
+            Pos2::new(rect.left() + pad_x, rect.center().y - 10.0),
+            egui::vec2(icon_w, 20.0),
+        ),
         color,
     );
-    let p = ui.painter();
     if !compact {
         p.text(
-            Pos2::new(rect.left() + 24.0, rect.center().y),
+            Pos2::new(rect.left() + pad_x + icon_w + gap, rect.center().y),
             Align2::LEFT_CENTER,
             "Выйти",
-            egui::FontId::proportional(14.0),
+            font,
             color,
         );
     }
@@ -773,11 +792,7 @@ pub fn send_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: b
     let (fg, fill, border_c) = if enabled {
         (theme::ON_MINT, theme::MINT, theme::MINT)
     } else {
-        (
-            theme::TEXT_DIM,
-            theme::alpha(theme::SURFACE_HIGHEST, 200),
-            theme::BORDER,
-        )
+        (theme::TEXT_DIM, theme::SURFACE_HIGHEST, theme::BORDER)
     };
     let p = ui.painter();
     p.rect(
@@ -847,11 +862,7 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let (fg, fill, border_c) = if enabled {
         (theme::ON_ERROR, theme::ERROR, theme::ERROR)
     } else {
-        (
-            theme::TEXT_DIM,
-            theme::alpha(theme::SURFACE_HIGHEST, 160),
-            theme::BORDER,
-        )
+        (theme::TEXT_DIM, theme::SURFACE_HIGHEST, theme::BORDER)
     };
     let p = ui.painter();
     p.rect(
@@ -891,15 +902,11 @@ pub fn danger_outline_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let (fg, fill, border_c) = if enabled {
         (
             theme::ERROR,
-            theme::alpha(theme::ERROR, 38),
-            theme::alpha(theme::ERROR, 128),
+            theme::alpha(theme::ERROR, 64),
+            theme::alpha(theme::ERROR, 190),
         )
     } else {
-        (
-            theme::TEXT_DIM,
-            theme::alpha(theme::SURFACE_HIGHEST, 160),
-            theme::BORDER,
-        )
+        (theme::TEXT_DIM, theme::SURFACE_HIGHEST, theme::BORDER)
     };
     let p = ui.painter();
     p.rect(
