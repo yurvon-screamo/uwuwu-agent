@@ -12,8 +12,10 @@ Body sections themselves stay Russian: task bodies are user-facing content the o
 - **Markdown must survive the round-trip of the issue body**: headings `##`, lists, bold.
   No HTML and no wiki syntax `[[ ]]` — the issue body is raw GitHub markdown.
   Diagrams — mermaid in the issue body (GitHub renders it natively) or a picture asset;
-  the `visual-diagrams` skill. Images/files — attachments via `blob_put`: a key and a link
-  in the text; an expired link — re-sign via `blob_get` and replace in the carrier.
+  the `visual-diagrams` skill. Images/files — attachments via `attachment_put` (#2374): an eternal
+  URL and a link in the text; evidence screenshots — only eternal attachment URLs or repo-committed
+  snapshots by path, never a signed `blob_put` URL with a TTL; an expired non-evidence link —
+  re-sign via `blob_get` and replace in the carrier.
 - **No paired tildes outside code spans** in markdown fields of bodies and comments: on the hub a pair of tildes is
   GitHub strikethrough syntax — an accidental pair in a paragraph (`~30K`, `~250K`) silently changes
   how the text looks. Approximations — `≈` or «около», examples
