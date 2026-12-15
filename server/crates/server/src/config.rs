@@ -1582,6 +1582,36 @@ env_root = "/tmp/env"
         );
     }
 
+    /// uwuwu#2558 (tester): коммитнутый прод-конфиг доходит до плана тика —
+    /// `master_ci_applies` включён ровно у доски uwuwu, у остальных досок
+    /// плана выключен (прочие проекты ключ не получают, #2559 отдельно).
+    #[test]
+    fn committed_prod_tick_plan_applies_master_ci_watch_only_to_uwuwu_2558() {
+        // Arrange
+        let prod = parse_test_config(&committed_config()).expect("прод-конфиг валиден");
+
+        // Act
+        let plan = prod.to_tick_plan().expect("план тика строится");
+
+        // Assert
+        let uwuwu = plan
+            .boards
+            .iter()
+            .find(|b| b.project == "uwuwu")
+            .expect("доска uwuwu в плане тика");
+        assert!(
+            uwuwu.master_ci_applies,
+            "план тика применяет watcher к доске uwuwu (#2558)"
+        );
+        assert!(
+            plan.boards
+                .iter()
+                .filter(|b| b.project != "uwuwu")
+                .all(|b| !b.master_ci_applies),
+            "прочие доски прод-конфига watcher не получают (#2558, #2559 отдельно)"
+        );
+    }
+
     /// Живой прод-конфиг (server/config.toml коммитится в репо) — контракт
     /// носителей #1333: у не-GitHub проектов `repo` остаётся GitHub-каркасом
     /// (единственный потребитель — PR-слой автомержа prs.probe/merge, код в
