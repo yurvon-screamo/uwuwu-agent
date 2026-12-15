@@ -428,6 +428,12 @@ pub fn wrap_label(ui: &mut egui::Ui, text: RichText) -> egui::Response {
 /// 16pt (дефолтный Body у egui-коммонмарка мельче мокетного ~16px).
 /// Текст проходит soft_breaks_markdown (#2397-overflow-2).
 pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache, md: &str) {
+    // Известный предел egui_commonmark (#2654 S6, поименованное
+    // отклонение): маркеры упорядоченного списка рисует
+    // number_point бэкенда по центру аллокации высотой Body —
+    // цифра садится выше базовой линии пункта (на снимке
+    // public-read выглядит верхним индексом). Фикс — только
+    // патч/замена зависимости, вне стека этой задачи.
     let md = soft_breaks_markdown(md);
     ui.scope(|ui| {
         ui.style_mut().text_styles.insert(
@@ -577,14 +583,39 @@ fn find_block_image(s: &str) -> Option<(String, String, (usize, usize))> {
 }
 
 /// Картинка markdown с рамкой, подписью имени и открытием по клику
-/// (#2443): единый аффорданс у вложений в тексте.
-fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
+/// (#2443): единый аффорданс у вложений в тексте. Крестика в
+/// чтении нет (#2654 S6: в эталоне × только при редактировании;
+/// прежняя кнопка-открывалка читалась как удаление).
+pub(crate) fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
+    let _ = framed_image_inner(ui, alt, url, false, None);
+}
+
+/// Та же карточка в режиме редактирования (#2654 S6): превью
+/// во всю ширину высотой `preview_h` и крестик снятия вложения
+/// в футере. Возвращает клик по крестику.
+pub(crate) fn framed_image_editable(
+    ui: &mut egui::Ui,
+    alt: &str,
+    url: &str,
+    preview_h: f32,
+) -> bool {
+    framed_image_inner(ui, alt, url, true, Some(preview_h))
+}
+
+fn framed_image_inner(
+    ui: &mut egui::Ui,
+    alt: &str,
+    url: &str,
+    editable: bool,
+    preview_h: Option<f32>,
+) -> bool {
     let caption = if alt.trim().is_empty() {
         url.rsplit('/').next().unwrap_or(url).to_string()
     } else {
         alt.to_string()
     };
     let caption = percent_decode_display(&caption);
+    let mut removed = false;
     crate::page::card_frame(theme::SURFACE_LOW)
         .inner_margin(theme::inset_all(theme::SPACE_8))
         .show(ui, |ui| {
@@ -592,21 +623,25 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
                 // Естественный размер картинки с клампом по ширине
                 // колонки (#2551 S7): маленькая картинка не
                 // растягивается на всю колонку (прежний
-                // fit_to_fraction(1,1) — дефект аудита).
+                // fit_to_fraction(1,1) — дефект аудита). В
+                // редактировании превью — во всю ширину заданной
+                // высоты (h-40 object-cover эталона, #2654 S6).
                 let avail_w = ui.available_width();
                 let img = egui::Image::from_uri(url).sense(Sense::click());
-                // Разрешение текстуры: футер и естественный размер.
                 let tex_size = img
                     .load_for_size(ui.ctx(), egui::vec2(avail_w, f32::INFINITY))
                     .ok()
                     .and_then(|poll| poll.size());
                 let resolution = tex_size.map(|s| format!("{}×{}", s.x as u32, s.y as u32));
-                let img = match tex_size {
-                    Some(s) if s.x > 0.0 && s.y > 0.0 => {
-                        let scale = (avail_w / s.x).min(1.0);
-                        img.fit_to_exact_size(egui::vec2(s.x * scale, s.y * scale))
-                    }
-                    _ => img.fit_to_fraction(egui::vec2(1.0, 1.0)),
+                let img = match preview_h {
+                    Some(h) => img.fit_to_exact_size(egui::vec2(avail_w, h)),
+                    None => match tex_size {
+                        Some(s) if s.x > 0.0 && s.y > 0.0 => {
+                            let scale = (avail_w / s.x).min(1.0);
+                            img.fit_to_exact_size(egui::vec2(s.x * scale, s.y * scale))
+                        }
+                        _ => img.fit_to_fraction(egui::vec2(1.0, 1.0)),
+                    },
                 };
                 let resp = ui.add(img);
                 resp.clone()
@@ -620,9 +655,8 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
                     });
                 }
                 ui.add_space(theme::SPACE_4);
-                // Футер эталона (#2531 S4): имя файла слева, разрешение
-                // справа, кнопка × (открывает оригинал). Пин #2443
-                // «открывается по клику» переписан осознанно (S0).
+                // Футер эталона: имя файла слева, разрешение справа;
+                // крестик снятия — только в редактировании.
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(&caption)
@@ -630,15 +664,14 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
                             .color(theme::TEXT_DIM),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if text_button_named(
-                            ui,
-                            RichText::new("×").color(theme::TEXT_DIM),
-                            &format!("Открыть изображение: {caption}"),
-                        ) {
-                            ui.ctx().open_url(egui::OpenUrl {
-                                url: url.to_string(),
-                                new_tab: true,
-                            });
+                        if editable
+                            && text_button_named(
+                                ui,
+                                RichText::new("×").color(theme::TEXT_DIM),
+                                &format!("Снять вложение {caption}"),
+                            )
+                        {
+                            removed = true;
                         }
                         if let Some(res) = &resolution {
                             ui.add_space(theme::SPACE_8);
@@ -654,6 +687,7 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
             });
         });
     ui.add_space(theme::SPACE_8);
+    removed
 }
 
 /// Пилюля свойства (rounded-full): фон/рамка/текст из `theme::Pill`.

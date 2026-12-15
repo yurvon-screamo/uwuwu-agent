@@ -21,6 +21,9 @@ impl App {
     pub(crate) fn wiki_tree_pane(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
         let prefix = ctx.prefix(&self.project.clone());
         ui.horizontal(|ui| {
+            // Горизонтальные поля панели с нулевым margin (#2654 S6):
+            // шапка дерева держит px-4 от краёв панели.
+            ui.add_space(theme::SPACE_16);
             ui.label(
                 RichText::new("СТРУКТУРА")
                     .monospace()
@@ -28,6 +31,7 @@ impl App {
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(theme::SPACE_16);
                 if widgets::text_button_named(
                     ui,
                     RichText::new("+").color(theme::MINT),
@@ -48,13 +52,19 @@ impl App {
         };
         match load_kind {
             0 => {
-                ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
+                ui.horizontal(|ui| {
+                    ui.add_space(theme::SPACE_16);
+                    ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
+                });
             }
             // Load-ошибка дерева — баннер под топбаром (C3 #2508).
             1 => {}
             _ => {
                 if st.slugs.get().is_some_and(Vec::is_empty) && st.editing.is_none() {
-                    ui.label(RichText::new("Документов пока нет").color(theme::TEXT_DIM));
+                    ui.horizontal(|ui| {
+                        ui.add_space(theme::SPACE_16);
+                        ui.label(RichText::new("Документов пока нет").color(theme::TEXT_DIM));
+                    });
                     return;
                 }
                 self.wiki_tree_loaded(ui, ctx, &prefix);
@@ -90,14 +100,20 @@ impl App {
         out: &mut TreeOut,
     ) {
         ui.horizontal(|ui| {
-            ui.add_space(depth as f32 * 14.0);
+            ui.add_space(12.0 + depth as f32 * 14.0);
             let expanded = !render.collapsed.contains(&node.path);
             if crate::icons::chevron_button(ui, expanded, &format!("Папка {}", node.name)) {
                 out.toggled = Some(node.path.clone());
             }
             crate::icons::folder_icon(ui, 16.0);
-            widgets::wrap_label(ui, RichText::new(&node.name).color(theme::TEXT));
+            widgets::wrap_label(
+                ui,
+                RichText::new(&node.name)
+                    .size(theme::TEXT_12)
+                    .color(theme::TEXT),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(theme::SPACE_12);
                 if widgets::text_button_named(
                     ui,
                     RichText::new("+").color(theme::MINT),
@@ -130,18 +146,22 @@ impl App {
         let frame = egui::Frame::new()
             .fill(fill)
             .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
-            // Высота активной плашки от края до края эталона (#2551 S7).
-            .inner_margin(theme::inset(theme::SPACE_6, theme::SPACE_4))
+            // Компактная строка эталона (#2654 S6): поля 12×2,
+            // pitch ~24px вместо раздутых ~40px стека.
+            .inner_margin(theme::inset(theme::SPACE_12, theme::SPACE_2))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.add_space(depth as f32 * 14.0);
                     crate::icons::file_icon(ui, 15.0);
-                    let label = RichText::new(&node.name).color(if is_active {
-                        theme::TEXT
-                    } else {
-                        theme::TEXT_DIM
-                    });
+                    let label =
+                        RichText::new(&node.name)
+                            .size(theme::TEXT_12)
+                            .color(if is_active {
+                                theme::TEXT
+                            } else {
+                                theme::TEXT_DIM
+                            });
                     // #2525: врап законопротивно Button — иначе длинные заголовки
                     // задают естественную ширину скролла и распирают сайдбар.
                     let resp = ui.add(
@@ -177,7 +197,7 @@ impl App {
             if let Some(body) = render.active_body {
                 for att in crate::wiki_links::derived_attachments(body) {
                     ui.horizontal(|ui| {
-                        ui.add_space((depth as f32 + 1.0) * 14.0 + 4.0);
+                        ui.add_space((depth as f32 + 1.0) * 14.0 + 16.0);
                         if att.image {
                             crate::icons::image_icon(ui, 13.0, theme::MINT);
                         } else {

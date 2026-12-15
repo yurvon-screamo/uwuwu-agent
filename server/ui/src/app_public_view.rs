@@ -15,32 +15,82 @@ impl App {
     /// список разделов и чтение карточками на оставшуюся высоту.
     pub(crate) fn public_body(&mut self, ui: &mut egui::Ui) {
         let stacked = crate::page::is_mobile(ui.available_width());
-        crate::page::column(ui, |ui| {
-            self.public_heading(ui);
-            match self.public.entries.clone() {
-                crate::load::Load::Loading => {
-                    ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
-                }
-                crate::load::Load::Failed(e) => {
-                    ui.label(RichText::new(e).color(theme::ERROR));
-                    ui.add_space(theme::SPACE_8);
-                    if Btn::new("Повторить").ghost().show(ui) {
-                        self.ensure_public_loaded(true);
-                    }
-                }
-                crate::load::Load::Done(_) => {
-                    if stacked {
-                        self.public_search(ui, ui.available_width());
-                    }
-                    let w = ui.available_width();
-                    let h = ui.available_height();
-                    DocBrowser::new(PUBLIC_LIST).show(ui, stacked, w, h, |ui, pane| match pane {
-                        DocPane::List => self.public_list_pane(ui),
-                        DocPane::Read => self.public_reader(ui),
+        // Ширина эталона public_docs (#2654 S6): контейнер по полям
+        // шапки (правая кромка статьи — у кнопки «Войти»), без капа
+        // 1150 общей колонки; высота панелей — по контенту, страница
+        // скроллится целиком.
+        // Своя прокрутка без капа общей колонки: page_scroll
+        // вложил бы содержимое в column_width (≤1150) — эталонная
+        // ширина публичного экрана идёт от полей шапки.
+        egui::ScrollArea::vertical()
+            .id_salt("public-page-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let avail = ui.available_width();
+                let w = (avail - 2.0 * crate::page::gutter(avail)).max(0.0);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.set_width(w);
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        self.public_heading(ui);
+                        match self.public.entries.clone() {
+                            crate::load::Load::Loading => {
+                                ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
+                            }
+                            crate::load::Load::Failed(e) => {
+                                ui.label(RichText::new(e).color(theme::ERROR));
+                                ui.add_space(theme::SPACE_8);
+                                if Btn::new("Повторить").ghost().show(ui) {
+                                    self.ensure_public_loaded(true);
+                                }
+                            }
+                            crate::load::Load::Done(_) => {
+                                if stacked {
+                                    self.public_search(ui, ui.available_width());
+                                    ui.add_space(theme::SPACE_12);
+                                    crate::page::card_frame(theme::SURFACE_LOW)
+                                        .inner_margin(theme::inset(0.0, theme::SPACE_16))
+                                        .show(ui, |ui| self.public_list_pane(ui));
+                                    ui.add_space(theme::SPACE_12);
+                                    crate::page::card_frame(theme::SURFACE_LOW)
+                                        .show(ui, |ui| self.public_reader(ui));
+                                } else {
+                                    ui.horizontal_top(|ui| {
+                                        // Точные ширины аллокаций (#2654 S6):
+                                        // scope/set_max_width не сжимают
+                                        // allocation — читатель уезжал за
+                                        // правый край вьюпорта.
+                                        let avail = ui.available_width();
+                                        let pane_h = ui.available_height();
+                                        let list_w = PUBLIC_LIST.min(avail * 0.4);
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(list_w, pane_h),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                crate::page::card_frame(theme::SURFACE_LOW)
+                                                    .inner_margin(theme::inset(
+                                                        0.0,
+                                                        theme::SPACE_16,
+                                                    ))
+                                                    .show(ui, |ui| self.public_list_pane(ui));
+                                            },
+                                        );
+                                        ui.add_space(theme::SPACE_16);
+                                        let read_w = (avail - list_w - theme::SPACE_16).max(120.0);
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(read_w, pane_h),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                crate::page::card_frame(theme::SURFACE_LOW)
+                                                    .show(ui, |ui| self.public_reader(ui));
+                                            },
+                                        );
+                                    });
+                                }
+                            }
+                        }
                     });
-                }
-            }
-        });
+                });
+            });
     }
 
     /// Заголовок справочника — H1 гайда из DTO (без глитча: у эталона
@@ -71,6 +121,7 @@ impl App {
     fn public_list_pane(&mut self, ui: &mut egui::Ui) {
         // Шапка эталона: «РАЗДЕЛЫ» слева, счётчик статей справа (#2551 S7).
         ui.horizontal(|ui| {
+            ui.add_space(theme::SPACE_16);
             ui.label(
                 RichText::new("РАЗДЕЛЫ")
                     .monospace()
@@ -78,6 +129,7 @@ impl App {
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(theme::SPACE_16);
                 ui.label(
                     RichText::new(widgets::plural(
                         self.public.entries.get().map_or(0, Vec::len),
@@ -103,18 +155,22 @@ impl App {
             // не всего вьюпорта.
             .auto_shrink([false, true])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = theme::SPACE_2;
                 for entry in entries.iter().filter(|e| entry_matches(e, &query)) {
                     shown += 1;
                     if last_group.as_deref() != Some(entry.group.as_str()) {
                         last_group = Some(entry.group.clone());
                         ui.add_space(theme::SPACE_10);
                         // Группа эталона: серый КАПС с трекингом.
-                        ui.label(
-                            RichText::new(entry.group.to_uppercase())
-                                .monospace()
-                                .size(theme::TEXT_11)
-                                .color(theme::TEXT_DIM),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add_space(theme::SPACE_16);
+                            ui.label(
+                                RichText::new(entry.group.to_uppercase())
+                                    .monospace()
+                                    .size(theme::TEXT_11)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        });
                         ui.add_space(theme::SPACE_2);
                     }
                     let is_active = active.as_deref() == Some(entry.slug.as_str());
@@ -128,15 +184,17 @@ impl App {
                             egui::Color32::TRANSPARENT
                         })
                         .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
-                        .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_5))
+                        .inner_margin(theme::inset(theme::SPACE_12, theme::SPACE_4))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(&entry.title).color(if is_active {
-                                    theme::TEXT
-                                } else {
-                                    theme::TEXT_DIM
-                                }));
+                                ui.label(RichText::new(&entry.title).size(theme::TEXT_12).color(
+                                    if is_active {
+                                        theme::TEXT
+                                    } else {
+                                        theme::TEXT_DIM
+                                    },
+                                ));
                                 if is_active {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
@@ -166,7 +224,10 @@ impl App {
                     } else {
                         "Ничего не найдено"
                     };
-                    ui.label(RichText::new(text).color(theme::TEXT_DIM));
+                    ui.horizontal(|ui| {
+                        ui.add_space(theme::SPACE_16);
+                        ui.label(RichText::new(text).color(theme::TEXT_DIM));
+                    });
                 }
             });
         if let Some(slug) = opened {
@@ -179,7 +240,9 @@ impl App {
     fn public_reader(&mut self, ui: &mut egui::Ui) {
         ScrollArea::vertical()
             .id_salt("public_reader_scroll")
-            .auto_shrink([false, false])
+            // Высота по контенту (#2654 S6): страница скроллится
+            // целиком, панель не тянется до низа экрана.
+            .auto_shrink([false, true])
             .show(ui, |ui| {
                 if self.public.doc_loading && self.public.doc.is_none() {
                     ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
@@ -232,9 +295,9 @@ impl App {
                     );
                 });
                 ui.add_space(theme::SPACE_8);
-                ui.label(theme::heading(&doc.title, theme::TEXT_22, theme::TEXT));
-                ui.add_space(theme::SPACE_8);
-                ui.separator();
+                // Заголовок статьи эталона: headline-md 18 semibold;
+                // линии-разделителя под ним в public_docs нет.
+                ui.label(theme::heading(&doc.title, theme::TEXT_18, theme::TEXT));
                 ui.add_space(theme::SPACE_12);
                 widgets::markdown(ui, &mut self.commonmark, &doc.body);
             });

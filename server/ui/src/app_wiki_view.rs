@@ -101,7 +101,10 @@ impl App {
                 ui.end_row();
             });
         ui.add_space(theme::SPACE_10);
-        ui.label(theme::heading(&doc.title, theme::TEXT_24, theme::TEXT));
+        // Заголовок статьи эталона: headline-md 18 font-medium
+        // (#2654 S6; прежде SemiBold 24). Линия под шапкой —
+        // border-b блока эталона, сохранена осознанно по HTML.
+        ui.label(theme::medium(&doc.title, theme::TEXT_18, theme::TEXT));
         ui.separator();
         ui.add_space(theme::SPACE_12);
         if doc.body.trim().is_empty() {
@@ -133,6 +136,13 @@ impl App {
         );
         ui.add_space(theme::SPACE_8);
         for att in &atts {
+            // Картинка эталона — крупное превью (#2654 S6): та же
+            // карточка, что у inline-картинок тела; файловые
+            // вложения остаются строками со «Скачать».
+            if att.image {
+                widgets::framed_image(ui, &att.name, &att.url);
+                continue;
+            }
             // Карточка вложения эталона (#2531 S7): рамка, цветная
             // иконка типа, имя и «↓ Скачать» справа (размера у
             // производных ссылок нет — строка без него честнее).
@@ -215,6 +225,9 @@ impl App {
             .id_salt(format!("wiki_tree_{ctx:?}"))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Плотность строк эталона (#2654 S6): межстрочный
+                // интервал стека темы убран — pitch задают поля строк.
+                ui.spacing_mut().item_spacing.y = theme::SPACE_2;
                 let render = TreeRender {
                     active: active.as_deref(),
                     draft: draft.as_deref(),

@@ -173,6 +173,9 @@ impl App {
         // поля — только дереву доступности.
         let resp = ui.add(
             egui::TextEdit::multiline(&mut edit.body)
+                // Текст редактора эталона — моноширинный
+                // (`font-label text-label-md`, #2654 S6).
+                .font(egui::FontId::monospace(theme::TEXT_11))
                 .desired_rows(12)
                 .desired_width(f32::INFINITY)
                 .hint_text("Содержимое документа..."),
@@ -225,22 +228,13 @@ impl App {
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let btn = egui::Button::new(
-                    RichText::new("    Прикрепить файл или картинку").color(theme::TEXT_DIM),
-                )
-                .fill(egui::Color32::TRANSPARENT)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                .min_size(egui::vec2(0.0, 30.0));
-                let resp = ui.add(btn);
-                crate::icons::clip_icon_at(
-                    ui.painter(),
-                    egui::Rect::from_min_size(resp.rect.min, egui::vec2(16.0, 16.0))
-                        .translate(egui::vec2(6.0, 7.0)),
-                    16.0,
-                    theme::TEXT_DIM,
-                );
-                if resp.clicked() {
+                // Btn-атом скрепки (#2654 S6): gap вместо пейтера
+                // поверх текста с ведущими пробелами.
+                let clicked = crate::button::Btn::new("Прикрепить файл или картинку")
+                    .ghost()
+                    .icon(crate::button::Icon::Attach)
+                    .show(ui);
+                if clicked {
                     self.attach_focus = Some(ctx.attach_target());
                     #[cfg(target_arch = "wasm32")]
                     crate::web_transport::open_file_picker(self.tx());
@@ -257,9 +251,17 @@ impl App {
         let atts = crate::wiki_links::derived_attachments(&edit.body);
         let mut remove: Option<String> = None;
         for att in &atts {
-            // Карточка вложения с рамкой (S9 #2508); картинка —
-            // карточка-превью эталона_docs_edit, не микро-строка
-            // 44×30 (#2551 S7).
+            // Картинка эталона редактирования (#2654 S6): превью
+            // во всю ширину (h-40) с крестиком снятия в футере;
+            // прежняя строка с миниатюрой 280×180 слева расходилась.
+            if att.image {
+                let url = crate::attach::absolute_url(&att.url);
+                if crate::widgets::framed_image_editable(ui, &att.name, &url, 160.0) {
+                    remove = Some(att.snippet.clone());
+                }
+                continue;
+            }
+            // Карточка вложения с рамкой (S9 #2508).
             egui::Frame::new()
                 .fill(theme::SURFACE)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
