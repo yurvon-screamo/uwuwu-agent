@@ -849,12 +849,15 @@ pub fn tool_descriptors() -> Value {
              (pending|open|merged|closed|missing|foreign|deferred), \
              vendor (github|gitea|foreign|none), cached, probed_at \
              (epoch secs), wait_exhausted; open adds mergeable, \
-             ci_green, base_fresh; deferred adds reset_epoch, \
+             ci_green (verified green only, #2619), ci_verified, \
+             base_fresh; deferred adds reset_epoch, \
              retry_after_secs, reset_text and is NOT a verdict — the \
              GitHub quota is exhausted, the state is unknown until \
-             reset. vendor=gitea with ci_green=true means the forge \
-             holds the required checks — the factory did not read them \
-             (ADR-112); it is not equal to GitHub-green. wait_secs \
+             reset. ci_verified=false (gitea, ADR-112) means the \
+             forge holds the required checks and the factory did not \
+             read them — ci_green=false then, NOT a green verdict; \
+             pending checks read from the head give state=pending \
+             with no ci_green. wait_secs \
              (integer 0..=300, default 0 = snapshot): re-probe within \
              the budget; deferred with reset beyond the budget returns \
              immediately without wait_exhausted. Probes sit behind a \
@@ -2907,10 +2910,15 @@ fn render_pr_status(
         PrState::Open {
             mergeable,
             ci_green,
+            ci_verified,
             base_fresh,
         } => {
             obj.insert("mergeable".into(), json!(mergeable));
-            obj.insert("ci_green".into(), json!(ci_green));
+            // #2619: проводной ci_green — только верифицированный
+            // зелёный; forge-held (ci_verified=false, Gitea/ADR-112)
+            // зелёным не отдаётся, иначе pending-кеш читался как успех.
+            obj.insert("ci_green".into(), json!(*ci_green && *ci_verified));
+            obj.insert("ci_verified".into(), json!(ci_verified));
             obj.insert("base_fresh".into(), json!(base_fresh));
         }
         PrState::Deferred {
@@ -3462,7 +3470,8 @@ mod tests {
         // #2439: Deferred с reset — epoch в поле и абсолют в тексте;
         // Deferred с retry — секунды и humanize-форма; пустой вариант
         // деградирует в текст, а не падает. Open на Gitea-URL несёт
-        // vendor=gitea рядом с ci_green=true (ADR-112, не GitHub-зелёный).
+        // vendor=gitea; forge-held без ci_verified проводной ci_green
+        // зелёным не отдаёт (#2619, ADR-112).
         use uwuwu_usecase::{PrProbe, PrState};
         let reset = PrProbe {
             state: PrState::Deferred {
@@ -3518,6 +3527,7 @@ mod tests {
             state: PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                ci_verified: false,
                 base_fresh: true,
             },
             url: Some("https://git.example.invalid/o/r/pulls/7".into()),
@@ -3528,8 +3538,44 @@ mod tests {
         let text = render_pr_status(7, "p", &gitea, vendor, meta(false, false));
         let v: Value = serde_json::from_str(&text).expect("компактный JSON");
         assert_eq!(v["vendor"], "gitea");
-        assert_eq!(v["ci_green"], json!(true));
+        // #2619: forge-held (ADR-112) — проводной ci_green НЕ зелёный
+        assert_eq!(v["ci_green"], json!(false), "{text}");
+        assert_eq!(v["ci_verified"], json!(false), "{text}");
         assert_eq!(v["mergeable"], json!(true));
+
+        // Верифицированный зелёный (прочитан combined status) — единственная
+        // форма, в которой проводной ci_green=true вообще бывает.
+        let verified = PrProbe {
+            state: PrState::Open {
+                mergeable: true,
+                ci_green: true,
+                ci_verified: true,
+                base_fresh: true,
+            },
+            url: Some("https://git.example.invalid/o/r/pulls/7".into()),
+            head_sha: None,
+        };
+        let text = render_pr_status(7, "p", &verified, vendor, meta(false, false));
+        let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+        assert_eq!(v["ci_green"], json!(true), "{text}");
+        assert_eq!(v["ci_verified"], json!(true), "{text}");
+
+        // Верифицированный красный — ci_green=false при ci_verified=true:
+        // различим с forge-held именно полем ci_verified.
+        let red = PrProbe {
+            state: PrState::Open {
+                mergeable: true,
+                ci_green: false,
+                ci_verified: true,
+                base_fresh: true,
+            },
+            url: verified.url.clone(),
+            head_sha: None,
+        };
+        let text = render_pr_status(7, "p", &red, vendor, meta(false, false));
+        let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+        assert_eq!(v["ci_green"], json!(false), "{text}");
+        assert_eq!(v["ci_verified"], json!(true), "{text}");
     }
 
     #[test]

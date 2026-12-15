@@ -1231,6 +1231,7 @@ impl TickUseCase {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                ci_verified: _,
                 base_fresh: false,
             } => {
                 // #2189: зелёный чек — снимок merge-рефа на момент рана.
@@ -1255,6 +1256,7 @@ impl TickUseCase {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                ci_verified: _,
                 base_fresh: true,
             } => {
                 // Дозаполнение canonical PR-ячейки (#1519): вердикт о
