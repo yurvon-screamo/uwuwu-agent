@@ -18,7 +18,7 @@ struct EnumParamCfg<'a> {
 
 impl App {
     fn close_button(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        if crate::widgets::danger_button(ui, "◎  Закрыть", Some("Закрыть")) {
+        if crate::button::danger_button(ui, "◎  Закрыть", Some("Закрыть")) {
             // #2587: пустая pre-dev строка (нет Branch, нет PR-ячейки,
             // пуст результат) молча в Done не закроется — гард #2497
             // отказывает с рецептом «Close with a reason», а путь без
@@ -106,7 +106,7 @@ impl App {
         // причины (resume-набор остаётся доступен, ряда из девяти
         // статусов в шапке больше нет).
         if card.status == "Needs attention" && prev_of(card).is_none() {
-            if crate::widgets::primary_button(ui, "В работу") {
+            if crate::button::primary_button(ui, "В работу") {
                 self.reason_modal = ReasonModal {
                     attach: Default::default(),
                     open: true,
@@ -123,9 +123,9 @@ impl App {
             let name = status_name(to);
             let label = status_label(name);
             let clicked = if first {
-                crate::widgets::primary_button(ui, label)
+                crate::button::primary_button(ui, label)
             } else {
-                crate::widgets::ghost_button(ui, label)
+                crate::button::ghost_button(ui, label)
             };
             first = false;
             if clicked {
@@ -143,7 +143,7 @@ impl App {
                 }
             }
         }
-        if card.status == "Done" && crate::widgets::primary_button(ui, "▷  Вернуть в работу")
+        if card.status == "Done" && crate::button::primary_button(ui, "▷  Вернуть в работу")
         {
             self.reopen_modal(card);
         }

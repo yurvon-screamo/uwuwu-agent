@@ -32,7 +32,7 @@ impl App {
         }
         if let Some(err) = &st.doc_error {
             ui.label(RichText::new(err).color(theme::ERROR));
-            if widgets::ghost_button(ui, "Повторить") {
+            if crate::button::ghost_button(ui, "Повторить") {
                 if let Some(slug) = st.active.clone() {
                     let st = self.wiki_state_mut(ctx);
                     st.doc_error = None;

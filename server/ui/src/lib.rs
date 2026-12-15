@@ -27,6 +27,7 @@ pub mod app_wiki_tree;
 pub mod app_wiki_view;
 pub mod attach;
 pub mod backdrop;
+pub mod button;
 pub mod card;
 pub mod comments;
 pub mod connections_view;

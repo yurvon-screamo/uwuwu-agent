@@ -130,7 +130,7 @@ pub fn empty_state(ui: &mut egui::Ui, empty: Empty) -> bool {
                 }
                 if let Some((text, name)) = empty.action {
                     ui.add_space(theme::SPACE_16);
-                    clicked = crate::widgets::primary_button_named(ui, text, name);
+                    clicked = crate::button::primary_button_named(ui, text, name);
                 }
             });
         });

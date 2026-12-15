@@ -149,7 +149,7 @@ impl App {
                     ui.add_space(theme::SPACE_6);
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            send_clicked = crate::icons::send_primary_button(
+                            send_clicked = crate::button::send_primary_button(
                                 ui,
                                 "Отправить",
                                 "Отправить",
@@ -162,7 +162,7 @@ impl App {
                 ui.horizontal(|ui| {
                     clip_clicked = Self::attach_clip_button(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        send_clicked = crate::icons::send_primary_button(
+                        send_clicked = crate::button::send_primary_button(
                             ui,
                             "Отправить",
                             "Отправить",

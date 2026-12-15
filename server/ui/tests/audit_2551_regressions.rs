@@ -23,12 +23,12 @@ fn first_rect(ui: &UiTest, needle: &str) -> egui::Rect {
 /// статичные пары PNG именно это и ловят.
 #[test]
 fn primary_glow_only_on_hover() {
-    let rest = uwuwu_ui::widgets::primary_glow_layers(false);
+    let rest = uwuwu_ui::button::primary_glow_layers(false);
     assert!(
         rest.iter().all(|&(_, _, a)| a == 0),
         "покой без ореола: {rest:?}"
     );
-    let hover = uwuwu_ui::widgets::primary_glow_layers(true);
+    let hover = uwuwu_ui::button::primary_glow_layers(true);
     assert!(
         hover.iter().all(|&(_, _, a)| a > 0),
         "hover-тень эталона на месте: {hover:?}"

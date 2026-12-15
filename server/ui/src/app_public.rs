@@ -143,7 +143,7 @@ impl App {
                     ui.label(RichText::new("Документация").color(theme::SKY));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::icons::login_primary_button(ui, "Войти", "Войти") {
+                    if crate::button::login_primary_button(ui, "Войти", "Войти") {
                         self.screen = Screen::Login;
                     }
                     if wide {

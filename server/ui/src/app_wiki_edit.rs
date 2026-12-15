@@ -191,7 +191,7 @@ impl App {
         let mut save = false;
         // Отмена/Сохранить — в правом нижнем углу (S9 #2508).
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if widgets::primary_button_enabled(
+            if crate::button::primary_button_enabled(
                 ui,
                 "Сохранить",
                 can_save,
@@ -201,7 +201,7 @@ impl App {
                 save = true;
             }
             ui.add_space(theme::SPACE_8);
-            if widgets::ghost_button(ui, "Отмена") {
+            if crate::button::ghost_button(ui, "Отмена") {
                 cancel = true;
             }
         });

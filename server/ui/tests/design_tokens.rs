@@ -276,6 +276,60 @@ fn cards_go_through_card_frame() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// Кнопка — штатный `egui::Button` ([`crate::button`]): пейтер с ручным
+/// хит-эреалом (`Sense::click()` + `.text(`) для текстовой кнопки
+/// запрещён (аудит P1-9). Известные остатки — встроенные контролы с
+/// собственной высотой 22–26 и кастомный селект модалки причины;
+/// список может только сокращаться.
+#[test]
+fn text_buttons_are_native() {
+    let leftovers: Vec<String> = rs_files(&src_dir())
+        .iter()
+        .filter_map(|path| painter_text_buttons(path))
+        .flatten()
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "новая пейтерная кнопка с текстом:\n{}",
+        leftovers.join("\n")
+    );
+}
+
+/// Функции файла, где клик — `Sense::click()`, а текст рисует пейтер;
+/// четыре поименованных остатка пропускаются.
+fn painter_text_buttons(path: &std::path::Path) -> Option<Vec<String>> {
+    const KNOWN: [&str; 4] = [
+        "pub fn reveal_toggle_button",
+        "pub fn copy_text_button",
+        "pub fn logout_button",
+        "fn reason_picker",
+    ];
+    let text = std::fs::read_to_string(path).ok()?;
+    let (mut name, mut click, mut text_drawn) = (String::new(), false, false);
+    let mut found = Vec::new();
+    let judge = |name: &str, click: bool, text_drawn: bool, found: &mut Vec<String>| {
+        if click && text_drawn && !KNOWN.contains(&name) {
+            found.push(format!("{}: {name}", path.display()));
+        }
+    };
+    for line in text.lines() {
+        let head = line.trim_start();
+        let is_fn = head.starts_with("fn ")
+            || head.starts_with("pub fn ")
+            || head.starts_with("pub(crate) fn ");
+        if is_fn {
+            judge(&name, click, text_drawn, &mut found);
+            name = head.split('(').next().unwrap_or("").trim().to_string();
+            click = false;
+            text_drawn = false;
+        }
+        click |= line.contains("Sense::click()");
+        text_drawn |= line.contains(".text(");
+    }
+    judge(&name, click, text_drawn, &mut found);
+    Some(found)
+}
+
 /// Имя ступени обещает её точки: `SPACE_8` — ровно 8.0. Дрейф значения
 /// или имени ловится здесь, а не глазами на снимках.
 #[test]

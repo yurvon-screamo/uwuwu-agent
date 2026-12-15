@@ -1055,27 +1055,6 @@ pub fn combo_chevron(ui: &egui::Ui, r: egui::Rect) {
     );
 }
 
-pub fn primary_glow_layers(hovered: bool) -> [(f32, f32, u8); 3] {
-    if !hovered {
-        return [(0.0, 0.0, 0); 3];
-    }
-    [(8.0, 6.0, 39), (5.0, 5.0, 66), (2.5, 4.0, 108)]
-}
-
-fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
-    if !resp.hovered() {
-        return;
-    }
-    for (expand, width, alpha) in primary_glow_layers(true) {
-        ui.painter().rect_stroke(
-            resp.rect.expand(expand),
-            CornerRadius::same(theme::RADIUS_CONTAINER + 5),
-            Stroke::new(width, theme::alpha(theme::MINT, alpha)),
-            egui::StrokeKind::Inside,
-        );
-    }
-}
-
 /// Тело экрана по состоянию чтения ([`crate::load::Load`]): грузится —
 /// строка «Загрузка…», сбой — пусто (ошибку рисует баннер под шапкой
 /// приложения, повтор — его кнопка), прочитано — `add` с данными.
@@ -1092,156 +1071,6 @@ pub(crate) fn load_body<T, R>(
         crate::load::Load::Failed(_) => None,
         crate::load::Load::Done(data) => Some(add(ui, data)),
     }
-}
-
-/// Первичная кнопка: сплошной mint, тёмный текст, радиус кнопки 4px.
-pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
-    let resp = ui.add(
-        egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
-            .fill(theme::MINT)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
-            .min_size(egui::vec2(0.0, 34.0)),
-    );
-    primary_hover_glow(ui, &resp);
-    resp.clicked()
-}
-
-/// Первичная кнопка с условием доступности (форма не заполнена и т.п.);
-/// `name` — доступное имя, если видимый текст длиннее канонического (#2371);
-/// `danger` — красная кнопка удаления с иконкой корзины (E4 #2425).
-pub fn primary_button_enabled(
-    ui: &mut egui::Ui,
-    text: &str,
-    enabled: bool,
-    name: Option<&str>,
-    danger: bool,
-) -> bool {
-    primary_button_enabled_sized(ui, text, enabled, name, danger, 0.0)
-}
-
-/// Та же кнопка с заданной минимальной шириной (форма входа — во
-/// всю ширину колонки, S3 #2508).
-pub fn primary_button_enabled_wide(
-    ui: &mut egui::Ui,
-    text: &str,
-    enabled: bool,
-    name: Option<&str>,
-    danger: bool,
-    width: f32,
-) -> bool {
-    primary_button_enabled_sized(ui, text, enabled, name, danger, width)
-}
-
-fn primary_button_enabled_sized(
-    ui: &mut egui::Ui,
-    text: &str,
-    enabled: bool,
-    name: Option<&str>,
-    danger: bool,
-    min_w: f32,
-) -> bool {
-    if danger {
-        return crate::icons::danger_primary_button(ui, text, name.unwrap_or(text), enabled);
-    }
-    // Широкая кнопка (форма входа, #2531 S3): текст — по центру,
-    // как в эталоне. Штатный Button egui текст при широкой кнопке
-    // ставит слева — рисуем прямоугольник и текст сами (приём
-    // danger_primary_button), клик — Sense::click по той же зоне.
-    if min_w > 0.0 {
-        let (fill, fg) = if enabled {
-            (theme::MINT, theme::ON_MINT)
-        } else {
-            (theme::SURFACE_HIGHEST, theme::TEXT_DIM)
-        };
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(min_w, 34.0), egui::Sense::click());
-        let resp = resp.accessible_name(name.unwrap_or(text));
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(theme::RADIUS_CONTAINER), fill);
-        let font_id = egui::TextStyle::Button.resolve(ui.style());
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            text,
-            font_id,
-            fg,
-        );
-        if enabled {
-            primary_hover_glow(ui, &resp);
-        }
-        return enabled && resp.clicked();
-    }
-    // Disabled (#2443): add_enabled(false) глушит альфу MINT+ON_MINT в
-    // нечитаемое «болото» — рисуем явную приглушённую палитру и гейтим
-    // клик сами, виджет при этом остаётся доступным дереву.
-    let (fill, fg, stroke) = if enabled {
-        (theme::MINT, theme::ON_MINT, Stroke::NONE)
-    } else {
-        (
-            theme::SURFACE_HIGHEST,
-            theme::TEXT_DIM,
-            Stroke::new(1.0, theme::BORDER),
-        )
-    };
-    let btn = egui::Button::new(RichText::new(text).strong().color(fg))
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
-        .min_size(egui::vec2(min_w, 34.0));
-    let resp = ui.add(btn);
-    if enabled {
-        primary_hover_glow(ui, &resp);
-    }
-    let clicked = enabled && resp.clicked();
-    // Disabled не выглядит кликабельной (#2443 ревью L4): виджет мы
-    // добавляем включённым в egui-смысле, поэтому курсор-руку глушим явно.
-    if !enabled {
-        resp.clone().on_hover_cursor(egui::CursorIcon::Default);
-    }
-    resp.accessible_name(name.unwrap_or(text));
-    clicked
-}
-
-/// Первичная кнопка с явным доступным именем (видимый текст — макетный).
-pub fn primary_button_named(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
-    let resp = ui.add(
-        egui::Button::new(RichText::new(text).strong().color(theme::ON_MINT))
-            .fill(theme::MINT)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
-            .min_size(egui::vec2(0.0, 34.0)),
-    );
-    let resp = resp.accessible_name(name);
-    primary_hover_glow(ui, &resp);
-    resp.clicked()
-}
-
-/// Опасное действие: красная рамка, красная заливка-тинт, красный текст;
-/// `name` — доступное имя, если видимый текст длиннее канонического (#2371).
-pub fn danger_button(ui: &mut egui::Ui, text: &str, name: Option<&str>) -> bool {
-    let btn = egui::Button::new(RichText::new(text).strong().color(theme::ERROR))
-        .fill(theme::alpha(theme::ERROR, 64))
-        .stroke(Stroke::new(1.0, theme::alpha(theme::ERROR, 180)))
-        .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
-        .min_size(egui::vec2(0.0, 34.0));
-    let resp = ui.add(btn);
-    let resp = match name {
-        Some(n) => resp.accessible_name(n),
-        None => resp,
-    };
-    resp.clicked()
-}
-
-/// Вторичная кнопка футера: рамка + обычный текст.
-pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> bool {
-    ui.add(
-        egui::Button::new(text)
-            .fill(Color32::TRANSPARENT)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
-            .min_size(egui::vec2(0.0, 34.0)),
-    )
-    .clicked()
 }
 
 /// Текстовая кнопка без рамки (назад, ответить, иконки строк).
@@ -1605,14 +1434,14 @@ pub fn modal_footer(
         left(ui);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             let danger_hit = if cfg.danger_outline {
-                crate::icons::danger_outline_button(
+                crate::button::danger_outline_button(
                     ui,
                     cfg.primary_text,
                     cfg.primary_name.unwrap_or(cfg.primary_text),
                     cfg.primary_enabled,
                 )
             } else {
-                primary_button_enabled(
+                crate::button::primary_button_enabled(
                     ui,
                     cfg.primary_text,
                     cfg.primary_enabled,
@@ -1623,7 +1452,7 @@ pub fn modal_footer(
             if danger_hit {
                 outcome.primary = true;
             }
-            if cfg.show_cancel && ghost_button(ui, "Отмена") {
+            if cfg.show_cancel && crate::button::ghost_button(ui, "Отмена") {
                 outcome.cancel = true;
             }
         });

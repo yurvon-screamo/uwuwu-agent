@@ -221,7 +221,7 @@ impl App {
         // пустоту пароля гейтит клик, не серая заливка.
         let form_w = ui.available_width();
         let clicked =
-            widgets::primary_button_enabled_wide(ui, text, true, Some(name), false, form_w);
+            crate::button::primary_button_enabled_wide(ui, text, true, Some(name), false, form_w);
         if (clicked && can) || (enter && can) {
             self.submit_login();
         }

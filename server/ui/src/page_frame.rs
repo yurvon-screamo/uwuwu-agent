@@ -103,7 +103,7 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
                 .height(ROW_H)
                 .spacing(ACTION_GAP)
                 .show(ui, title_row, |ui| {
-                    widgets::primary_button_named(ui, text, name)
+                    crate::button::primary_button_named(ui, text, name)
                 })
                 .1
         }
@@ -117,7 +117,7 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
             match head.action {
                 Some((text, name)) => {
                     ui.add_space(ACTION_GAP);
-                    widgets::primary_button_named(ui, text, name)
+                    crate::button::primary_button_named(ui, text, name)
                 }
                 None => false,
             }

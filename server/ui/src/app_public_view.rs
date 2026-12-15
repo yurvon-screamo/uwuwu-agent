@@ -22,7 +22,7 @@ impl App {
                 crate::load::Load::Failed(e) => {
                     ui.label(RichText::new(e).color(theme::ERROR));
                     ui.add_space(theme::SPACE_8);
-                    if widgets::ghost_button(ui, "Повторить") {
+                    if crate::button::ghost_button(ui, "Повторить") {
                         self.ensure_public_loaded(true);
                     }
                 }
@@ -232,7 +232,7 @@ impl App {
                 if let Some(err) = self.public.doc_error.clone() {
                     ui.label(RichText::new(err).color(theme::ERROR));
                     ui.add_space(theme::SPACE_8);
-                    if widgets::ghost_button(ui, "Повторить") {
+                    if crate::button::ghost_button(ui, "Повторить") {
                         if let Some(slug) = self.public.active.clone() {
                             self.open_public_doc(slug);
                         }
