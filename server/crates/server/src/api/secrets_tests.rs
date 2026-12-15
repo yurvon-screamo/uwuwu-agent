@@ -344,3 +344,44 @@ async fn secret_broken_backend_refuses_on_wire_without_value() {
         assert!(!err.contains(TRAP), "{name} утёк значение: {err}");
     }
 }
+
+/// #2593: MCP secret_put с description пишет мету, которую UI показывает
+/// второй строкой списка; повторный put без description мету сохраняет.
+#[tokio::test]
+async fn secret_put_with_description_lands_in_entries() {
+    let secrets = Arc::new(uwuwu_usecase::SecretsUseCase::ready(
+        Arc::new(uwuwu_usecase::MemSecretStore::default()),
+        vec!["origa".to_string()],
+    ));
+    let tools = hub_with_secrets(secrets.clone());
+    call(
+        &tools,
+        "secret_put",
+        json!({
+            "project": "origa",
+            "key": "api_token",
+            "value": TRAP,
+            "description": "Токен стенда"
+        }),
+    )
+    .await
+    .expect("put с описанием проходит");
+    let entries = secrets.list_entries("origa").await.expect("список");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].key.as_str(), "api_token");
+    assert_eq!(entries[0].description.as_deref(), Some("Токен стенда"));
+
+    call(
+        &tools,
+        "secret_put",
+        json!({ "project": "origa", "key": "api_token", "value": "второе" }),
+    )
+    .await
+    .expect("перезапись без описания проходит");
+    let entries = secrets.list_entries("origa").await.expect("список");
+    assert_eq!(
+        entries[0].description.as_deref(),
+        Some("Токен стенда"),
+        "put без description не сносит мету"
+    );
+}
