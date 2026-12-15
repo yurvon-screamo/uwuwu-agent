@@ -288,3 +288,35 @@ fn mode_cards_match_etalon_height() {
         );
     }
 }
+
+/// S3: шапка опасной колонки на планшете целиком во вьюпорте 700 —
+/// счётчик и заголовок не срезаны правым краем холста (тот же класс
+/// ширины, что у карточек: ширина шапки — от переданной ширины
+/// колонки, не от замера внутри фрейма).
+#[test]
+fn tablet_danger_header_fits_viewport() {
+    let mut ui = UiTest::new(egui::vec2(700.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "board"));
+    ui.settle();
+    let title = first_rect(&ui, "Требует внимания");
+    assert!(
+        title.right() <= 690.0,
+        "заголовок опасной колонки за правым краем 700: {title:?}"
+    );
+    let counts: Vec<egui::Rect> = ui
+        .harness
+        .query_all_by_label("1")
+        .map(|n| n.rect())
+        .filter(|r| r.top() < 140.0 && r.left() > 550.0)
+        .collect();
+    assert!(
+        !counts.is_empty(),
+        "счётчик опасной колонки у правого края не найден"
+    );
+    for r in &counts {
+        assert!(
+            r.right() <= 694.0,
+            "счётчик опасной колонки обрезан краем 700: {r:?}"
+        );
+    }
+}

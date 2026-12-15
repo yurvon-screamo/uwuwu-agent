@@ -340,6 +340,7 @@ impl App {
         count: usize,
         detail: bool,
         work_toggle: bool,
+        content_w: f32,
     ) -> bool {
         // Шапка колонки (#2531 S3): имя + бейдж «N ⇕»/«Свернуть ×»
         // инлайн, счётчик plain справа (Grid — урок #2443: scope в
@@ -360,7 +361,7 @@ impl App {
         } else {
             34.0
         };
-        let title_w = (col.available_width() - reserve).max(60.0);
+        let title_w = (content_w - reserve).max(60.0);
         egui::Grid::new(("column_header", name))
             .num_columns(2)
             .spacing([8.0, 0.0])
@@ -440,23 +441,33 @@ impl App {
     fn column_frame(ui: &mut egui::Ui, cfg: ColumnCfg, rows: &[TaskRow]) -> (Option<i64>, bool) {
         let ColumnCfg {
             name,
-            salt,
             detail,
-            fill_height,
             work_toggle,
             card_col_w,
-        } = cfg;
+            ..
+        } = &cfg;
+        let name = *name;
+        let detail = *detail;
+        let work_toggle = *work_toggle;
+        let card_col_w = *card_col_w;
         let danger = name == "Требует внимания";
         let mut clicked: Option<i64> = None;
         let mut toggled = false;
         egui::Frame::new()
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
-                toggled = Self::column_header(ui, name, rows.len(), detail, work_toggle);
+                toggled = Self::column_header(
+                    ui,
+                    name,
+                    rows.len(),
+                    detail,
+                    work_toggle,
+                    (card_col_w - 20.0).max(60.0),
+                );
                 ui.add_space(6.0);
                 // Нижняя линия шапки во всю ширину колонки.
                 let (line_rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 1.0),
+                    egui::vec2((card_col_w - 20.0).max(60.0), 1.0),
                     egui::Sense::hover(),
                 );
                 ui.painter().line_segment(
@@ -474,21 +485,18 @@ impl App {
                     ),
                 );
                 ui.add_space(8.0);
-                clicked = Self::column_cards(ui, salt, rows, fill_height, detail, card_col_w);
+                clicked = Self::column_cards(ui, &cfg, rows);
             });
         (clicked, toggled)
     }
 
     /// Скролл карточек колонки; пустая колонка — без лейбла (C3 #2421,
     /// эталон пустые колонки оставляет чистыми).
-    fn column_cards(
-        ui: &mut egui::Ui,
-        salt: String,
-        rows: &[TaskRow],
-        fill_height: bool,
-        in_detail: bool,
-        card_col_w: f32,
-    ) -> Option<i64> {
+    fn column_cards(ui: &mut egui::Ui, cfg: &ColumnCfg, rows: &[TaskRow]) -> Option<i64> {
+        let salt = cfg.salt.clone();
+        let fill_height = cfg.fill_height;
+        let in_detail = cfg.detail;
+        let card_col_w = cfg.card_col_w;
         let mut clicked: Option<i64> = None;
         // Ширина от вызывающего (причина в board_card, #2551 S3):
         // внутри скролла available_width второй колонки стека врёт.
@@ -622,8 +630,11 @@ impl App {
         name: &str,
         rows: &[TaskRow],
         detail: bool,
-        card_col_w: f32,
     ) -> (Option<i64>, bool) {
+        // Ширина ячейки — замером в Ui колонки (не внутри рамки и не
+        // в скролле: те замеры врали на второй колонке стека) минус
+        // межколоночный интервал: columns() отдаёт Ui ширину с ним.
+        let card_col_w = (ui.available_width() - ui.spacing().item_spacing.x).max(60.0);
         let (c, t) = Self::column_frame(
             ui,
             ColumnCfg {
@@ -684,27 +695,15 @@ impl App {
             .id_salt("board-stack")
             .show(ui, |ui| {
                 if two_col {
-                    // Явная ширина ячейки: columns() делит доступную
-                    // ширину пополам минус межколоночный интервал —
-                    // карточка обязана влезать в ячейку целиком.
-                    let cell_w = ((ui.available_width() - 8.0) / 2.0).max(120.0);
                     ui.columns(2, |cols| {
                         for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                            let res = self.stack_column(
-                                &mut cols[ci % 2],
-                                ci,
-                                name,
-                                rows,
-                                detail,
-                                cell_w,
-                            );
+                            let res = self.stack_column(&mut cols[ci % 2], ci, name, rows, detail);
                             Self::absorb(&mut clicked, &mut toggle_detail, res);
                         }
                     });
                 } else {
                     for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                        let w = ui.available_width();
-                        let res = self.stack_column(ui, ci, name, rows, detail, w);
+                        let res = self.stack_column(ui, ci, name, rows, detail);
                         Self::absorb(&mut clicked, &mut toggle_detail, res);
                     }
                 }
