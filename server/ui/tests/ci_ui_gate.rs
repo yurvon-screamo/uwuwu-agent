@@ -264,6 +264,51 @@ fn ui_job_triggers_and_commands_are_pinned() {
     );
 }
 
+/// Исходник без комментариев: построчные `//` и вложенные `/* */`.
+/// Строковые литералы не интерпретируются — пину достаточно: атрибут
+/// обязан стоять первым элементом файла, литерал первым элементом быть
+/// не может.
+fn skip_line_comment(chars: &[char], mut i: usize) -> usize {
+    while i < chars.len() && chars[i] != '\n' {
+        i += 1;
+    }
+    i
+}
+
+fn skip_block_comment(chars: &[char], mut i: usize) -> usize {
+    let mut depth = 1;
+    i += 2;
+    while i < chars.len() && depth > 0 {
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            depth += 1;
+            i += 2;
+        } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+            depth -= 1;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
+
+fn strip_rust_comments(src: &str) -> String {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            i = skip_line_comment(&chars, i);
+        } else if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            i = skip_block_comment(&chars, i);
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
 /// Гейт std-часов под wasm (#2516, UC-1): дословное значение env шага,
 /// его резолв в существующий конфиг с пятью путями, deny-атрибут строкой
 /// кода и env строго внутри wasm-шага — иначе гейт молча зелёный, а CI
@@ -304,6 +349,13 @@ fn wasm_clock_gate_is_pinned() {
     let config_path = manifest.join(value).join("clippy.toml");
     let config = std::fs::read_to_string(&config_path)
         .unwrap_or_else(|_| panic!("конфиг по CLIPPY_CONF_DIR не читается: {config_path:?}"));
+    // Reason проверяется на самих записях путей, а не по файлу целиком:
+    // заголовок-комментарий конфига тоже содержит crate::api::now_ms и
+    // маскировал бы потерю reason из записей (Low ревью #2516).
+    let config_code: Vec<&str> = config
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect();
     for path in [
         "std::time::Instant",
         "std::time::SystemTime",
@@ -311,30 +363,29 @@ fn wasm_clock_gate_is_pinned() {
         "std::time::SystemTime::now",
         "std::time::SystemTime::elapsed",
     ] {
+        let needle = format!("path = \"{path}\"");
         assert!(
-            config.contains(&format!("path = \"{path}\"")),
-            "конфиг потерял путь {path}"
+            config_code
+                .iter()
+                .any(|l| l.contains(&needle) && l.contains("crate::api::now_ms")),
+            "запись {path} потеряла путь или reason про единый механизм времени"
         );
     }
-    assert!(
-        config.contains("crate::api::now_ms"),
-        "конфиг потерял reason про единый механизм времени"
-    );
 
-    // deny-атрибут — строка кода lib.rs, а не комментарий. Сверка по
-    // склейке без пробелов: rustfmt раскладывает атрибут на строки.
+    // deny-атрибут — первый элемент файла кодом, а не комментарий:
+    // счищаем // и вложенные /* */ перед склейкой без пробелов (rustfmt
+    // раскладывает атрибут на строки), затем требуем атрибут в начале —
+    // блочный комментарий и строковый литерал с его текстом не проходят
+    // (Low ревью #2516).
     let lib_rs = ui_file("src/lib.rs");
-    let code_only: String = lib_rs
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("//"))
-        .collect::<String>()
+    let code_only: String = strip_rust_comments(&lib_rs)
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
     assert!(
-        code_only.contains(
+        code_only.starts_with(
             "#![cfg_attr(target_arch=\"wasm32\",deny(clippy::disallowed_types,clippy::disallowed_methods))]"
         ),
-        "deny-атрибут wasm-часов потерян из lib.rs"
+        "deny-атрибут wasm-часов потерян из начала lib.rs"
     );
 }
