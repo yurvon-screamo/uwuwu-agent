@@ -27,6 +27,7 @@ pub struct RuntimeValues {
     pub sync_backoff_ms: u64,
     pub chunk_chars: usize,
     pub digest_chars: usize,
+    pub comment_chars: usize,
     pub recent_issues_cap: usize,
     pub query_overfetch_factor: usize,
     /// PostgreSQL вики и поиска (uwuwu#2216): пул и таймауты слоя db.

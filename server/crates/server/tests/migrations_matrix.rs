@@ -216,8 +216,12 @@ async fn wrong_vector_dimension_refuses_backend_open() {
     {
         let client = pg.pool.get().await.expect("client");
         client
+            .execute("DROP INDEX search_chunks_embedding_hnsw", &[])
+            .await
+            .expect("drop hnsw");
+        client
             .execute(
-                "ALTER TABLE search_chunks ALTER COLUMN embedding TYPE vector(512)",
+                "ALTER TABLE search_chunks ALTER COLUMN embedding TYPE halfvec(512) USING embedding::halfvec(512)",
                 &[],
             )
             .await

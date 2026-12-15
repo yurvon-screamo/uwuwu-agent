@@ -235,6 +235,43 @@ async fn reply_at_compaction_instant_does_not_lead_the_tail() {
     assert_eq!(data[0]["status"], "completed");
 }
 
+/// Пагинация листинга сборки (#2562): order=asc разворачивает хвост
+/// в хронологию, limit+cursor режут на непересекающиеся страницы,
+/// у каждого элемента есть id (гард сборки их требует).
+#[tokio::test]
+async fn message_listing_paginates_asc_with_ids() {
+    let store = Arc::new(Store::default());
+    let mut s = mock_session("ses_page");
+    s.shell_messages = vec![(100, "cmd".into(), "out".into())];
+    s.reply = Some((200, "spawn reply".into()));
+    store
+        .sessions
+        .lock()
+        .expect("store")
+        .insert(s.id.clone(), s);
+    let q = |limit: usize, order: Option<&str>, cursor: Option<&str>| MessageQuery {
+        limit: Some(limit),
+        order: order.map(str::to_string),
+        cursor: cursor.map(str::to_string),
+    };
+    let (status, Json(page1)) =
+        message_tail_q(store.clone(), "ses_page".into(), q(1, Some("asc"), None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let first = &page1["data"][0];
+    assert!(
+        first["id"].as_str().is_some_and(|i| !i.is_empty()),
+        "{first}"
+    );
+    let next = page1["cursor"]["next"]
+        .as_str()
+        .expect("cursor.next")
+        .to_string();
+    let (_s, Json(page2)) =
+        message_tail_q(store, "ses_page".into(), q(1, Some("asc"), Some(&next))).await;
+    let second = &page2["data"][0];
+    assert_ne!(first["id"], second["id"], "страницы не пересекаются");
+}
+
 /// running поверх completed (#2267, тест): гард running-маркера
 /// доминирует — свежий ответ не обгоняет ни одну compaction-запись.
 #[tokio::test]

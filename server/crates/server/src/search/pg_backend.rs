@@ -69,7 +69,7 @@ impl PgSemanticBackend {
             ));
         };
         let declared: String = row.get(0);
-        let want = format!("vector({})", search_dims());
+        let want = format!("halfvec({})", search_dims());
         if declared != want {
             return Err(db::err(format!(
                 "размерность вектора расходится: колонка {declared}, конфиг embed_dims={} ({want}) — смена модели эмбеддинга требует миграции",
@@ -94,46 +94,87 @@ impl PgSemanticBackend {
     }
 
     /// Переиндексация одного слаги в одной транзакции: чанки, векторы, мета.
+    /// Дедуп (#2612): чанк с неизменным текстом не переписывается и не
+    /// переэмбеддивается — эмбеддинг платится только за новые/изменившиеся
+    /// тексты, кортежи неизменных остаются на месте (иначе каждый тик с
+    /// правкой одного абзаца переплачивал DELETE+INSERT всех чанков дока
+    /// и повторный эмбеддинг каждого через Ollama).
     async fn reindex(&self, slug: &str, texts: Vec<String>, hash: &str) -> UsecaseResult<()> {
-        let vectors: Vec<Vec<f32>> = if texts.is_empty() {
-            Vec::new()
-        } else {
-            let docs: Vec<(String, String)> = texts
-                .iter()
-                .map(|t| (slug.to_string(), t.clone()))
-                .collect();
-            self.embeddings.embed_docs(&docs).await?
-        };
         let mut client = crate::db::checkout(&self.pool, "search.pg_backend")
             .await
             .map_err(db::map_err)?;
+        let existing_rows = client
+            .query(
+                "SELECT idx, text FROM search_chunks WHERE slug = $1",
+                &[&slug],
+            )
+            .await
+            .map_err(db::map_err)?;
+        let existing: HashMap<i32, String> = existing_rows
+            .iter()
+            .map(|r| (r.get::<_, i32>(0), r.get::<_, String>(1)))
+            .collect();
+        // Позиции, которые надо (пере)эмбеддить и переписать: индекса нет
+        // в хранилище либо текст на той же позиции другой.
+        let changed: Vec<usize> = texts
+            .iter()
+            .enumerate()
+            .filter(|(idx, text)| existing.get(&(*idx as i32)) != Some(*text))
+            .map(|(idx, _)| idx)
+            .collect();
+        let vectors: Vec<Vec<f32>> = if changed.is_empty() {
+            Vec::new()
+        } else {
+            let docs: Vec<(String, String)> = changed
+                .iter()
+                .map(|&idx| (slug.to_string(), texts[idx].clone()))
+                .collect();
+            self.embeddings.embed_docs(&docs).await?
+        };
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
-        tx.execute("DELETE FROM search_chunks WHERE slug = $1", &[&slug])
+        // Устаревшие позиции: изменившиеся перезапишутся INSERT ниже
+        // (конфликт PK), хвостовые за концом нового набора сносятся.
+        let stale: Vec<i32> = existing
+            .keys()
+            .filter(|idx| **idx >= texts.len() as i32)
+            .copied()
+            .collect();
+        if !stale.is_empty() {
+            tx.execute(
+                "DELETE FROM search_chunks WHERE slug = $1 AND idx = ANY($2)",
+                &[&slug, &stale],
+            )
             .await
             .map_err(db::map_err)?;
-        tx.execute("DELETE FROM search_meta WHERE slug = $1", &[&slug])
-            .await
-            .map_err(db::map_err)?;
-        for (idx, (text, vector)) in texts.iter().zip(vectors.iter()).enumerate() {
+        }
+        for (pos, &idx) in changed.iter().enumerate() {
+            if existing.contains_key(&(idx as i32)) {
+                tx.execute(
+                    "DELETE FROM search_chunks WHERE slug = $1 AND idx = $2",
+                    &[&slug, &(idx as i32)],
+                )
+                .await
+                .map_err(db::map_err)?;
+            }
             let literal = format!(
                 "[{}]",
-                vector
+                vectors[pos]
                     .iter()
                     .map(|v| v.to_string())
                     .collect::<Vec<_>>()
                     .join(",")
             );
-            let idx_i32 = idx as i32;
             tx.execute(
-                "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ($1, $2, $3, $4::text::vector)",
-                &[&slug, &idx_i32, &text.as_str(), &literal.as_str()],
+                "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ($1, $2, $3, $4::text::halfvec)",
+                &[&slug, &(idx as i32), &texts[idx].as_str(), &literal.as_str()],
             )
             .await
             .map_err(db::map_err)?;
         }
         tx.execute(
-            "INSERT INTO search_meta (slug, doc_hash) VALUES ($1, $2)",
+            "INSERT INTO search_meta (slug, doc_hash) VALUES ($1, $2) \
+             ON CONFLICT (slug) DO UPDATE SET doc_hash = EXCLUDED.doc_hash",
             &[&slug, &hash],
         )
         .await
@@ -383,16 +424,23 @@ fn comment_slug(number: u64, comment_id: i64) -> String {
 
 /// Текст комментария для индекса (uwuwu#2367): шапка «номер ·
 /// комментарий id · actor_kind[/actor_ref] · день в UTC», пустая
-/// строка, тело целиком без обрезки. Шапка — только в начале текста,
-/// дальше её несёт chunk_text (паритет с заголовком дайджеста).
+/// строка, тело обрезано до [search] comment_chars скаляров (#2612:
+/// комментарии — 59% чанков индекса; тело целиком индексировалось без
+/// лимита). Шапка — только в начале текста, дальше её несёт chunk_text
+/// (паритет с заголовком дайджеста).
 fn comment_text(comment: &uwuwu_usecase::IssueCommentDigest) -> String {
     let author = match comment.actor_ref.as_deref() {
         Some(r) if !r.is_empty() => format!("{}/{}", comment.actor_kind, r),
         _ => comment.actor_kind.clone(),
     };
+    let body: String = comment
+        .body
+        .chars()
+        .take(uwuwu_usecase::runtime_values::comment_chars())
+        .collect();
     format!(
         "#{} · комментарий {} · {} · {}\n\n{}",
-        comment.number, comment.comment_id, author, comment.created_day, comment.body
+        comment.number, comment.comment_id, author, comment.created_day, body
     )
 }
 
@@ -425,14 +473,19 @@ impl SemanticBackend for PgSemanticBackend {
             .map_err(db::map_err)?;
         let tx = client.transaction().await.map_err(db::map_err)?;
         db::set_local_timeouts(&tx).await?;
-        tx.batch_execute(&format!("SET LOCAL hnsw.ef_search = {ef}"))
-            .await
-            .map_err(db::map_err)?;
+        // iterative_scan (#2612): relaxed_order досканирует граф мимо
+        // мёртвых элементов между уборками autovacuum — замена прежнего
+        // синхронного VACUUM после синка.
+        tx.batch_execute(&format!(
+            "SET LOCAL hnsw.ef_search = {ef}; SET LOCAL hnsw.iterative_scan = 'relaxed_order'"
+        ))
+        .await
+        .map_err(db::map_err)?;
         let rows = tx
             .query(
                 "SELECT slug, max(sim) AS sim FROM (\
-                     SELECT slug, 1 - (embedding <=> $1::text::vector) AS sim \
-                     FROM search_chunks ORDER BY embedding <=> $1::text::vector LIMIT $2\
+                     SELECT slug, 1 - (embedding <=> $1::text::halfvec) AS sim \
+                     FROM search_chunks ORDER BY embedding <=> $1::text::halfvec LIMIT $2\
                  ) sub GROUP BY slug ORDER BY max(sim) DESC LIMIT $3",
                 &[&literal.as_str(), &inner_limit, &(top as i64)],
             )
@@ -514,14 +567,17 @@ impl SemanticBackend for PgSemanticBackend {
         );
         if changed > 0 {
             tracing::info!(event = "semantic.sync", docs = changed, "PG index synced");
-            // HNSW-скан не видит свеже вставленные кортежи до VACUUM
-            // (проверено на живом pgvector 0.8.7): без этого семантика
-            // молча теряет только что проиндексированные доки до автоввакуума.
-            if let Ok(client) = crate::db::checkout(&self.pool, "search.pg_backend").await {
-                if let Err(e) = client.simple_query("VACUUM ANALYZE search_chunks").await {
-                    tracing::warn!(event = "semantic.vacuum_failed", error = %e, "VACUUM ANALYZE search_chunks failed — sync result intact");
-                }
-            }
+            // VACUUM с тика убран (#2612): пробы на живом pgvector 0.8.7
+            // показали, что свеже вставленные кортежи HNSW-скан находит
+            // без VACUUM — кроме вырожденных нулевых векторов (косинус не
+            // определён, граф не связывается до ремонта ваккуумом);
+            // реальный эмбеддер нулей не возвращает, а тестовая фикстура
+            // нулевых векторов маскировала симптом подменой. Прежний
+            // синхронный прогон на каждый тик с изменениями стоил
+            // таблицей 456 MB трафика и был главным генератором WAL.
+            // Уборку мёртвых кортежей делает autovacuum, вытеснение
+            // живых мёртвыми элементами графа страхует
+            // hnsw.iterative_scan в поиске.
         }
         Ok(changed)
     }
@@ -552,6 +608,21 @@ mod tests {
         assert_eq!(
             comment_text(&sample(Some(""))),
             "#2367 · комментарий 4168 · owner · 2026-12-12\n\nРешение: индексировать комментарии."
+        );
+    }
+
+    /// Лимит тела комментария (#2612): тело режется до comment_chars
+    /// скаляров, шапка и разделитель целы.
+    #[test]
+    fn comment_text_truncates_body_to_comment_chars() {
+        let mut values = uwuwu_usecase::runtime_values::test_values();
+        values.comment_chars = 5;
+        let _guard = uwuwu_usecase::runtime_values::override_for_test(values);
+        let mut c = sample(None);
+        c.body = "0123456789".to_string();
+        assert_eq!(
+            comment_text(&c),
+            "#2367 · комментарий 4168 · owner · 2026-12-12\n\n01234"
         );
     }
 

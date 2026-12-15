@@ -66,8 +66,23 @@ fn rejects_non_pr_urls() {
 fn classifies_pr_body() {
     assert_eq!(classify_pr(&json!({ "merged": true })), PrState::Merged);
     assert_eq!(
+        classify_pr(
+            &json!({ "state": "closed", "merged": false, "head": { "ref": "work/task-409", "sha": "x" } })
+        ),
+        PrState::Closed {
+            head_ref: Some("work/task-409".into())
+        },
+        "#2613: Gitea несёт head.ref закрытого PR"
+    );
+    assert_eq!(
         classify_pr(&json!({ "state": "closed", "merged": false })),
-        PrState::Closed
+        PrState::Closed { head_ref: None },
+        "#2613: тела без head.ref — None"
+    );
+    assert_eq!(
+        classify_pr(&json!({ "state": "closed", "merged": false, "head": { "ref": "" } })),
+        PrState::Closed { head_ref: None },
+        "#2613: пустой head.ref — None, не Some(\"\")"
     );
     assert_eq!(
         classify_pr(&json!({ "state": "open", "mergeable": true })),
