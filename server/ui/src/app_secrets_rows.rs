@@ -41,7 +41,6 @@ impl App {
                     });
             },
         );
-        ui.add_space(8.0);
         action
     }
 

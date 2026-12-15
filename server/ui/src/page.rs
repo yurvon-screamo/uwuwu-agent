@@ -1,27 +1,28 @@
 //! Базовый лэйаут страницы: направляющие, общие всем экранам.
 //!
 //! Один источник геометрии страницы — брейки ширины, поля, ширина
-//! колонки, страничный скролл и шапка страницы (заголовок, счётчик,
-//! действие, разделитель). Экран вызывает [`page_scroll`] и
-//! [`page_header`] и не считает отступы сам: своя арифметика
-//! `add_space` в экранах расходилась направляющими при переключении.
+//! колонки, страничный скролл; шапка страницы (заголовок, счётчик,
+//! действие, разделитель) и шапка приложения — в `page_frame` и
+//! перепроданы отсюда. Экран вызывает [`page_scroll`], [`page_header`]
+//! и [`top_bar`] и не считает отступы сам: своя арифметика `add_space` в экранах расходила направляющие
+//! при переключении — колонка липла к краю окна на 1024, верх
+//! заголовка гулял, у каждой шапки была своя высота и вторая линия.
 //!
 //! Все числа — логические точки эталонных макетов Stitch
 //! (`design/tailwind.config.js`, контейнер `max-w-5xl mx-auto px-4
 //! sm:px-6 py-8`, шапка страницы `gap-4 mb-6 pb-4 border-b`, заголовок
-//! `headline-lg`).
+//! `headline-lg`, шапка приложения `h-12`) и шкалы `design/DESIGN.md`
+//! (gutter 16/24, space-md 16, space-lg 24, space-xl 32).
 
-use crate::theme;
-use crate::widgets;
-use egui::RichText;
-
-/// Ультра-узкий экран (board-300, #2531 S3): поля уже телефонных.
+/// Ультра-узкий экран (board-300, #2531 S3): поля уже телефонных —
+/// ряд вкладок шапки иначе не влезает.
 pub const BP_TINY: f32 = 340.0;
-/// Телефон ↔ планшет: ниже — шапки в две строки, действие страницы
-/// под заголовком.
+/// Телефон ↔ планшет: ниже шапки перестраиваются в две строки, действие
+/// страницы уходит под заголовок.
 pub const BP_MOBILE: f32 = 620.0;
 
-/// Поля страницы: px-4 на телефоне, sm:px-6 от планшета.
+/// Боковые поля (px-4 / sm:px-6) — общие для колонки страницы и шапок.
+pub const GUTTER_TINY: f32 = 8.0;
 pub const GUTTER_MOBILE: f32 = 16.0;
 pub const GUTTER: f32 = 24.0;
 
@@ -31,22 +32,22 @@ pub const PAD_TOP: f32 = 32.0;
 /// Кегль заголовка страницы (headline-lg).
 pub const TITLE_SIZE: f32 = 24.0;
 
-/// Шапка приложения h-12 эталона и высота ряда её контролов.
-pub const TOP_BAR_H: f32 = 48.0;
-pub const TOP_BAR_ROW_H: f32 = 34.0;
+/// Зазор между блоками колонки — карточками списков (gap-3).
+pub const BLOCK_GAP: f32 = 12.0;
 
-/// Телефонная ширина: ниже [`BP_MOBILE`] шапки страниц и приложения
-/// перестраиваются в две строки.
+pub use crate::page_frame::{
+    page_header, page_title, top_bar, top_bar_row, PageHead, ROW_H, TOP_BAR_H, TOP_BAR_NAV_PAD,
+    TOP_BAR_ROW_PAD,
+};
+
 pub fn is_mobile(avail: f32) -> bool {
     avail < BP_MOBILE
 }
 
-/// Боковое поле страницы и шапки приложения: px-4 на телефоне,
-/// sm:px-6 от планшета; на ультра-узком экране уже — иначе ряд вкладок
-/// шапки не влезает (board-300, #2443).
+/// Боковое поле страницы и шапки по ширине окна.
 pub fn gutter(avail: f32) -> f32 {
     if avail < BP_TINY {
-        8.0
+        GUTTER_TINY
     } else if is_mobile(avail) {
         GUTTER_MOBILE
     } else {
@@ -63,109 +64,42 @@ pub fn content_width(avail: f32) -> f32 {
     avail.min(cap)
 }
 
-/// Центрированная колонка страниц «Цели»/«Расписание»/карточки внутри
-/// единого страничного скролла (#2397-3, слово владельца: нужен только
-/// общий скролл у края окна, а не локальный у колонки макета): сам
-/// ScrollArea занимает всю ширину панели, его полоса — у края окна;
-/// центрирование делается внутри скролла, ширина — [`content_width`].
+/// Колонка с гарантированными полями: не уже полей и не шире капа —
+/// на границе капа (окно 1024) прежняя колонка вставала впритык к краю.
+pub fn column_width(avail: f32) -> f32 {
+    (avail - 2.0 * gutter(avail))
+        .max(0.0)
+        .min(content_width(avail))
+}
+
+/// Центрированная колонка страницы: ширина [`column_width`], по центру
+/// доступной ширины (раскладка по центру + `set_width`), содержимое —
+/// от левого края колонки; между блоками — [`BLOCK_GAP`].
+pub fn column<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let w = column_width(ui.available_width());
+    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+        ui.set_width(w);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            add(ui)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// Страничный скролл у края окна с колонкой внутри (#2397-3, слово
+/// владельца: общий скролл у края окна, не локальный у колонки).
 pub fn page_scroll(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::ScrollArea::vertical()
         .id_salt(salt.to_string())
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let w = content_width(ui.available_width());
-            // Боковые поля макета (#2531 S2): мобильные px-4 (16),
-            // планшетные margin-tablet (24) — заголовки не липнут
-            // к краям (было px-0 на projects/goals/schedule/docs).
-            let avail = ui.available_width();
-            let pad: f32 = if avail < 620.0 {
-                16.0
-            } else if avail < 1024.0 {
-                24.0
-            } else {
-                0.0
-            };
-            let inner_w = (w - 2.0 * pad).max(120.0);
-            let side = (((avail - w) / 2.0).max(0.0) + pad).max(0.0);
-            ui.horizontal_top(|ui| {
-                ui.add_space(side);
-                ui.vertical(|ui| {
-                    ui.set_width(inner_w);
-                    // Зазор между карточками списков макета — 12px (S2 #2508).
-                    ui.spacing_mut().item_spacing.y = 12.0;
-                    add(ui);
-                });
-            });
-        });
-}
-
-/// Шапка страницы списка: заголовок + серый счётчик plain-текстом
-/// без синего бокса и eyebrow-ромбов (S2/S8 #2508), первичная кнопка.
-pub struct PageHead<'a> {
-    pub title: &'a str,
-    pub count_text: String,
-    pub button_text: &'a str,
-    pub button_name: &'a str,
-    /// Eyebrow мобильной шапки макета (глиф, текст); None — без него.
-    pub eyebrow: Option<(&'a str, &'a str)>,
-}
-
-pub fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
-    let mut clicked = false;
-    // Верхний воздух заголовка страницы эталона (#2551 S2): без него
-    // заголовок десктопа лип к топбару.
-    ui.add_space(16.0);
-    // Мобильный eyebrow эталона (goals/schedule, #2531 S6): только
-    // на узкой ширине, десктопные эталоны его не имеют.
-    if ui.available_width() < 620.0 {
-        if let Some((glyph, text)) = h.eyebrow {
-            widgets::eyebrow(ui, glyph, text);
-            ui.add_space(6.0);
-        }
-    }
-    // Переносимый ряд (#2420, приём #2393): RTL-блок сам не
-    // переносится — когда остаток строки уже кнопки, она наползает
-    // на счётчик. Ширина кнопки меряется видимым button_text тем же
-    // шрифтом, что рисует primary_button_named (fallback Button у
-    // egui::Button), не доступным именем и не стилем Body. Константа
-    // 4.0 в need — допуск на рамку кнопки; то же соглашение в
-    // card.rs (card_header), здесь сверху добавлен item_spacing.x,
-    // потому что кнопку здесь отделяет от счётчика именно он.
-    let title_size = if ui.available_width() < 620.0 {
-        24.0
-    } else {
-        26.0
-    };
-    ui.horizontal_wrapped(|ui| {
-        widgets::glitch_title(ui, h.title, title_size, theme::TEXT);
-        ui.label(RichText::new(&h.count_text).color(theme::TEXT_DIM));
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let text_w = ui.ctx().fonts_mut(|f| {
-            f.layout_no_wrap(h.button_text.to_string(), font, egui::Color32::WHITE)
-                .size()
-                .x
-        });
-        let need = text_w + ui.spacing().button_padding.x * 2.0 + 4.0 + ui.spacing().item_spacing.x;
-        // Остаток — от курсора: available_width внутри wrapped
-        // ширину строки не даёт (урок #2393).
-        let remaining = ui.max_rect().right() - ui.cursor().min.x;
-        if remaining >= need {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                clicked = widgets::primary_button_named(ui, h.button_text, h.button_name);
-            });
-        } else {
-            clicked = widgets::primary_button_named(ui, h.button_text, h.button_name);
-        }
-    });
-    ui.add_space(10.0);
-    ui.separator();
-    ui.add_space(4.0);
-    clicked
+        .show(ui, |ui| column(ui, add));
 }
 
 #[cfg(test)]
 mod tests {
-    use super::content_width;
+    use super::{column_width, content_width, gutter};
 
     #[test]
     fn content_width_adapts_to_screen() {
@@ -178,5 +112,26 @@ mod tests {
         // растягивается на весь 2560, колонка capped ~1150.
         assert_eq!(content_width(2560.0), 1150.0);
         assert_eq!(content_width(5120.0), 1150.0);
+    }
+
+    /// Колонка держит поля на любой ширине: на границе капа (окно
+    /// 1024–1100) не липнет к краю, на широком окне равна капу.
+    #[test]
+    fn column_never_touches_window_edges() {
+        let mut w = 280.0;
+        while w <= 2600.0 {
+            let col = column_width(w);
+            assert!(
+                col + 2.0 * gutter(w) <= w + 0.01,
+                "ширина {w}: колонка {col} шире окна"
+            );
+            assert!(
+                col <= content_width(w) + 0.01,
+                "ширина {w}: колонка {col} шире капа"
+            );
+            w += 13.0;
+        }
+        assert_eq!(column_width(1024.0), 1024.0 - 2.0 * gutter(1024.0));
+        assert_eq!(column_width(1920.0), 1150.0);
     }
 }

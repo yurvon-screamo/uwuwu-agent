@@ -51,9 +51,9 @@ impl App {
                         ui,
                         PageHead {
                             title: "Цели",
-                            count_text,
-                            button_text: "+  Новая цель",
-                            button_name: "＋ Цель",
+                            glitch: true,
+                            count_text: Some(count_text),
+                            action: Some(("+  Новая цель", "＋ Цель")),
                             eyebrow: Some(("◈", "OBJECTIVES // ВЕКТОРЫ РАЗВИТИЯ")),
                         },
                     ) {
@@ -76,7 +76,6 @@ impl App {
     fn goals_list(&mut self, ui: &mut egui::Ui) {
         {
             if self.goals.is_empty() {
-                ui.add_space(24.0);
                 widgets::empty_state(
                     ui,
                     "◎",
@@ -162,7 +161,6 @@ impl App {
             frame.response.id,
             frame.response.hovered(),
         );
-        ui.add_space(12.0);
         action
     }
 
@@ -263,7 +261,6 @@ impl App {
             frame.response.id,
             frame.response.hovered(),
         );
-        ui.add_space(10.0);
         action
     }
 
@@ -278,9 +275,9 @@ impl App {
                         ui,
                         PageHead {
                             title: "Расписание",
-                            count_text,
-                            button_text: "+ Новое расписание",
-                            button_name: "＋ Расписание",
+                            glitch: true,
+                            count_text: Some(count_text),
+                            action: Some(("+ Новое расписание", "＋ Расписание")),
                             eyebrow: Some(("⌘", "CRON // ПЛАНИРОВЩИК ЗАДАЧ")),
                         },
                     ) {
@@ -306,7 +303,6 @@ impl App {
     fn crons_list(&mut self, ui: &mut egui::Ui) {
         {
             if self.crons.is_empty() {
-                ui.add_space(24.0);
                 widgets::empty_state(
                     ui,
                     "◷",
