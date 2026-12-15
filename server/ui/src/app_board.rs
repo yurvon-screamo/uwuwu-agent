@@ -334,14 +334,12 @@ impl App {
     /// справа; на «В работе» (а в детальном виде — на первой её
     /// подколонке) переключатель этапов вместо счётчика/рядом.
     /// Возвращает true по клику переключателя.
-    fn column_header(
-        col: &mut egui::Ui,
-        name: &str,
-        count: usize,
-        detail: bool,
-        work_toggle: bool,
-        content_w: f32,
-    ) -> bool {
+    fn column_header(col: &mut egui::Ui, cfg: &ColumnCfg, count: usize) -> bool {
+        let name = cfg.name;
+        let detail = cfg.detail;
+        let work_toggle = cfg.work_toggle;
+        // Ширина внутри маржи фрейма колонки — от явной ширины конфига.
+        let content_w = (cfg.card_col_w - 20.0).max(60.0);
         // Шапка колонки (#2531 S3): имя + бейдж «N ⇕»/«Свернуть ×»
         // инлайн, счётчик plain справа (Grid — урок #2443: scope в
         // horizontal растягивал счётчик на весь рост колонки).
@@ -440,15 +438,9 @@ impl App {
     /// линией (красная у «Требует внимания»), карточки скроллом ниже.
     fn column_frame(ui: &mut egui::Ui, cfg: ColumnCfg, rows: &[TaskRow]) -> (Option<i64>, bool) {
         let ColumnCfg {
-            name,
-            detail,
-            work_toggle,
-            card_col_w,
-            ..
+            name, card_col_w, ..
         } = &cfg;
         let name = *name;
-        let detail = *detail;
-        let work_toggle = *work_toggle;
         let card_col_w = *card_col_w;
         let danger = name == "Требует внимания";
         let mut clicked: Option<i64> = None;
@@ -456,14 +448,7 @@ impl App {
         egui::Frame::new()
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
-                toggled = Self::column_header(
-                    ui,
-                    name,
-                    rows.len(),
-                    detail,
-                    work_toggle,
-                    (card_col_w - 20.0).max(60.0),
-                );
+                toggled = Self::column_header(ui, &cfg, rows.len());
                 ui.add_space(6.0);
                 // Нижняя линия шапки во всю ширину колонки.
                 let (line_rect, _) = ui.allocate_exact_size(
