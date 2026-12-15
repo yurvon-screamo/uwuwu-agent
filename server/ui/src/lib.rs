@@ -30,6 +30,7 @@ pub mod connections_view;
 pub mod fields;
 pub mod icons;
 pub mod modals;
+pub mod page;
 pub mod public;
 pub mod theme;
 #[cfg(target_arch = "wasm32")]

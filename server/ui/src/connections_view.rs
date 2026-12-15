@@ -6,8 +6,8 @@
 
 use super::app::{App, ConnectionModal, ConnectionsLoad, SaveKind};
 use crate::api::ConnectionRow;
-use crate::app_views::page_scroll;
 use crate::fields::{field, text_field, TextFieldCfg};
+use crate::page::page_scroll;
 use crate::theme;
 use crate::widgets;
 use egui::RichText;

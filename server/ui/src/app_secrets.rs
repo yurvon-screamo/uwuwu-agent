@@ -5,7 +5,7 @@
 use super::app::{App, Screen, SecretModal, SecretsLoad};
 use crate::api::SecretRow;
 use crate::app_secrets_rows::SecretAction;
-use crate::app_views::page_scroll;
+use crate::page::page_scroll;
 use crate::theme;
 use crate::widgets;
 use egui::RichText;

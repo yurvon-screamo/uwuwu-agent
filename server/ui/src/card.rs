@@ -670,7 +670,7 @@ impl App {
         // которые видна атмосфера; на мобильной ширине поля нулевые.
         // Единый страничный скролл у края окна (#2397-3); локального
         // скролла у колонки макета больше нет.
-        crate::app_views::page_scroll(ui, "card-page-scroll", |ui| {
+        crate::page::page_scroll(ui, "card-page-scroll", |ui| {
             if self.card_context_bar(ui, &card) {
                 self.card = None;
                 return;

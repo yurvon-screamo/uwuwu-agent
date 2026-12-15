@@ -5,8 +5,8 @@
 
 use super::app::{App, DeviceDisconnect, DeviceModal, DevicesLoad, SaveKind};
 use crate::api::DeviceRow;
-use crate::app_views::content_width;
 use crate::fields::field;
+use crate::page::content_width;
 use crate::theme;
 use crate::widgets;
 use egui::{RichText, ScrollArea};
