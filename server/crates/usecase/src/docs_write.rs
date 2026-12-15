@@ -39,6 +39,14 @@ pub enum DocsWriteError {
     Conflict {
         slug: String,
     },
+    /// Дифф-гард дублирующихся глобальных ID (#2614, S5/NFT-1): запись
+    /// отказана до носителя, счёт ID вырос и стал больше одного.
+    DuplicateId {
+        slug: String,
+        id: String,
+        before: usize,
+        after: usize,
+    },
     Wiki(UsecaseError),
 }
 pub struct DocsWriteUseCase {
@@ -59,6 +67,10 @@ impl DocsWriteUseCase {
         }
         cron_journal::refuse(&slug).map_err(DocsWriteError::JournalRefused)?;
         let (existing, degraded) = self.snapshot(&slug, &request.content).await?;
+        // Снимок не прочитан — before неизвестен, дифф-гард ниже пропускается;
+        // деградацию slug-дерева (guard_new_slug) это не отменяет: там
+        // чтение удалось, и для нового дока before достоверно пуст.
+        let snapshot_failed = degraded.is_some();
         // Конфликт ожидаемого состояния — до гардов и записи.
         let expected_sha = expected_sha(&slug, &existing, &request.expected)?;
         let degraded = self.guard_new_slug(&slug, &existing, degraded).await?;
@@ -68,6 +80,20 @@ impl DocsWriteUseCase {
             &slug,
             now,
         );
+        // Дифф-гард #2614 (S5): после fm-сборки, до записи. Пропуск — только
+        // при сбое чтения снимка (before неизвестен, прежняя деградация
+        // квитанции). Сбой slug-дерева гард не отключает.
+        if !snapshot_failed {
+            let before = existing.as_ref().map(|d| d.content.as_str()).unwrap_or("");
+            if let Some(d) = crate::docs_insert::duplicate_worsening(before, &content) {
+                return Err(DocsWriteError::DuplicateId {
+                    slug: slug.clone(),
+                    id: d.id,
+                    before: d.before,
+                    after: d.after,
+                });
+            }
+        }
         self.wiki
             .write_doc_checked(&slug, &content, &request.message, expected_sha.as_deref())
             .await
