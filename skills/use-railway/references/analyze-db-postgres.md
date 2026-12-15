@@ -178,7 +178,7 @@ Use this to reason about configuration issues:
 
 | Parameter | Default | Target | What It Does |
 |-----------|---------|--------|--------------|
-| `shared_buffers` | 128MB | 25% RAM | The database's main cache. Pages read from disk go here. Too small = constant disk I/O. |
+| `shared_buffers` | 128MB | Sized to working set (no fixed % on Railway) | The database's main cache. Pages read from disk go here. Too small = constant disk I/O. On Railway the billed memory quota includes page cache, so shared_buffers competes with OS cache inside the same quota. |
 | `effective_cache_size` | 4GB | 75% RAM | NOT memory allocation - a hint to the planner about OS cache. Too low = planner avoids indexes. |
 | `work_mem` | 4MB | 16-64MB | Memory per sort/hash/join operation. Too low = temp files on disk. Caution: multiplied by concurrent operations. |
 | `maintenance_work_mem` | 64MB | 256MB-1GB | Memory for VACUUM, CREATE INDEX. Higher = faster maintenance. |
@@ -186,10 +186,10 @@ Use this to reason about configuration issues:
 ### Tuning Formulas
 
 ```
-shared_buffers = RAM × 0.25 (max 40%)
-  1GB RAM  → 256MB
-  4GB RAM  → 1GB
-  16GB RAM → 4GB
+shared_buffers: no fixed % of RAM on Railway — the memory quota
+  includes page cache (memory.current), so shared_buffers competes with
+  OS cache inside the same quota. Size against working set and
+  cache-hit evidence, not against RAM fraction.
 
 work_mem = (RAM / max_connections) / 4
   4GB RAM, 100 conns → 10MB
@@ -222,8 +222,8 @@ Railway uses SSDs. If `random_page_cost = 4.0` (HDD default), the planner thinks
 See [analyze-db.md](analyze-db.md) for full autoscale rules. For PostgreSQL specifically:
 
 - Tune parameters relative to the **current** RAM from `metrics_history.memory.current`, not `memory_limit`.
-- If shared_buffers is undersized relative to current RAM, recommend increasing it to 25% of current RAM.
-- If the working set far exceeds what 25% of current RAM can hold, note this as a limitation of the current memory footprint — but do NOT tell the user to increase RAM. The platform handles that automatically.
+- If shared_buffers looks small relative to the working set, discuss sizing it to the working set — do NOT recommend a fixed % of RAM: on Railway shared_buffers competes with OS page cache inside the same billed memory quota, so larger is not automatically better.
+- If the working set far exceeds what shared_buffers can hold, note this as a limitation of the current memory footprint — but do NOT tell the user to increase RAM. The platform handles that automatically.
 
 ## Thresholds for Reasoning
 
@@ -254,8 +254,8 @@ A 1 MB table with 25% dead rows has ~250 KB of bloat. Not worth mentioning as "c
 When recommending changes, include the actual SQL and **always explain side effects** — especially for settings that add overhead or change behavior.
 
 ```sql
--- Memory tuning (example for 4GB RAM)
-ALTER SYSTEM SET shared_buffers = '1GB';
+-- Memory tuning (example for 4GB RAM; shared_buffers has no fixed %
+-- target on Railway, size it to the working set if changed at all)
 ALTER SYSTEM SET effective_cache_size = '3GB';
 ALTER SYSTEM SET work_mem = '32MB';
 ALTER SYSTEM SET random_page_cost = 1.5;
