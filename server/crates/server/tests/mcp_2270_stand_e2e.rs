@@ -200,7 +200,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let server_log = stand.dir.join("server.log");
     let dump = |ctx: &str| format!("{ctx}\n{}", log_tail(&server_log));
 
-    // --- Каталог на проводе: 35 тулов (пин поверхности в tools.rs), docs_edit есть, формы объявлены.
+    // --- Каталог на проводе: 36 тулов (пин поверхности в tools.rs; синхронизацию держит кросс-пин descriptors_are_the_real_surface, #2643), docs_edit есть, формы объявлены.
     let listed = raw(&http, stand.port, &stand.token, "tools/list", json!({})).await;
     let tools = listed["result"]["tools"]
         .as_array()
@@ -213,7 +213,7 @@ async fn mcp_2270_paths_over_the_wire() {
             .unwrap_or_else(|| panic!("тул {name} в каталоге"))
             .clone()
     };
-    assert_eq!(tools.len(), 35, "контракт поверхности каталога: {listed}");
+    assert_eq!(tools.len(), 36, "контракт поверхности каталога: {listed}");
     let create_desc = by_name("task_create");
     assert!(
         create_desc["description"]
@@ -247,6 +247,10 @@ async fn mcp_2270_paths_over_the_wire() {
         by_name("docs_insert_row")["inputSchema"]["properties"]["id_class"].is_object()
             && by_name("docs_insert_row")["inputSchema"]["properties"]["row"].is_object(),
         "docs_insert_row в каталоге с классом и шаблоном (#2614)"
+    );
+    assert!(
+        by_name("secret_confirm")["inputSchema"]["properties"]["id"].is_object(),
+        "secret_confirm в каталоге с резервом по id (#2621)"
     );
     assert!(
         by_name("task_body_section")["inputSchema"]["properties"]["content_blob"].is_object(),

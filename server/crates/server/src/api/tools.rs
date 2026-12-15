@@ -3335,6 +3335,30 @@ mod tests {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
         assert_eq!(names.len(), 36, "контракт поверхности: {names:?}");
+        // Кросс-пин синхронизации со стенд-тестом каталога (#2643):
+        // mcp_2270_stand_e2e в e2e-matrix.txt — tier full, на PR
+        // бегают только smoke, поэтому пина счётчика на проводе
+        // PR-CI не видит: добавление secret_confirm (#2621) подняло
+        // каталог до 36 и красный всплыл только на master-push.
+        // Юнит-пин обязан держать значение стенда равным поверхности.
+        let stand_path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcp_2270_stand_e2e.rs");
+        let stand_src = std::fs::read_to_string(stand_path)
+            .unwrap_or_else(|e| panic!("стенд-тест каталога читается ({stand_path}): {e}"));
+        let pin_tail = stand_src
+            .split("tools.len(), ")
+            .nth(1)
+            .expect("пин счётчика каталога в стенде");
+        let stand_len: usize = pin_tail
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .expect("пин счётчика стенда — число");
+        assert_eq!(
+            stand_len,
+            names.len(),
+            "пин каталога в mcp_2270_stand_e2e.rs отстаёт от поверхности"
+        );
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда

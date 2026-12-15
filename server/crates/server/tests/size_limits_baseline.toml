@@ -20,7 +20,7 @@
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 940
 "server/crates/server/src/api/test_support.rs" = 1039
-"server/crates/server/src/api/tools.rs" = 3677
+"server/crates/server/src/api/tools.rs" = 3701
 "server/crates/server/src/api/tools_pins_tests.rs" = 4901
 "server/crates/server/src/api/tools_tests.rs" = 6862
 "server/crates/server/src/api/ui.rs" = 406
@@ -77,7 +77,7 @@
 "server/crates/server/tests/db_pool_checkout.rs" = 278
 "server/crates/server/tests/dependency_pins.rs" = 322
 "server/crates/server/tests/executor_form_contract.rs" = 528
-"server/crates/server/tests/mcp_2270_stand_e2e.rs" = 1062
+"server/crates/server/tests/mcp_2270_stand_e2e.rs" = 1066
 "server/crates/server/tests/migrations_matrix.rs" = 512
 "server/crates/server/tests/mock_route_coverage.rs" = 336
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
