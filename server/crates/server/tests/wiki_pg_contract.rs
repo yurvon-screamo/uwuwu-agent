@@ -400,5 +400,17 @@ async fn concurrent_insert_row_issues_distinct_ids() {
         wiki.read_doc(SLUG).await.expect("read").as_deref(),
         Some(doc.as_str())
     );
+    // Plan S5: каждый отказ — без записи ревизии (сид+2 insert = 3).
+    let client = pool.get().await.expect("client");
+    let revs: i64 = client
+        .query_one(
+            "SELECT count(*) FROM wiki_doc_revisions WHERE slug = $1",
+            &[&SLUG],
+        )
+        .await
+        .expect("revisions count")
+        .get(0);
+    assert_eq!(revs, 3, "отказы ревизий не писали");
+    drop(client);
     cleanup(pool, dbname, admin).await;
 }

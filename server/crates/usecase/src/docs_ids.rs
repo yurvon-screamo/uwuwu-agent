@@ -1,7 +1,11 @@
 //! Парсинг глобальных ID таблиц (#2614): первая ячейка строки целиком
 //! `<US|UC|NFT>-<цифры>`, строки внутри code fences не читаются.
 //! Тот же парсинг кормит выдачу номера (`docs_insert`) и мультисет
-//! дифф-гарда generic-записи (S5/NFT-1).
+//! дифф-гарда generic-записи (S5/NFT-1). Дифф-гард стоит на путях
+//! `docs_write`/`docs_edit`/`docs_append`; явное исключение — UI-кроны
+//! (`ui_crons`): структурированная генерация cron-мастеров через прямой
+//! `write_doc` минуя юзкейс записи вики (журнальные слаги, тело —
+//! свободный текст формы, не таблица требований).
 use std::collections::HashMap;
 
 /// Класс глобального ID таблицы; строгий разбор — прочее громкий отказ выше.
@@ -73,25 +77,32 @@ pub(crate) fn first_cell_id(line: &str) -> Option<(IdClass, &str)> {
     None
 }
 
-/// Строки вне code fences: ``` / ~~~ переключают режим, делимитер не парсится.
+/// Прогон fence-символа в начале строки: (символ, длина прогона, остаток).
+fn fence_run(t: &str) -> Option<(char, usize, &str)> {
+    let ch = t.chars().next()?;
+    if ch != '`' && ch != '~' {
+        return None;
+    }
+    let len = t.chars().take_while(|c| *c == ch).count();
+    (len >= 3).then_some((ch, len, &t[len..]))
+}
+
+/// Строки вне code fences. Открывающий прогон запоминается с длиной:
+/// закрывает блок только тот же символ прогоном не короче открывающего
+/// и без info-строки (markdown-семантика) — вложенный 3-backtick пример
+/// внутри 4-backtick блока паритет не флипает.
 pub(crate) fn fence_free_lines(content: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let mut fence: Option<char> = None;
+    let mut fence: Option<(char, usize)> = None;
     for line in content.lines() {
-        let t = line.trim_start();
-        let mark = if t.starts_with("```") {
-            Some('`')
-        } else if t.starts_with("~~~") {
-            Some('~')
-        } else {
-            None
-        };
-        if let Some(m) = mark {
-            fence = match fence {
-                None => Some(m),
-                Some(c) if c == m => None,
-                Some(c) => Some(c),
-            };
+        if let Some((ch, len, rest)) = fence_run(line.trim_start()) {
+            match fence {
+                None => fence = Some((ch, len)),
+                Some((fc, fl)) if ch == fc && len >= fl && rest.trim().is_empty() => {
+                    fence = None;
+                }
+                Some(_) => {}
+            }
             continue;
         }
         if fence.is_none() {

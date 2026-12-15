@@ -93,7 +93,7 @@
 "server/crates/server/tests/state_pg_contract.rs" = 289
 "server/crates/server/tests/toml_port_bind.rs" = 297
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 403
-"server/crates/server/tests/wiki_pg_contract.rs" = 404
+"server/crates/server/tests/wiki_pg_contract.rs" = 416
 "server/crates/server/tests/wiki_route_pg.rs" = 255
 "server/crates/usecase/src/attachment_guard.rs" = 476
 "server/crates/usecase/src/attachments.rs" = 224
@@ -104,8 +104,8 @@
 "server/crates/usecase/src/crons.rs" = 2242
 "server/crates/usecase/src/docs_delete_tests.rs" = 287
 "server/crates/usecase/src/docs_grep.rs" = 612
-"server/crates/usecase/src/docs_write.rs" = 205
-"server/crates/usecase/src/docs_write_tests.rs" = 227
+"server/crates/usecase/src/docs_write.rs" = 209
+"server/crates/usecase/src/docs_write_tests.rs" = 284
 "server/crates/usecase/src/error.rs" = 260
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 320

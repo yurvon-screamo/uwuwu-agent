@@ -118,6 +118,40 @@ fn multiline_anchor_inserts_after_last_line() {
 }
 
 #[test]
+fn nested_four_backtick_fence_does_not_flip_parity() {
+    // Ревью-раунд 1 (Common): вложенный 3-backtick пример внутри
+    // 4-backtick блока не закрывает блок; строки после блока считаются.
+    let doc =
+        "````\n```\n| UC-50 | пример |\n```\n| UC-51 | пример |\n````\n| UC-1 | настоящая |\n";
+    let p =
+        plan_insert(doc, "| UC-1 | настоящая |", IdClass::Uc, "| {id} | новая |").expect("plan");
+    assert_eq!(
+        p.issued_id, "UC-2",
+        "примеры UC-50/51 не посчитаны, настоящая UC-1 — max"
+    );
+    // Закрытие короче открывающего прогона не закрывает.
+    let doc2 = "````\n| UC-50 | пример |\n```\n| UC-51 | пример |\n````\n| UC-1 | настоящая |\n";
+    let p2 = plan_insert(
+        doc2,
+        "| UC-1 | настоящая |",
+        IdClass::Uc,
+        "| {id} | новая |",
+    )
+    .expect("plan2");
+    assert_eq!(p2.issued_id, "UC-2");
+    // Дифф-гард: дубль-примерами внутри вложенного fence не считается…
+    let before = "| UC-1 | а |\n";
+    let after = format!("{before}````\n```\n| UC-1 | пример |\n````\n| UC-9 | новая |\n");
+    assert!(
+        duplicate_worsening(before, &after).is_none(),
+        "примеры UC-1 в fence"
+    );
+    // …а настоящий дубль после блока — считается.
+    let after2 = format!("{after}| UC-1 | дубль |\n");
+    assert!(duplicate_worsening(before, &after2).is_some());
+}
+
+#[test]
 fn overflow_of_number_space_refused() {
     let doc = "| UC-18446744073709551615 | max |\n";
     let e = plan_insert(doc, "| UC-18", IdClass::Uc, "| {id} | x |").expect_err("overflow");
