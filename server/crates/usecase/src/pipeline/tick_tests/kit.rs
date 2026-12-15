@@ -823,7 +823,7 @@ impl PrGateway for FakePrs {
             ));
         }
         Ok(PrProbe {
-            state: self.state,
+            state: self.state.clone(),
             url: self.url.lock().unwrap().clone(),
             head_sha: self.head_sha.lock().unwrap().clone(),
         })
