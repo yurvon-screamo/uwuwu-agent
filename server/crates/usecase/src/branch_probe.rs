@@ -11,12 +11,15 @@
 //! неудачного delete прошлого раза сессия сносится именно здесь —
 //! отдельного прохода у пробы нет.
 
-use crate::ports::{BranchDelivery, BranchDeliveryProbe, Clock, SessionInfo, SessionSpec};
+use crate::ports::{BranchDelivery, BranchDeliveryProbe, Clock, SessionSpec};
 use crate::router::Gateway;
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Arc;
 use uwuwu_domain::{AgentSlot, SpawnModel};
+
+mod parse;
+use parse::{parse_probe_output, reapable};
 
 /// Текст скрипта пробы: один источник правды адаптера и shell-теста
 /// (`server/ops/branch-delivery-probe.sh`).
@@ -129,12 +132,6 @@ impl GatewayBranchProbe {
     }
 }
 
-/// Условие self-reap (#2610): точный титул пробы этой доски, сессия
-/// не busy и старше порога по `updated_ms`.
-fn reapable(s: &SessionInfo, title: &str, now_ms: u64, stale_after_ms: u64) -> bool {
-    s.title == title && !s.busy && now_ms.saturating_sub(s.updated_ms) > stale_after_ms
-}
-
 /// Команда run_shell: текст скрипта как есть (heredoc в bash -s,
 /// ветка — $1). Ветка валидирована BranchName выше; кавычка всё
 /// равно экранируется.
@@ -144,45 +141,6 @@ fn probe_command(branch: &str) -> String {
         "bash -s -- '{quoted}' <<'UWUWU_BRANCH_PROBE_EOF'\n{}\nUWUWU_BRANCH_PROBE_EOF",
         PROBE_SCRIPT.trim_end()
     )
-}
-
-/// Парсинг грамматики «BRANCH-PROBE …» (parse-all по токенам, как
-/// вердикты env-gc): error-токен — Unknown с причиной; ahead=0 —
-/// Delivered; ahead>0 — Undelivered; нет строки/полей — Unknown.
-fn parse_probe_output(text: &str) -> BranchDelivery {
-    for line in text.lines() {
-        let mut parts = line.split_whitespace();
-        if parts.next() != Some("BRANCH-PROBE") {
-            continue;
-        }
-        let fields: HashMap<&str, &str> = parts
-            .filter_map(|tok| tok.split_once('='))
-            .map(|(k, v)| (k.trim(), v.trim()))
-            .collect();
-        if let Some(reason) = fields.get("error") {
-            return BranchDelivery::Unknown {
-                reason: (*reason).to_string(),
-            };
-        }
-        let ahead = fields.get("ahead").and_then(|v| v.parse::<u64>().ok());
-        let Some(ahead) = ahead else {
-            return BranchDelivery::Unknown {
-                reason: "unparseable probe output".to_string(),
-            };
-        };
-        return if ahead == 0 {
-            BranchDelivery::Delivered
-        } else {
-            BranchDelivery::Undelivered {
-                ahead,
-                form: fields.get("form").unwrap_or(&"").to_string(),
-                main: fields.get("main").unwrap_or(&"").to_string(),
-            }
-        };
-    }
-    BranchDelivery::Unknown {
-        reason: "unparseable probe output".to_string(),
-    }
 }
 
 #[async_trait]

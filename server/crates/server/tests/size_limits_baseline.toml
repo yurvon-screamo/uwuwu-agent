@@ -25,17 +25,17 @@
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
-"server/crates/server/src/api/ui_repair.rs" = 335
+"server/crates/server/src/api/ui_repair.rs" = 338
 "server/crates/server/src/api/ui_repair_tests.rs" = 744
-"server/crates/server/src/api/ui_write.rs" = 208
+"server/crates/server/src/api/ui_write.rs" = 210
 "server/crates/server/src/api/web_ui.rs" = 232
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 258
 "server/crates/server/src/board/attachments.rs" = 221
 "server/crates/server/src/board/fields_goals.rs" = 222
-"server/crates/server/src/board/mod.rs" = 338
-"server/crates/server/src/board/repo.rs" = 230
+"server/crates/server/src/board/mod.rs" = 359
+"server/crates/server/src/board/repo.rs" = 239
 "server/crates/server/src/board/repo_read.rs" = 213
-"server/crates/server/src/board/repo_repair.rs" = 297
+"server/crates/server/src/board/repo_repair.rs" = 312
 "server/crates/server/src/board/repo_write.rs" = 226
 "server/crates/server/src/board/repo_write2.rs" = 241
 "server/crates/server/src/config.rs" = 2106
@@ -49,7 +49,7 @@
 "server/crates/server/src/gitea_tests.rs" = 292
 "server/crates/server/src/github/prgate.rs" = 655
 "server/crates/server/src/github/prgate_tests.rs" = 777
-"server/crates/server/src/main.rs" = 1768
+"server/crates/server/src/main.rs" = 1804
 "server/crates/server/src/mockhub.rs" = 2283
 "server/crates/server/src/prgate.rs" = 325
 "server/crates/server/src/quota_tests.rs" = 270
@@ -62,7 +62,7 @@
 "server/crates/server/src/task_env_sh_tests.rs" = 1135
 "server/crates/server/src/wiki/postgres_wiki.rs" = 303
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
-"server/crates/server/tests/board_pg_close_guard.rs" = 204
+"server/crates/server/tests/board_pg_close_guard.rs" = 209
 "server/crates/server/tests/board_pg_contract.rs" = 1154
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
 "server/crates/server/tests/common/stand.rs" = 734
@@ -149,7 +149,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1355
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1374
-"server/crates/usecase/src/ports.rs" = 1446
+"server/crates/usecase/src/ports.rs" = 1485
 "server/crates/usecase/src/pr_cache.rs" = 350
 "server/crates/usecase/src/router.rs" = 598
 "server/crates/usecase/src/router_tests.rs" = 765
@@ -164,11 +164,11 @@
 "server/crates/usecase/src/tasks/questions.rs" = 780
 "server/crates/usecase/src/tasks/views.rs" = 485
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
-"server/crates/usecase/src/tasks/write.rs" = 296
+"server/crates/usecase/src/tasks/write.rs" = 300
 "server/crates/usecase/src/tasks/write/canon.rs" = 347
 "server/crates/usecase/src/tasks/write/comment.rs" = 245
 "server/crates/usecase/src/tasks/write/guards.rs" = 360
-"server/crates/usecase/src/tasks/write_tests.rs" = 2703
+"server/crates/usecase/src/tasks/write_tests.rs" = 2915
 
 [[functions]]
 file = "server/crates/server/src/api/oauth/admin.rs"
@@ -204,7 +204,7 @@ lines = 255
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 357
+lines = 393
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
