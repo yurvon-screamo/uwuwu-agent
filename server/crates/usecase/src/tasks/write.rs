@@ -35,9 +35,9 @@ pub(crate) use body::render_create_body;
 pub(crate) use expectations::EditExpectations;
 pub(crate) use guards::{verifiable_current, GuardView};
 pub(crate) use header::strip_task_get_header;
-pub(crate) use shrink::{shrink_guard, ShrinkMeasures};
 #[cfg(test)]
 pub(crate) use shrink::{radical_shrink, section_guard_floor};
+pub(crate) use shrink::{shrink_guard, ShrinkMeasures};
 pub(crate) use tail::{comments_tail_starts_at, strip_comments_tail};
 pub use types::{
     BodyWrite, BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction,
