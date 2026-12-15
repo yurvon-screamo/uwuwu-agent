@@ -56,7 +56,6 @@ impl ResidueKey {
 #[derive(Debug, Clone, Copy)]
 struct ResidueEntry {
     verdict: ResidueVerdict,
-    first_seen_ms: u64,
     repeats: u64,
 }
 
@@ -77,7 +76,6 @@ impl EnvGcResidue {
         number: u64,
         closed_at: Option<u64>,
         verdict: ResidueVerdict,
-        now_ms: u64,
     ) -> bool {
         let Some(key) = ResidueKey::new(board, number, closed_at) else {
             return false;
@@ -90,14 +88,7 @@ impl EnvGcResidue {
                 false
             }
             None => {
-                rows.insert(
-                    key,
-                    ResidueEntry {
-                        verdict,
-                        first_seen_ms: now_ms,
-                        repeats: 0,
-                    },
-                );
+                rows.insert(key, ResidueEntry { verdict, repeats: 0 });
                 true
             }
         }
@@ -115,10 +106,7 @@ impl EnvGcResidue {
     /// суммарные repeats по ним).
     pub fn snapshot(&self) -> (usize, u64) {
         let rows = self.rows.lock().expect("env-gc residue lock");
-        (
-            rows.len(),
-            rows.values().map(|e| e.repeats).sum::<u64>(),
-        )
+        (rows.len(), rows.values().map(|e| e.repeats).sum::<u64>())
     }
 }
 
@@ -129,18 +117,18 @@ mod tests {
     #[test]
     fn first_episode_records_and_repeats_count() {
         let residue = EnvGcResidue::default();
-        assert!(residue.record("b", 7, Some(100), ResidueVerdict::Dirty, 1_000));
-        assert!(!residue.record("b", 7, Some(100), ResidueVerdict::Dirty, 2_000));
-        assert!(!residue.record("b", 7, Some(100), ResidueVerdict::NoRepo, 3_000));
+        assert!(residue.record("b", 7, Some(100), ResidueVerdict::Dirty));
+        assert!(!residue.record("b", 7, Some(100), ResidueVerdict::Dirty));
+        assert!(!residue.record("b", 7, Some(100), ResidueVerdict::NoRepo));
         assert_eq!(residue.snapshot(), (1, 2));
     }
 
     #[test]
     fn closed_at_separates_lives_and_clear_forgets() {
         let residue = EnvGcResidue::default();
-        assert!(residue.record("b", 7, Some(100), ResidueVerdict::Dirty, 1_000));
+        assert!(residue.record("b", 7, Some(100), ResidueVerdict::Dirty));
         // Reopen + новое закрытие — другой ключ, эпизод новый.
-        assert!(residue.record("b", 7, Some(200), ResidueVerdict::Dirty, 2_000));
+        assert!(residue.record("b", 7, Some(200), ResidueVerdict::Dirty));
         residue.clear("b", 7, Some(100));
         assert_eq!(residue.snapshot(), (1, 0));
         residue.clear("b", 7, Some(200));
@@ -150,7 +138,7 @@ mod tests {
     #[test]
     fn no_closed_at_no_episode() {
         let residue = EnvGcResidue::default();
-        assert!(!residue.record("b", 7, None, ResidueVerdict::Foreign, 1_000));
+        assert!(!residue.record("b", 7, None, ResidueVerdict::Foreign));
         assert_eq!(residue.snapshot(), (0, 0));
         assert_eq!(ResidueVerdict::Foreign.name(), "FOREIGN");
     }

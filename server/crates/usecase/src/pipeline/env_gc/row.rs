@@ -296,7 +296,13 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                     number = t.number(),
                     "env грязный — не снесён, разбор владельца по логам"
                 );
-                record_residue(ctx.residue, board_name, t, ResidueVerdict::Dirty, ctx.now_ms);
+                record_residue(
+                    ctx.residue,
+                    board_name,
+                    t,
+                    ResidueVerdict::Dirty,
+                    ctx.now_ms,
+                );
             }
             Some(Verdict::NoRepo) => {
                 out.norepo += 1;
@@ -306,7 +312,13 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                     number = t.number(),
                     "env без repo — не снесён, ручной разбор"
                 );
-                record_residue(ctx.residue, board_name, t, ResidueVerdict::NoRepo, ctx.now_ms);
+                record_residue(
+                    ctx.residue,
+                    board_name,
+                    t,
+                    ResidueVerdict::NoRepo,
+                    ctx.now_ms,
+                );
             }
             Some(Verdict::Foreign) => {
                 out.foreign += 1;
@@ -359,7 +371,7 @@ fn record_residue(
     verdict: ResidueVerdict,
     now_ms: u64,
 ) {
-    if residue.record(board_name, task.number(), task.closed_at(), verdict, now_ms) {
+    if residue.record(board_name, task.number(), task.closed_at(), verdict) {
         let age_hours = task
             .closed_at()
             .map(|closed_at| now_ms.saturating_sub(closed_at) / 3_600_000)

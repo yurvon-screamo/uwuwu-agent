@@ -49,7 +49,7 @@
 "server/crates/server/src/gitea_tests.rs" = 271
 "server/crates/server/src/github/prgate.rs" = 599
 "server/crates/server/src/github/prgate_tests.rs" = 695
-"server/crates/server/src/main.rs" = 1753
+"server/crates/server/src/main.rs" = 1755
 "server/crates/server/src/mockhub.rs" = 2283
 "server/crates/server/src/prgate.rs" = 323
 "server/crates/server/src/quota_tests.rs" = 270
@@ -112,9 +112,9 @@
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 250
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
 "server/crates/usecase/src/pipeline/dreamer.rs" = 899
-"server/crates/usecase/src/pipeline/env_gc.rs" = 351
-"server/crates/usecase/src/pipeline/env_gc/row.rs" = 332
-"server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1414
+"server/crates/usecase/src/pipeline/env_gc.rs" = 373
+"server/crates/usecase/src/pipeline/env_gc/row.rs" = 398
+"server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1476
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 520
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 374
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 276
@@ -276,13 +276,13 @@ lines = 106
 file = "server/crates/usecase/src/pipeline/env_gc.rs"
 name = "sweep_envs"
 ordinal = 1
-lines = 163
+lines = 173
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/env_gc/row.rs"
 name = "collect_verdicts"
 ordinal = 1
-lines = 115
+lines = 149
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/questions.rs"
