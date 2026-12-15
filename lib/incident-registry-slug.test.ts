@@ -1,10 +1,9 @@
 // incident-registry-slug.test.ts — пин полного слага реестра инцидентов в
-// методичке дримера (uwuwu#1622). Голый слаг `uwuwu/…` на write-путях MCP
+// методичке дримера (uwuwu#1622). Голый слаг `platform/…` на write-путях MCP
 // уходит в файл вне структуры вики (семья #1219/#1575, гард #1613), а на
 // read-пути просто не открывается: живой реестр лежит по
-// `Projects/uwuwu/…` (переезд #2576 из Experience/platform/…).
-// Тест статический: файл читается локально, сети нет (конвенция
-// agents-md-user-facing.test.ts).
+// `Projects/uwuwu/…` (канон-слаг переехал в #2576). Тест статический: файл читается локально, сети
+// нет (конвенция agents-md-user-facing.test.ts).
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"

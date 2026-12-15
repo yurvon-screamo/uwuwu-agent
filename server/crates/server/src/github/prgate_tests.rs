@@ -463,7 +463,11 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (false, "dirty", None, true, false, open(false, false)),
         (false, "dirty", Some(false), true, false, open(false, false)),
         (true, "clean", Some(true), true, false, open(true, true)),
-        (true, "clean", Some(true), false, false, stale),
+        // инстанс origa#2354: GitHub подтвердил текстовый мерж против
+        // текущего конца базы (clean), CI-зелёный на снимке — мерж разрешён
+        // несмотря на отстающий снимок базы (вариант A, #2468)
+        (true, "clean", Some(true), false, false, open(true, true)),
+        (true, "unstable", Some(true), false, false, open(true, true)),
         // анализ упал, но GitHub мерж разрешает (доски без гейта) — зелёный
         (true, "clean", Some(true), true, true, open(true, true)),
         (true, "unstable", Some(true), true, false, open(true, true)),
@@ -485,6 +489,41 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         // упавший анализ опережает behind: красный, не «зелёный со stale-базой»
         (true, "behind", Some(true), true, true, open(true, false)),
         (true, "unstable", None, true, false, PrState::Pending),
+        // Тестер #2468: лаг снимка не расширяет границу варианта A —
+        // разрешающее состояние без зелёного required остаётся ожиданием,
+        // красный required — красным с проходом лага, behind — прежним stale
+        (true, "clean", None, false, false, PrState::Pending),
+        (true, "unstable", None, false, false, PrState::Pending),
+        (
+            true,
+            "clean",
+            Some(false),
+            false,
+            false,
+            PrState::Open {
+                mergeable: true,
+                ci_green: false,
+                base_fresh: false,
+            },
+        ),
+        (true, "behind", Some(true), false, false, stale),
+        (true, "blocked", Some(true), false, false, PrState::Pending),
+        // лаг + упавший анализ при разрешающем state — мерж по-прежнему разрешён
+        (true, "clean", Some(true), false, true, open(true, true)),
+        (true, "unstable", Some(true), false, true, open(true, true)),
+        // конфликт: лаг проходит насквозь, bounce потребителя — по mergeable=false
+        (
+            false,
+            "dirty",
+            Some(true),
+            false,
+            false,
+            PrState::Open {
+                mergeable: false,
+                ci_green: true,
+                base_fresh: false,
+            },
+        ),
     ];
     for (mergeable, state, verdict, base_fresh, failed, expected) in cases {
         assert_eq!(

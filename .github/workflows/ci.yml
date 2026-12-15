@@ -85,6 +85,9 @@ jobs:
                 skills/rules-qlty/SKILL.md) rust=true; scripts=true ;;
                 plugins/*|lib/*) plugins=true ;;
                 server/ops/stand/*) stand=true ;;
+                # Бэкап-скрипт (#2276): retention.test.sh едет в scripts-shell,
+                # без этой ветки тест в CI не ходит никогда.
+                server/ops/wiki-backup/*) scripts=true ;;
                 scripts/*|skills/*) scripts=true ;;
                 server/ui/*|server/Dockerfile) ui=true ;;
                 design/sync.py|design/tests/*) designsync=true ;;
@@ -215,6 +218,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: skills frontmatter tests
         run: bash scripts/skills-frontmatter.test.sh
+      - name: wiki-backup retention tests
+        run: bash server/ops/wiki-backup/retention.test.sh
+      - name: wiki-backup script contract tests
+        run: bash server/ops/wiki-backup/backup.test.sh
       - name: uwu-text-scan tests
         run: bash scripts/uwu-text-scan.test.sh
 
