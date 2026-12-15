@@ -50,11 +50,6 @@
 
         <form id="login-form" onsubmit="handleLogin(event)" class="flex flex-col gap-4">
           <div class="flex flex-col gap-1.5">
-            <label for="login-email" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Логин</label>
-            <input id="login-email" type="text" required value="operator@uwuwu.dev" autocomplete="username" class="w-full px-3.5 py-2.5 bg-surface border border-error text-body-md text-on-surface focus:outline-none focus:border-error focus-visible:ring-2 focus-visible:ring-error transition-colors rounded">
-          </div>
-
-          <div class="flex flex-col gap-1.5">
             <label for="login-password" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Пароль</label>
             <div class="relative flex items-center">
               <input id="login-password" type="password" required value="wrong-pass-42" autocomplete="current-password" class="w-full pl-3.5 pr-10 py-2.5 bg-surface border border-error text-body-md text-on-surface focus:outline-none focus:border-error focus-visible:ring-2 focus-visible:ring-error transition-colors rounded">
@@ -66,7 +61,7 @@
 
           <div id="login-feedback" class="px-3 py-2.5 border border-error/40 bg-error/10 text-error text-body-sm flex items-center gap-2 rounded">
             <span class="material-symbols-outlined text-[16px] shrink-0">error</span>
-            <span>Неверный логин или пароль. Осталось 2 попытки.</span>
+            <span>Неверный пароль. Осталось 2 попытки.</span>
           </div>
 
           <button type="submit" class="mt-1 w-full py-2.5 px-4 bg-primary text-on-primary font-body text-body-md font-medium hover:opacity-90 transition-all hover:shadow-[0_0_24px_rgba(143,209,181,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer flex items-center justify-center gap-2 rounded">
@@ -105,11 +100,11 @@
 
     function handleLogin(event) {
       event.preventDefault();
-      const email = document.getElementById('login-email').value.trim();
-      if (!email) return;
+      const password = document.getElementById('login-password').value;
+      if (!password) return;
       const box = document.getElementById('login-feedback');
-      box.innerHTML = `<span class="material-symbols-outlined text-[16px] shrink-0">check_circle</span><span>Доступ подтверждён: ${email}</span>`;
-      box.className = 'px-3 py-2.5 border border-primary/40 bg-primary/10 text-primary text-body-sm flex items-center gap-2';
+      box.innerHTML = '<span class="material-symbols-outlined text-[16px] shrink-0">check_circle</span><span>Доступ подтверждён</span>';
+      box.className = 'px-3 py-2.5 border border-primary/40 bg-primary/10 text-primary text-body-sm flex items-center gap-2 rounded';
     }
   </script>
 </body></html>

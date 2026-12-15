@@ -686,7 +686,7 @@ impl App {
             // всю ширину модалки (w-full эталона).
             // «#N» и название в рамке read-only (S7 #2508).
             egui::Frame::new()
-                .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                .fill(crate::theme::SURFACE_LOW)
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
                 .corner_radius(egui::CornerRadius::same(4))
                 .inner_margin(egui::Margin::same(10))
@@ -800,7 +800,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         let _ = subtitle;
         ui.set_width(ui.available_width());
         let frame = egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 190))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, stroke_c))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::symmetric(10, 10))

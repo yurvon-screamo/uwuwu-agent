@@ -182,7 +182,7 @@
           <div class="mt-2.5 pt-2 border-t border-outline-variant/40 flex flex-col gap-1 text-[11px] leading-tight">
             <div class="flex items-center justify-between gap-2">
               <span class="text-on-surface-variant">Приоритет</span>
-              <span class="inline-flex items-center gap-1.5 font-medium ${priorityTextClass(task.priority)}"><span class="w-1.5 h-1.5 rounded-full ${priorityDotClass(task.priority)}"></span>${task.priority}</span>
+              <span class="font-medium ${priorityTextClass(task.priority)}">${task.priority}</span>
             </div>
             <div class="flex items-center justify-between gap-2">
               <span class="text-on-surface-variant">Сложность</span>
@@ -467,8 +467,8 @@
   </script>
 
   <!-- Модальное окно создания задачи -->
-  <div id="create-task-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="create-task-heading">
-    <div class="w-full max-w-2xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+  <div id="create-task-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="create-task-heading">
+    <div class="w-full max-w-3xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden my-auto rounded">
       <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h2 class="font-headline text-headline-md text-on-surface font-medium" id="create-task-heading">Новая задача</h2>
         <button onclick="closeCreateModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
@@ -479,39 +479,50 @@
       <form id="create-task-form" onsubmit="submitCreateTask(event)" class="p-6 flex flex-col gap-4">
         <div class="flex flex-col gap-1.5">
           <label for="task-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
-          <input id="task-title-input" type="text" required placeholder="Короткая суть задачи..." class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-        </div>
-
-        <div class="grid grid-cols-3 gap-5">
-          <div class="flex flex-col gap-1.5">
-            <label for="task-priority-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Приоритет</label>
-            <select id="task-priority-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-              <option value="средний" selected>средний</option>
-              <option value="высокий">высокий</option>
-              <option value="низкий">низкий</option>
-            </select>
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <label for="task-complexity-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Сложность</label>
-            <select id="task-complexity-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-              <option value="простая">простая</option>
-              <option value="обычная" selected>обычная</option>
-              <option value="сложная">сложная</option>
-            </select>
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <label for="task-automerge-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Автомерж</label>
-            <select id="task-automerge-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-              <option value="да" selected>да</option>
-              <option value="нет">нет</option>
-            </select>
-          </div>
+          <input id="task-title-input" type="text" required placeholder="Короткая суть задачи..." class="w-full px-3.5 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
         <div class="flex flex-col gap-1.5">
           <label for="task-spec-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Постановка</label>
-          <textarea id="task-spec-input" rows="6" placeholder="## Контекст&#10;Опишите проблему или цель задачи...&#10;&#10;## Критерии приёмки&#10;- ..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none rounded"></textarea>
+          <textarea id="task-spec-input" rows="10" placeholder="## Контекст&#10;Опишите проблему или цель задачи...&#10;&#10;## Критерии приёмки&#10;- ..." class="w-full px-3.5 py-3 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface placeholder:text-outline leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y rounded"></textarea>
         </div>
+
+        <details class="group bg-surface-container-low/60 rounded">
+          <summary class="list-none px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none text-body-sm text-on-surface-variant hover:text-on-surface transition-colors rounded">
+            <span class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[16px] text-on-surface-variant shrink-0">tune</span>
+              <span class="font-label text-label-sm uppercase tracking-wider text-on-surface-variant shrink-0">Параметры</span>
+              <span class="font-label text-label-sm text-outline truncate">средний · обычная · Автомерж</span>
+            </span>
+            <span class="material-symbols-outlined text-[18px] text-on-surface-variant transition-transform group-open:rotate-180 shrink-0">expand_more</span>
+          </summary>
+
+          <div class="px-3.5 pb-3.5 pt-2 border-t border-outline-variant/60 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="flex flex-col gap-1">
+              <label for="task-priority-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Приоритет</label>
+              <select id="task-priority-input" class="w-full px-2.5 py-1.5 bg-surface-container-lowest border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+                <option value="средний" selected>средний</option>
+                <option value="высокий">высокий</option>
+                <option value="низкий">низкий</option>
+              </select>
+            </div>
+            <div class="flex flex-col gap-1">
+              <label for="task-complexity-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Сложность</label>
+              <select id="task-complexity-input" class="w-full px-2.5 py-1.5 bg-surface-container-lowest border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+                <option value="простая">простая</option>
+                <option value="обычная" selected>обычная</option>
+                <option value="сложная">сложная</option>
+              </select>
+            </div>
+            <div class="flex flex-col gap-1">
+              <label for="task-automerge-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Автомерж</label>
+              <select id="task-automerge-input" class="w-full px-2.5 py-1.5 bg-surface-container-lowest border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+                <option value="да" selected>да</option>
+                <option value="нет">нет</option>
+              </select>
+            </div>
+          </div>
+        </details>
 
         <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5 rounded">
           <button onclick="closeCreateModal()" type="button" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
