@@ -44,11 +44,13 @@ impl App {
                     ui.label(RichText::new(count).color(theme::TEXT_DIM));
                 };
                 if ui.available_width() < 560.0 {
-                    ui.horizontal(|ui| title(ui));
-                    ui.add_space(8.0);
+                    // Мобилка эталона (#2551 S6): «+ Новый» в правом
+                    // углу строки заголовка, не отдельной строкой.
                     ui.horizontal(|ui| {
-                        create =
-                            widgets::primary_button_named(ui, "+ Новый секрет", "Новый секрет");
+                        title(ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            create = widgets::primary_button_named(ui, "+ Новый", "Новый секрет");
+                        });
                     });
                 } else {
                     ui.horizontal(|ui| {
@@ -63,12 +65,22 @@ impl App {
                 ui.separator();
                 ui.add_space(12.0);
                 if self.secrets.is_empty() {
-                    widgets::empty_state(
-                        ui,
-                        "◎",
-                        "Секретов пока нет",
-                        "Создайте первый секрет кнопкой выше.",
-                    );
+                    // Пустое состояние эталона (#2551 S6): одна
+                    // компактная плашка с приглушённой строкой.
+                    egui::Frame::new()
+                        .fill(theme::alpha(theme::SURFACE_LOW, 175))
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(16, 18))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("В проекте пока нет секретов")
+                                        .color(theme::TEXT_DIM),
+                                );
+                            });
+                        });
                 } else {
                     self.secrets_list(ui);
                 }
@@ -101,8 +113,14 @@ impl App {
                 self.revealed.remove(&row.key);
             }
             SecretAction::Copy => {
+                // Копия у скрытого секрета в эталоне есть (#2551 S6):
+                // значение сначала запрашиваем показом, затем копируем
+                // уже из показанного состояния.
                 if let Some(v) = self.revealed.get(&row.key).cloned() {
                     ui.ctx().copy_text(v);
+                } else if self.revealing.insert(row.key.clone()) {
+                    self.api
+                        .spawn_secret_reveal(self.tx(), self.project.clone(), row.key.clone());
                 }
             }
             SecretAction::Edit => self.open_edit_secret(&row),
