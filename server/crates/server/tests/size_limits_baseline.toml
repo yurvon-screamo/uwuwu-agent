@@ -49,7 +49,7 @@
 "server/crates/server/src/gherr.rs" = 239
 "server/crates/server/src/gherr_tests.rs" = 376
 "server/crates/server/src/gitea.rs" = 526
-"server/crates/server/src/gitea_tests.rs" = 694
+"server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 674
 "server/crates/server/src/github/prgate_tests.rs" = 821
 "server/crates/server/src/main.rs" = 1768

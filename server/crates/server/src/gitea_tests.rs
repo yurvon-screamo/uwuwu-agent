@@ -159,6 +159,31 @@ fn classifies_combined_status_matrix() {
         classify_combined_status(&statuses(&["success", "warning"])),
         CombinedCi::Green
     );
+    // skipped — живая форма (codeberg.org, сверено тестером #2619):
+    // элемент statuses[] со status="skipped" — не pending; neutral — туда же.
+    assert_eq!(
+        classify_combined_status(&statuses(&["skipped", "neutral", "success"])),
+        CombinedCi::Green
+    );
+    // регистр вокбуляра не важен и для исходов, не только pending
+    assert_eq!(
+        classify_combined_status(&statuses(&["SUCCESS"])),
+        CombinedCi::Green
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["FAILURE"])),
+        CombinedCi::Red
+    );
+    // all-statuses (#2619): failure/error доминирует над pending в любом
+    // порядке — красный фиксируется сразу, а не ждёт остальные проверки.
+    assert_eq!(
+        classify_combined_status(&statuses(&["failure", "pending"])),
+        CombinedCi::Red
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["pending", "failure"])),
+        CombinedCi::Red
+    );
     assert_eq!(
         classify_combined_status(&statuses(&["success", "failure"])),
         CombinedCi::Red
@@ -418,6 +443,8 @@ async fn probe_transport_failure_is_err() {
 #[derive(Clone)]
 enum StatusStub {
     Json(u16, serde_json::Value),
+    /// Сырое тело не-JSON (200 с plain-text — класс отказа Unknown).
+    Raw(u16, String),
     /// Принять соединение второго GET и закрыть без ответа.
     Drop,
 }
@@ -441,15 +468,15 @@ async fn stub_gitea(pr_body: serde_json::Value, stub: StatusStub) -> String {
                 let mut buf = vec![0u8; 16384];
                 let n = sock.read(&mut buf).await.unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                let (code, body) = if req.contains("/status") {
+                let (code, text) = if req.contains("/status") {
                     match stub {
-                        StatusStub::Json(code, body) => (code, body),
+                        StatusStub::Json(code, body) => (code, body.to_string()),
+                        StatusStub::Raw(code, text) => (code, text),
                         StatusStub::Drop => return,
                     }
                 } else {
-                    (200, pr_body)
+                    (200, pr_body.to_string())
                 };
-                let text = body.to_string();
                 let resp = format!(
                     "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
                     text.len()
@@ -463,6 +490,10 @@ async fn stub_gitea(pr_body: serde_json::Value, stub: StatusStub) -> String {
 
 async fn probe_with_stub(stub: StatusStub) -> PrState {
     let pr_body = json!({ "state": "open", "mergeable": true, "head": { "sha": "headsha" } });
+    probe_with_stub_body(pr_body, stub).await
+}
+
+async fn probe_with_stub_body(pr_body: serde_json::Value, stub: StatusStub) -> PrState {
     let addr = stub_gitea(pr_body, stub).await;
     let gw = GiteaPrGateway::with_api_base(
         HashMap::from([(addr.clone(), "tok".to_string())]),
@@ -549,6 +580,53 @@ async fn probe_status_transport_drop_yields_forge_held() {
     // тот же Unknown, а не Err всей пробы.
     assert_eq!(
         probe_with_stub(StatusStub::Drop).await,
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: false,
+            base_fresh: true,
+        }
+    );
+}
+
+#[tokio::test]
+async fn probe_status_non_json_yields_forge_held() {
+    // 2xx с не-JSON телом второго GET — тот же Unknown, что 500/drop:
+    // тело PR уже прочитано, проба его не теряет.
+    assert_eq!(
+        probe_with_stub(StatusStub::Raw(200, "not json".into())).await,
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: false,
+            base_fresh: true,
+        }
+    );
+}
+
+#[tokio::test]
+async fn probe_conflicting_pr_ignores_pending_statuses() {
+    // mergeable=false: refine не трогает — bounce конфликта приоритетнее
+    // ожидания чеков; проводка пробы pending-статусы в Pending не уводит.
+    let pr_body = json!({ "state": "open", "mergeable": false, "head": { "sha": "headsha" } });
+    assert_eq!(
+        probe_with_stub_body(pr_body, StatusStub::Json(200, combined_body(&["pending"]))).await,
+        PrState::Open {
+            mergeable: false,
+            ci_green: true,
+            ci_verified: false,
+            base_fresh: true,
+        }
+    );
+}
+
+#[tokio::test]
+async fn probe_missing_head_sha_stays_forge_held() {
+    // Без head.sha combined status читать не по чему: конвенция ADR-112,
+    // а не вызов /commits//status и не Pending.
+    let pr_body = json!({ "state": "open", "mergeable": true });
+    assert_eq!(
+        probe_with_stub_body(pr_body, StatusStub::Json(200, combined_body(&["pending"]))).await,
         PrState::Open {
             mergeable: true,
             ci_green: true,
