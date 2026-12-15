@@ -85,9 +85,16 @@ impl App {
     fn login_panel(&mut self, ui: &mut egui::Ui, wide: bool) {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                crate::icons::diamond_icon(ui, 14.0, theme::MINT);
-                ui.add_space(2.0);
-                ui.label(RichText::new("uwuwu").size(16.0).color(theme::MINT));
+                // Бренд эталона (#2551 S2): маленький ромб + UWUWU
+                // капсом с разрядкой (пробелы между буквами).
+                crate::icons::diamond_icon(ui, 10.0, theme::MINT);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("U W U W U")
+                        .monospace()
+                        .size(11.0)
+                        .color(theme::MINT),
+                );
             });
             if wide {
                 ui.add_space(((ui.available_height() - 320.0) / 2.0).clamp(16.0, 260.0));
@@ -95,7 +102,9 @@ impl App {
                 ui.add_space(28.0);
             }
             let w = 320.0f32.min(ui.available_width());
-            let side = ((ui.available_width() - w) / 2.0).max(0.0);
+            // Единая левая направляющая (#2551 S2): форма начинается
+            // там же, где бренд, и на мобилке, и на десктопе.
+            let side = 0.0;
             ui.horizontal_top(|ui| {
                 ui.add_space(side);
                 ui.vertical(|ui| {
@@ -123,7 +132,9 @@ impl App {
     /// входа (#2416, S3 #2508): красная рамка поля при ошибке,
     /// «Войти →» / «Повторить вход →» во всю ширину формы.
     fn login_form(&mut self, ui: &mut egui::Ui) {
-        let lab = widgets::field_label(ui, "Пароль");
+        // Подпись поля входа эталона — капсом («ПАРОЛЬ», login_error),
+        // в отличие от обычных подписей модалок (#2551 S2).
+        let lab = ui.label(RichText::new("ПАРОЛЬ").size(11.0).color(theme::TEXT_DIM));
         let has_error = self.login_error.is_some();
         // Поле с глазом внутри рамки (L2 #2508-ревью): рамка окрашена
         // в красный макета при ошибке всегда, не только в фокусе;
@@ -139,10 +150,11 @@ impl App {
                 },
             ))
             .corner_radius(egui::CornerRadius::same(3))
-            .inner_margin(egui::Margin::symmetric(6, 2))
+            .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 let w = ui.available_width();
-                ui.horizontal_top(|ui| {
+                // Контент по центру высоты поля (#2551 S2), не прижат вверх.
+                ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let edit = egui::TextEdit::singleline(&mut self.login_password)
                         // #2524: внешний Frame выше — единственная рамка;
@@ -172,15 +184,15 @@ impl App {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     egui::Frame::new()
-                        .fill(theme::alpha(theme::ERROR, 26))
-                        .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 160)))
+                        .fill(theme::alpha(theme::ERROR, 20))
+                        .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 110)))
                         .corner_radius(egui::CornerRadius::same(3))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
-                                ui.label(RichText::new("(!)").strong().color(theme::ERROR));
+                                crate::icons::error_circle_icon(ui, 16.0, theme::ERROR);
                                 ui.label(RichText::new(err.clone()).color(theme::ERROR));
                             });
                         });
@@ -782,15 +794,54 @@ impl App {
     }
 
     /// Пустое состояние (#2416): без кнопки создания — модалка и
-    /// реестр проектов — объём #2424.
+    /// реестр проектов — объём #2424. Высокая карточка эталона
+    /// projects_empty (#2551 S5): поля по вертикали центрируют блок.
     fn projects_empty(&self, ui: &mut egui::Ui) {
-        ui.add_space(40.0);
-        widgets::empty_state(
-            ui,
-            "◈",
-            "Нет активных проектов",
-            "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
-        );
+        ui.add_space(24.0);
+        egui::Frame::new()
+            .fill(theme::alpha(crate::theme::SURFACE_LOW, 175))
+            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::symmetric(24, 72))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    painter.rect_filled(
+                        rect,
+                        egui::CornerRadius::same(4),
+                        theme::alpha(crate::theme::SURFACE_HIGH, 150),
+                    );
+                    painter.rect_stroke(
+                        rect,
+                        egui::CornerRadius::same(4),
+                        egui::Stroke::new(1.0, crate::theme::BORDER),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "◈",
+                        egui::FontId::monospace(20.0),
+                        crate::theme::MINT,
+                    );
+                    ui.add_space(12.0);
+                    ui.label(crate::theme::heading(
+                        "Нет активных проектов",
+                        16.0,
+                        crate::theme::TEXT,
+                    ));
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
+                        )
+                        .color(crate::theme::TEXT_DIM),
+                    );
+                });
+            });
     }
 
     /// Список проектов одной колонкой (S4 #2508): карточка с именем,
@@ -816,7 +867,7 @@ impl App {
 /// устройства голубым #7eb6f7, остальные приглушённо; на мобильном
 /// строка метрик — под описанием слева.
 fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
-    fn metrics(ui: &mut egui::Ui, p: &crate::api::ProjectRow) {
+    fn metrics(ui: &mut egui::Ui, p: &crate::api::ProjectRow, dot_before_time: bool) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             if p.needs_attention_count > 0 {
@@ -850,6 +901,11 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 .last_activity_ms
                 .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
             {
+                // Точка-разделитель перед временем мобильной строки
+                // эталона (#2551 S5); на десктопе точка не рисуется.
+                if dot_before_time {
+                    ui.label(RichText::new("·").size(12.0).color(theme::TEXT_DIM));
+                }
                 ui.label(RichText::new(rel).size(12.0).color(theme::TEXT_DIM));
             }
         });
@@ -876,33 +932,95 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 }
             };
             if narrow {
-                ui.horizontal(|ui| {
-                    header(ui);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("→").color(theme::TEXT_DIM));
-                    });
-                });
+                // Мобилка эталона (#2551 S5): стрелка — на строке
+                // метрик справа, над метриками разделитель.
+                ui.horizontal(|ui| header(ui));
                 if !p.description.is_empty() {
                     ui.add_space(4.0);
                     ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
                 }
                 ui.add_space(8.0);
-                metrics(ui, p);
-            } else {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| header(ui));
-                        if !p.description.is_empty() {
-                            ui.add_space(2.0);
-                            ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
-                        }
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("→").color(theme::TEXT_DIM));
-                        ui.add_space(16.0);
-                        metrics(ui, p);
-                    });
+                ui.separator();
+                ui.add_space(8.0);
+                ui.horizontal_top(|ui| {
+                    let mw = (ui.available_width() - 24.0).max(80.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(mw, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| metrics(ui, p, true),
+                    );
+                    ui.label(RichText::new("→").color(theme::TEXT_DIM));
                 });
+            } else {
+                // Десктоп (#2551 S5): метрики слева направо от срочных
+                // ко времени перед стрелкой — прежний RTL-контейнер
+                // зеркалил ряд. Зона метрик меряется по шрифту строки.
+                let rel = p
+                    .last_activity_ms
+                    .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()));
+                let texts: Vec<String> = {
+                    let mut v: Vec<String> = Vec::new();
+                    if p.needs_attention_count > 0 {
+                        v.push(widgets::plural(
+                            p.needs_attention_count.max(0) as usize,
+                            "требует внимания",
+                            "требуют внимания",
+                            "требуют внимания",
+                        ));
+                    }
+                    v.push(format!("{} в работе", p.in_work_count));
+                    v.push(widgets::plural(
+                        p.total_count.max(0) as usize,
+                        "задача",
+                        "задачи",
+                        "задач",
+                    ));
+                    if let Some(r) = &rel {
+                        v.push(r.clone());
+                    }
+                    v
+                };
+                let mw = ui.ctx().fonts_mut(|f| {
+                    texts
+                        .iter()
+                        .map(|t| {
+                            f.layout_no_wrap(
+                                t.clone(),
+                                egui::FontId::proportional(12.0),
+                                egui::Color32::WHITE,
+                            )
+                            .size()
+                            .x
+                        })
+                        .sum::<f32>()
+                }) + 12.0 * (texts.len().saturating_sub(1) as f32);
+                let zone_w = mw + 40.0;
+                let left_w = (ui.available_width() - zone_w - 8.0).max(120.0);
+                egui::Grid::new(("project_card", p.name.clone()))
+                    .num_columns(2)
+                    .spacing([8.0, 0.0])
+                    .show(ui, |ui| {
+                        ui.scope(|ui| {
+                            ui.set_width(left_w);
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| header(ui));
+                                if !p.description.is_empty() {
+                                    ui.add_space(2.0);
+                                    ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(mw.max(80.0), 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| metrics(ui, p, false),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("→").color(theme::TEXT_DIM));
+                        });
+                        ui.end_row();
+                    });
             }
             false
         });

@@ -138,77 +138,109 @@ impl App {
             );
             ui.add_space(8.0);
             // Ряд отправки эталона: скрепка+«Прикрепить файл или
-            // картинку» слева, «Отправить» справа mint (S4).
-            ui.horizontal(|ui| {
-                let clip_btn = egui::Button::new(
-                    // Ведущие пробелы освобождают место скрепке
-                    // слева от текста (иконка рисуется пейтером
-                    // поверх кнопки ниже).
-                    egui::RichText::new("    Прикрепить файл или картинку").color(theme::TEXT_DIM),
-                )
-                .fill(egui::Color32::TRANSPARENT)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
-                .min_size(egui::vec2(0.0, 34.0));
-                let clip_resp = ui.add(clip_btn);
-                crate::icons::clip_icon_at(
-                    ui.painter(),
-                    egui::Rect::from_min_size(clip_resp.rect.min, egui::vec2(18.0, 18.0))
-                        .translate(egui::vec2(6.0, 8.0)),
-                    18.0,
-                    theme::TEXT_DIM,
-                );
-                if clip_resp.clicked() {
-                    self.attach_focus = Some(crate::attach::AttachTarget::Comment);
-                    #[cfg(target_arch = "wasm32")]
-                    crate::web_transport::open_file_picker(attach_ctx.tx.clone());
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can =
-                        !self.comment_text.trim().is_empty() && !self.comment_attach.is_busy();
-                    if crate::widgets::primary_button_enabled(ui, "Отправить", can, None, false)
-                    {
-                        let text = self.comment_text.clone();
-                        let mut payload = serde_json::json!({ "text": text });
-                        // Канал формы (#2399 UC-3): канал цели ответа,
-                        // иначе выбранная вкладка, иначе — пользовательский.
-                        let form_channel = match self.reply_to {
-                            // Ответ на системный комментарий тоже не может
-                            // уйти в system (зарезервирован): пользователь
-                            // пишет в user с цитатой, а не получает 400.
-                            Some(rid) => card
-                                .comments
-                                .iter()
-                                .find(|c| c.id == rid)
-                                .map(|c| c.channel_name())
-                                .filter(|ch| ch != "system")
-                                .unwrap_or_else(|| "user".to_string()),
-                            // Системный канал владельцу запрещён сервером:
-                            // с вкладки «Система» без цели ответа форма
-                            // пишет в пользовательский канал, а не падает.
-                            // Быстрая форма «Ответы владельцу» пишет
-                            // в user независимо от выбранной вкладки (S7).
-                            None => "user".to_string(),
-                        };
-                        payload["channel"] = serde_json::json!(form_channel);
-                        let ids = self.comment_attach.ids();
-                        if !ids.is_empty() {
-                            payload["attachment_ids"] = serde_json::json!(ids);
-                        }
-                        if let Some(rid) = self.reply_to {
-                            payload["reply_to"] = serde_json::json!(rid.to_string());
-                        }
-                        self.api.spawn_send(
-                            self.tx(),
-                            "POST".into(),
-                            format!("/api/tasks/{}/comments", card.number),
-                            payload,
-                        );
-                        self.awaiting_comment = true;
-                    }
+            // картинку» слева, «Отправить» с самолётиком справа
+            // mint. Узкая форма (#2551 S4): две строки вместо
+            // слипшегося ряда на 380px.
+            let can_send = !self.comment_text.trim().is_empty() && !self.comment_attach.is_busy();
+            let mut clip_clicked = false;
+            let mut send_clicked = false;
+            if ui.available_width() < 460.0 {
+                ui.vertical(|ui| {
+                    clip_clicked = Self::attach_clip_button(ui);
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            send_clicked = crate::icons::send_primary_button(
+                                ui,
+                                "Отправить",
+                                "Отправить",
+                                can_send,
+                            );
+                        });
+                    });
                 });
-            });
+            } else {
+                ui.horizontal(|ui| {
+                    clip_clicked = Self::attach_clip_button(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        send_clicked = crate::icons::send_primary_button(
+                            ui,
+                            "Отправить",
+                            "Отправить",
+                            can_send,
+                        );
+                    });
+                });
+            }
+            if clip_clicked {
+                self.attach_focus = Some(crate::attach::AttachTarget::Comment);
+                #[cfg(target_arch = "wasm32")]
+                crate::web_transport::open_file_picker(attach_ctx.tx.clone());
+            }
+            if send_clicked {
+                let text = self.comment_text.clone();
+                let mut payload = serde_json::json!({ "text": text });
+                // Канал формы (#2399 UC-3): канал цели ответа,
+                // иначе выбранная вкладка, иначе — пользовательский.
+                let form_channel = match self.reply_to {
+                    // Ответ на системный комментарий тоже не может
+                    // уйти в system (зарезервирован): пользователь
+                    // пишет в user с цитатой, а не получает 400.
+                    Some(rid) => card
+                        .comments
+                        .iter()
+                        .find(|c| c.id == rid)
+                        .map(|c| c.channel_name())
+                        .filter(|ch| ch != "system")
+                        .unwrap_or_else(|| "user".to_string()),
+                    // Системный канал владельцу запрещён сервером:
+                    // с вкладки «Система» без цели ответа форма
+                    // пишет в пользовательский канал, а не падает.
+                    // Быстрая форма «Ответы владельцу» пишет
+                    // в user независимо от выбранной вкладки (S7).
+                    None => "user".to_string(),
+                };
+                payload["channel"] = serde_json::json!(form_channel);
+                let ids = self.comment_attach.ids();
+                if !ids.is_empty() {
+                    payload["attachment_ids"] = serde_json::json!(ids);
+                }
+                if let Some(rid) = self.reply_to {
+                    payload["reply_to"] = serde_json::json!(rid.to_string());
+                }
+                self.api.spawn_send(
+                    self.tx(),
+                    "POST".into(),
+                    format!("/api/tasks/{}/comments", card.number),
+                    payload,
+                );
+                self.awaiting_comment = true;
+            }
         });
+    }
+
+    /// Кнопка прикрепления формы комментария (#2551 S4): скрепка
+    /// пейтером слева от текста; возвращает клик, фокус и пикер
+    /// ставит вызывающий (общая точка широкой и узкой форм).
+    fn attach_clip_button(ui: &mut egui::Ui) -> bool {
+        let clip_btn = egui::Button::new(
+            // Ведущие пробелы освобождают место скрепке слева от
+            // текста (иконка рисуется пейтером поверх кнопки ниже).
+            egui::RichText::new("    Прикрепить файл или картинку").color(theme::TEXT_DIM),
+        )
+        .fill(egui::Color32::TRANSPARENT)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(4))
+        .min_size(egui::vec2(0.0, 34.0));
+        let clip_resp = ui.add(clip_btn);
+        crate::icons::clip_icon_at(
+            ui.painter(),
+            egui::Rect::from_min_size(clip_resp.rect.min, egui::vec2(18.0, 18.0))
+                .translate(egui::vec2(6.0, 8.0)),
+            18.0,
+            theme::TEXT_DIM,
+        );
+        clip_resp.clicked()
     }
 
     /// Карточка одного комментария: иконка-глиф актора, автор, дата,

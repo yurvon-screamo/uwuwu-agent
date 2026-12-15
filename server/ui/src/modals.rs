@@ -108,7 +108,7 @@ impl App {
                         &mut cols[1],
                         &mut self.new_task.automerge,
                         "Автомерж после прохождения гейтов",
-                        "Автомерж",
+                        "Автомерж после прохождения гейтов",
                     );
                 });
                 // Режим постановки — взаимоисключающие радио-карточки (S6 #2508).
@@ -149,6 +149,7 @@ impl App {
                         primary_name: Some("Создать"),
                         primary_enabled: can_create,
                         danger_primary: false,
+                        danger_outline: false,
                         show_cancel: true,
                     },
                     |_| {},
@@ -216,8 +217,8 @@ impl App {
                         &attach_ctx,
                         crate::attach::AttachFieldCfg {
                             hint: "Описание цели",
-                            rows: 4,
-                            height: Some(120.0),
+                            rows: 3,
+                            height: Some(92.0),
                             mono: false,
                             attach_button: false,
                             header: None,
@@ -235,6 +236,7 @@ impl App {
                         primary_name: None,
                         primary_enabled: !attach_busy,
                         danger_primary: false,
+                        danger_outline: false,
                         show_cancel: true,
                     },
                     |ui| {
@@ -339,6 +341,7 @@ impl App {
                         primary_name: None,
                         primary_enabled: !attach_busy,
                         danger_primary: false,
+                        danger_outline: false,
                         show_cancel: true,
                     },
                     |ui| {
@@ -524,7 +527,8 @@ impl App {
                         // действия, прочие причины — mint-подтверждение.
                         primary_text,
                         primary_name,
-                        danger_primary: delete,
+                        danger_primary: false,
+                        danger_outline: delete,
                         show_cancel: true,
                         // Пикер без выбранной стадии не подтверждается (#2409);
                         // picker_ready — снимок до отрисовки тела, кнопка
@@ -578,7 +582,9 @@ impl App {
             // Кнопка-кастом (#2531 S4): текст по левому краю, шеврон
             // ⌄ пейтером ВНУТРИ рамки справа (штатный Button текст
             // центрировал, а шеврон стоял снаружи — оба дефекта аудита).
-            let w = (ui.available_width() - 24.0).max(80.0);
+            // Ширина селекта — ширина textarea «Причина» эталона
+            // (#2551 S4), не уже на 24px.
+            let w = ui.available_width().max(80.0);
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
             let resp = resp.labelled_by(lab);
             {
@@ -793,7 +799,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, stroke_c))
             .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::symmetric(10, 7))
+            .inner_margin(egui::Margin::symmetric(10, 10))
             .show(ui, |ui| {
                 // Ширина фрейма — ширина ячейки грида (Low 2 ревью):
                 // без set_width фрейм сжимался по контенту и трети
@@ -802,28 +808,44 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                 // Равная высота ряда эталона: min_height фрейма по
                 // общей высоте ряда, замеренной по факту переноса
                 // подписей (galley с wrap, см. mode_cards ниже).
-                ui.set_min_height((row_h - 14.0).max(0.0));
+                ui.set_min_height((row_h - 20.0).max(0.0));
+                // Ряд не тянется глобальной высотой контролов (34):
+                // эталонная карточка — одна строка текста.
+                ui.style_mut().spacing.interact_size.y = 16.0;
                 ui.horizontal(|ui| {
-                    let dot = if selected { "●" } else { "○" };
-                    let dot_c = if selected {
+                    // Радио пейтером (#2551 S4): кольцо с внутренней
+                    // точкой у выбранного, как у радио эталона.
+                    let (dot_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    let ring_c = if selected {
                         theme::MINT
                     } else {
                         theme::TEXT_DIM
                     };
-                    ui.label(RichText::new(dot).color(dot_c));
-                    // Подпись переносится внутри ячейки (wrap_mode стиля):
-                    // неперемещающийся selectable_label задавал фрейму
-                    // min-width по тексту и расшарял трети (баг тестера).
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                    let resp = ui
-                        .selectable_label(false, RichText::new(title).size(12.5).color(theme::TEXT))
-                        .accessible_name(accessible);
-                    if resp.clicked() {
-                        *mode = *value;
+                    ui.painter().circle_stroke(
+                        dot_rect.center(),
+                        6.0,
+                        egui::Stroke::new(1.3, ring_c),
+                    );
+                    if selected {
+                        ui.painter()
+                            .circle_filled(dot_rect.center(), 2.6, theme::MINT);
                     }
+                    ui.add_space(2.0);
+                    // Подпись в одну строку эталона («Прямая (сразу в
+                    // работу)» не переносится, #2551 S4): truncate
+                    // вместо wrap; клик берёт весь фрейм ниже.
+                    ui.add(
+                        egui::Label::new(RichText::new(title).size(12.0).color(theme::TEXT))
+                            .truncate(),
+                    );
                 });
             });
-        if frame.response.interact(egui::Sense::click()).clicked() {
+        let frame_resp = frame
+            .response
+            .interact(egui::Sense::click())
+            .accessible_name(accessible);
+        if frame_resp.clicked() {
             *mode = *value;
         }
         frame.response.rect.height()
@@ -840,32 +862,28 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         // высоты 0 по высоте ряда — карточки вставали лесенкой
         // (баг тестера раунда 1). Общая высота ряда — по факту
         // переноса подписей: galley с wrap по доступной ширине
-        // (ячейка минус поля фрейма, точка со spacing и горизонтальные
-        // паддинги кнопки подписи), детерминированно в любом харнессе.
+        // одна строка с truncate в рендере), детерминированно в любом харнессе.
         ui.horizontal_top(|ui| {
             let cell = (ui.available_width() - 16.0) / 3.0;
-            let pad = ui.spacing().button_padding;
-            let inner_w = (cell - 38.0 - 2.0 * pad.x).max(40.0);
             // Высота по ФАКТУ переноса (Common ревью раунда 3): galley
             // подписи с wrap по той же доступной ширине — число строк
             // целочисленным делением ширины не моделируется egui-wrap.
+            // Замер — Одна строка, как рендер с truncate (#2551-ревью Low):
+            // прежний wrap-замер раздувал ряд под две строки подписи.
             let text_h = |t: &str| {
                 ui.ctx().fonts_mut(|f| {
-                    let mut job = egui::text::LayoutJob::single_section(
+                    f.layout_no_wrap(
                         t.to_string(),
-                        egui::TextFormat {
-                            font_id: egui::FontId::proportional(12.5),
-                            ..Default::default()
-                        },
-                    );
-                    job.wrap.max_width = inner_w;
-                    f.layout_job(job).size().y
+                        egui::FontId::proportional(12.0),
+                        egui::Color32::WHITE,
+                    )
+                    .size()
+                    .y
                 })
             };
             let max_text_h = cards.iter().map(|c| text_h(c.1)).fold(0.0f32, f32::max);
-            // Поля фрейма (14) + вертикальные паддинги кнопки подписи
-            // (2×pad.y) + высота самого высокого текста.
-            let row_h = 14.0 + 2.0 * pad.y + max_text_h;
+            // Поля фрейма (20 = 2×10) + высота строки (радио 16 / текст).
+            let row_h = 20.0 + max_text_h.max(16.0);
             for (value, title, subtitle, accessible) in &cards {
                 ui.allocate_ui_with_layout(
                     egui::vec2(cell, 0.0),

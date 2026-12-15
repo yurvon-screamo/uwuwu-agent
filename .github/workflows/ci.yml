@@ -288,7 +288,7 @@ jobs:
       # перечислены явно; снимковые бинари идут отдельным шагом ниже.
       # Полноту списка пинит ci_ui_gate по файлам tests/*.rs.
       - name: cargo test (ui)
-        run: cd server/ui && cargo test --lib --test audit_2443_regressions --test audit_2531_regressions --test auto_poll --test card_header_mobile --test card_params_geometry --test ci_ui_gate --test comment_channel_fallback --test connections --test doc_contract --test documentation --test modal_geometry --test reason_modal --test schedule_overflow --test secrets --test serial_lock --test snapshot_step_contract --test wiki_header_overflow
+        run: cd server/ui && cargo test --lib --test audit_2443_regressions --test audit_2531_regressions --test audit_2551_regressions --test auto_poll --test card_header_mobile --test card_params_geometry --test ci_ui_gate --test comment_channel_fallback --test connections --test doc_contract --test documentation --test modal_geometry --test reason_modal --test schedule_overflow --test secrets --test serial_lock --test snapshot_step_contract --test wiki_header_overflow
       # Стенд повтора снимков (#2470): контракт скрипта доказывается
       # стабами без GPU до его использования в снимковом шаге ниже.
       - name: snapshot-retry стенд-тест

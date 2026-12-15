@@ -64,12 +64,16 @@ impl App {
             .unwrap_or(&doc.slug)
             .to_string();
         let updated = doc.updated.clone();
-        ui.horizontal_top(|ui| {
-            let path_w = (ui.available_width() - 70.0).max(90.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(path_w, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
+        // Иконки прижаты к правому краю всегда (#2551 S7): Grid с
+        // явной шириной ячейки пути (прежняя аллокация высотой 0
+        // схлопывалась, иконки липли к дате).
+        let path_w = (ui.available_width() - 70.0).max(90.0);
+        egui::Grid::new(("wiki_header", &doc.slug))
+            .num_columns(2)
+            .spacing([8.0, 0.0])
+            .show(ui, |ui| {
+                ui.scope(|ui| {
+                    ui.set_width(path_w);
                     ui.horizontal_wrapped(|ui| {
                         ui.add(
                             egui::Label::new(
@@ -89,10 +93,12 @@ impl App {
                             );
                         }
                     });
-                },
-            );
-            self.wiki_header_actions(ui, ctx);
-        });
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.wiki_header_actions(ui, ctx);
+                });
+                ui.end_row();
+            });
         ui.add_space(10.0);
         ui.label(theme::heading(&doc.title, 24.0, theme::TEXT));
         ui.separator();
@@ -156,11 +162,19 @@ impl App {
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let url = crate::attach::absolute_url(&att.url);
-                            if widgets::text_button_named(
-                                ui,
-                                RichText::new("↓ Скачать").color(theme::MINT),
-                                &format!("Скачать вложение {}", att.name),
-                            ) {
+                            // «Скачать» в рамке-кнопке эталона (#2551 S7),
+                            // как у карточек вложений задачи.
+                            let btn = egui::Button::new(
+                                RichText::new("↓ Скачать").size(12.0).color(theme::TEXT_DIM),
+                            )
+                            .fill(egui::Color32::TRANSPARENT)
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(3));
+                            if ui
+                                .add(btn)
+                                .accessible_name(format!("Скачать вложение {}", att.name))
+                                .clicked()
+                            {
                                 ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
                             }
                         });

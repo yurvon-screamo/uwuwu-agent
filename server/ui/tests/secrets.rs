@@ -93,7 +93,7 @@ fn create_modal_sends_put_with_value_and_description() {
     ui.inject(Msg::Done(Ok(serde_json::json!({ "ok": true }))));
     ui.settle();
     assert!(
-        !ui.has_label_contains("НАЗВАНИЕ"),
+        !ui.has_label_contains("Название"),
         "Done(Ok) закрыл модалку создания"
     );
     assert!(
@@ -251,5 +251,6 @@ fn create_failure_keeps_modal_and_input() {
     ui.settle();
     assert!(ui.has_label_contains("плохой ключ"), "ошибка в модалке");
     assert!(ui.has_value("typed-value-2"), "ввод значения цел");
-    assert!(ui.has_label_contains("НАЗВАНИЕ"), "модалка открыта");
+    // Подписи модалки — обычный регистр эталона (#2551 S6).
+    assert!(ui.has_label_contains("Название"), "модалка открыта");
 }

@@ -71,6 +71,9 @@ struct PageHead<'a> {
 
 fn page_header(ui: &mut egui::Ui, h: PageHead) -> bool {
     let mut clicked = false;
+    // Верхний воздух заголовка страницы эталона (#2551 S2): без него
+    // заголовок десктопа лип к топбару.
+    ui.add_space(16.0);
     // Мобильный eyebrow эталона (goals/schedule, #2531 S6): только
     // на узкой ширине, десктопные эталоны его не имеют.
     if ui.available_width() < 620.0 {
@@ -242,7 +245,7 @@ impl App {
                 if closed {
                     crate::icons::diamond_icon(ui, 12.0, glyph_color);
                 } else {
-                    crate::icons::spark_icon(ui, 12.0, glyph_color);
+                    crate::icons::spark_icon(ui, 14.0, glyph_color);
                 }
                 ui.label(RichText::new(label).color(glyph_color));
                 action = row_icons(
@@ -286,46 +289,53 @@ impl App {
             egui::Stroke::new(1.0, theme::BORDER),
         )
         .show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.label(RichText::new("◈").monospace().color(theme::MINT));
-                let title_w = (ui.available_width() - 72.0).max(90.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(title_w, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        widgets::wrap_label(
+            // Иконки у правого края карточки (#2551 S5): Grid с явной
+            // шириной ячейки заголовка (прежняя аллокация высотой 0
+            // схлопывалась по заголовку, иконки стояли следом за ним).
+            let title_w = (ui.available_width() - 72.0).max(90.0);
+            egui::Grid::new(("cron_header", c.title.clone()))
+                .num_columns(2)
+                .spacing([8.0, 0.0])
+                .show(ui, |ui| {
+                    ui.scope(|ui| {
+                        ui.set_width(title_w);
+                        ui.horizontal_top(|ui| {
+                            ui.label(RichText::new("◈").monospace().color(theme::MINT));
+                            widgets::wrap_label(
+                                ui,
+                                theme::heading(&widgets::soft_breaks(&c.title), 15.0, theme::TEXT),
+                            );
+                        });
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (edit_clicked, delete_clicked) = widgets::icon_actions(
                             ui,
-                            theme::heading(&widgets::soft_breaks(&c.title), 15.0, theme::TEXT),
+                            &format!("Редактировать расписание: {}", c.title),
+                            &format!("Удалить расписание: {}", c.title),
                         );
-                    },
-                );
-                // Иконки фиксированной аллокацией хелпера: RTL-обёртка
-                // центрировала ряд по высоте колонки (#2531 S6).
-                let (edit_clicked, delete_clicked) = widgets::icon_actions(
-                    ui,
-                    &format!("Редактировать расписание: {}", c.title),
-                    &format!("Удалить расписание: {}", c.title),
-                );
-                if edit_clicked {
-                    action = RowAction::Edit;
-                } else if delete_clicked {
-                    action = RowAction::Delete;
-                }
-            });
+                        if edit_clicked {
+                            action = RowAction::Edit;
+                        } else if delete_clicked {
+                            action = RowAction::Delete;
+                        }
+                    });
+                    ui.end_row();
+                });
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            // Вторая строка эталона (#2551-ревью High): бейдж cron,
+            // подпись, статус и Прошлый/Следующий одним рядом
+            // (на узкой ширине ряд переносится, структура та же).
+            ui.horizontal_wrapped(|ui| {
                 egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_HIGHEST, 140))
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::symmetric(8, 2))
+                    .corner_radius(egui::CornerRadius::same(3))
+                    .inner_margin(egui::Margin::symmetric(8, 1))
                     .show(ui, |ui| {
-                        // Чип — сырое cron-выражение эталона; русская
-                        // подпись сервера — соседним текстом, не чипом.
                         ui.label(
                             RichText::new(&c.schedule)
                                 .monospace()
-                                .size(12.0)
+                                .size(11.5)
                                 .color(theme::MINT),
                         );
                     });
@@ -336,16 +346,12 @@ impl App {
                             .color(theme::TEXT_DIM),
                     );
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if c.active {
-                        ui.label(RichText::new("активно").color(theme::MINT));
-                    } else {
-                        ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
+                if c.active {
+                    ui.label(RichText::new("активно").color(theme::MINT));
+                } else {
+                    ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
+                }
+                ui.add_space(6.0);
                 ui.label(RichText::new("Прошлый:").color(theme::TEXT_DIM));
                 ui.label(
                     RichText::new(widgets::fmt_dt_short(c.last_fire_ms))

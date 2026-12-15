@@ -238,34 +238,8 @@ impl App {
                         }
                     })
                     .response;
-                // Шеврон ⌄ пейтером внутри рамки справа: штатную
-                // стрелку комбобокса перекрываем фоном поля (S4).
-                let r = resp.rect;
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_max(
-                        egui::pos2(r.right() - 20.0, r.top()),
-                        egui::pos2(r.right() - 1.0, r.bottom()),
-                    ),
-                    egui::CornerRadius::same(2),
-                    theme::FIELD_BG,
-                );
-                let cy = r.center().y;
-                let painter = ui.painter();
-                let stroke = egui::Stroke::new(1.3, theme::TEXT_DIM);
-                painter.line_segment(
-                    [
-                        egui::pos2(r.right() - 16.0, cy - 2.0),
-                        egui::pos2(r.right() - 11.0, cy + 2.5),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(r.right() - 11.0, cy + 2.5),
-                        egui::pos2(r.right() - 6.0, cy - 2.0),
-                    ],
-                    stroke,
-                );
+                // Тонкий шеврон пейтером (общий хелпер комбобоксов).
+                crate::widgets::combo_chevron(ui, resp.rect);
                 resp
             })
             .inner;
@@ -542,13 +516,28 @@ impl App {
                                 .color(color),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // Скрепка у «Вложение» эталона (#2551 S4):
+                            // иконка рисуется поверх кнопки слева от текста.
                             let btn = egui::Button::new(
-                                RichText::new("Вложение").size(12.0).color(theme::TEXT_DIM),
+                                RichText::new("   Вложение")
+                                    .size(12.0)
+                                    .color(theme::TEXT_DIM),
                             )
                             .fill(egui::Color32::TRANSPARENT)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
                             .corner_radius(egui::CornerRadius::same(3));
-                            if ui.add(btn).accessible_name("Вложение").clicked() {
+                            let btn_resp = ui.add(btn).accessible_name("Вложение");
+                            crate::icons::clip_icon_at(
+                                ui.painter(),
+                                egui::Rect::from_min_size(
+                                    btn_resp.rect.min,
+                                    egui::vec2(14.0, 14.0),
+                                )
+                                .translate(egui::vec2(5.0, 5.0)),
+                                14.0,
+                                theme::TEXT_DIM,
+                            );
+                            if btn_resp.clicked() {
                                 self.attach_focus = Some(crate::attach::AttachTarget::Comment);
                                 #[cfg(target_arch = "wasm32")]
                                 crate::web_transport::open_file_picker(self.tx());

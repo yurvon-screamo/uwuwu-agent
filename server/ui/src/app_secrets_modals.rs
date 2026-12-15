@@ -3,7 +3,7 @@
 //! счётчик `modal_window` равен четырём).
 
 use super::app::{App, SaveKind};
-use crate::fields::{field, text_field, TextFieldCfg};
+use crate::fields::{field_plain, text_field_plain, TextFieldCfg};
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -36,7 +36,7 @@ impl App {
             &mut self.secret_modal.open,
             560.0,
             |ui, _out| {
-                text_field(
+                text_field_plain(
                     ui,
                     TextFieldCfg {
                         label: "Название",
@@ -46,7 +46,7 @@ impl App {
                     },
                     &mut self.secret_modal.name,
                 );
-                text_field(
+                text_field_plain(
                     ui,
                     TextFieldCfg {
                         label: "Описание",
@@ -57,18 +57,35 @@ impl App {
                     &mut self.secret_modal.description,
                 );
                 let show = &mut self.secret_modal.show_value;
-                field(ui, "Значение", |ui, lab| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.secret_modal.value)
-                            .password(!*show)
-                            .hint_text(
-                                egui::RichText::new(value_hint.to_string()).color(theme::TEXT_DIM),
-                            )
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
-                    ui.add_space(4.0);
-                    ui.checkbox(show, "Показать значение");
+                field_plain(ui, "Значение", |ui, lab| {
+                    // Глаз внутри рамки поля у правого края эталона
+                    // (#2551-ревью Common): единая рамка поля, глаз
+                    // внутри неё — как поле пароля экрана входа.
+                    egui::Frame::new()
+                        .fill(theme::FIELD_BG)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(3))
+                        .inner_margin(egui::Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            let w = ui.available_width();
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.secret_modal.value)
+                                        .frame(egui::Frame::NONE)
+                                        .password(!*show)
+                                        .hint_text(
+                                            egui::RichText::new(value_hint.to_string())
+                                                .color(theme::TEXT_DIM),
+                                        )
+                                        .desired_width((w - 34.0).max(60.0)),
+                                )
+                                .labelled_by(lab);
+                                if crate::icons::eye_button_named(ui, *show, "Показать значение")
+                                {
+                                    *show = !*show;
+                                }
+                            });
+                        });
                 });
                 if let Some(err) = &error {
                     ui.label(RichText::new(err).color(theme::ERROR));
@@ -84,6 +101,7 @@ impl App {
                         primary_name: None,
                         primary_enabled: can,
                         danger_primary: false,
+                        danger_outline: false,
                         show_cancel: true,
                     },
                     |_| {},
@@ -123,14 +141,36 @@ impl App {
                     crate::icons::warning_icon(ui, 36.0);
                 });
                 ui.add_space(10.0);
-                widgets::wrap_label(
-                    ui,
-                    RichText::new(format!(
-                        "Секрет {key} будет удалён из проекта. \
-                         Задачи, использующие эту переменную, потеряют к ней доступ"
-                    ))
-                    .color(theme::TEXT),
-                );
+                // Текст приглушённый, белое — только имя (#2551 S6).
+                {
+                    let mut job = egui::text::LayoutJob::default();
+                    let mut push = |text: &str, fg: egui::Color32, mono: bool| {
+                        use egui::text::{ByteIndex, LayoutSection};
+                        let start = job.text.len();
+                        job.text.push_str(text);
+                        job.sections.push(LayoutSection {
+                            leading_space: 0.0,
+                            byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
+                            format: egui::TextFormat {
+                                font_id: if mono {
+                                    egui::FontId::monospace(14.0)
+                                } else {
+                                    egui::FontId::proportional(14.0)
+                                },
+                                color: fg,
+                                ..Default::default()
+                            },
+                        });
+                    };
+                    push("Секрет ", theme::TEXT_DIM, false);
+                    push(&key, theme::TEXT, true);
+                    push(
+                        " будет удалён из проекта. Задачи, использующие эту переменную, потеряют к ней доступ",
+                        theme::TEXT_DIM,
+                        false,
+                    );
+                    ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap));
+                }
                 if let Some(err) = &error {
                     ui.add_space(8.0);
                     ui.label(RichText::new(err).color(theme::ERROR));
@@ -144,7 +184,8 @@ impl App {
                         primary_text: "Удалить",
                         primary_name: Some("Подтвердить удаление секрета"),
                         primary_enabled: confirm_enabled,
-                        danger_primary: true,
+                        danger_primary: false,
+                        danger_outline: true,
                         show_cancel: true,
                     },
                     |_ui| {},
