@@ -171,8 +171,8 @@
   </main>
 
   <!-- Модальное окно создания / редактирования цели -->
-  <div id="goal-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="goal-modal-heading">
-    <div class="w-full max-w-xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
+  <div id="goal-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="goal-modal-heading">
+    <div class="w-full max-w-2xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden my-auto rounded">
       <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h2 id="goal-modal-heading" class="font-headline text-headline-md text-on-surface font-medium">Новая цель</h2>
         <button onclick="closeGoalModal()" type="button" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
@@ -181,24 +181,25 @@
       </div>
 
       <form id="goal-form" onsubmit="submitGoal(event)" class="p-6 flex flex-col gap-4">
-        <div class="flex flex-col gap-1.5">
-          <label for="goal-status-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Статус</label>
-          <select id="goal-status-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-            <option value="В работе">В работе</option>
-            <option value="Активна">Активна</option>
-            <option value="На паузе">На паузе</option>
-            <option value="Достигнута">Достигнута</option>
-          </select>
-        </div>
-
-        <div class="flex flex-col gap-1.5">
-          <label for="goal-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
-          <input id="goal-title-input" type="text" required placeholder="Короткая формулировка цели..." class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+        <div class="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-3">
+          <div class="flex flex-col gap-1.5">
+            <label for="goal-title-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
+            <input id="goal-title-input" type="text" required placeholder="Короткая формулировка цели..." class="w-full px-3.5 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <label for="goal-status-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Статус</label>
+            <select id="goal-status-input" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+              <option value="В работе">В работе</option>
+              <option value="Активна">Активна</option>
+              <option value="На паузе">На паузе</option>
+              <option value="Достигнута">Достигнута</option>
+            </select>
+          </div>
         </div>
 
         <div class="flex flex-col gap-1.5">
           <label for="goal-desc-input" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Описание</label>
-          <textarea id="goal-desc-input" rows="4" required placeholder="Зачем нужна эта цель и какой результат ожидается..." class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none rounded"></textarea>
+          <textarea id="goal-desc-input" rows="8" required placeholder="Зачем нужна эта цель и какой результат ожидается..." class="w-full px-3.5 py-3 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y rounded"></textarea>
         </div>
 
         <div class="pt-3 border-t border-outline-variant flex items-center justify-between gap-2.5 rounded">

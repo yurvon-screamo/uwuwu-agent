@@ -122,7 +122,7 @@
 
   <!-- Открытое окно создания задачи -->
   <div class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="create-task-heading">
-    <div class="w-full max-w-2xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden my-auto rounded">
+    <div class="w-full max-w-3xl bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden my-auto rounded">
       <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between rounded">
         <h1 class="font-headline text-headline-md text-on-surface font-medium" id="create-task-heading">Новая задача</h1>
         <a href="../4b3de0d42bb54959aa234eec46e724df/index.html" aria-label="Закрыть" class="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
@@ -130,79 +130,22 @@
         </a>
       </div>
 
-      <form onsubmit="event.preventDefault(); window.location.href='../4b3de0d42bb54959aa234eec46e724df/index.html';" class="p-6 flex flex-col gap-3.5">
+      <form onsubmit="event.preventDefault(); window.location.href='../4b3de0d42bb54959aa234eec46e724df/index.html';" class="p-6 flex flex-col gap-4">
         <div class="flex flex-col gap-1.5">
           <label for="modal-task-title" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Название</label>
-          <input id="modal-task-title" type="text" value="Ограничить таймаут вебхуков GitHub до 15 секунд" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-        </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          <div class="flex flex-col gap-1.5">
-            <label for="modal-task-type" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Тип</label>
-            <select id="modal-task-type" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-              <option>Функция</option>
-              <option selected>Баг</option>
-              <option>Исследование</option>
-              <option>Документация</option>
-              <option>Прочее</option>
-              <option>Рефакторинг</option>
-              <option>Тесты</option>
-              <option>Инфраструктура</option>
-            </select>
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <label for="modal-task-depth" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Глубина</label>
-            <select id="modal-task-depth" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-              <option selected>Полный</option>
-              <option>Упрощённый</option>
-              <option>Быстрый</option>
-            </select>
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <label for="modal-task-priority" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Приоритет</label>
-            <select id="modal-task-priority" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-              <option selected>высокий</option>
-              <option>средний</option>
-              <option>низкий</option>
-            </select>
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <label for="modal-task-complexity" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Сложность</label>
-            <select id="modal-task-complexity" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
-              <option>простая</option>
-              <option selected>обычная</option>
-              <option>сложная</option>
-            </select>
-          </div>
-          <div class="flex flex-col gap-1.5 col-span-2 sm:col-span-2 justify-end">
-            <label class="flex items-center gap-2.5 px-3 py-2 bg-surface-container-low border border-outline-variant hover:border-primary/45 cursor-pointer select-none rounded">
-              <input id="modal-task-automerge" type="checkbox" checked class="w-4 h-4 accent-primary cursor-pointer shrink-0">
-              <span class="font-body text-body-sm text-on-surface">Автомерж после прохождения гейтов</span>
-            </label>
-          </div>
+          <input id="modal-task-title" type="text" value="Ограничить таймаут вебхуков GitHub до 15 секунд" class="w-full px-3.5 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
 
         <div class="flex flex-col gap-1.5">
-          <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Режим постановки</span>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2" role="radiogroup" aria-label="Режим постановки">
-            <label class="flex items-center gap-2 px-3 py-2 bg-surface-container-low border border-primary/50 cursor-pointer select-none rounded">
-              <input type="radio" name="task-mode" value="normal" checked class="accent-primary cursor-pointer shrink-0">
-              <span class="font-body text-body-sm text-on-surface">Обычная</span>
-            </label>
-            <label class="flex items-center gap-2 px-3 py-2 bg-surface-container-low border border-outline-variant hover:border-primary/45 cursor-pointer select-none rounded">
-              <input id="modal-task-direct" type="radio" name="task-mode" value="direct" class="accent-primary cursor-pointer shrink-0">
-              <span class="font-body text-body-sm text-on-surface">Прямая (сразу в работу)</span>
-            </label>
-            <label class="flex items-center gap-2 px-3 py-2 bg-surface-container-low border border-outline-variant hover:border-primary/45 cursor-pointer select-none rounded">
-              <input id="modal-task-draft" type="radio" name="task-mode" value="draft" class="accent-primary cursor-pointer shrink-0">
-              <span class="font-body text-body-sm text-on-surface">Черновик</span>
+          <div class="flex items-center justify-between gap-2">
+            <label for="modal-task-spec" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Постановка</label>
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-low hover:bg-surface-container-high text-body-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer rounded">
+              <span class="material-symbols-outlined text-[15px]">attach_file</span>
+              <span>Прикрепить</span>
+              <input type="file" multiple class="hidden rounded" onchange="addCreateTaskFiles(this.files)">
             </label>
           </div>
-        </div>
-
-        <div class="flex flex-col gap-1.5">
-          <label for="modal-task-spec" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Постановка</label>
-          <textarea id="modal-task-spec" rows="6" class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none rounded">## Контекст
+          <textarea id="modal-task-spec" rows="11" class="w-full px-3.5 py-3 bg-surface-container-low border border-outline-variant font-label text-label-md text-on-surface leading-relaxed focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-y rounded">## Контекст
 При деградации GitHub API воркер ждёт ответа по сокету до системного таймаута, из-за чего задерживается очередь событий.
 
 ## Критерии приёмки
@@ -210,40 +153,105 @@
 - Добавить тест на отмену зависшего запроса</textarea>
         </div>
 
-        <div class="flex flex-col gap-2">
-          <div class="flex items-center justify-between">
-            <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Вложения к постановке</span>
-            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-low border border-outline-variant hover:border-primary/50 text-body-sm text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer rounded">
-              <span class="material-symbols-outlined text-[15px]">attach_file</span>
-              <span>Прикрепить файл или картинку</span>
-              <input type="file" multiple class="hidden rounded" onchange="addCreateTaskFiles(this.files)">
-            </label>
+        <div id="create-task-attachments" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div class="bg-surface-container-low/80 px-2.5 py-2 flex items-center gap-2.5 rounded">
+            <img src="../../images/timeout_trace.jpg" alt="webhook-timeout-spike.jpg" class="w-12 h-9 object-cover bg-surface-container-lowest shrink-0 rounded">
+            <div class="min-w-0 flex-1">
+              <div class="font-label text-label-sm text-on-surface truncate">webhook-timeout-spike.jpg</div>
+              <div class="font-label text-[11px] text-primary">Картинка · инлайн</div>
+            </div>
+            <button type="button" onclick="this.parentElement.remove()" aria-label="Удалить вложение" class="p-1 text-on-surface-variant hover:text-error cursor-pointer rounded">
+              <span class="material-symbols-outlined text-[15px]">close</span>
+            </button>
           </div>
-          <div id="create-task-attachments" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div class="bg-surface-container-low border border-outline-variant p-2 flex items-center gap-2.5 rounded">
-              <img src="../../images/timeout_trace.jpg" alt="webhook-timeout-spike.jpg" class="w-14 h-10 object-cover border border-outline-variant shrink-0 rounded">
-              <div class="min-w-0 flex-1">
-                <div class="font-label text-label-sm text-on-surface truncate">webhook-timeout-spike.jpg</div>
-                <div class="font-label text-[11px] text-primary">Картинка · инлайн</div>
-              </div>
-              <button type="button" onclick="this.parentElement.remove()" aria-label="Удалить вложение" class="p-1 text-on-surface-variant hover:text-error cursor-pointer rounded">
-                <span class="material-symbols-outlined text-[15px]">close</span>
-              </button>
+          <div class="bg-surface-container-low/80 px-2.5 py-2 flex items-center gap-2.5 rounded">
+            <div class="w-9 h-9 bg-surface-container-lowest flex items-center justify-center text-secondary shrink-0 rounded">
+              <span class="material-symbols-outlined text-[18px]">description</span>
             </div>
-            <div class="bg-surface-container-low border border-outline-variant p-2 flex items-center gap-2.5 rounded">
-              <div class="w-10 h-10 bg-surface-container border border-outline-variant flex items-center justify-center text-secondary shrink-0 rounded">
-                <span class="material-symbols-outlined text-[18px]">description</span>
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="font-label text-label-sm text-on-surface truncate">github-webhook-504.log</div>
-                <div class="font-label text-[11px] text-on-surface-variant">14 КБ · по загрузке</div>
-              </div>
-              <button type="button" onclick="this.parentElement.remove()" aria-label="Удалить вложение" class="p-1 text-on-surface-variant hover:text-error cursor-pointer rounded">
-                <span class="material-symbols-outlined text-[15px]">close</span>
-              </button>
+            <div class="min-w-0 flex-1">
+              <div class="font-label text-label-sm text-on-surface truncate">github-webhook-504.log</div>
+              <div class="font-label text-[11px] text-on-surface-variant">14 КБ · по загрузке</div>
             </div>
+            <button type="button" onclick="this.parentElement.remove()" aria-label="Удалить вложение" class="p-1 text-on-surface-variant hover:text-error cursor-pointer rounded">
+              <span class="material-symbols-outlined text-[15px]">close</span>
+            </button>
           </div>
         </div>
+
+        <details class="group bg-surface-container-low/60 rounded">
+          <summary class="list-none px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none text-body-sm text-on-surface-variant hover:text-on-surface transition-colors rounded">
+            <span class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[16px] text-on-surface-variant shrink-0">tune</span>
+              <span class="font-label text-label-sm uppercase tracking-wider text-on-surface-variant shrink-0">Параметры</span>
+              <span id="create-task-params-summary" class="font-label text-label-sm text-outline truncate">Баг · Полный · высокий · обычная · Автомерж · Обычная</span>
+            </span>
+            <span class="material-symbols-outlined text-[18px] text-on-surface-variant transition-transform group-open:rotate-180 shrink-0">expand_more</span>
+          </summary>
+
+          <div class="px-3.5 pb-3.5 pt-2 border-t border-outline-variant/60 flex flex-col gap-3">
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div class="flex flex-col gap-1">
+                <label for="modal-task-type" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Тип</label>
+                <select id="modal-task-type" onchange="updateCreateTaskSummary()" class="w-full px-2.5 py-1.5 bg-surface-container-lowest border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+                  <option>Функция</option>
+                  <option selected>Баг</option>
+                  <option>Исследование</option>
+                  <option>Документация</option>
+                  <option>Прочее</option>
+                  <option>Рефакторинг</option>
+                  <option>Тесты</option>
+                  <option>Инфраструктура</option>
+                </select>
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="modal-task-depth" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Глубина</label>
+                <select id="modal-task-depth" onchange="updateCreateTaskSummary()" class="w-full px-2.5 py-1.5 bg-surface-container-lowest border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+                  <option selected>Полный</option>
+                  <option>Упрощённый</option>
+                  <option>Быстрый</option>
+                </select>
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="modal-task-priority" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Приоритет</label>
+                <select id="modal-task-priority" onchange="updateCreateTaskSummary()" class="w-full px-2.5 py-1.5 bg-surface-container-lowest border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+                  <option selected>высокий</option>
+                  <option>средний</option>
+                  <option>низкий</option>
+                </select>
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="modal-task-complexity" class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">Сложность</label>
+                <select id="modal-task-complexity" onchange="updateCreateTaskSummary()" class="w-full px-2.5 py-1.5 bg-surface-container-lowest border border-outline-variant text-body-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
+                  <option>простая</option>
+                  <option selected>обычная</option>
+                  <option>сложная</option>
+                </select>
+              </div>
+              <div class="flex flex-col gap-1 col-span-2 justify-end">
+                <label class="flex items-center gap-2 px-2.5 py-1.5 bg-surface-container-lowest border border-outline-variant hover:border-primary/45 cursor-pointer select-none rounded">
+                  <input id="modal-task-automerge" type="checkbox" checked onchange="updateCreateTaskSummary()" class="w-4 h-4 accent-primary cursor-pointer shrink-0">
+                  <span class="font-body text-body-sm text-on-surface">Автомерж после прохождения гейтов</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Режим постановки">
+              <span class="font-label text-label-sm text-on-surface-variant uppercase tracking-wider mr-1">Режим:</span>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-lowest border border-outline-variant hover:border-primary/45 cursor-pointer select-none rounded">
+                <input type="radio" name="task-mode" value="Обычная" checked onchange="updateCreateTaskSummary()" class="accent-primary cursor-pointer shrink-0">
+                <span class="font-body text-body-sm text-on-surface">Обычная</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-lowest border border-outline-variant hover:border-primary/45 cursor-pointer select-none rounded">
+                <input id="modal-task-direct" type="radio" name="task-mode" value="Прямая" onchange="updateCreateTaskSummary()" class="accent-primary cursor-pointer shrink-0">
+                <span class="font-body text-body-sm text-on-surface">Прямая (сразу в работу)</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-container-lowest border border-outline-variant hover:border-primary/45 cursor-pointer select-none rounded">
+                <input id="modal-task-draft" type="radio" name="task-mode" value="Черновик" onchange="updateCreateTaskSummary()" class="accent-primary cursor-pointer shrink-0">
+                <span class="font-body text-body-sm text-on-surface">Черновик</span>
+              </label>
+            </div>
+          </div>
+        </details>
 
         <div class="pt-3 border-t border-outline-variant flex items-center justify-end gap-2.5 rounded">
           <a href="../4b3de0d42bb54959aa234eec46e724df/index.html" class="px-4 py-2 bg-surface border border-outline-variant text-body-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
@@ -256,5 +264,17 @@
       </form>
     </div>
   </div>
+  <script>
+    function updateCreateTaskSummary() {
+      const t = document.getElementById('modal-task-type')?.value || 'Баг';
+      const d = document.getElementById('modal-task-depth')?.value || 'Полный';
+      const p = document.getElementById('modal-task-priority')?.value || 'высокий';
+      const c = document.getElementById('modal-task-complexity')?.value || 'обычная';
+      const am = document.getElementById('modal-task-automerge')?.checked ? 'Автомерж' : 'Без автомержа';
+      const m = document.querySelector('input[name="task-mode"]:checked')?.value || 'Обычная';
+      const el = document.getElementById('create-task-params-summary');
+      if (el) el.textContent = `${t} · ${d} · ${p} · ${c} · ${am} · ${m}`;
+    }
+  </script>
 
 </body></html>
