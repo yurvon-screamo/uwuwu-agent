@@ -70,9 +70,10 @@ pub(crate) fn body_shrink_guard(
 
 impl TaskWriteUseCase {
     /// Мера «было» полного пути (#2624): одно чтение носителя; явная
-    /// очистка меру не платит. Носитель не читается — гард слеп, судит
-    /// доставка: её Blind-ветка отдаст непроверенную квитанцию
-    /// (ADR-093), громкий отказ на чтении меры убил бы этот контракт.
+    /// очистка меру не платит. Носитель не читается — гард слеп (warn,
+    /// след в логе), судит доставка: её Blind-ветка отдаст
+    /// непроверенную квитанцию (ADR-093), громкий отказ на чтении меры
+    /// убил бы этот контракт.
     pub(super) async fn full_body_shrink_confirmed(
         &self,
         board: &str,
@@ -86,7 +87,17 @@ impl TaskWriteUseCase {
         }
         match self.board.read_issue(board, number).await {
             Ok(current) => body_shrink_guard(number, current.body.len(), clean.len(), confirm),
-            Err(_) => Ok(false),
+            Err(e) => {
+                // слепота гарда — громкая, как слепота доставки: след обязан
+                // остаться, даже если доставка потом подтвердилась (Low ревью)
+                tracing::warn!(
+                    event = "write.shrink_guard_blind",
+                    kind = "body",
+                    number,
+                    "Чтение меры сжатия не удалось — гард полного пути не судил запись: {e}"
+                );
+                Ok(false)
+            }
         }
     }
 }
