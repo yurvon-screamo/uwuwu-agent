@@ -58,10 +58,12 @@ cleanup() {
 }
 
 meta_fail() {
-  # best-effort: БД может быть мертва — тогда носитель только failed-run
-  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -v e="$1" -c \
-    "insert into db_meta(key,value) values('backup.last_error',:'e') on conflict(key) do update set value=excluded.value" \
-    >/dev/null 2>&1 || log "meta_fail: db_meta недоступна, только failed-run"
+  # best-effort: БД может быть мертва — тогда носитель только failed-run.
+  # SQL идёт через stdin: psql -c переменные :'e' не интерполирует
+  # (пин тестера #2276: -c-форма никогда не писала last_error).
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -v e="$1" >/dev/null 2>&1 <<'SQL' || log "meta_fail: db_meta недоступна, только failed-run"
+insert into db_meta(key,value) values('backup.last_error',:'e') on conflict(key) do update set value=excluded.value;
+SQL
 }
 
 fail() {
