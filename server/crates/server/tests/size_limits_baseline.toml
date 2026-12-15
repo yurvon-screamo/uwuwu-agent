@@ -45,7 +45,7 @@
 "server/crates/server/src/executor/budget.rs" = 434
 "server/crates/server/src/executor/opencode/export.rs" = 288
 "server/crates/server/src/executor/opencode/parse.rs" = 254
-"server/crates/server/src/executor/opencode_tests.rs" = 1714
+"server/crates/server/src/executor/opencode_tests.rs" = 1785
 "server/crates/server/src/gherr.rs" = 239
 "server/crates/server/src/gherr_tests.rs" = 376
 "server/crates/server/src/gitea.rs" = 329

@@ -632,6 +632,77 @@ async fn export_fallback_page_cap_is_loud_session() {
     assert!(err.to_string().contains("кап"), "{err}");
 }
 
+/// #2562 (тестер): Session-класс целого экспорта (HTTP 500) сборку
+/// НЕ запускает — fallback триггерится только ExecutorTransport и
+/// Null-телом (контракт сборки); листинг не дёргается ни разу.
+#[tokio::test]
+async fn export_session_class_500_never_touches_listing() {
+    let (base, hits) = stub_multi(vec![("HTTP/1.1 500 Internal Server Error", "{}".into())]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("500 целого — громкий отказ");
+    assert!(
+        matches!(err, UsecaseError::Session(_)),
+        "expected Session, got {err:?}"
+    );
+    assert_eq!(
+        hits.lock().unwrap().as_slice(),
+        ["GET /api/experimental/session/ses_x/export"],
+        "сборка при Session-классе целого экспорта не запускается"
+    );
+}
+
+/// #2562 (тестер): композиция веер×адаптер сквозняком — транспортный
+/// обрыв страницы сборки на первой попытке держателя пробрасывается
+/// в бюджет веера, повтор к тому же держателю пересобирает экспорт
+/// с целого и успешен; второй исполнитель при этом не нужен.
+/// Отдельные слои запинены (л) в адаптере и (а)/(е) в роутере, но
+/// состав «страница упала → веер повторил операцию целиком» — нет.
+#[tokio::test]
+async fn export_fan_retries_assemble_after_page_transport() {
+    let (base, hits) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        ("DROP", String::new()),
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (
+            EXPORT_OK,
+            r#"{"data":[{"id":"msg_1","type":"user","text":"hi"}]}"#.into(),
+        ),
+    ]);
+    let holder = OpencodeClient::new(base, "pw".into(), None);
+    let (miss_base, miss_hits) = stub_multi(vec![("HTTP/1.1 404 Not Found", "{}".into())]);
+    let miss = OpencodeClient::new(miss_base, "pw".into(), None);
+    let router = uwuwu_usecase::SessionRouter::new(
+        "node-a",
+        Arc::new(holder),
+        vec![("node-b".to_string(), Arc::new(miss))],
+        std::collections::HashMap::new(),
+    );
+    let text = router
+        .export_session_any("ses_x")
+        .await
+        .expect("повтор веера пересобирает экспорт после обрыва страницы");
+    let value: Value = serde_json::from_str(&text).expect("дамп — JSON");
+    assert_eq!(value["info"]["id"], "ses_x");
+    assert_eq!(value["messages"][0]["text"], "hi");
+    let holder_hits = hits.lock().unwrap();
+    assert_eq!(
+        holder_hits
+            .iter()
+            .filter(|h| h.contains("/experimental/session/ses_x/export"))
+            .count(),
+        2,
+        "веер повторил операцию целиком с запроса целого экспорта: {holder_hits:?}"
+    );
+    assert!(
+        miss_hits.lock().unwrap().is_empty(),
+        "второй исполнитель не дёргается при успехе держателя со второй попытки"
+    );
+}
+
 #[test]
 fn unwrap_export_strips_data_envelope_in_both_shapes() {
     // #2270: единственная форма экспорта — {info, messages} без data.
