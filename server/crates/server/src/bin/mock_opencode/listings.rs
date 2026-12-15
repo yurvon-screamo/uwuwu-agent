@@ -125,6 +125,14 @@ pub(super) async fn delete_session(store: Arc<Store>, id: String) -> Resp {
 }
 
 pub(super) async fn export(store: Arc<Store>, id: String) -> Resp {
+    // Env-режим обрыва целого экспорта (#2562): живая сессия отвечает
+    // Null-телом — клиент обязан уйти в fallback-сборку из листинга.
+    if std::env::var("MOCK_EXPORT_NULL").is_ok() {
+        let exists = store.sessions.lock().expect("store").contains_key(&id);
+        if exists {
+            return (StatusCode::OK, Json(Value::Null));
+        }
+    }
     let sessions = store.sessions.lock().expect("store");
     match sessions.get(&id) {
         // Живая форма opencode 2.3 (#2270): объект {info, messages} под

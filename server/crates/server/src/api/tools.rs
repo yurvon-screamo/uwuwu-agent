@@ -971,7 +971,8 @@ impl ToolHub {
         let (probe, cached, probed_at) = loop {
             let (result, was_cached, at) = prs.probe_meta(&repo, pr_url, branch).await;
             let probe = result.map_err(|e| e.to_string())?;
-            let Some(sleep_for) = deferred_or_pending_wait(probe.state, wait_secs, prs.ttl())
+            let Some(sleep_for) =
+                deferred_or_pending_wait(probe.state.clone(), wait_secs, prs.ttl())
             else {
                 break (probe, was_cached, at);
             };
@@ -2722,14 +2723,14 @@ fn render_pr_status(
         wait_exhausted,
     } = meta;
     use uwuwu_usecase::PrState;
-    let state_name = match probe.state {
+    let state_name = match &probe.state {
         PrState::Missing => "missing",
         PrState::Foreign => "foreign",
         PrState::Pending => "pending",
         PrState::Deferred { .. } => "deferred",
         PrState::Open { .. } => "open",
         PrState::Merged => "merged",
-        PrState::Closed => "closed",
+        PrState::Closed { .. } => "closed",
     };
     let mut out = json!({
         "number": number,
@@ -2742,7 +2743,7 @@ fn render_pr_status(
         "wait_exhausted": wait_exhausted,
     });
     let obj = out.as_object_mut().expect("object");
-    match probe.state {
+    match &probe.state {
         PrState::Open {
             mergeable,
             ci_green,
@@ -2758,7 +2759,7 @@ fn render_pr_status(
         } => {
             obj.insert("reset_epoch".into(), json!(reset_epoch));
             obj.insert("retry_after_secs".into(), json!(retry_after_secs));
-            let text = match (reset_epoch, retry_after_secs) {
+            let text = match (*reset_epoch, *retry_after_secs) {
                 (Some(epoch), _) => crate::gherr::format_reset(epoch, chrono::Utc::now()),
                 (None, Some(secs)) => format!(
                     "retry after {secs}s ({})",
