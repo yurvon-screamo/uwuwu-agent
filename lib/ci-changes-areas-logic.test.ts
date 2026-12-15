@@ -127,11 +127,14 @@ describe("ci.yml changes — логика областей исполняетс�
     expect(out).toEqual({ rust: "true", plugins: "false", stand: "false", scripts: "false", ui: "false", designsync: "false" })
   })
 
-  test("pull_request: доки-носители пинов prompt_carrier → rust=true", () => {
-    for (const path of ["agents/developer.md", "AGENTS.md", "TASK-TEMPLATE.md", "opencode.json"]) {
+  test("pull_request: доки-носители пинов prompt_carrier → rust=true; носители lib-contract → ещё plugins=true (#2641)", () => {
+    for (const path of ["agents/developer.md", "AGENTS.md", "TASK-TEMPLATE.md"]) {
       const out = runOne(path, "changed\n", "pull_request")
       expect(out.rust).toBe("true")
+      expect(out.plugins).toBe("true")
     }
+    const oc = runOne("opencode.json", "changed\n", "pull_request")
+    expect(oc.rust).toBe("true")
   })
 
   test("pull_request: skills/rules-qlty → rust=true и scripts=true", () => {
