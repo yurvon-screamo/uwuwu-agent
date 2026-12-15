@@ -15,6 +15,8 @@ mod common;
 mod references;
 #[path = "doc_contract/user_guide.rs"]
 mod user_guide;
+#[path = "doc_contract/user_guide_matrix.rs"]
+mod user_guide_matrix;
 use common::inventory_entries;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
