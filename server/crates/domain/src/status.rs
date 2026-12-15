@@ -155,29 +155,23 @@ impl Status {
         owner_answer: Option<&str>,
         prev: Option<Status>,
     ) -> bool {
-        if from == to {
-            return true;
-        }
         let yes = answered(owner_answer);
-        if to == Status::Deleted {
-            return Self::can_delete(from, yes);
+        if from == to {
+            true
+        } else if to == Status::Deleted {
+            Self::can_delete(from, yes)
+        } else if from == Status::NeedsAttention {
+            to == Status::UserReview
+                || (yes
+                    && match valid_prev(prev).filter(|p| Self::can_resume_after_answer(*p)) {
+                        Some(source) => to == source,
+                        None => Self::can_resume_after_answer(to),
+                    })
+        } else if Self::reason_required(from, to, prev) {
+            yes && Self::can_transition_with(from, to, direct, depth)
+        } else {
+            Self::can_transition_with(from, to, direct, depth)
         }
-        if from == Status::NeedsAttention {
-            if to == Status::UserReview {
-                return true;
-            }
-            if !yes {
-                return false;
-            }
-            return match valid_prev(prev).filter(|p| Self::can_resume_after_answer(*p)) {
-                Some(source) => to == source,
-                None => Self::can_resume_after_answer(to),
-            };
-        }
-        if Self::reason_required(from, to, prev) {
-            return yes && Self::can_transition_with(from, to, direct, depth);
-        }
-        Self::can_transition_with(from, to, direct, depth)
     }
 }
 
