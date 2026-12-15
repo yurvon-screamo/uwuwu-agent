@@ -1115,6 +1115,259 @@ fn size_limits_installer_fails_loudly_naming_both_paths_when_no_driver_executabl
     cleanup(fx);
 }
 
+/// Второй независимый репозиторий (bare-origin + клон) рядом с фикстурой:
+/// «чужой» проект для гарда reuse (#2636).
+fn second_repo(root: &Path, name: &str) -> (PathBuf, PathBuf) {
+    let bare = root.join(format!("{name}.git"));
+    git_out(
+        root,
+        &["init", "--bare", "-b", "master", bare.to_str().expect("utf8")],
+    );
+    let clone = root.join(name);
+    git_out(
+        root,
+        &[
+            "clone",
+            "-q",
+            bare.to_str().expect("utf8"),
+            clone.to_str().expect("utf8"),
+        ],
+    );
+    std::fs::write(clone.join("foreign-marker.txt"), "foreign repo\n").expect("маркер записан");
+    git_out(&clone, &["add", "foreign-marker.txt"]);
+    git_out(&clone, &["commit", "-q", "-m", "foreign marker"]);
+    git_out(&clone, &["push", "-q", "origin", "master"]);
+    git_out(&clone, &["fetch", "-q", "origin"]);
+    (bare, clone)
+}
+
+#[test]
+fn task_env_reuse_from_foreign_repo_refuses_without_touching_env() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // UC-2 (#2636): env поднят из A, повтор из чужого B — громкий отказ,
+    // обе стороны в stderr, env не тронут (HEAD, origin-реф, локальная правка).
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    let first = run_task_env(&env_root, &fx.carrier, "2636fx");
+    let stderr_first = String::from_utf8_lossy(&first.stderr);
+    assert!(first.status.success(), "первый вызов создал env: {stderr_first}");
+    let repo = env_root.join("2636fx").join("repo");
+    std::fs::write(repo.join("local-edit.txt"), "working state\n").expect("правка записана");
+    // Двигаем origin A отдельным клоном: если бы отказный вызов успел
+    // сделать fetch, origin-реф env пополз бы — страж Low 2 ревью плана.
+    let pusher = fx.root.join("pusher");
+    let bare_a = fx.root.join("origin.git");
+    git_out(
+        &fx.root,
+        &[
+            "clone",
+            "-q",
+            bare_a.to_str().expect("utf8"),
+            pusher.to_str().expect("utf8"),
+        ],
+    );
+    std::fs::write(pusher.join("pusher-marker.txt"), "pushed after env\n").expect("маркер");
+    git_out(&pusher, &["add", "pusher-marker.txt"]);
+    git_out(&pusher, &["commit", "-q", "-m", "pusher marker"]);
+    git_out(&pusher, &["push", "-q", "origin", "master"]);
+    let (head_before, _) = git_out(&repo, &["rev-parse", "HEAD"]);
+    let (origin_ref_before, _) = git_out(&repo, &["rev-parse", "origin/master"]);
+
+    let (bare_b, foreign) = second_repo(&fx.root, "foreign");
+    let out = run_task_env(&env_root, &foreign, "2636fx");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "reuse из чужого репозитория отказывает: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        !stdout.contains("env ready"),
+        "отказ не рапортует готовность: {stdout}"
+    );
+    for needle in [
+        bare_a.to_str().expect("utf8"),
+        bare_b.to_str().expect("utf8"),
+        fx.carrier.to_str().expect("utf8"),
+        foreign.to_str().expect("utf8"),
+    ] {
+        assert!(stderr.contains(needle), "stderr называет {needle}: {stderr}");
+    }
+    let (head_after, _) = git_out(&repo, &["rev-parse", "HEAD"]);
+    assert_eq!(head_after, head_before, "HEAD env не сдвинулся при отказе");
+    let (origin_ref_after, _) = git_out(&repo, &["rev-parse", "origin/master"]);
+    assert_eq!(
+        origin_ref_after, origin_ref_before,
+        "origin-реф env не тронут: fetch до гарда не дошёл"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("local-edit.txt")).expect("правка читается"),
+        "working state\n",
+        "локальная правка env цела при отказе"
+    );
+    cleanup(fx);
+}
+
+#[test]
+fn task_env_final_line_names_source_on_create_and_reuse() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // UC-1 (#2636): финальная строка называет путь чекаута-источника и origin —
+    // и при создании, и при reuse.
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    let bare = fx.root.join("origin.git");
+    for (label, out) in [
+        (
+            "создание",
+            run_task_env(&env_root, &fx.carrier, "2636fx"),
+        ),
+        (
+            "reuse",
+            run_task_env(&env_root, &fx.carrier, "2636fx"),
+        ),
+    ] {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{label}: скрипт зелёный: {stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains(fx.carrier.to_str().expect("utf8")),
+            "{label}: stdout называет путь чекаута-источника: {stdout}"
+        );
+        assert!(
+            stdout.contains(bare.to_str().expect("utf8")),
+            "{label}: stdout называет origin источника: {stdout}"
+        );
+    }
+    cleanup(fx);
+}
+
+#[test]
+fn task_env_reuse_from_non_git_cwd_refuses_naming_env_source() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // Случай 5 таблицы (#2636): reuse из cwd вне git — отказ, env-источник назван.
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    let first = run_task_env(&env_root, &fx.carrier, "2636fx");
+    let stderr_first = String::from_utf8_lossy(&first.stderr);
+    assert!(first.status.success(), "первый вызов создал env: {stderr_first}");
+
+    let out = run_task_env(&env_root, &fx.root, "2636fx");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "reuse из не-git cwd отказывает: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        stderr.contains(fx.carrier.to_str().expect("utf8")),
+        "stderr называет env-источник: {stderr}"
+    );
+    cleanup(fx);
+}
+
+#[test]
+fn task_env_reuse_refuses_when_both_repos_have_no_origin() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // Случай 6 таблицы (#2636, Low 2 ревью плана): оба репозитория без origin,
+    // клоны разные — доказать «тот же» нечем, отказ в безопасную сторону.
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    let repo = env_root.join("2636fx").join("repo");
+    std::fs::create_dir_all(repo.parent().expect("env-каталог")).expect("env-каталог создан");
+    let bare = fx.root.join("origin.git");
+    git_out(
+        &fx.root,
+        &[
+            "clone",
+            "-q",
+            bare.to_str().expect("utf8"),
+            repo.to_str().expect("utf8"),
+        ],
+    );
+    git_out(&repo, &["remote", "remove", "origin"]);
+    let (_, foreign) = second_repo(&fx.root, "foreign");
+    git_out(&foreign, &["remote", "remove", "origin"]);
+
+    let out = run_task_env(&env_root, &foreign, "2636fx");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "два без-origin клона — отказ, не «равны пустые origin»: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        stderr.contains(foreign.to_str().expect("utf8")),
+        "stderr называет cwd-сторону: {stderr}"
+    );
+    cleanup(fx);
+}
+
+#[test]
+fn task_env_userinfo_origin_masked_and_token_difference_passes() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // Случай 10 таблицы (#2636, Low 2): разные токены одного хоста/пути —
+    // проход reuse без ложного отказа; userinfo в stdout не появляется.
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    let repo = env_root.join("2636fx").join("repo");
+    std::fs::create_dir_all(repo.parent().expect("env-каталог")).expect("env-каталог создан");
+    let bare = fx.root.join("origin.git");
+    git_out(
+        &fx.root,
+        &[
+            "clone",
+            "-q",
+            bare.to_str().expect("utf8"),
+            repo.to_str().expect("utf8"),
+        ],
+    );
+    git_out(
+        &repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://token-one@127.0.0.1/owner/repo.git",
+        ],
+    );
+    git_out(
+        &fx.carrier,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://token-two@127.0.0.1/owner/repo.git",
+        ],
+    );
+
+    let out = run_task_env(&env_root, &fx.carrier, "2636fx");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "разные токены одного пути — reuse проходит: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        !stdout.contains("token-one") && !stdout.contains("token-two"),
+        "userinfo не печатается в stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("***@127.0.0.1"),
+        "origin в stdout маскирован: {stdout}"
+    );
+    cleanup(fx);
+}
+
 #[test]
 fn task_env_rejects_empty_row_loudly() {
     if skip_if_no_bash() {
