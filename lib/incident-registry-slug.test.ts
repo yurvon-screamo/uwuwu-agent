@@ -24,6 +24,7 @@ const FULL_SLUG = "Projects/uwuwu/Инцидент-реестр конвейер
 const BARE_SLUG = /(?<!Projects\/uwuwu\/)platform\/Инцидент-реестр конвейера/
 const BARE_SLUG_2 = /(?<!Projects\/)uwuwu\/Инцидент-реестр конвейера/
 const BARE_CANON = /(?<!Projects\/uwuwu\/)platform\/ops-mechanics/
+const BARE_CANON_2 = /(?<!Projects\/)uwuwu\/ops-mechanics/
 
 describe("dreamer.md — полный слаг реестра инцидентов (#1622)", () => {
   test("read-указатель несёт полный слаг", () => {
@@ -47,5 +48,6 @@ describe("dreamer.md — полный слаг канона ops-mechanics (uwuwu
 
   test("голого слага канона в методичке нет", () => {
     expect(dreamer).not.toMatch(BARE_CANON)
+    expect(dreamer).not.toMatch(BARE_CANON_2)
   })
 })
