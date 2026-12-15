@@ -417,6 +417,7 @@ impl QuestionsUseCase {
                     .is_some_and(|s| s.as_str() == req.session)
             })
             .map(|slot| slot.actor_kind());
+        let oauth = crate::comment_oauth_author();
         let posted = self
             .writer
             .comment_verified_stateful_channel(
@@ -426,6 +427,7 @@ impl QuestionsUseCase {
                 uwuwu_domain::CommentChannel::of_slot(role.slot()),
                 None,
                 asker_actor,
+                oauth.as_deref(),
             )
             .await;
         let (comment_id, stale) = match posted {
@@ -572,6 +574,7 @@ impl QuestionsUseCase {
         } else {
             None
         };
+        let oauth = crate::comment_oauth_author();
         let posted = self
             .writer
             .comment_verified_stateful_channel(
@@ -583,6 +586,7 @@ impl QuestionsUseCase {
                     .and_then(|r| uwuwu_domain::CommentChannel::of_slot(r.slot())),
                 None,
                 answer_actor,
+                oauth.as_deref(),
             )
             .await?;
         let (comment_id, stale) = (posted.0.node_id, posted.1);

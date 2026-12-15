@@ -88,28 +88,29 @@ async fn reject() -> impl IntoResponse {
 }
 
 /// OAuth-ветка гейта (#1814): вызывается только при включённом OAuth.
-async fn oauth_deny(gate: &OauthGate, token: &str) -> Option<Response> {
+/// Успех — снимок имени клиента для скоупа автора комментария (#2605).
+async fn oauth_author(gate: &OauthGate, token: &str) -> Result<String, Box<Response>> {
     let verdict = gate.authorize(token).await;
     tracing::debug!(
         event = "mcp.oauth",
         verdict = super::oauth::verdict_label(&verdict)
     );
     match verdict {
-        super::OauthVerdict::Authorized => None,
-        super::OauthVerdict::Unauthorized => Some(json_error_www_authenticate(
+        super::OauthVerdict::Authorized(name) => Ok(name),
+        super::OauthVerdict::Unauthorized => Err(Box::new(json_error_www_authenticate(
             None,
             -32000,
             "unauthorized",
             StatusCode::UNAUTHORIZED,
             &gate.unauthorized_header(),
-        )),
-        super::OauthVerdict::InsufficientScope => Some(json_error_www_authenticate(
+        ))),
+        super::OauthVerdict::InsufficientScope => Err(Box::new(json_error_www_authenticate(
             None,
             -32000,
             "insufficient_scope",
             StatusCode::FORBIDDEN,
             &gate.scope_header(),
-        )),
+        ))),
     }
 }
 
@@ -127,9 +128,10 @@ async fn handle(
     let Some(gate) = &state.oauth else {
         return json_error(None, -32000, "unauthorized");
     };
-    if let Some(deny) = oauth_deny(gate, token).await {
-        return deny;
-    }
+    let oauth_author = match oauth_author(gate, token).await {
+        Ok(name) => name,
+        Err(deny) => return *deny,
+    };
     let msg: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => return json_error(None, -32700, &format!("parse error: {e}")),
@@ -169,7 +171,14 @@ async fn handle(
         return json_ok(id, discover_result());
     }
     let modern = era == Era::Modern;
-    let result = dispatch(state.clone(), &msg, method, modern).await;
+    // #2605: снимок OAuth-клиента доступен только комментирующим
+    // путям внутри диспетча (таск-локал usecase), аргументами тула
+    // не задаётся.
+    let result = uwuwu_usecase::scoped_comment_oauth_author(
+        &oauth_author,
+        dispatch(state.clone(), &msg, method, modern),
+    )
+    .await;
     match result {
         Some(result) => json_ok(id, result),
         None if modern => json_error_status(
@@ -862,6 +871,105 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(body["result"]["resultType"].is_null(), "{body}");
+    }
+
+    /// #2605 UC-2: поименованный OAuth-клиент фиксируется автором
+    /// комментария (kind oauth + снимок имени в карточке), а роль
+    /// сессии сильнее клиента транспорта.
+    #[tokio::test]
+    async fn oauth_client_is_comment_author_over_the_wire() {
+        let (oauth_router, gate, _clock, _dir) = crate::api::oauth::support::stand().await;
+        let issued = crate::api::oauth::support::full_token(
+            &oauth_router,
+            "http://127.0.0.1:8099/cb",
+            Some("mcp:tools"),
+        )
+        .await;
+        gate.auth_server()
+            .store()
+            .patch_client(&issued.client_id, None, Some("Grok".to_string()), None)
+            .await
+            .expect("PATCH имени клиента")
+            .expect("клиент существует");
+        let (tools, _memory) = tool_hub(
+            Arc::new(StubWiki),
+            blob_usecase(),
+            Arc::new(StubCronState::default()),
+        );
+        let app = router(Arc::new(McpState {
+            tools: tools.clone(),
+            oauth: Some(gate),
+        }));
+        let token = issued.access;
+
+        async fn call(app: &Router, token: &str, name: &str, args: Value) -> String {
+            let (_, body) = crate::api::test_support::call_tool_wire(app, name, args, token).await;
+            let text = body["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            assert!(body["result"]["isError"] == json!(false), "{name}: {body}");
+            text
+        }
+
+        let created = call(
+            &app,
+            &token,
+            "task_create",
+            json!({ "title": "t: oauth author", "body": "## Постановка\n\nx.\n" }),
+        )
+        .await;
+        let number = receipt_number(&created);
+        call(
+            &app,
+            &token,
+            "task_comment",
+            json!({ "number": number, "text": "привет от внешнего агента" }),
+        )
+        .await;
+        let card = call(
+            &app,
+            &token,
+            "task_get",
+            json!({ "number": number, "comments_channel": "user" }),
+        )
+        .await;
+        assert!(
+            card.contains("actor: oauth/Grok"),
+            "OAuth-автор со снимком имени: {card}"
+        );
+
+        // Иерархия: сессия слота сильнее клиента того же транспорта.
+        let session = "ses_oauth_hierarchy2605";
+        call(
+            &app,
+            &token,
+            "task_claim",
+            json!({ "number": number, "session": session }),
+        )
+        .await;
+        call(
+            &app,
+            &token,
+            "task_comment",
+            json!({ "number": number, "text": "по сессии слота", "session": session }),
+        )
+        .await;
+        let card = call(
+            &app,
+            &token,
+            "task_get",
+            json!({ "number": number, "comments_channel": "dev" }),
+        )
+        .await;
+        assert!(
+            card.contains("actor: developer"),
+            "роль сессии побеждает OAuth-клиента: {card}"
+        );
+        assert!(
+            !card.contains("oauth/Grok"),
+            "общий клиент не схлопывает роль сессии: {card}"
+        );
     }
 
     /// #2318: статичный bearer мёртв — произвольный токен (не OAuth
