@@ -389,3 +389,31 @@ fn wasm_clock_gate_is_pinned() {
         "deny-атрибут wasm-часов потерян из начала lib.rs"
     );
 }
+
+/// Скоуп гейта точен (#2516, UC-1): ровно пять записей контракта —
+/// лишняя запись (например запрет законного `Duration`) молча
+/// сузила бы гейт сверх плана; конфиг в корне пакета применился бы
+/// и к нативному шагу с тестами (грабля foilcap #1929).
+#[test]
+fn wasm_clock_gate_scope_is_exact() {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let config = std::fs::read_to_string(manifest.join("clippy-wasm/clippy.toml"))
+        .expect("конфиг гейта читается из clippy-wasm");
+    let entries: Vec<&str> = config
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("path = \""))
+        .collect();
+    assert_eq!(
+        entries.len(),
+        5,
+        "скоуп гейта уехал от пяти записей контракта: {entries:?}"
+    );
+    assert!(
+        !entries.iter().any(|l| l.contains("\"std::time::Duration")),
+        "Duration попал под запрет — он законен на обоих таргетах: {entries:?}"
+    );
+    assert!(
+        !manifest.join("clippy.toml").exists(),
+        "clippy.toml в корне пакета применится к нативному шагу и тестам"
+    );
+}
