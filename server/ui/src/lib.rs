@@ -31,6 +31,7 @@ pub mod button;
 pub mod card;
 pub mod comments;
 pub mod connections_view;
+pub mod doc_browser;
 pub mod empty;
 pub mod fields;
 pub mod icons;

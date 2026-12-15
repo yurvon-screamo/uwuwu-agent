@@ -2,6 +2,7 @@
 //! справочника, список разделов и чтение статьи.
 
 use super::app::App;
+use crate::doc_browser::{DocBrowser, DocPane, PUBLIC_LIST};
 use crate::public::entry_matches;
 use crate::theme;
 use crate::widgets;
@@ -32,11 +33,10 @@ impl App {
                     }
                     let w = ui.available_width();
                     let h = ui.available_height();
-                    if stacked {
-                        self.public_stacked(ui, w, h);
-                    } else {
-                        self.public_columns(ui, w, h);
-                    }
+                    DocBrowser::new(PUBLIC_LIST).show(ui, stacked, w, h, |ui, pane| match pane {
+                        DocPane::List => self.public_list_pane(ui),
+                        DocPane::Read => self.public_reader(ui),
+                    });
                 }
             }
         });
@@ -60,54 +60,6 @@ impl App {
                 action: None,
                 eyebrow: None,
             },
-        );
-    }
-
-    /// Широкая раскладка макета: список 280px слева, чтение справа,
-    /// на всю высоту тела под шапкой страницы.
-    fn public_columns(&mut self, ui: &mut egui::Ui, w: f32, body_h: f32) {
-        let body_h = body_h.max(160.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(w, body_h),
-            egui::Layout::left_to_right(egui::Align::Min),
-            |ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(280.0, body_h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        crate::page::card_frame(theme::SURFACE_LOW)
-                            .show(ui, |ui| self.public_list_pane(ui))
-                    },
-                );
-                ui.add_space(theme::SPACE_16);
-                ui.allocate_ui_with_layout(
-                    egui::vec2((w - 296.0).max(160.0), body_h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        crate::page::card_frame(theme::SURFACE_LOW)
-                            .show(ui, |ui| self.public_reader(ui))
-                    },
-                );
-            },
-        );
-    }
-
-    /// Узкая ширина макета: список (треть высоты тела) и чтение стопкой.
-    fn public_stacked(&mut self, ui: &mut egui::Ui, w: f32, avail_h: f32) {
-        let list_h = (avail_h * 0.35).max(120.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(w, list_h),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| self.public_list_pane(ui))
-            },
-        );
-        ui.add_space(theme::SPACE_12);
-        let main_h = (avail_h - list_h - 12.0).max(120.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(w, main_h),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| self.public_reader(ui)),
         );
     }
 
