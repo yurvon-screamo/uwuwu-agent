@@ -365,6 +365,6 @@ mod tests {
         assert_eq!(comment_tab_kinds(&with_user), vec!["user", "dev"]);
         let without_user = vec![row("developer")];
         assert_eq!(comment_tab_kinds(&without_user), vec!["user", "dev"]);
-        assert!(comment_tab_kinds(&[]).iter().eq(vec!["user"].iter()));
+        assert!(comment_tab_kinds(&[]).iter().eq(["user"].iter()));
     }
 }

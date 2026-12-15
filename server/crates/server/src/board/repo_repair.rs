@@ -138,6 +138,10 @@ impl PostgresBoard {
         // Предохранитель Review (#2482): override судит тот же предикат,
         // что основной путь; выход — PR-ячейка или automerge off в PATCH.
         self.guard_review_entry(&tx, number, status).await?;
+        // Гард молчаливого Done (#2497): override в Done пустой pre-dev
+        // строки отказывается до UPDATE; выход — заполненный результат/
+        // PR-ячейка или кнопка «Закрыть» с причиной.
+        self.guard_silent_close(&tx, number, status).await?;
         tx.execute(
             "UPDATE tasks SET status = $1, prev_status = CASE WHEN $1 = 'Needs attention' THEN status WHEN status = 'Needs attention' THEN NULL ELSE prev_status END, closed_at = CASE WHEN $1 = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, updated_at = now() WHERE number = $2",
             &[&name, &(number as i64)],
