@@ -41,6 +41,37 @@ struct FakeBoard {
     carrier: std::sync::Mutex<Carrier>,
     phantom: bool,
     read_err: bool,
+    /// Close-путь (#2610): строка существует на доске (row_exists),
+    /// иначе close_impl её не находит вообще.
+    exists: bool,
+    /// Исход фейковой пробы доставки (#2610); None — проба не
+    /// подключена (delivery_probe отдаёт None, как memory-стенд).
+    probe_outcome: Option<crate::ports::BranchDelivery>,
+    /// Вызовы фейковой пробы (board, branch) — пины «проба не зовётся
+    /// на PR-форме/объяснённых путях» (#2610).
+    probe_calls: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+}
+
+/// Фейковая проба доставки доски (#2610): записывает вызов, отдаёт
+/// заготовленный исход.
+struct StubProbe {
+    outcome: crate::ports::BranchDelivery,
+    calls: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+}
+
+#[async_trait]
+impl crate::ports::BranchDeliveryProbe for StubProbe {
+    async fn probe(
+        &self,
+        board: &str,
+        branch: &str,
+    ) -> crate::ports::BranchDelivery {
+        self.calls
+            .lock()
+            .expect("stub probe calls")
+            .push((board.to_string(), branch.to_string()));
+        self.outcome.clone()
+    }
 }
 
 /// Носитель контрольного чтения фейка: мутации пишут, чтения отдают.
@@ -152,7 +183,19 @@ impl TaskBoardRepo for FakeBoard {
     }
 
     async fn row_exists(&self, _board: &str, _number: u64) -> UsecaseResult<bool> {
-        Ok(false)
+        Ok(self.exists)
+    }
+
+    fn delivery_probe(
+        &self,
+        _board: &str,
+    ) -> Option<Arc<dyn crate::ports::BranchDeliveryProbe>> {
+        self.probe_outcome.as_ref().map(|outcome| {
+            Arc::new(StubProbe {
+                outcome: outcome.clone(),
+                calls: self.probe_calls.clone(),
+            }) as Arc<dyn crate::ports::BranchDeliveryProbe>
+        })
     }
 
     async fn read_board(&self, _board: &str) -> UsecaseResult<Vec<Task>> {
@@ -2700,4 +2743,181 @@ async fn direct_flag_edit_opens_review_edge_with_new_flag() {
         )
         .await
         .expect("совместная правка флага и статуса судится по новому флагу");
+}
+
+// ===== Гейт доставки ветки (#2610, S2): красные пины основного пути =====
+
+/// Писатель с доской-фикстурой #2208: ветка work/task-2208, PR-ячейка —
+/// не-PR URL (ран дашборда), статус InProgress; проба — заготовленный
+/// исход. Возвращает писателя, доску (проверки/carrier) и журнал
+/// вызовов пробы.
+fn delivery_writer(
+    outcome: Option<crate::ports::BranchDelivery>,
+) -> (TaskWriteUseCase, Arc<FakeBoard>) {
+    let board = Arc::new(FakeBoard {
+        carrier: std::sync::Mutex::new(Carrier {
+            status: Status::InProgress,
+            branch: Some("work/task-2208".to_string()),
+            pr: Some("https://dash.example/run/42".to_string()),
+            ..Default::default()
+        }),
+        exists: true,
+        probe_outcome: outcome,
+        ..Default::default()
+    });
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: Arc::new(crate::pipeline::tick_tests::MemState::empty()),
+    };
+    (u, board)
+}
+
+fn undelivered() -> crate::ports::BranchDelivery {
+    crate::ports::BranchDelivery::Undelivered {
+        ahead: 1,
+        form: "remote".to_string(),
+        main: "master".to_string(),
+    }
+}
+
+/// #2610 UC-1 (фикстура постановки): строка с недоставленной веткой и
+/// не-PR ячейкой молча в Done не закрывается — отказ с маркером #2610,
+/// ahead-счётом и рецептом; статус цел до мутаций.
+#[tokio::test]
+async fn close_refuses_undelivered_branch_with_marker() {
+    let (u, board) = delivery_writer(Some(undelivered()));
+    let err = u
+        .close(2208, false)
+        .await
+        .expect_err("недоставленная ветка молча Done не закрывается");
+    let err = err.to_string();
+    assert!(err.contains("#2610"), "отказ назван маркером: {err}");
+    assert!(err.contains("work/task-2208"), "ветка названа: {err}");
+    assert!(err.contains("ahead=1"), "ahead-счёт назван: {err}");
+    assert_eq!(
+        board.carrier.lock().expect("carrier").status,
+        Status::InProgress,
+        "отказ до записи статуса"
+    );
+    assert_eq!(
+        *board.probe_calls.lock().expect("calls"),
+        vec![("Задачи uwuwu".to_string(), "work/task-2208".to_string())],
+        "проба ровно одна, с доской и веткой строки"
+    );
+}
+
+/// #2610: проба Unknown — fail-closed с названной причиной пробы.
+#[tokio::test]
+async fn close_unknown_probe_fails_closed_with_reason() {
+    let (u, board) = delivery_writer(Some(crate::ports::BranchDelivery::Unknown {
+        reason: "fetch".to_string(),
+    }));
+    let err = u
+        .close(2208, false)
+        .await
+        .expect_err("Unknown-проба — отказ (fail-closed)");
+    let err = err.to_string();
+    assert!(err.contains("#2610"), "отказ назван маркером: {err}");
+    assert!(err.contains("fetch"), "причина пробы названа: {err}");
+    assert_eq!(
+        board.carrier.lock().expect("carrier").status,
+        Status::InProgress,
+        "строка не закрыта"
+    );
+}
+
+/// #2610: проба не подключена к доске (None) — тот же Unknown
+/// fail-closed: тихим «доставлено» отсутствие проводки не маскируется.
+#[tokio::test]
+async fn close_without_probe_wiring_fails_closed() {
+    let (u, board) = delivery_writer(None);
+    let err = u
+        .close(2208, false)
+        .await
+        .expect_err("без пробы закрытие недоставленной ветки отказывается");
+    let err = err.to_string();
+    assert!(err.contains("#2610"), "отказ назван маркером: {err}");
+    assert_eq!(
+        board.carrier.lock().expect("carrier").status,
+        Status::InProgress,
+        "строка не закрыта"
+    );
+}
+
+/// #2610: ahead равен нулю — молчаливое закрытие проходит.
+#[tokio::test]
+async fn close_delivered_branch_passes() {
+    let (u, board) = delivery_writer(Some(crate::ports::BranchDelivery::Delivered));
+    u.close(2208, false).await.expect("доставленная ветка проходит");
+    assert_eq!(
+        board.carrier.lock().expect("carrier").status,
+        Status::Done,
+        "строка закрыта"
+    );
+}
+
+/// #2610: PR-форма ячейки проходит без пробы (обычный путь пробу не
+/// оплачивает никогда).
+#[tokio::test]
+async fn close_pull_form_passes_without_probe() {
+    let (u, board) = delivery_writer(Some(undelivered()));
+    board.carrier.lock().expect("carrier").pr =
+        Some("https://github.com/o/r/pull/12".to_string());
+    u.close(2208, false).await.expect("PR-форма проходит");
+    assert!(
+        board.probe_calls.lock().expect("calls").is_empty(),
+        "проба не звалась на PR-форме"
+    );
+}
+
+/// #2610: объяснённое закрытие проходит без пробы — причина и
+/// not_planned оба нарушают гейт легально (контракт #2497).
+#[tokio::test]
+async fn close_explained_passes_without_probe() {
+    let (u, board) = delivery_writer(Some(undelivered()));
+    u.close_with_reason(2208, false, Some("кодовой дельты нет, ветка мертва"))
+        .await
+        .expect("закрытие с причиной проходит");
+    assert!(
+        board.probe_calls.lock().expect("calls").is_empty(),
+        "проба не звалась на объяснённом пути"
+    );
+
+    let (u, board) = delivery_writer(Some(undelivered()));
+    u.close(2208, true)
+        .await
+        .expect("not_planned проходит");
+    assert!(
+        board.probe_calls.lock().expect("calls").is_empty(),
+        "проба не звалась на not_planned"
+    );
+}
+
+/// #2610: строки без ветки гейт не трогает (ветка ячейки — канон,
+/// вне env коммитов сервер не видит) — проба не звается.
+#[tokio::test]
+async fn close_without_branch_passes_without_probe() {
+    let (u, board) = delivery_writer(Some(undelivered()));
+    board.carrier.lock().expect("carrier").branch = None;
+    u.close(2208, false).await.expect("без ветки проходит");
+    assert!(
+        board.probe_calls.lock().expect("calls").is_empty(),
+        "проба не звалась без ветки"
+    );
+}
+
+/// #2610: повторное закрытие уже Done идемпотентно — гейт не судит,
+/// проба не звается.
+#[tokio::test]
+async fn close_already_done_is_idempotent_without_probe() {
+    let (u, board) = delivery_writer(Some(undelivered()));
+    board.carrier.lock().expect("carrier").status = Status::Done;
+    u.close(2208, false).await.expect("повторное Done проходит");
+    assert!(
+        board.probe_calls.lock().expect("calls").is_empty(),
+        "проба не звалась на уже Done"
+    );
 }
