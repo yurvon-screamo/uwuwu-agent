@@ -73,7 +73,7 @@ slugs — via `uwuwu_search`). Compare with the session and the git state:
 - **stale** — docs lie about topology, stack, commands, credentials → fix pointwise (`uwuwu_docs_write`
   full markdown; rich docs — append only);
 - **holes and tails** — an undocumented service/script/procedure → create or extend the doc;
-- **catalog row with the doc (uwuwu#2317)** — every `uwuwu_docs_write` that creates, renames or deletes a wiki doc does the domain-catalog row in the same pass (the catalog closest to the doc: the parent `*-индекс`, or the domain catalog for root docs); `docs_write` itself does not touch catalogs. After writing, re-read the catalog row and confirm the normalized link resolves (strip `<>`, cut the literal `#` fragment before percent-decoding, drop `.md`, resolve `./`/`../` from the catalog file; a literal `#` in a filename is encoded as `%23`). No row — the doc is invisible from the catalogs;
+- **no wiki catalogs (uwuwu#2600)** — the domain catalogs (`*-индекс` / `Experience/_index`) were deleted by the owner's order of 2026-12-15; a doc needs no catalog row: agents find docs by search and `docs_ls`, humans by the UI sidebar. Do not recreate catalogs;
 - **behavior check against the Design Spec** (if the spec exists): a behavior justified by a requirement
   absent from the spec — check the task body first — requirement records there are TO-BE by design and are not a defect; no record anywhere (spec or body) → the final line «поведение без записи: <что/где> — флаг владельцу»; a withdrawn/suspended requirement with live behavior → «задача на снос». The canon — `platform/ops-mechanics` (Design Spec);
 - **requirement records transfer (the owner's rule: the analyst formulates US/UC/NFT records in the task body, the dreamer transfers them to the wiki)**. Six contracts, one pass:
@@ -104,7 +104,7 @@ JST only with the `JST` mark. A close article exists —
 extend it (a live read + `uwuwu_docs_write` pointwise — rich docs append only); none — create one
 in a suitable Experience subfolder (see the subfolder composition via
 `uwuwu_docs_ls`; do not create a new topic folder
-unless needed). A newly created article gets its domain-catalog row in the same pass (section 4, «catalog row with the doc»). Trivia and noise — do not record.
+unless needed). A newly created article needs no catalog row — the wiki catalogs were deleted 2026-12-15 (uwuwu#2600). Trivia and noise — do not record.
 
 **Facts**: a dated observation («наблюдал X <дата>»), not an eternal verdict — dates age the record.
 Decision attribution — a quote (date + wording), not a bare ADR/PR number: a number is not proof.
@@ -208,7 +208,7 @@ why they are invisible in the body).
 did → what was expected (instruction, canon, owner quote) → what came out → the cause (execution miss
 or a defect of the instruction/mechanics). For a task with a UI delta, find decisions nobody made explicitly (custom mechanisms, manual geometry). If there is no ADR or record, flag it to the owner.
 
-**The registry** — the Experience article «Инцидент-реестр конвейера» (the slug `Experience/platform/Инцидент-реестр конвейера`; if the read did not match — find it via `uwuwu_search "Инцидент-реестр"`): a flat dated log, one record = one incident instance.
+**The registry** — the project article «Инцидент-реестр конвейера» (the slug `Projects/uwuwu/Инцидент-реестр конвейера`; if the read did not match — find it via `uwuwu_search "Инцидент-реестр"`): a flat dated log, one record = one incident instance.
 
 ```
 - YYYY-MM-DD · <метка> · <rowId> «тайтл» · ожидалось X / вышло Y / причина Z · исход: разовый | повтор задачи <id> | задача <id>
@@ -218,7 +218,7 @@ The label — a short canonical wording of the cause («агент не дожд
 врущему контексту»); live labels — the registry header's «Метки:» line. Before writing, find and reuse
 a live label verbatim (the duplicate search matches by label); a new label only if none fits — append
 it to the «Метки:» line (`uwuwu_docs_write`: re-read, fix the line, write in full; the record itself —
-`uwuwu_docs_append` of one line). No doc — create one (`uwuwu_docs_write` with the slug `Experience/platform/Инцидент-реестр конвейера`;
+`uwuwu_docs_append` of one line). No doc — create one (`uwuwu_docs_write` with the slug `Projects/uwuwu/Инцидент-реестр конвейера`;
 the header and record format — as here). No duplicate of your own past analysis: search by rowId —
 past-round verdicts of a reopened task are already analyzed (the dedup boundary — in the prompt).
 

@@ -18,7 +18,7 @@ fn secret_field(ui: &mut egui::Ui, label: &str, value: &str, value_color: egui::
     widgets::field_label(ui, label);
     ui.add_space(4.0);
     egui::Frame::new()
-        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+        .fill(crate::theme::SURFACE_LOW)
         .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
         .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::symmetric(10, 8))
@@ -270,7 +270,7 @@ impl App {
     /// квадрате и «+ Новый клиент» внутри карточки.
     fn connections_empty(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
             .inner_margin(egui::Margin::same(24))
@@ -278,7 +278,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.vertical_centered(|ui| {
                     egui::Frame::new()
-                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                        .fill(theme::SURFACE_HIGH)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
                         .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                         .inner_margin(egui::Margin::same(8))
@@ -317,7 +317,7 @@ impl App {
     fn connection_row(&mut self, ui: &mut egui::Ui, c: &ConnectionRow) -> ConnAction {
         let mut action = ConnAction::None;
         let frame = egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::symmetric(16, 10))
@@ -359,7 +359,7 @@ impl App {
                             // Чип client_id с копированием (S8), тонкая
                             // плашка эталона (#2551 S6).
                             egui::Frame::new()
-                                .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                                .fill(theme::SURFACE_HIGH)
                                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
                                 .corner_radius(egui::CornerRadius::same(3))
                                 .inner_margin(egui::Margin::symmetric(8, 1))
@@ -487,7 +487,7 @@ impl App {
                 // приглушённо справа (justify-between эталона).
                 field(ui, "Доступ", |ui, lab| {
                     egui::Frame::new()
-                        .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                        .fill(crate::theme::SURFACE_LOW)
                         .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
                         .corner_radius(egui::CornerRadius::same(3))
                         .inner_margin(egui::Margin::symmetric(10, 8))
@@ -585,10 +585,10 @@ impl App {
                 // текст переносится (раньше одна строка распирала
                 // окно шире запрошенного и шапка обрывалась).
                 egui::Frame::new()
-                    .fill(crate::theme::alpha(crate::theme::AMBER, 26))
+                    .fill(crate::theme::alpha(crate::theme::AMBER, 64))
                     .stroke(egui::Stroke::new(
                         1.0,
-                        crate::theme::alpha(crate::theme::AMBER, 170),
+                        crate::theme::alpha(crate::theme::AMBER, 190),
                     ))
                     .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::same(12))
@@ -668,7 +668,7 @@ impl App {
                 // Плашка клиента на всю ширину одной строкой (#2531 S8):
                 // имя слева, client_id справа моноширинно.
                 egui::Frame::new()
-                    .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                    .fill(crate::theme::SURFACE_LOW)
                     .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::symmetric(12, 10))

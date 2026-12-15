@@ -266,7 +266,7 @@
         if (trimmed.startsWith('```')) {
           const lines = trimmed.split('\n');
           const code = lines.slice(1, lines[lines.length - 1] === '```' ? -1 : undefined).join('\n');
-          return `<pre class="p-3.5 bg-surface-container-lowest border border-outline-variant font-label text-label-md text-on-surface overflow-x-auto rounded"><code>${escapeHtml(code)}</code></pre>`;
+          return `<pre class="p-3.5 bg-surface-container-lowest font-label text-label-md text-on-surface overflow-x-auto rounded"><code>${escapeHtml(code)}</code></pre>`;
         }
         if (trimmed.split('\n').every(l => l.trim().startsWith('- '))) {
           const items = trimmed.split('\n').map(l => `<li>${escapeHtml(l.trim().slice(2))}</li>`).join('');
@@ -524,7 +524,7 @@
       if (images.length > 0) {
         html += '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">';
         html += images.map(({ att, idx }) => `
-          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden rounded">
+          <div class="bg-surface-container-lowest overflow-hidden rounded">
             <button type="button" onclick="openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')" class="block w-full text-left cursor-zoom-in focus:outline-none rounded">
               <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-full h-40 object-cover block">
             </button>
@@ -542,7 +542,7 @@
       if (files.length > 0) {
         html += '<div class="flex flex-col gap-1.5">';
         html += files.map(({ att, idx }) => `
-          <div class="bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between gap-3 rounded">
+          <div class="bg-surface-container-low/80 px-3 py-2 flex items-center justify-between gap-3 rounded">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">description</span>
               <span class="font-label text-label-sm text-on-surface truncate">${escapeHtml(att.name)}</span>

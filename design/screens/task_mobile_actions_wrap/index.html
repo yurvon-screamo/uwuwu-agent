@@ -40,8 +40,6 @@
       <span class="h-4 w-px bg-outline-variant shrink-0"></span>
       <span class="font-label text-xs sm:text-sm text-primary font-medium shrink-0">#1831</span>
     </div>
-    <nav id="task-header-tabs" class="order-3 xl:order-2 w-full xl:w-auto flex items-center gap-1 overflow-x-auto pb-0.5 xl:pb-0" role="tablist" aria-label="Разделы задачи"></nav>
-    <div id="task-actions-bar" class="order-2 xl:order-3 flex flex-wrap items-center gap-2"></div>
   </div>
 </header><main class="w-full min-h-screen pt-[88px] sm:relative z-10"><div class="flex flex-col w-full">
 <div class="max-w-5xl w-full mx-auto px-6 py-8">
@@ -56,17 +54,11 @@
       <div id="task-main-col" class="lg:col-span-7 flex flex-col w-full min-w-0 h-full">
         <!-- Комментарии / Вкладка -->
   <section class="bg-surface-container/80 backdrop-blur-md border border-outline-variant p-5 flex flex-col justify-between gap-4 w-full h-full rounded">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-2">
-        <h2 id="comments-section-title" class="font-headline text-headline-md text-on-surface font-medium">Ответы владельцу</h2>
-        <span id="comments-total-count" class="px-2 py-0.5 bg-surface-container-high border border-outline-variant text-on-surface-variant font-label text-label-sm rounded">11</span>
-      </div>
-      <span class="font-label text-label-sm text-on-surface-variant">по времени</span>
-    </div>
+    <div id="comment-tabs" class="flex flex-wrap items-center gap-1 pb-3 border-b border-outline-variant" role="tablist" aria-label="Вкладки комментариев"></div>
 
-    <div id="comments-list" class="flex flex-col gap-2.5"></div>
+    <div id="comments-list" class="flex flex-col divide-y divide-outline-variant/50"></div>
 
-    <form id="comment-form" onsubmit="submitComment(event)" class="bg-surface-container border border-outline-variant p-4 flex flex-col gap-3 rounded">
+    <form id="comment-form" onsubmit="submitComment(event)" class="pt-4 border-t border-outline-variant flex flex-col gap-3">
       <textarea id="comment-input" rows="3" placeholder="Написать комментарий..." onkeydown="handleCommentKeydown(event)" class="w-full px-3 py-2.5 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors resize-none rounded"></textarea>
       <div id="comment-pending-attachments" class="hidden flex-wrap gap-2"></div>
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -125,6 +117,7 @@
           <span class="text-xs font-medium text-on-surface">Обычная</span>
         </div>
       </div>
+      <div id="task-actions-bar" class="mt-auto pt-3 border-t border-outline-variant flex flex-wrap items-center gap-2"></div>
     </div>
       </aside>
     </div>
@@ -152,6 +145,7 @@
         </div>
         <div id="summary-attachments" class="pt-2 border-t border-outline-variant/70 flex flex-col gap-2.5 rounded"></div>
       </div>
+    </div>
     <section class="bg-surface-container border border-outline-variant p-5 flex flex-col gap-4 w-full rounded">
       <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-outline-variant">
         <h2 class="font-label text-label-md text-secondary tracking-wider uppercase">Постановка</h2>
@@ -174,7 +168,7 @@
           <li>При любом подвисании внешнего эндпоинта однопоточный <code class="font-label text-label-md text-on-surface bg-surface-container-low px-1 py-0.5 border border-outline-variant rounded">tick_loop</code> блокируется и останавливает обработку всей очереди задач.</li>
         </ul>
       </div>
-      <div class="bg-surface-container-lowest border border-outline-variant p-4 font-label text-label-md overflow-x-auto rounded">
+      <div class="bg-surface-container-lowest p-4 font-label text-label-md overflow-x-auto rounded">
         <div class="text-outline mb-1"># config/gates.toml</div>
         <div class="text-error">- gate_http_timeout_secs = 20000  # ~5.5 часов</div>
         <div class="text-success">+ gate_http_timeout_secs = 20     # 20 секунд</div>
@@ -190,7 +184,6 @@
       <div id="spec-attachments" class="pt-3 border-t border-outline-variant/70 flex flex-col gap-2.5 rounded"></div>
       </div>
     </section>
-  </div>
   </div>
 </div>
 </div>
@@ -334,7 +327,7 @@
 
     const COMMENT_TABS = [
       { id: 'user', label: 'Ответ владельцу' },
-      { id: 'design', label: 'Системный дизайн' },
+      { id: 'design', label: 'Проектирование' },
       { id: 'dev', label: 'Разработка' },
       { id: 'testing', label: 'Тестирование' },
       { id: 'analytics', label: 'Аналитика' }
@@ -452,15 +445,6 @@
       const mainColEl = document.getElementById('task-main-col');
       const titleEl = document.getElementById('comments-section-title');
 
-      const isMain = activeCommentTab === 'user';
-      if (overviewEl) overviewEl.classList.toggle('hidden', !isMain);
-      if (specWrapEl) specWrapEl.classList.toggle('hidden', !isMain);
-      if (asideEl) asideEl.classList.toggle('hidden', !isMain);
-      if (mainColEl) {
-        mainColEl.classList.toggle('lg:col-span-7', isMain);
-        mainColEl.classList.toggle('lg:col-span-12', !isMain);
-      }
-
       const activeTabObj = COMMENT_TABS.find(t => t.id === activeCommentTab) || COMMENT_TABS[0];
       const filtered = COMMENTS.filter(c => c.tab === activeCommentTab);
       if (titleEl) {
@@ -472,10 +456,8 @@
         tabsEl.innerHTML = COMMENT_TABS.map(tab => {
           const count = COMMENTS.filter(c => c.tab === tab.id).length;
           const isActive = tab.id === activeCommentTab;
-          const label = tab.id === 'user' ? 'Главная' : tab.label;
-          const badge = tab.id === 'user'
-            ? ''
-            : `<span class="font-label text-[10px] px-1.5 py-0.5 bg-surface-container-low border border-outline-variant text-outline rounded">${count}</span>`;
+          const label = tab.label;
+          const badge = `<span class="font-label text-[10px] px-1.5 py-0.5 bg-surface-container-low border border-outline-variant text-outline rounded">${count}</span>`;
           return `
             <button
               type="button"
@@ -497,7 +479,7 @@
       if (!listEl) return;
       if (filtered.length === 0) {
         listEl.innerHTML = `
-          <div class="bg-surface-container border border-outline-variant p-6 text-center text-body-sm text-outline rounded">
+          <div class="py-6 text-center text-body-sm text-outline">
             В этой вкладке пока нет комментариев
           </div>
         `;
@@ -505,14 +487,14 @@
       }
 
       listEl.innerHTML = filtered.map(c => `
-        <div class="bg-surface-container border border-outline-variant p-4 flex items-start gap-3 rounded">
+        <div class="py-3.5 first:pt-1 last:pb-1 flex items-start gap-3">
           <div title="${c.role}" class="w-7 h-7 rounded border flex items-center justify-center shrink-0 mt-0.5 ${c.badgeClass}">
             <span class="material-symbols-outlined text-[16px]">${c.icon}</span>
           </div>
           <div class="flex-1 min-w-0">
             <div class="flex items-center justify-between gap-2 mb-1">
               <span class="font-label text-label-sm text-on-surface font-medium">${c.role}</span>
-              <span class="font-label text-label-sm text-outline">${c.time}</span>
+              <span class="font-label text-label-sm text-on-surface-variant">${c.time}</span>
             </div>
             <p class="font-body text-body-md text-on-surface">${c.html}</p>
             ${renderAttachmentList(c.attachments || [], false)}
@@ -617,7 +599,7 @@
       if (images.length > 0) {
         html += `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">`;
         html += images.map(({ att, idx }) => `
-          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden group rounded">
+          <div class="bg-surface-container-lowest overflow-hidden group rounded">
             <button type="button" onclick="openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')" class="block w-full text-left cursor-zoom-in focus:outline-none rounded">
               <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-full h-40 object-cover block">
             </button>
@@ -635,7 +617,7 @@
       if (files.length > 0) {
         html += `<div class="flex flex-col gap-1.5">`;
         html += files.map(({ att, idx }) => `
-          <div class="bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between gap-3 rounded">
+          <div class="bg-surface-container-low/80 px-3 py-2 flex items-center justify-between gap-3 rounded">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">description</span>
               <span class="font-label text-label-sm text-on-surface truncate">${escapeHtml(att.name)}</span>
