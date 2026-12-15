@@ -861,8 +861,9 @@ pub fn tool_descriptors() -> Value {
              (integer 0..=300, default 0 = snapshot): re-probe within \
              the budget; deferred with reset beyond the budget returns \
              immediately without wait_exhausted. Probes sit behind a \
-             60s server cache and the shared quota defer gate, so \
-             re-asking is cheap and quota-aware",
+             per-state server cache (pending 5s, terminal 60s) and the \
+             shared quota defer gate, so re-asking is cheap and \
+             quota-aware",
             object(json!({
                 "number": integer("task number (row-id)"),
                 "project": string("project; default uwuwu"),
