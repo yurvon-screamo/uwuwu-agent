@@ -6,8 +6,8 @@
 //! идемпотентный ретрай).
 
 use crate::gitea::{
-    classify_merge, classify_pr, merge_body, merge_request_parts, parse_gitea_pr_url, pr_head_sha,
-    pr_probe_parts, GiteaPrGateway,
+    classify_combined_status, classify_merge, classify_pr, merge_body, merge_request_parts,
+    parse_gitea_pr_url, pr_head_sha, pr_probe_parts, refine_ci, CombinedCi, GiteaPrGateway,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -74,15 +74,17 @@ fn classifies_pr_body() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: false,
             base_fresh: true
         },
-        "#1848 (решение 3): required-чеки держит форж — фабрика CI не читает, зелёный"
+        "#1848 (решение 3): required-чеки держит форж — фабрика CI не читает; #2619: зелёный не верифицирован, проводной ci_green его не отдаст"
     );
     assert_eq!(
         classify_pr(&json!({ "state": "open", "mergeable": false })),
         PrState::Open {
             mergeable: false,
             ci_green: true,
+            ci_verified: false,
             base_fresh: true
         }
     );
@@ -96,6 +98,114 @@ fn classifies_pr_body() {
         PrState::Pending,
         "mergeable отсутствует — pending, не ложный конфликт"
     );
+}
+
+/// #2619: combined status головы — единственный источник верифицированного
+/// CI-вердикта Gitea-плеча; форма — как у живого PR #180/#182 foilcap
+/// (все проверки pending «Waiting to run», ни одной successful).
+#[test]
+fn classifies_combined_status_matrix() {
+    let statuses = |states: &[&str]| {
+        json!({
+            "state": "ignored-агрегат",
+            "statuses": states.iter().map(|s| json!({ "state": s, "context": "ci" })).collect::<Vec<_>>()
+        })
+    };
+    // живой pending-кейс PR #180/#182: ни одного successful
+    assert_eq!(
+        classify_combined_status(&statuses(&["pending", "pending"])),
+        CombinedCi::PendingChecks
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["success", "pending"])),
+        CombinedCi::PendingChecks
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["success", "success"])),
+        CombinedCi::Green
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["success", "warning"])),
+        CombinedCi::Green
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["success", "failure"])),
+        CombinedCi::Red
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["error"])),
+        CombinedCi::Red
+    );
+    // неизвестный вокбуляр состояния — fail-closed в pending, не зелёный
+    assert_eq!(
+        classify_combined_status(&statuses(&["weird_future_state"])),
+        CombinedCi::PendingChecks
+    );
+    // регистр не важен
+    assert_eq!(
+        classify_combined_status(&statuses(&["Pending"])),
+        CombinedCi::PendingChecks
+    );
+    // статусов нет / поле отсутствует — Unknown (конвенция ADR-112)
+    assert_eq!(
+        classify_combined_status(&statuses(&[])),
+        CombinedCi::Unknown
+    );
+    assert_eq!(
+        classify_combined_status(&json!({ "state": "success" })),
+        CombinedCi::Unknown
+    );
+    assert_eq!(classify_combined_status(&json!({})), CombinedCi::Unknown);
+}
+
+#[test]
+fn refine_ci_matrix() {
+    let forge_held = PrState::Open {
+        mergeable: true,
+        ci_green: true,
+        ci_verified: false,
+        base_fresh: true,
+    };
+    // pending-чеки — Pending, не Open с ложным зелёным и не bounce-красный
+    assert_eq!(
+        refine_ci(forge_held, CombinedCi::PendingChecks),
+        PrState::Pending
+    );
+    assert_eq!(
+        refine_ci(forge_held, CombinedCi::Green),
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: true,
+            base_fresh: true,
+        }
+    );
+    assert_eq!(
+        refine_ci(forge_held, CombinedCi::Red),
+        PrState::Open {
+            mergeable: true,
+            ci_green: false,
+            ci_verified: true,
+            base_fresh: true,
+        }
+    );
+    // Unknown сохраняет конвенцию ADR-112 как есть
+    assert_eq!(refine_ci(forge_held, CombinedCi::Unknown), forge_held);
+    // конфликт приоритетнее: mergeable=false refine не трогает
+    let conflict = PrState::Open {
+        mergeable: false,
+        ci_green: true,
+        ci_verified: false,
+        base_fresh: true,
+    };
+    assert_eq!(refine_ci(conflict, CombinedCi::PendingChecks), conflict);
+    assert_eq!(refine_ci(conflict, CombinedCi::Red), conflict);
+    // не-Open вердикты проходят как есть
+    assert_eq!(
+        refine_ci(PrState::Pending, CombinedCi::Green),
+        PrState::Pending
+    );
+    assert_eq!(refine_ci(PrState::Merged, CombinedCi::Red), PrState::Merged);
 }
 
 #[test]
@@ -283,10 +393,17 @@ async fn live_probe_real_gitea_pr_is_not_missing() {
         "живой PR не Missing/Foreign, факт: {state:?}"
     );
     println!("live probe PR #74 вердикт: {state:?}");
-    if let PrState::Open { ci_green, .. } = &state {
+    if let PrState::Open {
+        ci_green,
+        ci_verified,
+        ..
+    } = &state
+    {
+        // #2619: проводной зелёный возможен только верифицированный;
+        // forge-held Open (ci_verified=false) — конвенция #1848, не успех
         assert!(
-            ci_green,
-            "#1848 (решение 3): форж гейтит сам, фабрика CI не читает"
+            !*ci_green || *ci_verified,
+            "#1848/#2619: непроверенный зелёный в Open недопустим"
         );
     }
 }

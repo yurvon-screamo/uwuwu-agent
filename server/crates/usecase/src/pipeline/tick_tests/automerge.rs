@@ -302,6 +302,7 @@ async fn automerge_green_open_without_url_bounces_defensively() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -344,6 +345,7 @@ async fn automerge_merge_failure_bounces_with_counter() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -382,6 +384,7 @@ impl PrGateway for RaceProbe {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                ci_verified: true,
                 base_fresh: true,
             }
         } else {
@@ -561,6 +564,7 @@ async fn automerge_red_ci_bounces_to_in_progress() {
         PrState::Open {
             mergeable: true,
             ci_green: false,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -592,6 +596,7 @@ async fn automerge_green_merges_row_stays_review() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -625,6 +630,7 @@ async fn automerge_stale_base_bounces_without_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: false,
         },
     );
@@ -666,6 +672,7 @@ async fn automerge_fills_empty_pr_cell_from_probe_before_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -701,6 +708,7 @@ async fn automerge_repairs_stale_pr_cell_from_probe() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -734,6 +742,7 @@ async fn automerge_cell_fill_failure_bounces_without_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -764,6 +773,7 @@ async fn automerge_conflict_bounces_to_in_progress() {
         PrState::Open {
             mergeable: false,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );

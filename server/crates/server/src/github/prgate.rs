@@ -184,6 +184,7 @@ fn compose_pr_state(
         return PrState::Open {
             mergeable: false,
             ci_green: verdict.unwrap_or(false),
+            ci_verified: verdict.is_some(),
             base_fresh,
         };
     }
@@ -191,6 +192,7 @@ fn compose_pr_state(
         Some(false) => PrState::Open {
             mergeable: true,
             ci_green: false,
+            ci_verified: true,
             base_fresh,
         },
         // Текстовый мерж подтверждён GitHub против текущего конца базы —
@@ -198,18 +200,21 @@ fn compose_pr_state(
         Some(true) if merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
         // GitHub держит PR, а анализ уже упал: ждать нечего — красный.
         Some(true) if analysis_failed && !merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: false,
+            ci_verified: true,
             base_fresh: true,
         },
         // Strict-база ушла: потребитель скажет «обнови ветку» по свежести.
         Some(true) if merge_state == "behind" => PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: false,
         },
         _ => PrState::Pending,

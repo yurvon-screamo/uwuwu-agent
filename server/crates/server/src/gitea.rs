@@ -32,12 +32,15 @@ pub(crate) fn parse_gitea_pr_url(url: &str) -> Option<(String, String, String, u
     Some((host.to_string(), owner, repo, number))
 }
 
-/// Тело GET /repos/{o}/{r}/pulls/{n} → вердикт. ci_green=true — не
-/// «репо без PR-CI» (после срез 1 #1848 у tool-project PR-CI есть), а решение
-/// 3 владельца (#1848): required-чеки держит сам форж — branch protection
-/// плюс нативный авто-мерж; фабрика CI не читает и не ждёт (поллинг
-/// запрещён). merged → Merged; closed → Closed; mergeable отсутствует
-/// или null (инстанс ещё считает) → Pending — симметрия GitHub #1232.
+/// Тело GET /repos/{o}/{r}/pulls/{n} → вердикт. ci_green=true без
+/// ci_verified — не «зелёный CI» (#2619), а решение 3 владельца
+/// (#1848): required-чеки держит сам форж — branch protection плюс
+/// нативный авто-мерж; фабрика CI не читает и не ждёт (поллинг
+/// запрещён). Проводной вердикт pr_status читает только
+/// верифицированный зелёный (ci_verified); прочитанный combined
+/// status головы уточняет вердикт в probe (refine_ci). merged →
+/// Merged; closed → Closed; mergeable отсутствует или null (инстанс
+/// ещё считает) → Pending — симметрия GitHub #1232.
 /// SHA головы PR-ветки из тела ответа (#2526): чистый классификатор
 /// рядом с `classify_pr`; пустой/отсутствующий sha — None.
 pub(crate) fn pr_head_sha(body: &Value) -> Option<String> {
@@ -66,6 +69,7 @@ pub(crate) fn classify_pr(body: &Value) -> PrState {
     PrState::Open {
         mergeable,
         ci_green: true,
+        ci_verified: false,
         // Конвенция ADR-112: вендорная проба свежести живёт в адаптере;
         // у Gitea её нет, true — НЕ доказательство. Required-чеки держит
         // форж (#1848), а актуальность базы branch protection гарантирует
@@ -73,6 +77,78 @@ pub(crate) fn classify_pr(body: &Value) -> PrState {
         // подтверждён: токен из GITEA_TOKENS без admin-прав, true-wash
         // фабрикой не управляется; остаток класса #2189 записан в тело задачи
         base_fresh: true,
+    }
+}
+
+/// Вердикт combined status головы PR (#2619): читается из
+/// GET /repos/{o}/{r}/commits/{sha}/status (statuses[].state).
+/// Unknown — статусов нет или тело не читается: прежняя конвенция
+/// ADR-112 (форж держит required сам). Неизвестная строка состояния
+/// — fail-closed в PendingChecks: зелёным чужой вокбуляр не называем.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CombinedCi {
+    Green,
+    Red,
+    PendingChecks,
+    Unknown,
+}
+
+pub(crate) fn classify_combined_status(body: &Value) -> CombinedCi {
+    let Some(statuses) = body["statuses"].as_array() else {
+        return CombinedCi::Unknown;
+    };
+    if statuses.is_empty() {
+        return CombinedCi::Unknown;
+    }
+    let mut pending = false;
+    for status in statuses {
+        match status["state"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("success") | Some("warning") | Some("skipped") | Some("neutral") => {}
+            Some("failure") | Some("error") => return CombinedCi::Red,
+            _ => pending = true,
+        }
+    }
+    if pending {
+        CombinedCi::PendingChecks
+    } else {
+        CombinedCi::Green
+    }
+}
+
+/// Уточнение Open-вердикта прочитанным combined status (#2619):
+/// Green/Red помечают вердикт верифицированным, PendingChecks
+/// уводит пробу в Pending (паритет GitHub: pending — не bounce),
+/// Unknown оставляет конвенцию ADR-112. Конфликт (mergeable=false)
+/// не трогаем — bounce «PR conflicts» приоритетнее ожидания чеков;
+/// не-Open вердикты проходят как есть.
+pub(crate) fn refine_ci(state: PrState, verdict: CombinedCi) -> PrState {
+    let PrState::Open {
+        mergeable: true,
+        base_fresh,
+        ..
+    } = state
+    else {
+        return state;
+    };
+    match verdict {
+        CombinedCi::Green => PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: true,
+            base_fresh,
+        },
+        CombinedCi::Red => PrState::Open {
+            mergeable: true,
+            ci_green: false,
+            ci_verified: true,
+            base_fresh,
+        },
+        CombinedCi::PendingChecks => PrState::Pending,
+        CombinedCi::Unknown => state,
     }
 }
 
@@ -217,6 +293,39 @@ impl PrGateway for GiteaPrGateway {
             200..=299 => match body {
                 Some(body) => {
                     let (state, head_sha) = pr_probe_parts(&body);
+                    // #2619: кандидат в Open с головой — дочитай combined
+                    // status этой головы; не-2xx/не-JSON — Unknown
+                    // (конвенция ADR-112), транспорт — Err из get().
+                    let state = match (&state, &head_sha) {
+                        (
+                            PrState::Open {
+                                mergeable: true, ..
+                            },
+                            Some(sha),
+                        ) => {
+                            let (st_status, st_body) = self
+                                .get(
+                                    &host,
+                                    token,
+                                    &format!("/repos/{owner}/{repo}/commits/{sha}/status"),
+                                )
+                                .await?;
+                            let verdict = match (st_status, st_body.as_ref()) {
+                                (200..=299, Some(b)) => classify_combined_status(b),
+                                _ => {
+                                    tracing::warn!(
+                                        event = "gitea.combined_unreadable",
+                                        host = %host,
+                                        number,
+                                        "combined status головы не прочитан — конвенция ADR-112"
+                                    );
+                                    CombinedCi::Unknown
+                                }
+                            };
+                            refine_ci(state, verdict)
+                        }
+                        _ => state,
+                    };
                     Ok(PrProbe {
                         state,
                         url,
