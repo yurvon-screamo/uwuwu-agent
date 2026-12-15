@@ -39,6 +39,13 @@ pub struct SecretConfirmReceipt {
     pub size: usize,
 }
 
+/// Исход захвата резерва: обычный отказ либо истёкший резерв,
+/// которому confirm обязан удалить временный объект до отказа.
+pub(crate) enum ClaimRefusal {
+    Refused(UsecaseError),
+    Expired(Box<SecretReservation>),
+}
+
 impl crate::SecretsUseCase {
     /// Стадия загрузки композиционного корня (#2621): тот же
     /// blob-носитель, что у вложений. Без неё reserve/confirm
@@ -139,5 +146,37 @@ impl crate::SecretsUseCase {
                 "временный объект секрета не удалён"
             );
         }
+    }
+    /// Захват резерва под confirm: совпадение по проекту/ключу —
+    /// предварительное условие без сжигания; истёкший резерв
+    /// удаляется и отказывается громко; валидный — изымается из
+    /// карты (одноразовость против конкурентных confirm).
+    pub(crate) fn claim_reservation(
+        &self,
+        project: &str,
+        key: &SecretKey,
+        id: &str,
+    ) -> Result<SecretReservation, ClaimRefusal> {
+        let mut map = self.reservations().lock().expect("reservations lock");
+        let Some(found) = map.get(id) else {
+            return Err(ClaimRefusal::Refused(UsecaseError::SecretIo(format!(
+                "secret upload reservation {id} not found: unknown, already \
+                 consumed or expired — reserve again with secret_put without value"
+            ))));
+        };
+        if found.project != project || found.key != *key {
+            return Err(ClaimRefusal::Refused(UsecaseError::SecretIo(format!(
+                "secret upload reservation {id} was issued for \
+                 secret:{}:{} — confirm refused, nothing was stored",
+                found.project,
+                found.key.as_str()
+            ))));
+        }
+        let reservation = found.clone();
+        map.remove(id);
+        if Instant::now() >= reservation.expires_at {
+            return Err(ClaimRefusal::Expired(Box::new(reservation)));
+        }
+        Ok(reservation)
     }
 }

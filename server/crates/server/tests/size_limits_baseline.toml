@@ -17,7 +17,7 @@
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
 "server/crates/server/src/api/public_docs_tests.rs" = 270
 "server/crates/server/src/api/questions_tests.rs" = 511
-"server/crates/server/src/api/secrets_tests.rs" = 703
+"server/crates/server/src/api/secrets_tests.rs" = 940
 "server/crates/server/src/api/test_support.rs" = 1039
 "server/crates/server/src/api/tools.rs" = 3529
 "server/crates/server/src/api/tools_pins_tests.rs" = 4619

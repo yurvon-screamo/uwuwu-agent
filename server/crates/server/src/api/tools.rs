@@ -763,7 +763,7 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "secret_put",
-            "Returns a string: receipt with the secret reference (secret:<project>:<key>); created/overwritten, never the value.              Project bucket (redb, #1892): project required, no default — omitted refused, never routed to a default bucket.              Key: 1-128 chars, no / : space ` | #. File mode (#2621): omit value to reserve — receipt carries reservation id and a              presigned PUT URL (short TTL); PUT the file bytes with curl from the shell (value never enters the model context),              then secret_confirm with id, project and key",
+            "Returns a string: receipt with the secret reference (secret:<project>:<key>); created/overwritten, never the value. Project bucket (redb, #1892): project required, no default — omitted refused, never routed to a default bucket. Key: 1-128 chars, no / : space ` | #. File mode (#2621): omit value to reserve — receipt carries reservation id and a presigned PUT URL (short TTL); PUT the file bytes with curl from the shell (value never enters the model context), then secret_confirm with id, project and key",
             object(json!({
                 "project": string("project name (required, no default)"),
                 "key": string("secret key (1-128 chars, no / : space ` | #)"),
@@ -773,7 +773,7 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "secret_confirm",
-            "Returns a string: receipt with secret reference and stored size in bytes, never the value. Confirms a reserved secret              upload (#2621) after PUT to the presigned URL: server checks reservation (id/project/key/TTL, one-time) and object              (present, non-empty, within [blob] max_bytes, UTF-8), stores it and deletes the staged object. Project required, no default",
+            "Returns a string: receipt with secret reference and stored size in bytes, never the value. Confirms a reserved secret upload (#2621) after PUT to the presigned URL: server checks reservation (id/project/key/TTL, one-time) and object (present, non-empty, within [blob] max_bytes, UTF-8), stores it and deletes the staged object. Project required, no default",
             object(json!({
                 "id": string("reservation id from the secret_put reserve receipt"),
                 "project": string("project name (required, no default); must match the reservation"),

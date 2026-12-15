@@ -701,3 +701,240 @@ async fn secret_file_mode_oversize_refused_and_staged_deleted() {
         .expect("список после отказа");
     assert_eq!(list, "no secrets in project origa");
 }
+
+/// Транзиентный отказ записи в носитель секретов (#2621, ревью раунд 2):
+/// первый `put` падает, дальше делегирует памяти.
+struct FlakyPutStore {
+    inner: uwuwu_usecase::MemSecretStore,
+    fail_first: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::SecretStore for FlakyPutStore {
+    async fn put(
+        &self,
+        project: &str,
+        key: &uwuwu_domain::SecretKey,
+        value: &uwuwu_domain::SecretValue,
+    ) -> uwuwu_usecase::UsecaseResult<bool> {
+        if self
+            .fail_first
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(uwuwu_usecase::UsecaseError::SecretIo(
+                "transient put failure".into(),
+            ));
+        }
+        self.inner.put(project, key, value).await
+    }
+    async fn get(
+        &self,
+        project: &str,
+        key: &uwuwu_domain::SecretKey,
+    ) -> uwuwu_usecase::UsecaseResult<Option<uwuwu_domain::SecretValue>> {
+        self.inner.get(project, key).await
+    }
+    async fn delete(
+        &self,
+        project: &str,
+        key: &uwuwu_domain::SecretKey,
+    ) -> uwuwu_usecase::UsecaseResult<bool> {
+        self.inner.delete(project, key).await
+    }
+    async fn list_keys(
+        &self,
+        project: &str,
+    ) -> uwuwu_usecase::UsecaseResult<Vec<uwuwu_domain::SecretKey>> {
+        self.inner.list_keys(project).await
+    }
+    async fn list_entries(
+        &self,
+        project: &str,
+    ) -> uwuwu_usecase::UsecaseResult<Vec<uwuwu_domain::SecretEntry>> {
+        self.inner.list_entries(project).await
+    }
+    async fn put_entry(
+        &self,
+        project: &str,
+        key: &uwuwu_domain::SecretKey,
+        value: Option<&uwuwu_domain::SecretValue>,
+        description: Option<&str>,
+    ) -> uwuwu_usecase::UsecaseResult<(bool, Option<String>)> {
+        self.inner.put_entry(project, key, value, description).await
+    }
+    async fn values_snapshot(
+        &self,
+    ) -> uwuwu_usecase::UsecaseResult<Vec<uwuwu_domain::SecretValue>> {
+        self.inner.values_snapshot().await
+    }
+}
+
+/// Транзиентный отказ чтения стадии: первый `head` падает, дальше делегирует.
+struct FlakyHeadStore {
+    inner: HttpBlobStore,
+    fail_first: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::BlobStore for FlakyHeadStore {
+    async fn put(
+        &self,
+        key: &uwuwu_domain::BlobKey,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> uwuwu_usecase::UsecaseResult<()> {
+        self.inner.put(key, content_type, bytes).await
+    }
+    async fn get(&self, key: &uwuwu_domain::BlobKey) -> uwuwu_usecase::UsecaseResult<Vec<u8>> {
+        self.inner.get(key).await
+    }
+    async fn head(&self, key: &uwuwu_domain::BlobKey) -> uwuwu_usecase::UsecaseResult<Option<u64>> {
+        if self
+            .fail_first
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(uwuwu_usecase::UsecaseError::Blob(
+                "transient head failure".into(),
+            ));
+        }
+        self.inner.head(key).await
+    }
+    async fn delete(&self, key: &uwuwu_domain::BlobKey) -> uwuwu_usecase::UsecaseResult<()> {
+        self.inner.delete(key).await
+    }
+    fn presign_get_url(&self, key: &uwuwu_domain::BlobKey) -> String {
+        self.inner.presign_get_url(key)
+    }
+    fn presign_put_url(&self, key: &uwuwu_domain::BlobKey, content_type: &str) -> String {
+        self.inner.presign_put_url(key, content_type)
+    }
+}
+
+/// #2621 ревью раунд 2 (Common): транзиентный отказ записи в redb после
+/// claim не сиротит staged-объект и не сжигает резерв — повторный
+/// confirm проходит, объект удалён после успешной записи.
+#[tokio::test]
+async fn secret_file_mode_transient_store_write_returns_reservation() {
+    let fake = BlobHttpFake::start().await;
+    let objects = fake.objects.clone();
+    let store = Arc::new(HttpBlobStore { fake });
+    let secrets = Arc::new(uwuwu_usecase::SecretsUseCase::ready(
+        Arc::new(FlakyPutStore {
+            inner: uwuwu_usecase::MemSecretStore::default(),
+            fail_first: std::sync::atomic::AtomicBool::new(true),
+        }),
+        vec!["origa".to_string()],
+    ));
+    secrets.attach_blob_store(store, blob_limits());
+    let tools = hub_with_secrets(secrets);
+    let value = "транзиент-секрет-2621";
+    let receipt = call(
+        &tools,
+        "secret_put",
+        json!({ "project": "origa", "key": "api_token" }),
+    )
+    .await
+    .expect("reserve");
+    let (id, put_url, content_type) = parse_reserve(&receipt);
+    agent_put(&put_url, &content_type, value.as_bytes()).await;
+
+    let err = call(
+        &tools,
+        "secret_confirm",
+        json!({ "id": id, "project": "origa", "key": "api_token" }),
+    )
+    .await
+    .expect_err("транзиентный отказ записи обязан отказать confirm");
+    assert!(err.contains("transient put failure"), "{err}");
+    assert_eq!(
+        objects.lock().expect("lock").len(),
+        1,
+        "staged-объект обязан остаться под повторный confirm"
+    );
+    let not_yet = call(
+        &tools,
+        "secret_get",
+        json!({ "project": "origa", "key": "api_token" }),
+    )
+    .await
+    .expect_err("значение не записано при транзиентном отказе");
+    assert!(not_yet.contains("не найден"), "{not_yet}");
+
+    let done = call(
+        &tools,
+        "secret_confirm",
+        json!({ "id": id, "project": "origa", "key": "api_token" }),
+    )
+    .await
+    .expect("повторный confirm после транзиентного отказа проходит");
+    assert!(
+        done.contains("secret created: secret:origa:api_token"),
+        "{done}"
+    );
+    assert!(
+        objects.lock().expect("lock").is_empty(),
+        "staged-объект удалён после успеха"
+    );
+}
+
+/// #2621 ревью раунд 2 (Common): транзиентный отказ head стадии после
+/// claim не сиротит объект и не сжигает резерв.
+#[tokio::test]
+async fn secret_file_mode_transient_head_returns_reservation() {
+    let fake = BlobHttpFake::start().await;
+    let objects = fake.objects.clone();
+    let store = Arc::new(FlakyHeadStore {
+        inner: HttpBlobStore { fake },
+        fail_first: std::sync::atomic::AtomicBool::new(true),
+    });
+    let secrets = Arc::new(uwuwu_usecase::SecretsUseCase::ready(
+        Arc::new(uwuwu_usecase::MemSecretStore::default()),
+        vec!["origa".to_string()],
+    ));
+    secrets.attach_blob_store(store, blob_limits());
+    let tools = hub_with_secrets(secrets);
+    let value = "head-секрет-2621";
+    let receipt = call(
+        &tools,
+        "secret_put",
+        json!({ "project": "origa", "key": "api_token" }),
+    )
+    .await
+    .expect("reserve");
+    let (id, put_url, content_type) = parse_reserve(&receipt);
+    agent_put(&put_url, &content_type, value.as_bytes()).await;
+
+    let err = call(
+        &tools,
+        "secret_confirm",
+        json!({ "id": id, "project": "origa", "key": "api_token" }),
+    )
+    .await
+    .expect_err("транзиентный отказ head обязан отказать confirm");
+    assert!(err.contains("transient head failure"), "{err}");
+    assert_eq!(
+        objects.lock().expect("lock").len(),
+        1,
+        "staged-объект обязан остаться под повторный confirm"
+    );
+
+    call(
+        &tools,
+        "secret_confirm",
+        json!({ "id": id, "project": "origa", "key": "api_token" }),
+    )
+    .await
+    .expect("повторный confirm после транзиентного head проходит");
+    assert!(
+        objects.lock().expect("lock").is_empty(),
+        "staged-объект удалён после успеха"
+    );
+    let got = call(
+        &tools,
+        "secret_get",
+        json!({ "project": "origa", "key": "api_token" }),
+    )
+    .await
+    .expect("чтение после confirm");
+    assert_eq!(got, value);
+}
