@@ -268,7 +268,7 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
         match parse_verdict(&text, &row) {
             Some(Verdict::Swept) => {
                 gone.mark_gone(board_name, t.number(), t.closed_at());
-                ctx.residue.clear(board_name, t.number(), t.closed_at());
+                ctx.residue.clear_row(board_name, t.number());
                 out.swept += 1;
                 tracing::info!(
                     event = "env.swept",
@@ -279,7 +279,7 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
             }
             Some(Verdict::Untracked) => {
                 gone.mark_gone(board_name, t.number(), t.closed_at());
-                ctx.residue.clear(board_name, t.number(), t.closed_at());
+                ctx.residue.clear_row(board_name, t.number());
                 out.untracked += 1;
                 tracing::info!(
                     event = "env.untracked_swept",
@@ -338,7 +338,7 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
             }
             Some(Verdict::Absent) => {
                 gone.mark_gone(board_name, t.number(), t.closed_at());
-                ctx.residue.clear(board_name, t.number(), t.closed_at());
+                ctx.residue.clear_row(board_name, t.number());
                 out.absent += 1;
                 tracing::info!(
                     event = "env.absent",

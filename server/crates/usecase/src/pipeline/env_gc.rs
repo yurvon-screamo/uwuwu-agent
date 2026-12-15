@@ -344,7 +344,7 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
     }
     // Снапшот остатков — после сбора вердиктов: потребитель счётчика
     // (#2359 срез 2) видит активные эпизоды без чтения warn-строк.
-    let (residue_keys, residue_repeats) = ctx.residue.snapshot();
+    let (residue_keys, residue_repeats) = ctx.residue.snapshot(ctx.board_name);
     out.residue = residue_keys;
     out.residue_repeats = residue_repeats;
     tracing::info!(

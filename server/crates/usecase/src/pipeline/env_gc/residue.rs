@@ -100,19 +100,30 @@ impl EnvGcResidue {
         }
     }
 
-    /// Снятие остатка: env снесён или отсутствует — эпизод закрыт.
-    pub fn clear(&self, board: &str, number: u64, closed_at: Option<u64>) {
-        let Some(key) = ResidueKey::new(board, number, closed_at) else {
-            return;
-        };
-        self.rows.lock().expect("env-gc residue lock").remove(&key);
+    /// Снятие остатков строки по всем жизням (board, number): env
+    /// снесён или отсутствует — эпизоды закрыты, включая ключи
+    /// прежних закрытий, пережившие reopen (review #2359: иначе
+    /// residue монотонно завышен внутри жизни процесса).
+    pub fn clear_row(&self, board: &str, number: u64) {
+        let mut rows = self.rows.lock().expect("env-gc residue lock");
+        rows.retain(|key, _| !(key.board == board && key.number == number));
     }
 
-    /// Сводка для completed-события прохода: (активных ключей,
-    /// суммарные repeats по ним).
-    pub fn snapshot(&self) -> (usize, u64) {
+    /// Сводка для completed-события прохода по доске: (активных
+    /// ключей этой доски, суммарные repeats по ним). completed —
+    /// событие конкретной доски; глобальный счётчик чужих досок
+    /// сюда не несём (review #2359).
+    pub fn snapshot(&self, board: &str) -> (usize, u64) {
         let rows = self.rows.lock().expect("env-gc residue lock");
-        (rows.len(), rows.values().map(|e| e.repeats).sum::<u64>())
+        let mine: Vec<&ResidueEntry> = rows
+            .iter()
+            .filter(|(key, _)| key.board == board)
+            .map(|(_, entry)| entry)
+            .collect();
+        (
+            mine.len(),
+            mine.iter().map(|entry| entry.repeats).sum::<u64>(),
+        )
     }
 }
 
@@ -126,26 +137,28 @@ mod tests {
         assert!(residue.record("b", 7, Some(100), ResidueVerdict::Dirty));
         assert!(!residue.record("b", 7, Some(100), ResidueVerdict::Dirty));
         assert!(!residue.record("b", 7, Some(100), ResidueVerdict::NoRepo));
-        assert_eq!(residue.snapshot(), (1, 2));
+        assert_eq!(residue.snapshot("b"), (1, 2));
+        assert_eq!(residue.snapshot("other"), (0, 0));
     }
 
     #[test]
-    fn closed_at_separates_lives_and_clear_forgets() {
+    fn closed_at_separates_lives_and_clear_row_forgets_all() {
         let residue = EnvGcResidue::default();
         assert!(residue.record("b", 7, Some(100), ResidueVerdict::Dirty));
         // Reopen + новое закрытие — другой ключ, эпизод новый.
         assert!(residue.record("b", 7, Some(200), ResidueVerdict::Dirty));
-        residue.clear("b", 7, Some(100));
-        assert_eq!(residue.snapshot(), (1, 0));
-        residue.clear("b", 7, Some(200));
-        assert_eq!(residue.snapshot(), (0, 0));
+        assert!(residue.record("other", 7, Some(100), ResidueVerdict::Dirty));
+        residue.clear_row("b", 7);
+        // Обе жизни доски b сняты; чужая доска не задета.
+        assert_eq!(residue.snapshot("b"), (0, 0));
+        assert_eq!(residue.snapshot("other"), (1, 0));
     }
 
     #[test]
     fn no_closed_at_no_episode() {
         let residue = EnvGcResidue::default();
         assert!(!residue.record("b", 7, None, ResidueVerdict::Foreign));
-        assert_eq!(residue.snapshot(), (0, 0));
+        assert_eq!(residue.snapshot("b"), (0, 0));
         assert_eq!(ResidueVerdict::Foreign.name(), "FOREIGN");
     }
 }
