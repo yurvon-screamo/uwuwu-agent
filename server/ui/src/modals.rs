@@ -482,6 +482,13 @@ impl App {
         };
         let attach_busy = self.reason_modal.attach.is_busy();
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Reason);
+        // Классы карточки для фильтра пикера (#2608): снимок до модалки.
+        let (picker_direct, picker_depth) = self
+            .card
+            .as_ref()
+            .filter(|c| c.number == self.reason_modal.number)
+            .map(|c| (c.direct, c.depth.clone()))
+            .unwrap_or((false, String::from("full")));
         let outcome = widgets::modal_window(
             ctx,
             title,
@@ -489,7 +496,12 @@ impl App {
             560.0,
             |ui, _out| {
                 if self.reason_modal.action == "status:" {
-                    Self::reason_picker(ui, &mut self.reason_modal.target);
+                    Self::reason_picker(
+                        ui,
+                        &mut self.reason_modal.target,
+                        picker_direct,
+                        &picker_depth,
+                    );
                 }
                 if delete {
                     let card_title = self.card.as_ref().map(|c| c.title.clone());
@@ -577,19 +589,20 @@ impl App {
     /// внутри модалки, а не девяти кнопок в шапке. Ассоциированная
     /// функция с полевым аргументом: тело модалки держит заимствование
     /// `reason_modal.open`, и метод `&mut self` там недоступен.
-    fn reason_picker(ui: &mut egui::Ui, target: &mut String) {
+    fn reason_picker(ui: &mut egui::Ui, target: &mut String, direct: bool, depth: &str) {
         // Компактный dropdown стадии-источника (S7 #2508) вместо
         // списка из девяти радиокнопок. Кастомный попап, а не
         // ComboBox: egui ComboBox в egui_kittest не открывается
         // (прецедент попапа переключателя проектов, #2416).
         field(ui, "Стадия-источник", |ui, lab| {
-            let opts: Vec<(&'static str, &'static str)> = crate::card::resume_targets()
-                .iter()
-                .map(|to| {
-                    let name = crate::card::status_name(*to);
-                    (name, crate::app_board::status_label(name))
-                })
-                .collect();
+            let opts: Vec<(&'static str, &'static str)> =
+                crate::card::resume_targets_for(direct, depth)
+                    .iter()
+                    .map(|to| {
+                        let name = crate::card::status_name(*to);
+                        (name, crate::app_board::status_label(name))
+                    })
+                    .collect();
             let selected = opts
                 .iter()
                 .find(|(v, _)| *v == target.as_str())

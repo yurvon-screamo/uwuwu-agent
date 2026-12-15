@@ -820,11 +820,31 @@ pub(crate) fn status_name(s: uwuwu_domain::Status) -> &'static str {
 }
 
 /// Все resume-стадии из Needs attention (#2409): список выбора в
-/// модалке причины для легаси-строк без prev_status.
-pub(crate) fn resume_targets() -> Vec<uwuwu_domain::Status> {
-    uwuwu_domain::Status::ALL
+/// модалке причины для легаси-строк без prev_status. Фильтр —
+/// доменный судья перехода с ответом по классам карточки (#2608):
+/// Design/ReviewPlan прямой/быстрой строке пикер не предлагает.
+pub(crate) fn resume_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> {
+    resume_targets_for(card.direct, &card.depth)
+}
+
+/// Варианты пикера по классам строки (direct, глубина строкой) —
+/// точка входа модалки, где полной карточки под рукой нет.
+pub(crate) fn resume_targets_for(direct: bool, depth_name: &str) -> Vec<uwuwu_domain::Status> {
+    use uwuwu_domain::Status as S;
+    let depth = uwuwu_domain::Depth::from_name(depth_name).unwrap_or(uwuwu_domain::Depth::Full);
+    S::ALL
         .into_iter()
-        .filter(|s| uwuwu_domain::Status::can_resume_after_answer(*s))
+        .filter(|s| {
+            S::can_resume_after_answer(*s)
+                && S::can_transition_with_answer(
+                    S::NeedsAttention,
+                    *s,
+                    direct,
+                    depth,
+                    Some("ответ"),
+                    None,
+                )
+        })
         .collect()
 }
 
@@ -884,7 +904,7 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
 
 #[cfg(test)]
 mod tests {
-    use super::{pr_link_label, prev_of, transition_targets};
+    use super::{pr_link_label, prev_of, resume_targets, transition_targets};
     use uwuwu_domain::{Depth, PrimaryAction, Status};
 
     fn card(
@@ -933,6 +953,21 @@ mod tests {
         let prev_status = prev_of(card);
         let primary = Status::primary_action(from, direct, depth, prev_status);
         let targets: Vec<Status> = if from == Status::NeedsAttention && prev_status.is_none() {
+            // Пикер модалки: каждый вариант обязан пропускаться
+            // доменным судьёй с ответом (#2608 ревью, четвёртый путь).
+            for to in resume_targets(card) {
+                assert!(
+                    Status::can_transition_with_answer(
+                        from,
+                        to,
+                        direct,
+                        depth,
+                        Some("ответ"),
+                        prev_status
+                    ),
+                    "пикер предлагает запрещённую стадию: to={to:?} direct={direct} depth={depth_name}"
+                );
+            }
             Vec::new()
         } else {
             transition_targets(card)
