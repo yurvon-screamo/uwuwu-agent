@@ -823,10 +823,6 @@ pub(crate) fn status_name(s: uwuwu_domain::Status) -> &'static str {
 /// модалке причины для легаси-строк без prev_status. Фильтр —
 /// доменный судья перехода с ответом по классам карточки (#2608):
 /// Design/ReviewPlan прямой/быстрой строке пикер не предлагает.
-pub(crate) fn resume_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> {
-    resume_targets_for(card.direct, &card.depth)
-}
-
 /// Варианты пикера по классам строки (direct, глубина строкой) —
 /// точка входа модалки, где полной карточки под рукой нет.
 pub(crate) fn resume_targets_for(direct: bool, depth_name: &str) -> Vec<uwuwu_domain::Status> {
@@ -904,7 +900,7 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
 
 #[cfg(test)]
 mod tests {
-    use super::{pr_link_label, prev_of, resume_targets, transition_targets};
+    use super::{pr_link_label, prev_of, resume_targets_for, transition_targets};
     use uwuwu_domain::{Depth, PrimaryAction, Status};
 
     fn card(
@@ -955,7 +951,7 @@ mod tests {
         let targets: Vec<Status> = if from == Status::NeedsAttention && prev_status.is_none() {
             // Пикер модалки: каждый вариант обязан пропускаться
             // доменным судьёй с ответом (#2608 ревью, четвёртый путь).
-            for to in resume_targets(card) {
+            for to in resume_targets_for(card.direct, &card.depth) {
                 assert!(
                     Status::can_transition_with_answer(
                         from,
