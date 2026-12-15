@@ -38,6 +38,8 @@ pub mod runtime_values;
 #[cfg(test)]
 mod runtime_values_tests;
 pub mod secrets;
+mod secrets_upload;
+mod secrets_upload_confirm;
 #[cfg(any(test, feature = "test-support"))]
 pub use mem_secret_store::MemSecretStore;
 pub use runtime_values::RuntimeValues;
@@ -108,6 +110,7 @@ pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use secrets::{redact_values, SecretStore, SecretsUseCase};
+pub use secrets_upload::{SecretConfirmReceipt, SecretReserveReceipt};
 pub use spawn_models::SpawnModels;
 pub use tasks::questions::{
     AnswerRequest, AskRequest, QuestionRecord, QuestionStateWire, QuestionsUseCase,

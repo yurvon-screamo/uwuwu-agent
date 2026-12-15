@@ -17,10 +17,10 @@
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
 "server/crates/server/src/api/public_docs_tests.rs" = 270
 "server/crates/server/src/api/questions_tests.rs" = 511
-"server/crates/server/src/api/secrets_tests.rs" = 387
+"server/crates/server/src/api/secrets_tests.rs" = 940
 "server/crates/server/src/api/test_support.rs" = 1039
-"server/crates/server/src/api/tools.rs" = 3613
-"server/crates/server/src/api/tools_pins_tests.rs" = 4898
+"server/crates/server/src/api/tools.rs" = 3677
+"server/crates/server/src/api/tools_pins_tests.rs" = 4899
 "server/crates/server/src/api/tools_tests.rs" = 6788
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
@@ -52,7 +52,7 @@
 "server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 674
 "server/crates/server/src/github/prgate_tests.rs" = 821
-"server/crates/server/src/main.rs" = 1768
+"server/crates/server/src/main.rs" = 1777
 "server/crates/server/src/mockhub.rs" = 2346
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
@@ -161,7 +161,7 @@
 "server/crates/usecase/src/router.rs" = 660
 "server/crates/usecase/src/router_tests.rs" = 949
 "server/crates/usecase/src/runtime_values_tests.rs" = 248
-"server/crates/usecase/src/secrets.rs" = 377
+"server/crates/usecase/src/secrets.rs" = 384
 "server/crates/usecase/src/spawn_model_tests.rs" = 593
 "server/crates/usecase/src/spawn_models.rs" = 238
 "server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 466
@@ -193,7 +193,7 @@ lines = 104
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 634
+lines = 637
 
 [[functions]]
 file = "server/crates/server/src/board/fields_store.rs"
@@ -217,7 +217,7 @@ lines = 255
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 357
+lines = 360
 
 [[functions]]
 file = "server/crates/server/src/main.rs"

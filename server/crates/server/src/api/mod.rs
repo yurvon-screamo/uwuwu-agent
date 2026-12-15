@@ -47,6 +47,15 @@ mod collision_tests;
 mod questions_tests;
 
 #[cfg(test)]
+mod secrets_file_mode_get_tests;
+
+#[cfg(test)]
+mod secrets_file_mode_tests;
+
+#[cfg(test)]
+mod secrets_file_mode_transient_tests;
+
+#[cfg(test)]
 mod secrets_tests;
 
 #[cfg(test)]

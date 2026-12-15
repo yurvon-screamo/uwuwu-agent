@@ -4030,6 +4030,7 @@ fn return_form_every_descriptor_declares_form() {
         ("attachment_confirm", "Returns a string:"),
         ("attachment_get", "Returns a string:"),
         ("secret_put", "Returns a string:"),
+        ("secret_confirm", "Returns a string:"),
         ("secret_get", "Returns a string:"),
         ("secret_delete", "Returns a string:"),
         ("secret_list", "Returns a string:"),
