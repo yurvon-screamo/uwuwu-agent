@@ -5,10 +5,12 @@
 //! только `get` вызывающему (MCP-слой); `values_snapshot` — для контура
 //! редакции `session_export`. Тексты ошибок несут project/key, не значение.
 
+use crate::blobs::{BlobLimits, BlobStore};
 use crate::error::{UsecaseError, UsecaseResult};
+use crate::secrets_upload::SecretReservation;
 use async_trait::async_trait;
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use uwuwu_domain::{SecretEntry, SecretKey, SecretValue};
 
 /// Носитель секретов: одна таблица `secrets_<project>` на проект.
@@ -52,34 +54,39 @@ enum SecretsBackend {
 pub struct SecretsUseCase {
     backend: SecretsBackend,
     projects: HashSet<String>,
+    /// Временная стадия файлового режима (#2621): blob-носитель для
+    /// presigned PUT; ставится композиционным корнем после сборки.
+    pub(crate) upload: Mutex<Option<(Arc<dyn BlobStore>, BlobLimits)>>,
+    /// Живые резервы файлового режима по id: одноразовые, с TTL.
+    pub(crate) reservations: Mutex<HashMap<String, SecretReservation>>,
 }
 
 impl SecretsUseCase {
     pub fn ready(store: Arc<dyn SecretStore>, projects: Vec<String>) -> Self {
-        Self {
-            backend: SecretsBackend::Ready(store),
-            projects: projects.into_iter().collect(),
-        }
+        Self::assemble(SecretsBackend::Ready(store), projects)
     }
 
     /// Секции `[secrets]` в конфиге нет — тулы отказывают громко.
     pub fn missing(projects: Vec<String>) -> Self {
-        Self {
-            backend: SecretsBackend::Missing,
-            projects: projects.into_iter().collect(),
-        }
+        Self::assemble(SecretsBackend::Missing, projects)
     }
 
     /// Файл хранилища не открылся: сервер стартует, тулы отказывают,
     /// файл не перезаписывается (гард единственной копии, план #1892 §1).
     pub fn broken(reason: String, projects: Vec<String>) -> Self {
+        Self::assemble(SecretsBackend::Broken(reason), projects)
+    }
+
+    fn assemble(backend: SecretsBackend, projects: Vec<String>) -> Self {
         Self {
-            backend: SecretsBackend::Broken(reason),
+            backend,
             projects: projects.into_iter().collect(),
+            upload: Mutex::new(None),
+            reservations: Mutex::new(HashMap::new()),
         }
     }
 
-    fn store(&self) -> UsecaseResult<&Arc<dyn SecretStore>> {
+    pub(crate) fn store(&self) -> UsecaseResult<&Arc<dyn SecretStore>> {
         match &self.backend {
             SecretsBackend::Ready(store) => Ok(store),
             SecretsBackend::Missing => Err(UsecaseError::SecretsNotConfigured(
@@ -93,7 +100,7 @@ impl SecretsUseCase {
 
     /// Проект обязан быть в `[[project]]` загруженного конфига; пустой —
     /// тоже отказ: дефолт диспетчера к секретам не применяется (план §1).
-    fn project(&self, project: &str) -> UsecaseResult<()> {
+    pub(crate) fn project(&self, project: &str) -> UsecaseResult<()> {
         let project = project.trim();
         if project.is_empty() || !self.projects.contains(project) {
             return Err(UsecaseError::SecretUnknownProject(if project.is_empty() {

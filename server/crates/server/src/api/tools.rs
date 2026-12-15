@@ -71,6 +71,7 @@ const MUTATION_TOOLS: &[&str] = &[
     "attachment_put",
     "attachment_confirm",
     "secret_put",
+    "secret_confirm",
     "secret_delete",
     "docs_write",
     "docs_append",
@@ -762,18 +763,21 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "secret_put",
-            "Returns a string: receipt with the secret reference \
-             (secret:<project>:<key>) for the wiki doc; the receipt says \
-             whether the key was created or overwritten and never contains \
-             the value. Store a secret value in the project's bucket \
-             (redb, #1892): project is required and has no default — an \
-             omitted project is refused, never silently routed to a \
-             default bucket. Key: 1-128 chars, no / : space ` | #",
+            "Returns a string: receipt with the secret reference (secret:<project>:<key>); created/overwritten, never the value.              Project bucket (redb, #1892): project required, no default — omitted refused, never routed to a default bucket.              Key: 1-128 chars, no / : space ` | #. File mode (#2621): omit value to reserve — receipt carries reservation id and a              presigned PUT URL (short TTL); PUT the file bytes with curl from the shell (value never enters the model context),              then secret_confirm with id, project and key",
             object(json!({
                 "project": string("project name (required, no default)"),
                 "key": string("secret key (1-128 chars, no / : space ` | #)"),
-                "value": string("secret value; non-empty, otherwise no length limit"),
+                "value": string("secret value; non-empty, no length limit; omit for reserve (file) mode — empty string refused"),
                 "description": string("optional description shown in the UI secrets list (#2593); omitted = keep existing")
+            }))
+        ),
+        tool(
+            "secret_confirm",
+            "Returns a string: receipt with secret reference and stored size in bytes, never the value. Confirms a reserved secret              upload (#2621) after PUT to the presigned URL: server checks reservation (id/project/key/TTL, one-time) and object              (present, non-empty, within [blob] max_bytes, UTF-8), stores it and deletes the staged object. Project required, no default",
+            object(json!({
+                "id": string("reservation id from the secret_put reserve receipt"),
+                "project": string("project name (required, no default); must match the reservation"),
+                "key": string("secret key; must match the reservation")
             }))
         ),
         tool(
@@ -902,6 +906,7 @@ impl ToolHub {
             "attachment_confirm" => self.attachment_confirm(args).await,
             "attachment_get" => self.attachment_get(args).await,
             "secret_put" => self.secret_put(args).await,
+            "secret_confirm" => self.secret_confirm(args).await,
             "secret_get" => self.secret_get(args).await,
             "secret_delete" => self.secret_delete(args).await,
             "secret_list" => self.secret_list(args).await,
@@ -2186,35 +2191,64 @@ impl ToolHub {
         Ok((project, key))
     }
 
+    /// Описание секрета из аргументов (#2593): отсутствует — None,
+    /// строка — Some, прочее — громкий отказ до любой записи/резерва.
+    fn secret_description(args: &Value) -> Result<Option<String>, String> {
+        match args.get("description") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(desc)) => Ok(Some(desc.clone())),
+            Some(other) => Err(format!(
+                "secret_put: description expecting a string, got {other}"
+            )),
+        }
+    }
+
     async fn secret_put(&self, args: &Value) -> Result<Value, String> {
         let (project, key) = self.secret_target(args)?;
-        let raw_value = args
-            .get("value")
-            .and_then(|v| v.as_str())
-            .ok_or("secret_put: value is required (string)")?;
+        // #2621: нет value — файловый режим: резерв + presigned PUT,
+        // байты уйдут curl'ом из shell мимо контекста модели.
+        let raw_value = match args.get("value") {
+            None | Some(Value::Null) => {
+                let description = Self::secret_description(args)?;
+                let receipt = self
+                    .secrets
+                    .reserve_upload(&project, &key, description)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                return ok_text(format!(
+                    "id: {}\nPUT URL (TTL {} s; send Content-Type: {}): {}\n\
+                     upload the bytes with curl from the shell, then call \
+                     secret_confirm with this id, project and key; the \
+                     reservation is one-time and expires with the URL TTL",
+                    receipt.id, receipt.put_ttl_secs, receipt.content_type, receipt.put_url
+                ));
+            }
+            Some(Value::String(raw)) => raw.as_str(),
+            Some(_) => {
+                return Err(
+                    "secret_put: value must be a string, or omitted for the reserve mode".into(),
+                )
+            }
+        };
         if raw_value.is_empty() {
-            return Err("secret_put: value is required (non-empty)".into());
+            return Err("secret_put: value is empty (omit value for the reserve mode)".into());
         }
         let value = uwuwu_domain::SecretValue::new(raw_value.to_string());
-        // #2593: описание — опциональный аргумент MCP; без него прежний
-        // put (описание не трогаем), с ним — put_entry с метой.
-        let overwritten = match args.get("description") {
-            None | Some(Value::Null) => self
+        // #2593: без описания прежний put (описание не трогаем),
+        // с ним — put_entry с метой.
+        let description = Self::secret_description(args)?;
+        let overwritten = match &description {
+            None => self
                 .secrets
                 .put(&project, &key, &value)
                 .await
                 .map_err(|e| e.to_string())?,
-            Some(Value::String(desc)) => {
+            Some(desc) => {
                 self.secrets
                     .put_entry(&project, &key, Some(&value), Some(desc))
                     .await
                     .map_err(|e| e.to_string())?
                     .0
-            }
-            Some(other) => {
-                return Err(format!(
-                    "secret_put: description expecting a string, got {other}"
-                ))
             }
         };
         let reference = uwuwu_domain::secret_ref(&project, &key);
@@ -2222,6 +2256,36 @@ impl ToolHub {
             ok_text(format!("secret overwritten: {reference}"))
         } else {
             ok_text(format!("secret created: {reference}"))
+        }
+    }
+
+    /// Файловый режим, шаг 2 (#2621): project обязателен как везде в
+    /// секретах; id и ключ обязаны совпасть с резервом (проверка —
+    /// в юзкейсе). В квитанции — ссылка и размер, не значение.
+    async fn secret_confirm(&self, args: &Value) -> Result<Value, String> {
+        let (project, key) = self.secret_target(args)?;
+        let id = arg_str(args, "id").trim().to_string();
+        if id.is_empty() {
+            return Err("secret_confirm: id is required (reservation id from \
+                        the secret_put reserve receipt)"
+                .into());
+        }
+        let receipt = self
+            .secrets
+            .confirm_upload(&project, &key, &id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let reference = uwuwu_domain::secret_ref(&project, &key);
+        if receipt.overwritten {
+            ok_text(format!(
+                "secret overwritten: {reference} ({} bytes)",
+                receipt.size
+            ))
+        } else {
+            ok_text(format!(
+                "secret created: {reference} ({} bytes)",
+                receipt.size
+            ))
         }
     }
 
@@ -3160,7 +3224,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 34, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 35, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -3266,7 +3330,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 34, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 35, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);
