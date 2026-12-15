@@ -456,6 +456,7 @@ impl App {
             return;
         }
         let delete = self.reason_modal.action == "delete";
+        let close = self.reason_modal.action == "close";
         let title = self.reason_title();
         let title = title.as_str();
         let picker_ready =
@@ -464,6 +465,8 @@ impl App {
         // доступное имя отличается от кнопки шапки «В работу».
         let primary_text = if delete {
             "Удалить задачу"
+        } else if close {
+            "Закрыть задачу"
         } else if self.reason_modal.action.starts_with("status:") {
             "В работу"
         } else {
@@ -528,7 +531,7 @@ impl App {
                         primary_text,
                         primary_name,
                         danger_primary: false,
-                        danger_outline: delete,
+                        danger_outline: delete || close,
                         show_cancel: true,
                         // Пикер без выбранной стадии не подтверждается (#2409);
                         // picker_ready — снимок до отрисовки тела, кнопка
@@ -548,6 +551,7 @@ impl App {
     fn reason_title(&self) -> String {
         match self.reason_modal.action.as_str() {
             "delete" => format!("Удалить задачу #{}", self.reason_modal.number),
+            "close" => format!("Закрыть задачу #{}", self.reason_modal.number),
             a if a.starts_with("status:") => "Причина выхода из Требует внимания".to_string(),
             _ => "Вернуть в работу".to_string(),
         }
