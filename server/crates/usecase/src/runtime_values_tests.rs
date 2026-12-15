@@ -105,6 +105,7 @@ fn every_snapshot_field_follows_override() {
     check_field!(sync_backoff_ms);
     check_field!(chunk_chars);
     check_field!(digest_chars);
+    check_field!(comment_chars);
     check_field!(recent_issues_cap);
     check_field!(query_overfetch_factor);
     check_field!(db_pool_size);

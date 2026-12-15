@@ -27,6 +27,10 @@ pub fn map_err<E: std::fmt::Debug>(e: E) -> UsecaseError {
 pub fn open_pool(database_url: &str) -> UsecaseResult<Pool> {
     let mut pool_cfg = deadpool_postgres::Config::new();
     pool_cfg.url = Some(database_url.to_string());
+    // Метка сессий приложения (#2612): без неё pg_stat_activity не отличает
+    // приложение от ручного psql — в инциденте исчерпания пула (#2448)
+    // диагностика строила догадки.
+    pool_cfg.application_name = Some("uwuwu-server".to_string());
     pool_cfg.connect_timeout = Some(Duration::from_secs(
         uwuwu_usecase::runtime_values::db_connect_timeout_secs(),
     ));
