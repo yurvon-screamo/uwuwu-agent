@@ -110,6 +110,8 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let sessions = Arc::new(sessions);
     let u = TickUseCase {
@@ -505,6 +507,8 @@ async fn orphan_deleted_when_set_session_fails() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),

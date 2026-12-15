@@ -208,7 +208,7 @@ why they are invisible in the body).
 did → what was expected (instruction, canon, owner quote) → what came out → the cause (execution miss
 or a defect of the instruction/mechanics). For a task with a UI delta, find decisions nobody made explicitly (custom mechanisms, manual geometry). If there is no ADR or record, flag it to the owner.
 
-**The registry** — the Experience article «Инцидент-реестр конвейера» (the slug `Experience/platform/Инцидент-реестр конвейера`; if the read did not match — find it via `uwuwu_search "Инцидент-реестр"`): a flat dated log, one record = one incident instance.
+**The registry** — the project article «Инцидент-реестр конвейера» (the slug `Projects/uwuwu/Инцидент-реестр конвейера`; if the read did not match — find it via `uwuwu_search "Инцидент-реестр"`): a flat dated log, one record = one incident instance.
 
 ```
 - YYYY-MM-DD · <метка> · <rowId> «тайтл» · ожидалось X / вышло Y / причина Z · исход: разовый | повтор задачи <id> | задача <id>
@@ -218,7 +218,7 @@ The label — a short canonical wording of the cause («агент не дожд
 врущему контексту»); live labels — the registry header's «Метки:» line. Before writing, find and reuse
 a live label verbatim (the duplicate search matches by label); a new label only if none fits — append
 it to the «Метки:» line (`uwuwu_docs_write`: re-read, fix the line, write in full; the record itself —
-`uwuwu_docs_append` of one line). No doc — create one (`uwuwu_docs_write` with the slug `Experience/platform/Инцидент-реестр конвейера`;
+`uwuwu_docs_append` of one line). No doc — create one (`uwuwu_docs_write` with the slug `Projects/uwuwu/Инцидент-реестр конвейера`;
 the header and record format — as here). No duplicate of your own past analysis: search by rowId —
 past-round verdicts of a reopened task are already analyzed (the dedup boundary — in the prompt).
 
