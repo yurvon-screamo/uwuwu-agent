@@ -828,14 +828,17 @@ pub enum PrState {
     Open {
         mergeable: bool,
         ci_green: bool,
-        /// Свежесть базы: CI-ран считался на merge-рефе с базой на момент его
-        /// создания; если базовая ветка с тех пор ушла, зелёный чек не
-        /// покрывает сочетание «голова + текущая база» и мерж недопустим
-        /// (#2189).
-        /// Вендорную пробу ставят адаптеры: GitHub сравнивает снимок базы с
-        /// текущим концом ветки; Gitea — true по конвенции ADR-112 без
-        /// доказательства свежести (остаток #2189: без
-        /// block_on_outdated_branch класс жив и на этом плече).
+        /// Допустимость сочетания «голова + текущая база»: CI-ран считался
+        /// на merge-рефе с базой на момент его создания (#2189).
+        /// Вендорную пробу ставят адаптеры. GitHub: при разрешающем
+        /// `mergeable_state` (`clean`/`unstable`) — true независимо от
+        /// снимка, потому что GitHub подтвердил текстовый мерж против
+        /// текущего конца базы, а CI этого сочетания не гонял (гард #2189
+        /// ослаблен осознанно, #2468; компенсация — post-merge CI мастера);
+        /// при `behind` — false (strict-удержание, bounce «обнови ветку»).
+        /// Gitea — true по конвенции ADR-112 без доказательства свежести
+        /// (остаток #2189: без block_on_outdated_branch класс жив и на
+        /// этом плече).
         base_fresh: bool,
     },
     Merged,
@@ -874,9 +877,9 @@ pub trait PrGateway: Send + Sync {
 }
 
 /// Вердикт зонда «required CI на голове ветки» (uwuwu#2492 срез 2).
-/// Скоуп сигнала — репозитории с classic branch protection: contexts
-/// из protection и есть точное множество required ветки; без classic
-/// protection вердикт Uncovered, а не тихое Green.
+/// Required-контексты — union classic branch protection и branch
+/// rules (uwuwu#2559); без достоверного набора ни в одном источнике
+/// вердикт Uncovered, а не тихое Green.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MasterCiVerdict {
     /// Все required завершены успешно (или required-контекстов нет).
@@ -890,8 +893,8 @@ pub enum MasterCiVerdict {
     Pending,
     /// Квота исчерпана (defer-гейт адаптера): вердикта нет до reset.
     Deferred,
-    /// Classic branch protection отсутствует: required могут жить в
-    /// rulesets, которые этот зонд не читает (названный остаток).
+    /// Ни classic protection, ни branch rules достоверного
+    /// required-набора не дали (uwuwu#2559).
     Uncovered,
 }
 
@@ -912,8 +915,8 @@ pub trait MasterCiProbe: Send + Sync {
     /// Текущий sha головы ветки одним GET (или Deferred под гейтом квоты).
     async fn head_sha(&self, project_repo: &str, branch: &str) -> UsecaseResult<MasterCiHead>;
     /// Полная классификация required-контекстов на заданном sha:
-    /// protection → контексты, состояние имени — check-runs, иначе
-    /// combined status коммита.
+    /// union protection и branch rules → контексты, состояние имени —
+    /// check-runs, иначе combined status коммита.
     async fn master_ci(
         &self,
         project_repo: &str,
