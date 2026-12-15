@@ -1243,6 +1243,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
         task_dreams,
     } = args;
     let gone = uwuwu_usecase::env_gc::EnvGcGone::default();
+    let residue = uwuwu_usecase::env_gc::EnvGcResidue::default();
     loop {
         for b in &boards {
             let tasks = match usecase.board.read_board(&b.board).await {
@@ -1277,6 +1278,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
                 board: usecase.board.as_ref(),
                 task_dreams: task_dreams.as_ref(),
                 gone: &gone,
+                residue: &residue,
             };
             if let Err(e) = uwuwu_usecase::env_gc::sweep_envs(&ctx, policy).await {
                 tracing::warn!(
@@ -1662,6 +1664,11 @@ async fn tick_loop(args: TickLoopArgs) {
         uwuwu_usecase::runtime_values::incident_cooldown_ms(),
     );
     let mut loss_commented: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    // Сайдкары по elapsed (#2609): раньше — только на Timeout ожидания,
+    // и занятая фабрика (wakeup каждые секунды) голодала их бесконечно.
+    // Окно неперсистентно: рестарт = первый круг сайдкаров не раньше
+    // первого analys-сигнала или через poll_sec.
+    let mut last_sidecar_run = std::time::Instant::now();
     loop {
         let started = std::time::Instant::now();
         // #2348: проход и пост-обработка outcome — под актором tick:
@@ -1724,8 +1731,16 @@ async fn tick_loop(args: TickLoopArgs) {
         })
         .await;
         let waited = wake.wait(std::time::Duration::from_secs(poll_sec)).await;
-        let sidecars_ran = waited == crate::board::wakeup::TickWait::Timeout;
+        // Сайдкары (#2609): Timeout прежний триггер; analys-след — сразу
+        // следующим проходом по записи в аналитику; elapsed ≥ poll_sec —
+        // гарантия от голодания при любом трафике (только записи в
+        // аналитику считаются для prompt-пути, чужой трафик окно не
+        // сбрасывает, а лишь откладывает до границы elapsed).
+        let sidecars_ran = waited == crate::board::wakeup::TickWait::Timeout
+            || wake.take_analys_pending()
+            || last_sidecar_run.elapsed() >= std::time::Duration::from_secs(poll_sec);
         if sidecars_ran {
+            last_sidecar_run = std::time::Instant::now();
             if let Err(e) = sidecar_ticks(&sidecars).await {
                 tracing::error!(event = "sidecar.failed", error = %e, "Sidecar tick failed");
             }

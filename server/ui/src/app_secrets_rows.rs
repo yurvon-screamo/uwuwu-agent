@@ -28,7 +28,7 @@ impl App {
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_LOW, 175))
+                    .fill(theme::SURFACE_LOW)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::same(14))
@@ -41,7 +41,6 @@ impl App {
                     });
             },
         );
-        ui.add_space(8.0);
         action
     }
 
@@ -127,7 +126,7 @@ impl App {
             }
         };
         egui::Frame::new()
-            .fill(theme::alpha(theme::FIELD_BG, 235))
+            .fill(theme::FIELD_BG)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(3))
             .inner_margin(egui::Margin::symmetric(8, 2))

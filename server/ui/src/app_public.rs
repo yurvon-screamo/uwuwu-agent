@@ -104,59 +104,52 @@ impl App {
     /// Шапка макета: бренд, подпись «Документация», поиск (широкая
     /// ширина) и «Войти» справа; на узкой поиск уходит под заголовок.
     fn public_top_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("public_top")
-            .frame(
+        crate::page::top_bar(ui, "public_top", false, |ui| {
+            let wide = ui.available_width() >= crate::page::BP_MOBILE;
+            ui.horizontal(|ui| {
+                // Тёмная плашка логотипа с рамкой эталона (#2551 S7).
                 egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_LOW, 217))
-                    .inner_margin(egui::Margin::symmetric(16, 7)),
-            )
-            .show(ui, |ui| {
-                let bottom = ui.max_rect().bottom() - 0.5;
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(ui.max_rect().left(), bottom),
-                        egui::pos2(ui.max_rect().right(), bottom),
-                    ],
-                    egui::Stroke::new(1.0, theme::BORDER),
-                );
-                let wide = ui.available_width() >= 620.0;
-                ui.horizontal(|ui| {
-                    // Тёмная плашка логотипа с рамкой эталона (#2551 S7).
-                    egui::Frame::new()
-                        .fill(theme::alpha(theme::FIELD_BG, 235))
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(3))
-                        .inner_margin(egui::Margin::symmetric(8, 3))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("◈").monospace().size(13.0).color(theme::MINT),
-                                );
-                                ui.label(
-                                    RichText::new("UWUWU")
-                                        .monospace()
-                                        .size(13.0)
-                                        .strong()
-                                        .color(theme::MINT),
-                                );
-                            });
+                    .fill(theme::FIELD_BG)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(3))
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        // Высота плашки — по её строке, а не по interact_size
+                        // темы (34): иначе рамка с меткой раздувает ряд шапки
+                        // до 42pt (тот же приём, что у поля поиска ниже).
+                        ui.style_mut().spacing.interact_size.y = 20.0;
+                        ui.horizontal(|ui| {
+                            // Ромб пейтером, как в глобальной шапке
+                            // (#2531 Low 1): текстовый глиф ◈ фолбэком
+                            // шрифта рисовался залитым и раздувал строку
+                            // шапки до 42pt.
+                            crate::icons::diamond_icon(ui, 13.0, theme::MINT);
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("UWUWU")
+                                    .monospace()
+                                    .size(13.0)
+                                    .strong()
+                                    .color(theme::MINT),
+                            );
                         });
+                    });
+                if wide {
+                    ui.add_space(8.0);
+                    // Голубая подпись «Документация» эталона.
+                    ui.label(RichText::new("Документация").color(theme::SKY));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::icons::login_primary_button(ui, "Войти", "Войти") {
+                        self.screen = Screen::Login;
+                    }
                     if wide {
                         ui.add_space(8.0);
-                        // Голубая подпись «Документация» эталона.
-                        ui.label(RichText::new("Документация").color(theme::SKY));
+                        self.public_search(ui, 224.0);
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::icons::login_primary_button(ui, "Войти", "Войти") {
-                            self.screen = Screen::Login;
-                        }
-                        if wide {
-                            ui.add_space(8.0);
-                            self.public_search(ui, 224.0);
-                        }
-                    });
                 });
             });
+        });
     }
 
     /// Поле клиентского фильтра по загруженному списку (#2446):
@@ -164,7 +157,7 @@ impl App {
     pub(crate) fn public_search(&mut self, ui: &mut egui::Ui, width: f32) {
         let w = width.min(ui.available_width());
         egui::Frame::new()
-            .fill(theme::alpha(theme::FIELD_BG, 235))
+            .fill(theme::FIELD_BG)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(3))
             .inner_margin(egui::Margin::symmetric(8, 5))

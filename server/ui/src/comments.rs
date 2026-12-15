@@ -11,7 +11,7 @@ impl App {
     /// без контейнера — расхождение аудита).
     pub(crate) fn card_comments(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
@@ -254,7 +254,7 @@ impl App {
         let tint = actor_tint(&c.actor_kind);
         let mut reply = false;
         egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))

@@ -21,12 +21,14 @@ impl App {
         } else {
             "Новый секрет"
         };
+        let replace = self.secret_modal.replace_value;
         let can = !self.secret_modal.name.trim().is_empty()
-            && (editing || !self.secret_modal.value.is_empty())
+            && ((!editing && !self.secret_modal.value.is_empty())
+                || (editing && (!replace || !self.secret_modal.value.is_empty())))
             && self.save_pending.is_none();
         let error = self.secret_modal.error.clone();
         let value_hint = if editing {
-            "Пусто — значение не изменится"
+            "Новое значение"
         } else {
             "Значение секрета"
         };
@@ -46,6 +48,18 @@ impl App {
                     },
                     &mut self.secret_modal.name,
                 );
+                if editing {
+                    // #2595: имя неизменяемо — подпись вместо молчаливого
+                    // disabled-поля, которое выглядит редактируемым.
+                    ui.label(
+                        RichText::new(
+                            "Название неизменяемо: переименование — новый секрет, этот удалить.",
+                        )
+                        .size(12.0)
+                        .color(theme::TEXT_DIM),
+                    );
+                    ui.add_space(4.0);
+                }
                 text_field_plain(
                     ui,
                     TextFieldCfg {
@@ -56,37 +70,68 @@ impl App {
                     },
                     &mut self.secret_modal.description,
                 );
+                // #2595: замена значения при правке — только явным
+                // тогглом с предупреждением (стандартный паттерн
+                // хранилищ секретов); молчаливый ввод в поле поверх
+                // старого значения — главный сценарий потери.
+                if editing {
+                    ui.checkbox(&mut self.secret_modal.replace_value, "Заменить значение");
+                    if !self.secret_modal.replace_value {
+                        self.secret_modal.value.clear();
+                        ui.label(
+                            RichText::new(
+                                "Значение не отображается и не изменится — правьте только описание.",
+                            )
+                            .size(12.0)
+                            .color(theme::TEXT_DIM),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(
+                                "Текущее значение не показывается. Сохранение перезапишет его новым — старое вернуть нельзя.",
+                            )
+                            .size(12.0)
+                            .color(theme::ERROR),
+                        );
+                    }
+                    ui.add_space(6.0);
+                }
                 let show = &mut self.secret_modal.show_value;
-                field_plain(ui, "Значение", |ui, lab| {
-                    // Глаз внутри рамки поля у правого края эталона
-                    // (#2551-ревью Common): единая рамка поля, глаз
-                    // внутри неё — как поле пароля экрана входа.
-                    egui::Frame::new()
-                        .fill(theme::FIELD_BG)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(3))
-                        .inner_margin(egui::Margin::symmetric(10, 5))
-                        .show(ui, |ui| {
-                            let w = ui.available_width();
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.secret_modal.value)
-                                        .frame(egui::Frame::NONE)
-                                        .password(!*show)
-                                        .hint_text(
-                                            egui::RichText::new(value_hint.to_string())
-                                                .color(theme::TEXT_DIM),
-                                        )
-                                        .desired_width((w - 34.0).max(60.0)),
-                                )
-                                .labelled_by(lab);
-                                if crate::icons::eye_button_named(ui, *show, "Показать значение")
-                                {
-                                    *show = !*show;
-                                }
+                if !editing || replace {
+                    field_plain(ui, "Значение", |ui, lab| {
+                        // Глаз внутри рамки поля у правого края эталона
+                        // (#2551-ревью Common): единая рамка поля, глаз
+                        // внутри неё — как поле пароля экрана входа.
+                        egui::Frame::new()
+                            .fill(theme::FIELD_BG)
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(3))
+                            .inner_margin(egui::Margin::symmetric(10, 5))
+                            .show(ui, |ui| {
+                                let w = ui.available_width();
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.secret_modal.value)
+                                            .frame(egui::Frame::NONE)
+                                            .password(!*show)
+                                            .hint_text(
+                                                egui::RichText::new(value_hint.to_string())
+                                                    .color(theme::TEXT_DIM),
+                                            )
+                                            .desired_width((w - 34.0).max(60.0)),
+                                    )
+                                    .labelled_by(lab);
+                                    if crate::icons::eye_button_named(
+                                        ui,
+                                        *show,
+                                        "Показать значение",
+                                    ) {
+                                        *show = !*show;
+                                    }
+                                });
                             });
-                        });
-                });
+                    });
+                }
                 if let Some(err) = &error {
                     ui.label(RichText::new(err).color(theme::ERROR));
                     ui.add_space(8.0);
@@ -113,7 +158,7 @@ impl App {
             let mut body = serde_json::json!({
                 "description": self.secret_modal.description,
             });
-            if !editing || !self.secret_modal.value.is_empty() {
+            if !editing || self.secret_modal.replace_value {
                 body["value"] = serde_json::json!(self.secret_modal.value);
             }
             let path =

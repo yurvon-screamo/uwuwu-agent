@@ -135,6 +135,9 @@ pub(crate) struct SecretModal {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) value: String,
+    /// Явная замена значения при правке (#2595): поле значения видно
+    /// и уходит в PUT только при включённом тоггле.
+    pub(crate) replace_value: bool,
     pub(crate) show_value: bool,
     pub(crate) error: Option<String>,
 }
@@ -507,6 +510,7 @@ impl App {
                 name: String::new(),
                 description: String::new(),
                 value: String::new(),
+                replace_value: false,
                 show_value: false,
                 error: None,
             },
@@ -1007,11 +1011,15 @@ impl eframe::App for App {
             Screen::PublicDocs => self.public_view(ui),
             Screen::Workspace => {
                 // Открытая карточка задачи несёт контекстный топбар
-                // вместо проектного (S7 #2508, card_view).
-                if self.card.is_none() {
+                // вместо проектного (S7 #2508, card_top_bar); баннер
+                // ошибки — общий для обоих (ошибки действий карточки
+                // раньше не показывались вовсе).
+                if let Some(card) = self.card.clone() {
+                    self.card_top_bar(ui, &card);
+                } else {
                     self.top_bar(ui);
-                    self.error_banner(ui);
                 }
+                self.error_banner(ui);
                 match self.tab {
                     Tab::Board => self.board_view(ui),
                     Tab::Goals => self.goals_view(ui),

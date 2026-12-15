@@ -74,7 +74,8 @@ impl PostgresBoard {
             .map_err(db::map_err)?;
         }
         event(&tx, Some(number as i64), "edit_fields", "{}").await?;
-        self.commit_wake(tx).await?;
+        let analys = self.row_is_analys(&tx, number).await;
+        self.commit_wake_analys(tx, analys).await?;
         Ok(())
     }
 
@@ -136,7 +137,8 @@ impl PostgresBoard {
             &format!("{{\"comment\":{}}}", id),
         )
         .await?;
-        self.commit_wake(tx).await?;
+        let analys = self.row_is_analys(&tx, number).await;
+        self.commit_wake_analys(tx, analys).await?;
         Ok(PostedComment {
             node_id,
             database_id: Some(id as u64),

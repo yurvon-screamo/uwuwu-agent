@@ -65,6 +65,10 @@ struct ColumnCfg<'a> {
     card_col_w: f32,
 }
 
+/// Воздух между шапкой приложения и колонками доски (p-4 эталона
+/// board_empty): доска плотнее страниц чтения, но не липнет к шапке.
+const BOARD_PAD_TOP: i8 = 16;
+
 /// Позиция колонки с переключателем этапов в данных доски.
 fn work_toggle_at(columns_data: &[(String, Vec<TaskRow>)], ci: usize, detail: bool) -> bool {
     if detail {
@@ -130,11 +134,17 @@ impl App {
             .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
-                // Поля доски макета (#2370): колонки не упираются в края экрана.
-                // Тоггл детализации живёт в шапке колонки «В работе»
-                // (S5 #2508) — отдельной полосы над доской больше нет.
+                // Доска — во всю ширину окна (канбан, не колонка чтения),
+                // но на общих направляющих: боковое поле — как у страницы
+                // и шапки ([`crate::page::gutter`]), над колонками —
+                // воздух p-4 эталона board. Тоггл детализации живёт в
+                // шапке колонки «В работе» (S5 #2508) — отдельной полосы
+                // над доской нет.
                 let (c, t) = egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(12, 0))
+                    .inner_margin(egui::Margin::symmetric(
+                        crate::page::gutter(ui.available_width()) as i8,
+                        BOARD_PAD_TOP,
+                    ))
                     .show(ui, |ui| self.board_columns(ui, &columns_data, detail))
                     .inner;
                 clicked = c;
@@ -170,11 +180,11 @@ impl App {
                 // Карточка «Требует внимания» эталона (#2531 S3):
                 // рамка border-error/40 + лёгкая красная тонировка
                 // фона вместо сплошной красной заливки/рамки.
-                theme::alpha(theme::ERROR, 24),
-                theme::alpha(theme::ERROR, 102),
+                theme::alpha(theme::ERROR, 64),
+                theme::alpha(theme::ERROR, 190),
             )
         } else {
-            (theme::alpha(theme::SURFACE, 195), theme::BORDER)
+            (theme::SURFACE, theme::BORDER)
         };
         let resp = egui::Frame::new()
             .fill(fill)
@@ -415,7 +425,7 @@ impl App {
                                     .size(11.0)
                                     .color(theme::TEXT_DIM),
                             )
-                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .fill(theme::SURFACE_HIGH)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
                             .corner_radius(egui::CornerRadius::same(3));
                             if col.add(btn).accessible_name(accessible).clicked() {

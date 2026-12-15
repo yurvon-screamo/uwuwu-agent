@@ -85,6 +85,9 @@ jobs:
                 skills/rules-qlty/SKILL.md) rust=true; scripts=true ;;
                 plugins/*|lib/*) plugins=true ;;
                 server/ops/stand/*) stand=true ;;
+                # Бэкап-скрипт (#2276): retention.test.sh едет в scripts-shell,
+                # без этой ветки тест в CI не ходит никогда.
+                server/ops/wiki-backup/*) scripts=true ;;
                 scripts/*|skills/*) scripts=true ;;
                 server/ui/*|server/Dockerfile) ui=true ;;
                 design/sync.py|design/tests/*) designsync=true ;;
@@ -204,6 +207,7 @@ jobs:
   scripts-shell:
     # strict-YAML-гейт шапок skills/*/SKILL.md (#2152) — ловит «двоеточие
     # + пробел» в plain scalar до строгого консьюмера; python3+PyYAML на раннере.
+    # Плюс контракт сканера текста scripts/uwu-text-scan.mjs (#2567, ADR-118).
     # Карликовая джоба — только checkout+bash, node предустановлен на раннере.
     name: scripts shell tests
     needs: changes
@@ -214,6 +218,12 @@ jobs:
       - uses: actions/checkout@v7
       - name: skills frontmatter tests
         run: bash scripts/skills-frontmatter.test.sh
+      - name: wiki-backup retention tests
+        run: bash server/ops/wiki-backup/retention.test.sh
+      - name: wiki-backup script contract tests
+        run: bash server/ops/wiki-backup/backup.test.sh
+      - name: uwu-text-scan tests
+        run: bash scripts/uwu-text-scan.test.sh
 
   design-sync:
     # design/sync.py (Stitch-синк): python3 на раннере есть всегда, тесты
@@ -288,7 +298,7 @@ jobs:
       # перечислены явно; снимковые бинари идут отдельным шагом ниже.
       # Полноту списка пинит ci_ui_gate по файлам tests/*.rs.
       - name: cargo test (ui)
-        run: cd server/ui && cargo test --lib --test audit_2443_regressions --test audit_2531_regressions --test audit_2551_regressions --test auto_poll --test card_header_mobile --test card_params_geometry --test ci_ui_gate --test comment_channel_fallback --test connections --test doc_contract --test documentation --test modal_geometry --test reason_modal --test schedule_overflow --test secrets --test serial_lock --test snapshot_step_contract --test wiki_header_overflow
+        run: cd server/ui && cargo test --lib --test audit_2443_regressions --test audit_2531_regressions --test audit_2551_regressions --test auto_poll --test card_header_mobile --test card_params_geometry --test ci_ui_gate --test comment_channel_fallback --test connections --test doc_contract --test documentation --test modal_geometry --test page_guides --test reason_modal --test schedule_overflow --test secrets --test serial_lock --test snapshot_step_contract --test wiki_header_overflow
       # Стенд повтора снимков (#2470): контракт скрипта доказывается
       # стабами без GPU до его использования в снимковом шаге ниже.
       - name: snapshot-retry стенд-тест
@@ -413,12 +423,24 @@ jobs:
         run: |
           echo "событие ${{ github.event_name }} — базы для сравнения нет, гейт пройден как no-op (тест выше зелёный)"
 
+  sweep-merged-branches-test:
+    # Тест классификатора свипа смерженных work/* (#2541): бакеты,
+    # усечённая лента, apply-пропуск батча. Живой свип джобой не идёт —
+    # только фикстуры на env-швах скрипта.
+    name: sweep merged branches test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: sweep merged branches tests
+        run: bash server/ops/sweep-merged-work-branches.test.sh
+
   # Агрегатор: держит required-контекст «CI» (branch protection матчит
   # имя) — краснеет от любого упавшего входа, пропускает скипнутые
   # (path-фильтр: область не затронута), сам ничего не исполняет.
   CI:
     name: CI
-    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate]
+    needs: [changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate, sweep-merged-branches-test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
@@ -437,8 +459,9 @@ jobs:
           DESIGN_SYNC: ${{ needs.design-sync.result }}
           QLTY: ${{ needs.qlty.result }}
           MIGRATION_NUMBER_GATE: ${{ needs.migration-number-gate.result }}
+          SWEEP_MERGED_BRANCHES_TEST: ${{ needs.sweep-merged-branches-test.result }}
         run: |
-          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI DESIGN_SYNC QLTY MIGRATION_NUMBER_GATE; do
+          for name in CHANGES FMT RUST PLUGINS STAND_SHELL STAND_PREPARE STAND_E2E SCRIPTS_SHELL UI DESIGN_SYNC QLTY MIGRATION_NUMBER_GATE SWEEP_MERGED_BRANCHES_TEST; do
             r="${!name}"
             case "$r" in
               success|skipped) ;;

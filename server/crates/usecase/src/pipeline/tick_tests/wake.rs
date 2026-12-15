@@ -633,6 +633,8 @@ async fn wakeup_held_when_cup_full() {
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -718,6 +720,8 @@ async fn wakeup_delivery_occupies_cup_slot() {
         merge_fails: AtomicBool::new(false),
         probes: Mutex::default(),
         url: Mutex::default(),
+        head_sha: Mutex::default(),
+        probe_fails: AtomicBool::new(false),
     });
     let u = TickUseCase {
         board: board.clone(),
@@ -833,6 +837,8 @@ async fn undelivered_comment_is_not_marked_seen() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         });
         let uc = TickUseCase {
             board: board.clone(),
@@ -940,6 +946,8 @@ async fn undelivered_comment_is_not_marked_seen() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(FixedClock),
         state,
@@ -1061,6 +1069,8 @@ async fn multi_comment_tail_delivered_together() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(FixedClock),
         state: state.clone(),
@@ -1140,6 +1150,8 @@ async fn inflight_comment_delivered_after_agent_reply() {
             merge_fails: AtomicBool::new(false),
             probes: Mutex::default(),
             url: Mutex::default(),
+            head_sha: Mutex::default(),
+            probe_fails: AtomicBool::new(false),
         }),
         clock: Arc::new(FixedClock),
         state,

@@ -22,6 +22,7 @@ function flat(s: string): string {
 const body = flat(dreamer)
 const FULL_SLUG = "Projects/uwuwu/Инцидент-реестр конвейера"
 const BARE_SLUG = /(?<!Projects\/uwuwu\/)platform\/Инцидент-реестр конвейера/
+const BARE_SLUG_2 = /(?<!Projects\/)uwuwu\/Инцидент-реестр конвейера/
 const BARE_CANON = /(?<!Projects\/uwuwu\/)platform\/ops-mechanics/
 
 describe("dreamer.md — полный слаг реестра инцидентов (#1622)", () => {
@@ -35,6 +36,7 @@ describe("dreamer.md — полный слаг реестра инциденто
 
   test("голого слага реестра в методичке нет", () => {
     expect(dreamer).not.toMatch(BARE_SLUG)
+    expect(dreamer).not.toMatch(BARE_SLUG_2)
   })
 })
 

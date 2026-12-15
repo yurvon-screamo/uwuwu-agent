@@ -17,15 +17,33 @@ struct EnumParamCfg<'a> {
 }
 
 impl App {
-    fn close_button(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        // «Закрыть» — сразу, без вопроса о причине (#2373).
+    fn close_button(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         if crate::widgets::danger_button(ui, "◎  Закрыть", Some("Закрыть")) {
-            self.api.spawn_send(
-                self.tx(),
-                "POST".into(),
-                format!("/api/tasks/{}/close", card.number),
-                serde_json::json!({ "reason": "" }),
-            );
+            // #2587: пустая pre-dev строка (нет Branch, нет PR-ячейки,
+            // пуст результат) молча в Done не закроется — гард #2497
+            // отказывает с рецептом «Close with a reason», а путь без
+            // причины из UI отсутствовал: сначала модалка причины,
+            // потом POST /close с ней. Непустым строкам — сразу (#2373).
+            let empty_row = card.branch.as_deref().is_none_or(|b| b.trim().is_empty())
+                && card.pr.as_deref().is_none_or(|p| p.trim().is_empty())
+                && card.result.trim().is_empty();
+            if empty_row {
+                self.reason_modal = ReasonModal {
+                    attach: Default::default(),
+                    open: true,
+                    action: "close".into(),
+                    number: card.number,
+                    reason: String::new(),
+                    target: String::new(),
+                };
+            } else {
+                self.api.spawn_send(
+                    self.tx(),
+                    "POST".into(),
+                    format!("/api/tasks/{}/close", card.number),
+                    serde_json::json!({ "reason": "" }),
+                );
+            }
         }
     }
 
@@ -144,8 +162,8 @@ impl App {
         let accent = theme::status_accent(&card.status);
         if card.status == "Needs attention" {
             return egui::Frame::new()
-                .fill(theme::alpha(theme::ERROR, 26))
-                .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 102)))
+                .fill(theme::alpha(theme::ERROR, 64))
+                .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 190)))
                 .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
                 .inner_margin(egui::Margin::symmetric(8, 2))
                 .show(ui, |ui| {
@@ -392,7 +410,7 @@ impl App {
         stretch_h: f32,
     ) -> egui::Rect {
         let resp = egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 190))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
@@ -490,7 +508,7 @@ impl App {
         md: &str,
     ) -> egui::Rect {
         let resp = egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
@@ -572,19 +590,27 @@ impl App {
         rect
     }
 
-    /// Контекстный топбар карточки (S7 #2508): «← Доска» | `#N`;
-    /// действия по статусу справа. true — нажат возврат на доску.
+    /// Контекстный топбар карточки (S7 #2508): общий каркас шапки
+    /// приложения ([`crate::page::top_bar`] — та же высота, поле и линия
+    /// низа, что у проектной и глобальной шапок). «← Доска» | `#N`;
+    /// действия по статусу справа. Возврат на доску закрывает карточку.
     /// Табы каналов здесь НЕ рисуем (#2528): фильтр комментариев живёт
     /// только в секции комментариев (comments_tabs) — дубль из топбара
     /// удалён по слову владельца.
-    fn card_context_bar(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
-        // Шапка карточки (#2531 S4): ← Доска | #N слева; действия
-        // справа в ПОРЯДКЕ ЭТАЛОНА слева направо: ▶ primary-стадия |
-        // ⊘ Закрыть | Удалить. В RTL-потоке добавляем от правого края
-        // наоборот (удалить первым) — прежний порядок был инверсией.
-        // Вкладки каналов остаются в секции комментариев: дубль в
-        // топбаре удалён словом владельца #2528 (новей эталона —
-        // поименованное отклонение матрицы S0).
+    pub(crate) fn card_top_bar(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        // Поле шапки — окно минус общие поля; раскладка в две строки
+        // выбирается по нему же (см. card_top_controls).
+        let inner = ui.available_width() - 2.0 * crate::page::gutter(ui.available_width());
+        let back = crate::page::top_bar(ui, "card_top", inner < 700.0, |ui| {
+            self.card_top_controls(ui, card)
+        });
+        if back {
+            self.card = None;
+        }
+    }
+
+    /// Ряды контролов шапки карточки.
+    fn card_top_controls(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
         let mut back = false;
         let mut back_btn = |ui: &mut egui::Ui, this: &mut Self| {
             if crate::widgets::text_button_named(
@@ -603,8 +629,9 @@ impl App {
             );
         };
         let avail = ui.available_width();
-        // Однорядная шапка — только где ряд действий влезает (≥700):
-        // на 461 прежний порог распирал страницу за вьюпорт (S4).
+        // Однорядная раскладка — только где ряд действий влезает
+        // (поле шапки ≥ 700): на 461 прежний порог распирал страницу за
+        // вьюпорт (S4).
         if avail >= 700.0 {
             ui.horizontal(|ui| {
                 back_btn(ui, self);
@@ -624,56 +651,49 @@ impl App {
             });
         } else {
             // Мобильная (#2531 S4, эталон task_mobile_actions_wrap):
-            // Закрыть/Удалить справа в первой строке, primary — второй.
-            ui.horizontal(|ui| {
-                back_btn(ui, self);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.header_delete(ui, card);
-                    if Self::show_close(card) {
-                        ui.add_space(6.0);
-                        self.close_button(ui, card);
-                    }
+            // Закрыть/Удалить справа в первой строке, primary — второй;
+            // ряды общей шапки (h-12 + 40).
+            crate::page::top_bar_row(ui, crate::page::TOP_BAR_ROW_PAD, |ui| {
+                ui.horizontal(|ui| {
+                    back_btn(ui, self);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.header_delete(ui, card);
+                        if Self::show_close(card) {
+                            ui.add_space(6.0);
+                            self.close_button(ui, card);
+                        }
+                    });
                 });
             });
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                self.status_primary(ui, card);
+            crate::page::top_bar_row(ui, crate::page::TOP_BAR_NAV_PAD, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    self.status_primary(ui, card);
+                });
             });
         }
-        ui.separator();
         back
     }
-
     pub(crate) fn card_view(&mut self, ui: &mut egui::Ui) {
         let Some(card) = self.card.clone() else {
             return;
         };
-        // Центрированная колонка макета (#2370): поля по бокам, сквозь
-        // которые видна атмосфера; на мобильной ширине поля нулевые.
-        // Единый страничный скролл у края окна (#2397-3); локального
-        // скролла у колонки макета больше нет.
-        crate::app_views::page_scroll(ui, "card-page-scroll", |ui| {
-            if self.card_context_bar(ui, &card) {
-                self.card = None;
-                return;
-            }
-            ui.add_space(10.0);
-            // Мобильный кегль 22: сегмент заголовка SemiBold 26px
-            // не влезал в 380px вьюпорт (#2531 S3, пин контура).
-            let title_size = if ui.available_width() < 620.0 {
-                22.0
-            } else {
-                26.0
-            };
-            crate::widgets::wrap_label(
+        // Центрированная колонка и страничный скролл у края окна —
+        // общий каркас страницы (#2397-3: локального скролла у колонки
+        // макета нет).
+        crate::page::page_scroll(ui, "card-page-scroll", |ui| {
+            // Заголовок задачи — шапка страницы (headline-lg эталона
+            // task_*, без глитча): тот же кегль и направляющие, что у
+            // остальных экранов; мягкие разрывы — длинным токенам имени.
+            crate::page::page_header(
                 ui,
-                theme::heading(
-                    &crate::widgets::soft_breaks(&card.title),
-                    title_size,
-                    theme::TEXT,
-                ),
+                crate::page::PageHead {
+                    title: &crate::widgets::soft_breaks(&card.title),
+                    glitch: false,
+                    count_text: None,
+                    action: None,
+                    eyebrow: None,
+                },
             );
-            ui.add_space(14.0);
             let result_md = if card.result.trim().is_empty() {
                 "Итога ещё нет.".to_string()
             } else {

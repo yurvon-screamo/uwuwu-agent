@@ -61,7 +61,9 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event(&tx, Some(number), "create", "{}").await?;
-        self.commit_wake(tx).await?;
+        // INSERT выше всегда ставит 'Analys' — рождение строки в стадии
+        // аналитики будит сайдкары сразу (#2609).
+        self.commit_wake_analys(tx, true).await?;
         Ok(number as u64)
     }
 
@@ -187,7 +189,8 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event(&tx, Some(number as i64), "body_replace", "{}").await?;
-        self.commit_wake(tx).await?;
+        let analys = self.row_is_analys(&tx, number).await;
+        self.commit_wake_analys(tx, analys).await?;
         Ok(())
     }
 

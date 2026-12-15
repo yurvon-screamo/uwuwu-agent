@@ -1,8 +1,8 @@
 //! Мобильный overflow вкладки «Расписание» на 390 (#2420): шапка
 //! страницы и строки крона целиком внутри вьюпорта, кнопка удаления
 //! достижима кликом. До фикса ряды жили в одном `ui.horizontal` без
-//! переноса — egui срезал правый край за вьюпортом. Десктопный ряд,
-//! влезающий в одну строку, обязан остаться одной строкой.
+//! переноса — egui срезал правый край за вьюпортом. Действие шапки на
+//! телефоне лежит под заголовком, от планшета — в его строке.
 mod common;
 
 use common::{cron_row, goal_row, UiTest, DESKTOP};
@@ -87,11 +87,11 @@ fn mobile_390_goals_header_button_inside() {
     assert_inside(&ui, MOBILE_390, "＋ Цель");
 }
 
-/// Точность замера кнопки у порога (план #2420, урок #2393):
-/// ширины 390/1440 границу не проверяют. Порог найден пробой на
-/// срезе 0 (наименьшая ширина с RTL-кнопкой в строке заголовка);
-/// пинятся обе стороны ±2px: недооценка ширины на стороне «плюс»
-/// оставит RTL-кнопку шире остатка — она пересечёт счётчик.
+/// Порог переноса действия шапки — брейк мобильной шапки: ниже него
+/// кнопка лежит под заголовком, выше — в его строке (`Sides`). Пинятся
+/// обе стороны ±2px: выбор больше не зависит от замера ширины текста
+/// (пороги 385/252 прежнего ручного переноса ушли вместе с ним), но
+/// кнопка и счётчик обязаны не пересекаться на обеих сторонах.
 fn assert_header_branch(ui: &UiTest, width: f32, btn: &str, chip: &str, same_row: bool) {
     let viewport = egui::vec2(width, 900.0);
     assert_inside(ui, viewport, btn);
@@ -116,9 +116,8 @@ fn assert_header_branch(ui: &UiTest, width: f32, btn: &str, chip: &str, same_row
 
 #[test]
 fn schedule_header_button_threshold_both_sides() {
-    // Порог «Расписания» — 385px (проба #2531: мобильные поля px-4
-    // страницы и кегль заголовка 24 сдвинули порог с 362).
-    for (width, same_row) in [(384.0, false), (386.0, true)] {
+    let bp = uwuwu_ui::page::BP_MOBILE;
+    for (width, same_row) in [(bp - 2.0, false), (bp + 2.0, true)] {
         let ui = schedule_ui(egui::vec2(width, 900.0), vec![seeded_cron()]);
         assert_header_branch(&ui, width, "＋ Расписание", "1 задача", same_row);
     }
@@ -126,8 +125,8 @@ fn schedule_header_button_threshold_both_sides() {
 
 #[test]
 fn goals_header_button_threshold_both_sides() {
-    // Порог «Целей» — 252px (проба #2531, см. расписание выше).
-    for (width, same_row) in [(251.0, false), (253.0, true)] {
+    let bp = uwuwu_ui::page::BP_MOBILE;
+    for (width, same_row) in [(bp - 2.0, false), (bp + 2.0, true)] {
         let mut ui = UiTest::new(egui::vec2(width, 900.0));
         ui.seed(|app| app.debug_seed_goals(vec![goal_row(1, "Цель-", "open")]));
         ui.settle();
@@ -180,7 +179,7 @@ fn mobile_390_second_cron_row_icons_meta_inside_delete_clickable() {
 /// — иначе перенос превращает действие в мёртвый пиксель.
 #[test]
 fn wrapped_schedule_header_button_below_threshold_opens_cron_modal() {
-    // Arrange: 325px — сторона «перенос» порога «Расписания» (327px).
+    // Arrange: 325px — сторона «перенос» (уже телефона, см. порог выше).
     let mut ui = schedule_ui(egui::vec2(325.0, 900.0), vec![seeded_cron()]);
 
     // Act

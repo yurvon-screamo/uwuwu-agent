@@ -8,73 +8,74 @@ use crate::widgets;
 use egui::{RichText, ScrollArea};
 
 impl App {
+    /// Гость видит тот же каркас страницы, что и авторизованные
+    /// экраны: колонка по центру, шапка страницы из `page`, ниже —
+    /// список разделов и чтение карточками на оставшуюся высоту.
     pub(crate) fn public_body(&mut self, ui: &mut egui::Ui) {
-        let avail_w = ui.available_width();
-        let avail_h = ui.available_height();
-        let w = avail_w.min(1024.0);
-        let side = ((avail_w - w) / 2.0).max(0.0);
-        ui.horizontal_top(|ui| {
-            ui.add_space(side);
-            ui.vertical(|ui| {
-                ui.set_max_width(w);
-                self.public_heading(ui, avail_w < 620.0);
-                ui.add_space(12.0);
-                match self.public.load.clone() {
-                    PublicLoad::Loading => {
-                        ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
-                    }
-                    PublicLoad::Failed(e) => {
-                        ui.label(RichText::new(e).color(theme::ERROR));
-                        ui.add_space(8.0);
-                        if widgets::ghost_button(ui, "Повторить") {
-                            self.ensure_public_loaded(true);
-                        }
-                    }
-                    PublicLoad::Loaded => {
-                        if avail_w < 620.0 {
-                            self.public_stacked(ui, w, avail_h);
-                        } else {
-                            self.public_columns(ui, w, avail_h);
-                        }
+        let stacked = crate::page::is_mobile(ui.available_width());
+        crate::page::column(ui, |ui| {
+            self.public_heading(ui);
+            match self.public.load.clone() {
+                PublicLoad::Loading => {
+                    ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
+                }
+                PublicLoad::Failed(e) => {
+                    ui.label(RichText::new(e).color(theme::ERROR));
+                    ui.add_space(8.0);
+                    if widgets::ghost_button(ui, "Повторить") {
+                        self.ensure_public_loaded(true);
                     }
                 }
-            });
+                PublicLoad::Loaded => {
+                    if stacked {
+                        self.public_search(ui, ui.available_width());
+                    }
+                    let w = ui.available_width();
+                    let h = ui.available_height();
+                    if stacked {
+                        self.public_stacked(ui, w, h);
+                    } else {
+                        self.public_columns(ui, w, h);
+                    }
+                }
+            }
         });
     }
 
-    /// Заголовок справочника — H1 гайда из DTO жирным кеглем с
-    /// разделительной линией эталона (#2551 S7); счётчик статей
-    /// живёт в шапке сайдбара «РАЗДЕЛЫ», не у заголовка.
-    fn public_heading(&mut self, ui: &mut egui::Ui, narrow: bool) {
+    /// Заголовок справочника — H1 гайда из DTO (без глитча: у эталона
+    /// public_docs нет `data-text`) в общей шапке страницы; счётчик
+    /// статей живёт в шапке сайдбара «РАЗДЕЛЫ», не у заголовка.
+    fn public_heading(&mut self, ui: &mut egui::Ui) {
         let title = if self.public.guide_title.is_empty() {
             "Документация".to_string()
         } else {
             self.public.guide_title.clone()
         };
-        ui.add_space(14.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(theme::heading(&title, 24.0, theme::TEXT));
-        });
-        ui.add_space(10.0);
-        ui.separator();
-        if narrow && self.public.load == PublicLoad::Loaded {
-            ui.add_space(8.0);
-            self.public_search(ui, ui.available_width());
-        }
+        crate::page::page_header(
+            ui,
+            crate::page::PageHead {
+                title: &title,
+                glitch: false,
+                count_text: None,
+                action: None,
+                eyebrow: None,
+            },
+        );
     }
 
     fn public_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, add);
     }
 
-    /// Широкая раскладка макета: список 280px слева, чтение справа.
-    fn public_columns(&mut self, ui: &mut egui::Ui, w: f32, avail_h: f32) {
-        let body_h = (avail_h - 64.0).max(160.0);
+    /// Широкая раскладка макета: список 280px слева, чтение справа,
+    /// на всю высоту тела под шапкой страницы.
+    fn public_columns(&mut self, ui: &mut egui::Ui, w: f32, body_h: f32) {
+        let body_h = body_h.max(160.0);
         ui.allocate_ui_with_layout(
             egui::vec2(w, body_h),
             egui::Layout::left_to_right(egui::Align::Min),
@@ -94,16 +95,16 @@ impl App {
         );
     }
 
-    /// Узкая ширина макета: список и чтение стопкой карточками.
+    /// Узкая ширина макета: список (треть высоты тела) и чтение стопкой.
     fn public_stacked(&mut self, ui: &mut egui::Ui, w: f32, avail_h: f32) {
-        let list_h = ((avail_h - 120.0) * 0.35).max(120.0);
+        let list_h = (avail_h * 0.35).max(120.0);
         ui.allocate_ui_with_layout(
             egui::vec2(w, list_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| Self::public_card(ui, |ui| self.public_list_pane(ui)),
         );
         ui.add_space(12.0);
-        let main_h = (avail_h - 120.0 - list_h - 12.0).max(120.0);
+        let main_h = (avail_h - list_h - 12.0).max(120.0);
         ui.allocate_ui_with_layout(
             egui::vec2(w, main_h),
             egui::Layout::top_down(egui::Align::Min),
@@ -167,7 +168,7 @@ impl App {
                     // справа — не светло-мятная заливка с белым текстом.
                     let frame = egui::Frame::new()
                         .fill(if is_active {
-                            theme::alpha(theme::SURFACE_HIGHEST, 220)
+                            theme::SURFACE_HIGHEST
                         } else {
                             egui::Color32::TRANSPARENT
                         })

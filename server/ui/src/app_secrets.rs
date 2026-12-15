@@ -5,7 +5,7 @@
 use super::app::{App, Screen, SecretModal, SecretsLoad};
 use crate::api::SecretRow;
 use crate::app_secrets_rows::SecretAction;
-use crate::app_views::page_scroll;
+use crate::page::{self, page_scroll, PageHead};
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -22,53 +22,38 @@ impl App {
             });
     }
 
+    /// Рамка страницы (заголовок, действие, разделитель) не зависит от
+    /// состояния чтения — тело меняется под ней: загрузка, пусто, список;
+    /// ошибка чтения — баннер под шапкой приложения. Счётчик и действие
+    /// показываются по данным: действие скрыто у пустого списка (кнопка
+    /// живёт в карточке пустого состояния, #2551 S6).
     fn secrets_body(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(20.0);
+        let loaded = matches!(self.secrets_load, SecretsLoad::Loaded);
+        let count =
+            loaded.then(|| widgets::plural(self.secrets.len(), "секрет", "секрета", "секретов"));
+        let action =
+            (loaded && !self.secrets.is_empty()).then_some(("+ Новый секрет", "Новый секрет"));
+        let create = page::page_header(
+            ui,
+            PageHead {
+                title: "Секреты",
+                glitch: false,
+                count_text: count,
+                action,
+                eyebrow: None,
+            },
+        );
         match &self.secrets_load {
             SecretsLoad::Loading => {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            // Load-ошибка — баннер под топбаром, не инлайн-текст.
             SecretsLoad::Failed(_) => {}
             SecretsLoad::Loaded => {
-                let mut create = false;
-                let title = |ui: &mut egui::Ui| {
-                    ui.label(
-                        RichText::new("Секреты")
-                            .size(26.0)
-                            .strong()
-                            .color(theme::TEXT),
-                    );
-                    let count =
-                        widgets::plural(self.secrets.len(), "секрет", "секрета", "секретов");
-                    ui.label(RichText::new(count).color(theme::TEXT_DIM));
-                };
-                if ui.available_width() < 560.0 {
-                    // Мобилка эталона (#2551 S6): «+ Новый» в правом
-                    // углу строки заголовка, не отдельной строкой.
-                    ui.horizontal(|ui| {
-                        title(ui);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            create = widgets::primary_button_named(ui, "+ Новый", "Новый секрет");
-                        });
-                    });
-                } else {
-                    ui.horizontal(|ui| {
-                        title(ui);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            create =
-                                widgets::primary_button_named(ui, "+ Новый секрет", "Новый секрет");
-                        });
-                    });
-                }
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(12.0);
                 if self.secrets.is_empty() {
                     // Пустое состояние эталона (#2551 S6): одна
                     // компактная плашка с приглушённой строкой.
                     egui::Frame::new()
-                        .fill(theme::alpha(theme::SURFACE_LOW, 175))
+                        .fill(theme::SURFACE_LOW)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
                         .corner_radius(egui::CornerRadius::same(4))
                         .inner_margin(egui::Margin::symmetric(16, 18))
@@ -84,10 +69,10 @@ impl App {
                 } else {
                     self.secrets_list(ui);
                 }
-                if create {
-                    self.open_new_secret();
-                }
             }
+        }
+        if create {
+            self.open_new_secret();
         }
     }
 
@@ -145,6 +130,7 @@ impl App {
             name: String::new(),
             description: String::new(),
             value: String::new(),
+            replace_value: false,
             show_value: false,
             error: None,
         };
@@ -157,6 +143,7 @@ impl App {
             name: row.key.clone(),
             description: row.description.clone().unwrap_or_default(),
             value: String::new(),
+            replace_value: false,
             show_value: false,
             error: None,
         };

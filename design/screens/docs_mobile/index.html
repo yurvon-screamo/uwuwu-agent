@@ -182,7 +182,7 @@
               <li>Автоматические гейты: ревью плана, ревью кода и интеграционное тестирование.</li>
             </ul>
           </div>
-          <div class="bg-surface-container-lowest border border-outline-variant p-4 font-label text-label-md overflow-x-auto rounded">
+          <div class="bg-surface-container-lowest p-4 font-label text-label-md overflow-x-auto rounded">
             <div class="text-outline mb-1"># config/runner.toml</div>
             <div class="text-primary">[runner]</div>
             <div class="text-on-surface">max_parallel_workers = 4</div>
@@ -547,7 +547,7 @@
       if (images.length > 0) {
         html += '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">';
         html += images.map(({ att, idx }) => `
-          <div class="bg-surface-container-lowest border border-outline-variant overflow-hidden rounded">
+          <div class="bg-surface-container-lowest overflow-hidden rounded">
             <button type="button" onclick="openImageLightbox('${escapeHtml(att.url)}', '${escapeHtml(att.name)}')" class="block w-full text-left cursor-zoom-in focus:outline-none rounded">
               <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="w-full h-40 object-cover block">
             </button>
@@ -565,7 +565,7 @@
       if (files.length > 0) {
         html += '<div class="flex flex-col gap-1.5">';
         html += files.map(({ att, idx }) => `
-          <div class="bg-surface-container-low border border-outline-variant px-3 py-2 flex items-center justify-between gap-3 rounded">
+          <div class="bg-surface-container-low/80 px-3 py-2 flex items-center justify-between gap-3 rounded">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">description</span>
               <span class="font-label text-label-sm text-on-surface truncate">${escapeHtml(att.name)}</span>

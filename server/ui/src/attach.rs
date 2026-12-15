@@ -569,7 +569,7 @@ pub(crate) fn attachments_linked_to<'a>(
 /// не вводим.
 pub(crate) fn attachment_card(ui: &mut egui::Ui, att: &crate::api::AttachmentRow) {
     egui::Frame::new()
-        .fill(theme::alpha(theme::SURFACE, 200))
+        .fill(theme::SURFACE)
         .stroke(egui::Stroke::new(1.0, theme::BORDER))
         .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::symmetric(10, 8))
@@ -635,7 +635,7 @@ impl App {
         }
         ui.add_space(4.0);
         egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))

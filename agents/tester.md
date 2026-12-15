@@ -68,6 +68,11 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    nothing, and a clean run proves nothing. In a repo without qlty, use its native linter and
    formatter. Fix findings in your own test paths only; a finding in production code goes into
    the report as a bug, not your fix. Fix them before the push, not after a red CI.
+   Also run the repository's size-canon pin carried by its CI's cargo test
+   separately (for uwuwu: `cd server && cargo test -p uwuwu-server --test size_limits`)
+   and check the length of the files your tests touch against the project canon —
+   a filtered test run does not include the pin; put a new pin that would breach
+   the canon in a separate test file instead of growing the existing one.
    Before the verdict, stop every process you started for the run: an API, a stub,
    a rig, or a listener. A process launched from the worktree's `bin/` holds its DLL;
    the next agent's build fails. Keep shared services and other tasks' processes alive.
@@ -100,6 +105,9 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
 came back. Verify the fix against your past report in the threads — do not re-review everything
 from scratch (code review of the fix was already done by the reviewer). The manual run — only the path
 touched by the fix; new coverage for the fix — per `rules-test-rule` and the pin rule in Phase 2.
+A mechanical gate (#2526) holds a repeat Testing entry on an unchanged branch HEAD after a
+fail — no tester round is spawned until a new commit lands; fix commits and owner-sanctioned
+tester sync commits both count as the new delta.
 
 **The bug-loop deadlock**: a third `fail` round in a row on the same bug (fixes do not converge) —
 surface the deadlock to the user: a question-comment describing the divergence, the `Needs attention` status.
@@ -157,7 +165,7 @@ Test rules live in `rules-test-rule`. Name in the report the layers you covered 
 
 **Repo test culture.** Rust tests live next to the source (`*_tests.rs`, e.g. `server/crates/usecase/src/pipeline/tick_tests.rs`) with the in-process hub mock (`server/crates/server/src/mockhub.rs`); TS tests are `bun test` units (`lib/qlty-review.test.ts`). Live e2e cases are guarded by `UWUWU_E2E=1` in both stacks. When `bun test` reports skips, name the guarded cases in the report: the contour was cut, not passed.
 
-**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green. A coverage pin goes to push only after it was seen red: mutate the guarded line or clause, or run it on the commit before the fix; the report names the mutation of every new pin. Mutate canon docs in a detached worktree, not the live one. Every claimed pin must exercise the production path: the seed must reach the pin's production mechanism (for example an SQL query, a matcher, or rendering), not sit as a DTO seed bypassing it. Probe: mutating the production mechanism outside the tree (in a copy) must flip the test; if it does not flip, the seed bypasses the path — a finding in the same round, not coverage. Before a `pass` verdict, walk every new pin — yours and the developer's claimed in the body report — along pin → production mechanism → mechanism mutation flips the test; the report names mechanism and mutation per pin. A pin without an exercised production path: fix the seed first (you touch tests only); if the seed cannot fix it, `fail` with a bug report in the same report.
+**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green. A coverage pin goes to push only after it was seen red: mutate the guarded line or clause, or run it on the commit before the fix; the report names the mutation of every new pin. Mutate canon docs in a detached worktree, not the live one. Every claimed pin must exercise the production path: the seed must reach the pin's production mechanism (for example an SQL query, a matcher, or rendering), not sit as a DTO seed bypassing it. Probe: mutating the production mechanism outside the tree (in a copy) must flip the test; if it does not flip, the seed bypasses the path — a finding in the same round, not coverage. Before a `pass` verdict, walk every new pin — yours and the developer's claimed in the body report — along pin → production mechanism → mechanism mutation flips the test; the report names mechanism and mutation per pin. A pin without an exercised production path: fix the seed first (you touch tests only); if the seed cannot fix it, `fail` with a bug report in the same report. For a geometric/snapshot pin the red half is the triple (uwuwu#2586): the object is selected by its own row/context, not a wide filter over the frame or file a neighbour satisfies; the report names the target's old/new values in harness coordinates and the separating threshold; and the pin is seen red on the pre-fix tree (or on the mutated mechanism) and green on HEAD. A pin without the triple is not coverage — walk it as a finding in the same round.
 
 **Configuration is not a test subject.** Do not blanket-cover application configuration with tests (field values, defaults, wiring). Check behavior at the boundaries; a config-only change is checked by the live run and the project's own config validation.
 

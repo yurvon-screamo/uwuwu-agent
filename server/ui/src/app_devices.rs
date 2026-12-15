@@ -5,11 +5,11 @@
 
 use super::app::{App, DeviceDisconnect, DeviceModal, DevicesLoad, SaveKind};
 use crate::api::DeviceRow;
-use crate::app_views::content_width;
 use crate::fields::field;
+use crate::page::{self, PageHead};
 use crate::theme;
 use crate::widgets;
-use egui::{RichText, ScrollArea};
+use egui::RichText;
 
 /// Относительное «виделось» устройства (#2415): пороги — контракт
 /// плана (10 сек / 60 сек / 60 мин / 24 часа), формы часов и дней —
@@ -47,94 +47,46 @@ impl App {
             .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
-                ScrollArea::vertical()
-                    .id_salt("devices_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        // Боковой запас 12pt на узкой ширине (#2415
-                        // ревью): на 390px колонка впритык срезала
-                        // eyebrow и заголовок у левого края.
-                        let avail = ui.available_width();
-                        let w = content_width(avail).min((avail - 32.0).max(200.0));
-                        let side = ((avail - w) / 2.0).max(0.0);
-                        ui.horizontal_top(|ui| {
-                            ui.add_space(side);
-                            ui.vertical(|ui| {
-                                ui.set_width(w);
-                                self.devices_body(ui);
-                            });
-                        });
-                    });
+                page::page_scroll(ui, "devices_scroll", |ui| self.devices_body(ui));
             });
     }
 
+    /// Рамка страницы (заголовок, действие, разделитель) не зависит от
+    /// состояния чтения — тело меняется под ней: загрузка, пусто,
+    /// список; ошибка чтения — баннер под шапкой приложения. Счётчик и
+    /// действие показываются по данным: у пустого списка единственная
+    /// кнопка живёт в карточке пустого состояния (#2551 S6).
     fn devices_body(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(20.0);
+        let loaded = matches!(self.devices_load, DevicesLoad::Loaded);
+        let count = loaded
+            .then(|| widgets::plural(self.devices.len(), "устройство", "устройства", "устройств"));
+        let action = (loaded && !self.devices.is_empty())
+            .then_some(("+ Подключить", "Подключить устройство"));
+        let connect = page::page_header(
+            ui,
+            PageHead {
+                title: "Устройства",
+                glitch: true,
+                count_text: count,
+                action,
+                eyebrow: None,
+            },
+        );
         match &self.devices_load {
             DevicesLoad::Loading => {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            // Load-ошибка — баннер под топбаром (C3 #2508), не инлайн-текст.
             DevicesLoad::Failed(_) => {}
             DevicesLoad::Loaded => {
-                let n = self.devices.len();
-                let count = widgets::plural(n, "устройство", "устройства", "устройств");
-                let mut connect = false;
-                // Узкая ширина: кнопки второй строкой под заголовком —
-                // в один ряд с названием и счётчиком не влезают (#2475 тест-фикс).
-                let narrow = ui.available_width() < 560.0;
-                let title = |ui: &mut egui::Ui| {
-                    // Глифа ⟐ макета в шрифте UI нет (тофу, урок попапа
-                    // #2416): заголовок без него, как у целей.
-                    widgets::glitch_title(ui, "Устройства", 26.0, theme::TEXT);
-                    // Счётчик пустого состояния — тег в рамке (#2531 S8).
-                    if self.devices.is_empty() {
-                        widgets::count_chip(ui, &count, theme::TEXT_DIM);
-                    } else {
-                        ui.label(RichText::new(&count).color(theme::TEXT_DIM));
-                    }
-                };
-                // Пустое состояние (#2551 S6): кнопки в шапке нет —
-                // единственная кнопка внутри пустой карточки.
-                if narrow {
-                    ui.horizontal(|ui| title(ui));
-                    if !self.devices.is_empty() {
-                        ui.add_space(8.0);
-                        connect = widgets::primary_button_named(
-                            ui,
-                            "+ Подключить",
-                            "Подключить устройство",
-                        );
-                    }
-                } else {
-                    ui.horizontal(|ui| {
-                        title(ui);
-                        if !self.devices.is_empty() {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    connect = widgets::primary_button_named(
-                                        ui,
-                                        "+ Подключить",
-                                        "Подключить устройство",
-                                    );
-                                },
-                            );
-                        }
-                    });
-                }
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(12.0);
-                if n == 0 {
+                if self.devices.is_empty() {
                     self.devices_empty(ui);
                 } else {
                     self.devices_list(ui);
                 }
-                if connect {
-                    self.open_new_device();
-                }
             }
+        }
+        if connect {
+            self.open_new_device();
         }
     }
 
@@ -158,7 +110,7 @@ impl App {
         // Пустое состояние эталона (#2531 S8): внешняя карточка с
         // рамкой, иконка стойки в квадратной рамке, «+ Подключить».
         egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
             .inner_margin(egui::Margin::same(24))
@@ -166,7 +118,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.vertical_centered(|ui| {
                     egui::Frame::new()
-                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                        .fill(theme::SURFACE_HIGH)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
                         .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                         .inner_margin(egui::Margin::same(8))
@@ -253,7 +205,7 @@ impl App {
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 let frame = egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_LOW, 175))
+                    .fill(theme::SURFACE_LOW)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::same(16))
@@ -276,7 +228,6 @@ impl App {
                 );
             },
         );
-        ui.add_space(10.0);
         action
     }
 

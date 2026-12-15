@@ -456,6 +456,7 @@ impl App {
             return;
         }
         let delete = self.reason_modal.action == "delete";
+        let close = self.reason_modal.action == "close";
         let title = self.reason_title();
         let title = title.as_str();
         let picker_ready =
@@ -464,6 +465,8 @@ impl App {
         // доступное имя отличается от кнопки шапки «В работу».
         let primary_text = if delete {
             "Удалить задачу"
+        } else if close {
+            "Закрыть задачу"
         } else if self.reason_modal.action.starts_with("status:") {
             "В работу"
         } else {
@@ -528,7 +531,7 @@ impl App {
                         primary_text,
                         primary_name,
                         danger_primary: false,
-                        danger_outline: delete,
+                        danger_outline: delete || close,
                         show_cancel: true,
                         // Пикер без выбранной стадии не подтверждается (#2409);
                         // picker_ready — снимок до отрисовки тела, кнопка
@@ -548,6 +551,7 @@ impl App {
     fn reason_title(&self) -> String {
         match self.reason_modal.action.as_str() {
             "delete" => format!("Удалить задачу #{}", self.reason_modal.number),
+            "close" => format!("Закрыть задачу #{}", self.reason_modal.number),
             a if a.starts_with("status:") => "Причина выхода из Требует внимания".to_string(),
             _ => "Вернуть в работу".to_string(),
         }
@@ -682,7 +686,7 @@ impl App {
             // всю ширину модалки (w-full эталона).
             // «#N» и название в рамке read-only (S7 #2508).
             egui::Frame::new()
-                .fill(crate::theme::alpha(crate::theme::SURFACE_LOW, 190))
+                .fill(crate::theme::SURFACE_LOW)
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
                 .corner_radius(egui::CornerRadius::same(4))
                 .inner_margin(egui::Margin::same(10))
@@ -796,7 +800,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         let _ = subtitle;
         ui.set_width(ui.available_width());
         let frame = egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 190))
+            .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, stroke_c))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::symmetric(10, 10))

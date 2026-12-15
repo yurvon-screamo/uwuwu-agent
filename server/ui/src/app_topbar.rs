@@ -2,6 +2,7 @@
 //! проектов, вкладки и кнопка новой задачи.
 
 use super::app::{App, Screen, Tab};
+use crate::page;
 use crate::theme;
 use egui::RichText;
 
@@ -40,8 +41,8 @@ impl App {
         // рамка, поля кнопки меньше дефолтных (scoped-стиль, #2370).
         ui.scope(|ui| {
             let style = ui.style_mut();
-            style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::FIELD_BG, 235);
-            style.visuals.widgets.inactive.weak_bg_fill = theme::alpha(theme::FIELD_BG, 235);
+            style.visuals.widgets.inactive.bg_fill = theme::FIELD_BG;
+            style.visuals.widgets.inactive.weak_bg_fill = theme::FIELD_BG;
             // Открытый попап: у триггера активная мятная рамка (S3,
             // #2551 S2 — прежняя строка BORDER перекрывала её следом).
             style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(
@@ -185,7 +186,7 @@ impl App {
         // эталон держит текстовую кнопку (#2551 S2).
         if ui.ctx().viewport_rect().width() < 620.0 {
             let btn = egui::Button::new(RichText::new("←").color(theme::TEXT))
-                .fill(theme::alpha(theme::FIELD_BG, 235))
+                .fill(theme::FIELD_BG)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
                 .corner_radius(egui::CornerRadius::same(4))
                 .min_size(egui::vec2(34.0, 34.0));
@@ -198,7 +199,7 @@ impl App {
             return;
         }
         let btn = egui::Button::new(RichText::new("← Проекты").color(theme::TEXT))
-            .fill(theme::alpha(theme::FIELD_BG, 235))
+            .fill(theme::FIELD_BG)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4));
         // Доступное имя — прежнее «Проекты»: шаги кликают по нему.
@@ -238,9 +239,11 @@ impl App {
                     let size = if total < 340.0 { 10.0 } else { 12.5 };
                     // Фиксированная высота ячейки (#2551 S2): аллокация
                     // высотой 0 ставила вкладки «лесенкой» — каждая на
-                    // свою высоту кнопки относительно центра ряда.
+                    // свою высоту кнопки относительно центра ряда. Ячейка
+                    // высотой в ряд шапки: кнопка 34 в ячейке 32 вылезала
+                    // по пикселю сверху и снизу и поднимала ряд до 36.
                     ui.allocate_ui_with_layout(
-                        egui::vec2(cell, 32.0),
+                        egui::vec2(cell, page::ROW_H),
                         egui::Layout::top_down(egui::Align::Center),
                         |ui| self.tab_btn(ui, tab, name, size),
                     );
@@ -282,120 +285,104 @@ impl App {
         }
     }
 
+    /// Шапка workspace: общий каркас [`page::top_bar`] (высота h-12,
+    /// поля, линия низа) и ряды контролов — две строки на телефоне,
+    /// одна на планшете и десктопе.
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("top")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_LOW, 217))
-                    // Узкий экран (#2443): поля шапки уже, иначе второй
-                    // этаж тулбара на 300pt не влезает.
-                    .inner_margin(egui::Margin::symmetric(
-                        if ui.available_width() < 620.0 { 8 } else { 16 },
-                        10,
-                    )),
-            )
-            .show(ui, |ui| {
-                // Однородная заливка панели (surface-container-low):
-                // орбы сквозь топбар не просвечивают (S1 #2508).
-                let bottom = egui::pos2(ui.max_rect().right(), ui.max_rect().bottom() - 0.5);
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(ui.max_rect().left(), ui.max_rect().bottom() - 0.5),
-                        bottom,
-                    ],
-                    egui::Stroke::new(1.0, theme::BORDER),
-                );
-                // Узкий экран (#2368): строки вместо одной переполненной.
-                // Планшетный диапазон держит одну строку как эталон
-                // board_tablet (C4 #2425): переполнение начинается ~620.
-                if ui.available_width() < 620.0 {
-                    // Два этажа вместо трёх (#2443): вкладки и первичное
-                    // действие делят вторую строку; паддинги кнопок на
-                    // узкой ширине сжаты, иначе на 300pt вторая строка
-                    // переполнялась и «Расписание» уезжало под кнопку
-                    // (доказано снимком board-300).
-                    ui.scope(|ui| {
-                        let st = ui.style_mut();
-                        st.spacing.button_padding = egui::vec2(3.0, 6.0);
-                        // Шрифт кнопок 13pt на узкой ширине: на 300pt
-                        // иначе вкладка «Расписание» не влезала целиком.
-                        st.text_styles
-                            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
-                        // Первая строка (S2 #2508): возврат, переключатель
-                        // проекта и квадратная [+] справа.
-                        ui.horizontal(|ui| {
-                            self.projects_button(ui);
-                            self.project_combo(ui);
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    self.new_task_button_compact(ui);
-                                },
-                            );
-                        });
-                        ui.separator();
-                        // Вторая строка — вкладки равномерно по ширине
-                        // (#2531 S2, эталон мобильного топбара).
-                        self.tabs_row_spread(ui);
-                    });
-                    return;
-                }
-                // Планшетный диапазон (700px, #2531 S3): компактные
-                // вкладки в одну строку — «+ Новая задача» больше
-                // не наезжает на «Документацию».
-                let compact = ui.available_width() < 900.0;
-                ui.scope(|ui| {
-                    if compact {
-                        let st = ui.style_mut();
-                        st.spacing.button_padding = egui::vec2(6.0, 5.0);
-                        st.text_styles
-                            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
-                    }
-                    if compact && self.tab == Tab::Board {
-                        // Планшет (#2551 S2/S3): зона «+ Новая задача»
-                        // аллоцируется первой явной шириной, вкладки
-                        // живут в оставшейся — кнопка больше не
-                        // наезжает на «Документацию» (дефект аудита).
-                        let btn_w = ui.ctx().fonts_mut(|f| {
-                            f.layout_no_wrap(
-                                "+  Новая задача".to_string(),
-                                egui::FontId::proportional(13.0),
-                                egui::Color32::WHITE,
-                            )
-                            .size()
-                            .x
-                        }) + 28.0;
-                        ui.horizontal(|ui| {
-                            let left_w = (ui.available_width() - btn_w).max(200.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(left_w, 0.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    self.projects_button(ui);
-                                    self.project_combo(ui);
-                                    ui.separator();
-                                    ui.horizontal_wrapped(|ui| self.tabs_row(ui));
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(btn_w, 0.0),
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| self.new_task_button(ui),
-                            );
-                        });
-                        return;
-                    }
+        let stacked = page::is_mobile(ui.available_width());
+        page::top_bar(ui, "top", stacked, |ui| self.top_bar_rows(ui));
+    }
+
+    fn top_bar_rows(&mut self, ui: &mut egui::Ui) {
+        // Узкий экран (#2368): строки вместо одной переполненной.
+        // Планшетный диапазон держит одну строку как эталон
+        // board_tablet (C4 #2425): переполнение начинается ~620.
+        if page::is_mobile(ui.available_width()) {
+            // Два этажа вместо трёх (#2443): вкладки и первичное
+            // действие делят вторую строку; паддинги кнопок на
+            // узкой ширине сжаты, иначе на 300pt вторая строка
+            // переполнялась и «Расписание» уезжало под кнопку
+            // (доказано снимком board-300).
+            ui.scope(|ui| {
+                let st = ui.style_mut();
+                st.spacing.button_padding = egui::vec2(3.0, 6.0);
+                // Шрифт кнопок 13pt на узкой ширине: на 300pt
+                // иначе вкладка «Расписание» не влезала целиком.
+                st.text_styles
+                    .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+                // Первая строка (S2 #2508) — ряд h-12 общей шапки:
+                // возврат, переключатель проекта и квадратная [+] справа.
+                page::top_bar_row(ui, page::TOP_BAR_ROW_PAD, |ui| {
                     ui.horizontal(|ui| {
                         self.projects_button(ui);
                         self.project_combo(ui);
-                        ui.separator();
-                        ui.horizontal_wrapped(|ui| self.tabs_row(ui));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            self.new_task_button(ui);
+                            self.new_task_button_compact(ui);
                         });
                     });
                 });
+                // Вторая строка (40 по эталону mobile) — вкладки
+                // равномерно по ширине (#2531 S2); разделителя между
+                // строками в эталоне нет.
+                page::top_bar_row(ui, page::TOP_BAR_NAV_PAD, |ui| self.tabs_row_spread(ui));
             });
+            return;
+        }
+        // Планшетный диапазон (700px, #2531 S3): компактные
+        // вкладки в одну строку — «+ Новая задача» больше
+        // не наезжает на «Документацию».
+        let compact = ui.available_width() < 900.0;
+        ui.scope(|ui| {
+            if compact {
+                let st = ui.style_mut();
+                st.spacing.button_padding = egui::vec2(6.0, 5.0);
+                st.text_styles
+                    .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+            }
+            if compact && self.tab == Tab::Board {
+                // Планшет (#2551 S2/S3): зона «+ Новая задача»
+                // аллоцируется первой явной шириной, вкладки
+                // живут в оставшейся — кнопка больше не
+                // наезжает на «Документацию» (дефект аудита).
+                let btn_w = ui.ctx().fonts_mut(|f| {
+                    f.layout_no_wrap(
+                        "+  Новая задача".to_string(),
+                        egui::FontId::proportional(13.0),
+                        egui::Color32::WHITE,
+                    )
+                    .size()
+                    .x
+                }) + 28.0;
+                ui.horizontal(|ui| {
+                    let left_w = (ui.available_width() - btn_w).max(200.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(left_w, 0.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            self.projects_button(ui);
+                            self.project_combo(ui);
+                            ui.separator();
+                            ui.horizontal_wrapped(|ui| self.tabs_row(ui));
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(btn_w, 0.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| self.new_task_button(ui),
+                    );
+                });
+                return;
+            }
+            ui.horizontal(|ui| {
+                self.projects_button(ui);
+                self.project_combo(ui);
+                ui.separator();
+                ui.horizontal_wrapped(|ui| self.tabs_row(ui));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.new_task_button(ui);
+                });
+            });
+        });
     }
 }
 
