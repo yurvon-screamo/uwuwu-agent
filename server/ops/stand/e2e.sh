@@ -40,8 +40,12 @@
 #     stale-вердикт стирается статусной записью без вердикта.
 #   фаза 19 (#1884): кап ревью-раундов 7 на живом тике — шесть request_changes
 #     считаются и назначают следующий раунд, седьмой паркует строку в Needs
-#     attention с дайджестом без восьмого раунда; легаси-секция [judge] и
-#     GEMINI_API_KEY в окружении не оживляют выпиленный контур.
+#     attention с дайджестом без восьмого раунда; GEMINI_API_KEY в окружении
+#     не оживляет выпиленный контур. Легаси-секция [judge] в конфиг не
+#     дописывается: корень Config под deny_unknown_fields (#2475) такой
+#     конфиг отказывает на старте — класс пинит unit-тест
+#     legacy_executor_section_refuses_start_naming_the_field
+#     (config_startup_contract.rs), здесь остаётся живой тик.
 #
 # Запуск: server/ops/stand/e2e.sh   (из каталога server; cargo build сам)
 # Выход: 0 — ок; 1 — провал с диагнозом. Логи/state/config — mktemp-рандир
@@ -1550,38 +1554,34 @@ say "фаза 18 ок: approve не двигает счётчик, request_chang
 # фаза 19 (#1884): кап ревью-раундов на живом тике и модель вне контура.
 # Шесть подряд request_changes считаются и назначают следующий раунд;
 # седьмой паркует строку в Needs attention с дайджестом, без восьмого
-# раунда и без вызова модели. Легаси-секция [judge] в конфиге и
-# GEMINI_API_KEY в окружении — регресс-проба: сервер стартует и работает
-# механически, модельный контур не оживает.
+# раунда и без вызова модели. GEMINI_API_KEY в окружении — регресс-проба:
+# сервер стартует от исходного CONFIG и работает механически, модельный
+# контур не оживает. Легаси-секцию [judge] в конфиг больше не дописываем:
+# корень Config под deny_unknown_fields (#2475) — такой конфиг сервер
+# отказывает на старте с именем поля; класс отказа пинит unit-тест
+# legacy_executor_section_refuses_start_naming_the_field
+# (config_startup_contract.rs). Здесь остаётся живой тик капа 7.
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
 sleep 1
 rm -f "$STATE"
 LOG_SRV_1884="$RUN_DIR/server-1884.log"
-CONFIG_1884="$RUN_DIR/config-1884.toml"
-cp "$CONFIG" "$CONFIG_1884"
-cat >>"$CONFIG_1884" <<'TOML'
-
-# Легаси-секция после выпилки контура (#1884): неизвестный ключ игнорируется.
-[judge]
-enabled = true
-model = "gemini-2.5-flash"
-TOML
 MOCK_MODE=plain MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
   MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
-UWUWU_SERVER_CONFIG=$CONFIG_1884 UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="2065:Result review" GEMINI_API_KEY=stand-unused-judge-key \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1884" 2>&1 &
 SRV_PID=$!
-stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE" \
+  || fail "фаза 19: сервер не поднялся (health)"
 wait_srv || fail "сервер 19-й фазы не поднялся (health тишина)"
 grep -q '"event":"http.listening"' "$LOG_SRV_1884" \
-  || fail "сервер не стартовал с легаси-секцией [judge] (фаза 19)"
+  || fail "сервер не стартовал (фаза 19)"
 mcp task_get '{"number":2065}' | grep -q '"isError":false' \
   || fail "сид 2065 не прочитан (фаза 19)"
 wait_new_tick "$LOG_SRV_1884" || fail "первый тик не пришёл (фаза 19)"
@@ -1614,11 +1614,11 @@ mcp task_get '{"number":2065}' | grep -q 'Review-round cap' \
 [ "$(grep -c '"event":"spawn.done","number":2065' "$LOG_SRV_1884" || true)" = "$SPAWNS_BEFORE" ] \
   || fail "после капа назначен восьмой раунд (фаза 19)"
 if grep -Eqi 'judge|GEMINI' "$LOG_SRV_1884"; then
-  fail "модельный контур активировался с легаси-конфигом (фаза 19)"
+  fail "модельный контур активировался по GEMINI_API_KEY (фаза 19)"
 fi
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
-say "фаза 19 ок: 6 раундов считаются, 7-й паркует с дайджестом без 8-го раунда; [judge]+GEMINI_API_KEY не оживают"
+say "фаза 19 ок: 6 раундов считаются, 7-й паркует с дайджестом без 8-го раунда; GEMINI_API_KEY не оживляет модельный контур"
 
 say "ИТОГ: E2E зелёный (observe-чистота + полный цикл с ре-энтри и семейство-непрерывностью сессий #1237 + мульти-экзекьютор + гард #1163 + self-эхо в прод-геометрии #1237 + слепой hold #1263 + преемпшен CUP #1259 + давка-волна #1412 + дример #1306 + phantom-квитанции #1331 + lost-сессия #1288: десинк-парковка + lost-resurrection + env-gc #1431 + мастер-сессии и компакт #1607 + ответ владельца из NA #1619 + вердикт-канал счётчика #1837 + кап 7 и модель вне контура #1884); логи: $RUN_DIR"
