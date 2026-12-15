@@ -175,7 +175,7 @@
 "server/ui/src/app_devices.rs" = 697
 "server/ui/src/app_public_view.rs" = 239
 "server/ui/src/app_screens.rs" = 1111
-"server/ui/src/app_secrets.rs" = 216
+"server/ui/src/app_secrets.rs" = 214
 "server/ui/src/app_secrets_modals.rs" = 250
 "server/ui/src/app_secrets_rows.rs" = 230
 "server/ui/src/app_seeds.rs" = 438
@@ -186,7 +186,7 @@
 "server/ui/src/attach.rs" = 740
 "server/ui/src/card.rs" = 892
 "server/ui/src/comments.rs" = 390
-"server/ui/src/connections_view.rs" = 706
+"server/ui/src/connections_view.rs" = 695
 "server/ui/src/icons.rs" = 771
 "server/ui/src/modals.rs" = 898
 "server/ui/src/web_transport.rs" = 486
