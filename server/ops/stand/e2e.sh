@@ -1247,6 +1247,13 @@ git -C "$GC_FIX/checkout" worktree add -q -b work/task-990006 "$GC_FIX/envs/9900
 echo edited >> "$GC_FIX/envs/990006/repo/tracked.txt"
 V=$(gc_sweep 990006); [ "$V" = "ENV-GC 990006 DIRTY" ] || fail "трекнутая фикстура не DIRTY: $V"
 [ -d "$GC_FIX/envs/990006" ] || fail "DIRTY-env снесён молча"
+# mixed (#2359, пин тестера): трекнутая грязь + untracked в одном env →
+# DIRTY, env жив: наличие «??» не перебивает трекнутую классификацию
+git -C "$GC_FIX/checkout" worktree add -q -b work/task-990020 "$GC_FIX/envs/990020/repo"
+echo edited >> "$GC_FIX/envs/990020/repo/tracked.txt"
+echo dirt > "$GC_FIX/envs/990020/repo/dirty.txt"
+V=$(gc_sweep 990020); [ "$V" = "ENV-GC 990020 DIRTY" ] || fail "mixed-фикстура не DIRTY: $V"
+[ -d "$GC_FIX/envs/990020" ] || fail "mixed-env снесён молча"
 # foreign: repo/.git без регистрации в чекауте → FOREIGN, env жив
 mkdir -p "$GC_FIX/envs/990003/repo"; git -C "$GC_FIX/envs/990003/repo" init -q
 V=$(gc_sweep 990003); [ "$V" = "ENV-GC 990003 FOREIGN" ] || fail "чужой env не FOREIGN: $V"
