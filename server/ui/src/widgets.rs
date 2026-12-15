@@ -591,18 +591,25 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                // Картинка на всю ширину рамки эталона (#2531 S4):
-                // fit_to_width — прежний fit_to_original_size оставлял
-                // пустое чёрное поле справа от картинки меньшего размера.
-                let img = egui::Image::from_uri(url)
-                    .fit_to_fraction(egui::vec2(1.0, 1.0))
-                    .sense(Sense::click());
-                // Разрешение текстуры для футера (если загружена).
-                let resolution = img
-                    .load_for_size(ui.ctx(), egui::vec2(ui.available_width(), f32::INFINITY))
+                // Естественный размер картинки с клампом по ширине
+                // колонки (#2551 S7): маленькая картинка не
+                // растягивается на всю колонку (прежний
+                // fit_to_fraction(1,1) — дефект аудита).
+                let avail_w = ui.available_width();
+                let img = egui::Image::from_uri(url).sense(Sense::click());
+                // Разрешение текстуры: футер и естественный размер.
+                let tex_size = img
+                    .load_for_size(ui.ctx(), egui::vec2(avail_w, f32::INFINITY))
                     .ok()
-                    .and_then(|poll| poll.size())
-                    .map(|s| format!("{}×{}", s.x as u32, s.y as u32));
+                    .and_then(|poll| poll.size());
+                let resolution = tex_size.map(|s| format!("{}×{}", s.x as u32, s.y as u32));
+                let img = match tex_size {
+                    Some(s) if s.x > 0.0 && s.y > 0.0 => {
+                        let scale = (avail_w / s.x).min(1.0);
+                        img.fit_to_exact_size(egui::vec2(s.x * scale, s.y * scale))
+                    }
+                    _ => img.fit_to_fraction(egui::vec2(1.0, 1.0)),
+                };
                 let resp = ui.add(img);
                 resp.clone()
                     .accessible_name(format!("Изображение: {caption}"));
@@ -991,14 +998,25 @@ fn lerp_mint_sky(t: f32) -> Color32 {
     )
 }
 
-/// Свечение primary-кнопки макета (#2531 S1): постоянный мягкий
-/// мятный ореол по значениям эталона (`0 0 20px rgba(143,209,181,
-/// 0.28)`), не только при hover. CSS box-shadow egui не умеет —
-/// три слоя полупрозрачных обводок убывающей альфы приближают blur.
+/// Свечение primary-кнопки макета (#2551 S1): тень эталона только
+/// на hover (`hover:shadow-[0_0_20px_rgba(143,209,181,0.28)]` в
+/// HTML экранов); в покое кнопка плоская. Постоянный ореол #2531 —
+/// дефект аудита #2551. CSS box-shadow egui не умеет — три слоя
+/// полупрозрачных обводок убывающей альфы приближают blur.
+/// Слои свечения по состояниям (#2551 S1): покой — пусто, hover —
+/// три слоя приближения к `0 0 20px rgba(143,209,181,0.28)`.
+pub fn primary_glow_layers(hovered: bool) -> [(f32, f32, u8); 3] {
+    if !hovered {
+        return [(0.0, 0.0, 0); 3];
+    }
+    [(8.0, 6.0, 39), (5.0, 5.0, 66), (2.5, 4.0, 108)]
+}
+
 fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
-    let boost: f32 = if resp.hovered() { 1.5 } else { 1.0 };
-    for (expand, width, a) in [(8.0, 6.0, 26u8), (5.0, 5.0, 44u8), (2.5, 4.0, 72u8)] {
-        let alpha = ((a as f32 * boost).min(255.0)) as u8;
+    if !resp.hovered() {
+        return;
+    }
+    for (expand, width, alpha) in primary_glow_layers(true) {
         ui.painter().rect_stroke(
             resp.rect.expand(expand),
             CornerRadius::same(9),
@@ -1261,8 +1279,10 @@ pub fn eyebrow(ui: &mut egui::Ui, glyph: &str, text: &str) {
     ui.add(Label::new(job));
 }
 
-/// Подпись поля модалки: верхний регистр, приглушённый моноширинный;
-/// ответ — для `labelled_by` контрола поля (#2371).
+/// Подпись поля модалки: верхний регистр малым приглушённым
+/// кеглем — классы эталонов `uppercase tracking-wider`
+/// (create_task/goal/schedule/devices/oauth, #2551 S0 по HTML).
+/// Ответ — для `labelled_by` контрола поля (#2371).
 pub fn field_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(
         RichText::new(text.to_uppercase())
@@ -1272,29 +1292,76 @@ pub fn field_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
 }
 
-/// Чекбокс в прямоугольном контейнере на всю ширину (#2531 S1):
-/// 1px-рамка, при выборе — мятная тонировка (Автомерж, ack секрета).
+/// Подпись поля модалки секрета: обычный регистр эталона
+/// (`font-label text-label-md` без uppercase, #2551 S6).
+pub fn field_label_plain(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.label(RichText::new(text).size(12.5).color(theme::TEXT_DIM))
+}
+
+/// Чекбокс в прямоугольном контейнере на всю ширину (#2551 S4):
+/// тёмная строка эталона в обоих состояниях, активный квадрат —
+/// мятная заливка с тёмной галочкой пейтером (штатный квадратик
+/// eguicheck давал светлую галочку на мятном). Высота 34 — вровень
+/// с селектом-соседом (Автомерж, ack секрета).
 pub fn checkbox_row(
     ui: &mut egui::Ui,
     value: &mut bool,
     label: &str,
     name: &str,
 ) -> egui::Response {
-    let fill = if *value {
-        theme::alpha(theme::MINT, 30)
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
+    let resp = resp.accessible_name(name);
+    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    p.rect(
+        rect,
+        CornerRadius::same(theme::RADIUS_TAG),
+        theme::alpha(theme::SURFACE_LOW, 190),
+        Stroke::new(1.0, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let sq = 16.0;
+    let sq_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 12.0 + sq / 2.0, rect.center().y),
+        egui::vec2(sq, sq),
+    );
+    if *value {
+        p.rect_filled(sq_rect, CornerRadius::same(3), theme::MINT);
+        let st = Stroke::new(1.8, theme::ON_MINT);
+        p.line_segment(
+            [
+                egui::pos2(sq_rect.left() + 3.5, sq_rect.center().y + 0.5),
+                egui::pos2(sq_rect.left() + 6.5, sq_rect.center().y + 3.5),
+            ],
+            st,
+        );
+        p.line_segment(
+            [
+                egui::pos2(sq_rect.left() + 6.5, sq_rect.center().y + 3.5),
+                egui::pos2(sq_rect.right() - 3.0, sq_rect.top() + 4.0),
+            ],
+            st,
+        );
     } else {
-        theme::alpha(theme::SURFACE_LOW, 190)
-    };
-    let frame = egui::Frame::new()
-        .fill(fill)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .corner_radius(CornerRadius::same(theme::RADIUS_TAG))
-        .inner_margin(Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.checkbox(value, label).accessible_name(name)
-        });
-    frame.response
+        p.rect_stroke(
+            sq_rect,
+            CornerRadius::same(3),
+            Stroke::new(1.0, theme::TEXT_DIM),
+            egui::StrokeKind::Inside,
+        );
+    }
+    p.text(
+        egui::pos2(sq_rect.right() + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::TextStyle::Body.resolve(ui.style()),
+        theme::TEXT,
+    );
+    if resp.clicked() {
+        *value = !*value;
+    }
+    resp
 }
 
 /// Русская плюрализация счётчика страницы («2 цели», «8 задач»).
@@ -1403,8 +1470,13 @@ pub struct FooterCfg<'a> {
     pub primary_text: &'a str,
     pub primary_name: Option<&'a str>,
     pub primary_enabled: bool,
-    /// Красное опасное главное действие вместо mint (E4 #2425).
+    /// Красное опасное главное действие вместо mint (E4 #2425):
+    /// сплошная заливка эталона («Отозвать»/«Отключить»).
     pub danger_primary: bool,
+    /// Опасное действие удалением: outline-стиль эталона
+    /// (`bg-error/15`, рамка `border-error/50`, корзина) вместо
+    /// сплошной заливки (#2551 S4/S6). Приоритет над `danger_primary`.
+    pub danger_outline: bool,
     /// Кнопка «Отмена» в футере; у экрана секрета её нет —
     /// закрытие только крестиком/Escape (S11 #2508).
     pub show_cancel: bool,
@@ -1422,13 +1494,23 @@ pub fn modal_footer(
     ui.horizontal(|ui| {
         left(ui);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            if primary_button_enabled(
-                ui,
-                cfg.primary_text,
-                cfg.primary_enabled,
-                cfg.primary_name,
-                cfg.danger_primary,
-            ) {
+            let danger_hit = if cfg.danger_outline {
+                crate::icons::danger_outline_button(
+                    ui,
+                    cfg.primary_text,
+                    cfg.primary_name.unwrap_or(cfg.primary_text),
+                    cfg.primary_enabled,
+                )
+            } else {
+                primary_button_enabled(
+                    ui,
+                    cfg.primary_text,
+                    cfg.primary_enabled,
+                    cfg.primary_name,
+                    cfg.danger_primary,
+                )
+            };
+            if danger_hit {
                 outcome.primary = true;
             }
             if cfg.show_cancel && ghost_button(ui, "Отмена") {
