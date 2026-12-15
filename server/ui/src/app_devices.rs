@@ -1,9 +1,9 @@
 //! Экран устройств контура (#2415): глобальный список по макетам
 //! Stitch — счётчик, строки с пилюлей статуса и относительным
-//! временем, честное пустое состояние. Состояния чтения —
-//! `DevicesLoad` по образцу экрана проектов (#2416).
+//! временем, честное пустое состояние. Состояние чтения —
+//! [`crate::load::Load`] по образцу экрана проектов (#2416).
 
-use super::app::{App, DeviceDisconnect, DeviceModal, DevicesLoad, SaveKind};
+use super::app::{App, DeviceDisconnect, DeviceModal, SaveKind};
 use crate::api::DeviceRow;
 use crate::fields::field;
 use crate::page::{self, PageHead};
@@ -57,11 +57,14 @@ impl App {
     /// действие показываются по данным: у пустого списка единственная
     /// кнопка живёт в карточке пустого состояния (#2551 S6).
     fn devices_body(&mut self, ui: &mut egui::Ui) {
-        let loaded = matches!(self.devices_load, DevicesLoad::Loaded);
-        let count = loaded
-            .then(|| widgets::plural(self.devices.len(), "устройство", "устройства", "устройств"));
-        let action = (loaded && !self.devices.is_empty())
-            .then_some(("+ Подключить", "Подключить устройство"));
+        let devices = self.devices.clone();
+        let count = devices
+            .get()
+            .map(|rows| widgets::plural(rows.len(), "устройство", "устройства", "устройств"));
+        let action = devices
+            .get()
+            .filter(|rows| !rows.is_empty())
+            .map(|_| ("+ Подключить", "Подключить устройство"));
         let connect = page::page_header(
             ui,
             PageHead {
@@ -72,19 +75,10 @@ impl App {
                 eyebrow: None,
             },
         );
-        match &self.devices_load {
-            DevicesLoad::Loading => {
-                ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
-            }
-            DevicesLoad::Failed(_) => {}
-            DevicesLoad::Loaded => {
-                if self.devices.is_empty() {
-                    self.devices_empty(ui);
-                } else {
-                    self.devices_list(ui);
-                }
-            }
-        }
+        widgets::load_body(ui, &devices, |ui, devices| match devices.is_empty() {
+            true => self.devices_empty(ui),
+            false => self.devices_list(ui, devices),
+        });
         if connect {
             self.open_new_device();
         }
@@ -104,8 +98,8 @@ impl App {
         };
     }
 
-    /// Пустое состояние макета (#2415): только при Loaded и пустом
-    /// списке — сбой чтения сюда не попадает (DevicesLoad::Failed).
+    /// Пустое состояние макета (#2415): только с прочитанным пустым
+    /// списком — сбой чтения сюда не попадает (`Load::Failed`).
     fn devices_empty(&mut self, ui: &mut egui::Ui) {
         // Пустое состояние эталона (#2531 S8): внешняя карточка с
         // рамкой, иконка стойки в квадратной рамке, «+ Подключить».
@@ -149,13 +143,13 @@ impl App {
             });
     }
 
-    fn devices_list(&mut self, ui: &mut egui::Ui) {
+    fn devices_list(&mut self, ui: &mut egui::Ui, devices: &[DeviceRow]) {
         let now = self.devices_now();
         let mut edit: Option<DeviceRow> = None;
         let mut disconnect: Option<DeviceRow> = None;
         let mut spawn_settings = false;
-        for d in self.devices.clone() {
-            match self.device_row(ui, &d, now) {
+        for d in devices {
+            match self.device_row(ui, d, now) {
                 DeviceAction::Edit => edit = Some(d.clone()),
                 DeviceAction::Disconnect => disconnect = Some(d.clone()),
                 DeviceAction::SpawnSettings => spawn_settings = true,
@@ -409,7 +403,7 @@ impl App {
             && url_ok
             && self.save_pending.is_none();
         let error = self.device_modal.error.clone();
-        let project_names: Vec<String> = self.projects.iter().map(|p| p.name.clone()).collect();
+        let project_names = self.project_names();
         let outcome = widgets::modal_window(
             ctx,
             title,

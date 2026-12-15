@@ -47,9 +47,9 @@ impl App {
             }
             return;
         }
-        let load_failed = matches!(st.load, crate::wiki::WikiLoad::Failed(_));
+        let load_failed = st.slugs.error().is_some();
         let Some(doc) = st.doc.clone() else {
-            if load_failed || !st.slugs.is_empty() {
+            if load_failed || st.slugs.get().is_some_and(|slugs| !slugs.is_empty()) {
                 ui.label(RichText::new("Выберите документ").color(theme::TEXT_DIM));
             }
             return;
@@ -187,7 +187,7 @@ impl App {
     }
     pub(crate) fn wiki_tree_loaded(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, prefix: &str) {
         let st = self.wiki_state(ctx);
-        let mut slugs = st.slugs.clone();
+        let mut slugs = st.slugs.cloned().unwrap_or_default();
         if let Some(edit) = &st.editing {
             if edit.is_new {
                 let p = normalize_path(&edit.path);

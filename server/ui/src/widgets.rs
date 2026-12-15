@@ -1076,6 +1076,24 @@ fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
     }
 }
 
+/// Тело экрана по состоянию чтения ([`crate::load::Load`]): грузится —
+/// строка «Загрузка…», сбой — пусто (ошибку рисует баннер под шапкой
+/// приложения, повтор — его кнопка), прочитано — `add` с данными.
+pub(crate) fn load_body<T, R>(
+    ui: &mut egui::Ui,
+    load: &crate::load::Load<T>,
+    add: impl FnOnce(&mut egui::Ui, &T) -> R,
+) -> Option<R> {
+    match load {
+        crate::load::Load::Loading => {
+            ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
+            None
+        }
+        crate::load::Load::Failed(_) => None,
+        crate::load::Load::Done(data) => Some(add(ui, data)),
+    }
+}
+
 /// Пустое состояние макета (S2 #2508): карточка с рамкой, иконка
 /// в квадратном боксе, заголовок и подпись приглушённым текстом.
 pub fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, subtitle: &str) {

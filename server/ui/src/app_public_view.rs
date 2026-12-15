@@ -2,7 +2,7 @@
 //! справочника, список разделов и чтение статьи.
 
 use super::app::App;
-use crate::public::{entry_matches, PublicLoad};
+use crate::public::entry_matches;
 use crate::theme;
 use crate::widgets;
 use egui::{RichText, ScrollArea};
@@ -15,18 +15,18 @@ impl App {
         let stacked = crate::page::is_mobile(ui.available_width());
         crate::page::column(ui, |ui| {
             self.public_heading(ui);
-            match self.public.load.clone() {
-                PublicLoad::Loading => {
+            match self.public.entries.clone() {
+                crate::load::Load::Loading => {
                     ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
                 }
-                PublicLoad::Failed(e) => {
+                crate::load::Load::Failed(e) => {
                     ui.label(RichText::new(e).color(theme::ERROR));
                     ui.add_space(theme::SPACE_8);
                     if widgets::ghost_button(ui, "Повторить") {
                         self.ensure_public_loaded(true);
                     }
                 }
-                PublicLoad::Loaded => {
+                crate::load::Load::Done(_) => {
                     if stacked {
                         self.public_search(ui, ui.available_width());
                     }
@@ -124,7 +124,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(widgets::plural(
-                        self.public.entries.len(),
+                        self.public.entries.get().map_or(0, Vec::len),
                         "статья",
                         "статьи",
                         "статей",
@@ -136,7 +136,7 @@ impl App {
         });
         ui.separator();
         let query = self.public.query.to_lowercase();
-        let entries = self.public.entries.clone();
+        let entries = self.public.entries.cloned().unwrap_or_default();
         let active = self.public.active.clone();
         let mut opened: Option<String> = None;
         let mut last_group: Option<String> = None;
@@ -246,8 +246,8 @@ impl App {
                 let group = self
                     .public
                     .entries
-                    .iter()
-                    .find(|e| e.slug == doc.slug)
+                    .get()
+                    .and_then(|entries| entries.iter().find(|e| e.slug == doc.slug))
                     .map(|e| e.group.clone())
                     .unwrap_or_default();
                 // Крошки эталона (#2551 S7): раздел голубой, слаг

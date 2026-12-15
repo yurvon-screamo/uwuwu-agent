@@ -3,7 +3,7 @@
 
 use super::app::App;
 use crate::page::PageHead;
-use crate::wiki::{normalize_path, WikiCtx, WikiLoad, WikiState};
+use crate::wiki::{normalize_path, WikiCtx, WikiState};
 
 impl App {
     pub(crate) fn wiki_state(&self, ctx: WikiCtx) -> &WikiState {
@@ -28,14 +28,14 @@ impl App {
         }
         // Ошибка загрузки липкая: повтор — только явный (force по «Повторить»),
         // иначе Failed каждый кадр перезапрашивался бы в Loading.
-        if !force && st.context_key == prefix && st.load != WikiLoad::Loading {
+        if !force && st.context_key == prefix && !st.slugs.is_loading() {
             return;
         }
         if st.context_key != prefix {
             *st = WikiState::default();
             st.context_key = prefix.clone();
         }
-        st.load = WikiLoad::Loading;
+        st.slugs = crate::load::Load::Loading;
         st.list_in_flight = true;
         self.api.spawn_wiki_list(self.tx(), ctx, prefix);
     }

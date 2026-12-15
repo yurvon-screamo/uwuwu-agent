@@ -32,6 +32,7 @@ pub mod comments;
 pub mod connections_view;
 pub mod fields;
 pub mod icons;
+pub mod load;
 pub mod modals;
 pub mod page;
 pub mod page_frame;

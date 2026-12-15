@@ -4,9 +4,10 @@
 //! отдельный модуль рядом с `app_views` — файл `app.rs` за
 //! порогом дробления, новые ветки туда не наращиваем.
 
-use super::app::{App, ConnectionModal, ConnectionsLoad, SaveKind};
+use super::app::{App, ConnectionModal, SaveKind};
 use crate::api::ConnectionRow;
 use crate::fields::{field, text_field, TextFieldCfg};
+use crate::load::Load;
 use crate::page::{self, page_scroll, PageHead};
 use crate::theme;
 use crate::widgets;
@@ -97,8 +98,7 @@ impl App {
         use crate::api::Msg;
         match msg {
             Msg::Connections(rows) => {
-                self.connections = rows;
-                self.connections_load = ConnectionsLoad::Loaded;
+                self.connections = Load::Done(rows);
                 self.poll_in_flight = false;
                 None
             }
@@ -107,8 +107,7 @@ impl App {
                 if e.starts_with("HTTP 401") && self.screen != Screen::Login {
                     self.enter_login_on_401();
                 } else {
-                    self.connections_load =
-                        ConnectionsLoad::Failed(crate::api::connection_error_text(&e));
+                    self.connections = Load::Failed(crate::api::connection_error_text(&e));
                 }
                 None
             }
@@ -150,10 +149,16 @@ impl App {
     /// в карточке пустого состояния (#2551 S6). Заголовок экрана —
     /// «OAuth клиенты» (S11 #2508), без eyebrow.
     fn connections_header(&mut self, ui: &mut egui::Ui) {
-        let loaded = matches!(self.connections_load, ConnectionsLoad::Loaded);
-        let count = loaded
-            .then(|| widgets::plural(self.connections.len(), "клиент", "клиента", "клиентов"));
-        let action = (loaded && !self.connections.is_empty())
+        let loaded = self.connections.is_done();
+        let count = loaded.then(|| {
+            widgets::plural(
+                self.connections.get().map_or(0, Vec::len),
+                "клиент",
+                "клиента",
+                "клиентов",
+            )
+        });
+        let action = (loaded && !self.connections.get().is_some_and(Vec::is_empty))
             .then_some(("+  Новый клиент", "＋ OAuth клиент"));
         let clicked = page::page_header(
             ui,
@@ -180,27 +185,18 @@ impl App {
     }
 
     fn connections_body(&mut self, ui: &mut egui::Ui) {
-        match &self.connections_load {
-            ConnectionsLoad::Loading => {
-                ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
-            }
-            ConnectionsLoad::Failed(_) => {}
-            ConnectionsLoad::Loaded => {
-                if self.connections.is_empty() {
-                    self.connections_empty(ui);
-                } else {
-                    self.connections_list(ui);
-                }
-            }
-        }
+        let rows = self.connections.clone();
+        widgets::load_body(ui, &rows, |ui, rows| match rows.is_empty() {
+            true => self.connections_empty(ui),
+            false => self.connections_list(ui, rows),
+        });
     }
 
-    fn connections_list(&mut self, ui: &mut egui::Ui) {
-        let rows = self.connections.clone();
+    fn connections_list(&mut self, ui: &mut egui::Ui, rows: &[ConnectionRow]) {
         let mut delete: Option<(String, String)> = None;
         let mut patch: Option<(String, serde_json::Value)> = None;
         let mut edit: Option<ConnectionRow> = None;
-        for c in &rows {
+        for c in rows {
             match self.connection_row(ui, c) {
                 ConnAction::Delete => delete = Some((c.client_id.clone(), display_name(c))),
                 ConnAction::TogglePause => {

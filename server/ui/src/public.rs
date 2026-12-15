@@ -18,22 +18,13 @@ pub struct PublicDoc {
     pub body: String,
 }
 
-/// Состояние загрузки публичного списка.
-#[derive(Clone, Default, PartialEq)]
-pub(crate) enum PublicLoad {
-    #[default]
-    Loading,
-    Loaded,
-    Failed(String),
-}
-
 /// Состояние гостевого экрана документации.
 #[derive(Default)]
 pub(crate) struct PublicState {
     /// Заголовок справочника (H1 гайда) из DTO списка.
     pub(crate) guide_title: String,
-    pub(crate) load: PublicLoad,
-    pub(crate) entries: Vec<PublicEntry>,
+    /// Список разделов: грузится, прочитан или сбой ([`crate::load::Load`]).
+    pub(crate) entries: crate::load::Load<Vec<PublicEntry>>,
     pub(crate) active: Option<String>,
     pub(crate) doc: Option<PublicDoc>,
     pub(crate) doc_loading: bool,

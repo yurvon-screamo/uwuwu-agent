@@ -5,7 +5,6 @@
 
 use super::app::{App, Screen};
 use crate::api::PublicListData;
-use crate::public::PublicLoad;
 use crate::theme;
 use egui::RichText;
 
@@ -24,13 +23,13 @@ impl App {
         if st.list_in_flight && !force {
             return;
         }
-        if !force && st.load == PublicLoad::Loaded {
+        if !force && st.entries.is_done() {
             return;
         }
-        if !force && matches!(st.load, PublicLoad::Failed(_)) {
+        if !force && st.entries.error().is_some() {
             return;
         }
-        st.load = PublicLoad::Loading;
+        st.entries = crate::load::Load::Loading;
         st.list_in_flight = true;
         self.api.spawn_public_list(self.tx());
     }
@@ -42,17 +41,21 @@ impl App {
         match result {
             Ok(data) => {
                 self.public.guide_title = data.guide_title;
-                self.public.entries = data.docs;
-                self.public.load = PublicLoad::Loaded;
+                self.public.entries = crate::load::Load::Done(data.docs);
                 if self.public.active.is_none() {
-                    if let Some(first) = self.public.entries.first() {
+                    if let Some(first) = self
+                        .public
+                        .entries
+                        .get()
+                        .and_then(|entries| entries.first())
+                    {
                         let slug = first.slug.clone();
                         self.open_public_doc(slug);
                     }
                 }
             }
             Err(e) => {
-                self.public.load = PublicLoad::Failed(crate::api::wiki_error_text(&e));
+                self.public.entries = crate::load::Load::Failed(crate::api::wiki_error_text(&e));
             }
         }
     }

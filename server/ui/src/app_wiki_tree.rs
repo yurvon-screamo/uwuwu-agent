@@ -3,7 +3,6 @@ use super::app::App;
 use crate::theme;
 use crate::widgets;
 use crate::wiki::WikiCtx;
-use crate::wiki::WikiLoad;
 use egui::RichText;
 use std::collections::BTreeSet;
 pub(crate) struct TreeRender<'a> {
@@ -40,9 +39,9 @@ impl App {
         });
         ui.separator();
         let st = self.wiki_state(ctx);
-        let load_kind = if matches!(st.load, WikiLoad::Loading) {
+        let load_kind = if st.slugs.is_loading() {
             0
-        } else if matches!(st.load, WikiLoad::Failed(_)) {
+        } else if st.slugs.error().is_some() {
             1
         } else {
             2
@@ -54,7 +53,7 @@ impl App {
             // Load-ошибка дерева — баннер под топбаром (C3 #2508).
             1 => {}
             _ => {
-                if st.slugs.is_empty() && st.editing.is_none() {
+                if st.slugs.get().is_some_and(Vec::is_empty) && st.editing.is_none() {
                     ui.label(RichText::new("Документов пока нет").color(theme::TEXT_DIM));
                     return;
                 }

@@ -2,20 +2,20 @@
 //! детерминированное состояние экранов без прод-поведения.
 
 use super::app::{
-    App, ConnectionModal, ConnectionsLoad, CronModal, DeviceDisconnect, DeviceModal, DevicesLoad,
-    GoalModal, ProjectsLoad, ReasonModal, Screen, SecretsLoad, Tab,
+    App, ConnectionModal, CronModal, DeviceDisconnect, DeviceModal, GoalModal, ReasonModal, Screen,
+    Tab,
 };
 use crate::api::{
     ConnectionRow, CronRow, DeviceRow, GoalRow, ProjectRow, SpawnSettings, TaskCard, TaskRow,
 };
+use crate::load::Load;
 
 impl App {
     /// База workspace-сидов (#2416): один проект uwuwu, экран Workspace,
     /// список Loaded — прежние снапшоты досок остаются workspace-экраном.
     pub(crate) fn debug_workspace_seed(&mut self) {
-        self.projects = vec![ProjectRow::new("uwuwu")];
+        self.projects = Load::Done(vec![ProjectRow::new("uwuwu")]);
         self.screen = Screen::Workspace;
-        self.projects_load = ProjectsLoad::Loaded;
         self.project_selector_open = false;
     }
 
@@ -39,18 +39,16 @@ impl App {
 
     /// Сид общего списка проектов (#2416).
     pub fn debug_open_projects(&mut self, rows: Vec<ProjectRow>) {
-        self.projects = rows;
+        self.projects = Load::Done(rows);
         self.screen = Screen::Projects;
-        self.projects_load = ProjectsLoad::Loaded;
         self.projects_in_flight = false;
         self.ensure_default_project();
     }
 
     /// Сид ошибки загрузки списка проектов (#2416, C3).
     pub fn debug_open_projects_error(&mut self, error: &str) {
-        self.projects = Vec::new();
+        self.projects = Load::Failed(error.to_string());
         self.screen = Screen::Projects;
-        self.projects_load = ProjectsLoad::Failed(error.to_string());
         self.projects_in_flight = false;
     }
 
@@ -188,25 +186,23 @@ impl App {
     /// умолчанию ставят один проект uwuwu, сценарию селектора нужен
     /// второй.
     pub fn debug_seed_projects(&mut self, projects: Vec<ProjectRow>) {
-        self.projects = projects;
+        self.projects = Load::Done(projects);
         self.ensure_default_project();
     }
 
     /// Сид экрана устройств (#2415): Loaded с заданными строками,
     /// «сейчас» зафиксировано на DEBUG_DEVICES_NOW_MS.
     pub fn debug_seed_devices(&mut self, rows: Vec<DeviceRow>) {
-        self.devices = rows;
+        self.devices = Load::Done(rows);
         self.screen = Screen::Devices;
-        self.devices_load = DevicesLoad::Loaded;
         self.devices_in_flight = false;
         self.devices_now_ms = Some(crate::api::DEBUG_DEVICES_NOW_MS);
     }
 
     /// Сид ошибки чтения списка устройств (#2415, C3-аналог проектов).
     pub fn debug_open_devices_error(&mut self, error: &str) {
-        self.devices = Vec::new();
+        self.devices = Load::Failed(error.to_string());
         self.screen = Screen::Devices;
-        self.devices_load = DevicesLoad::Failed(error.to_string());
         self.devices_in_flight = false;
         self.devices_now_ms = Some(crate::api::DEBUG_DEVICES_NOW_MS);
     }
@@ -260,8 +256,7 @@ impl App {
     /// Сид экрана «Подключения» (#2375, глобальный с #2476).
     pub fn debug_seed_connections(&mut self, rows: Vec<ConnectionRow>) {
         self.debug_workspace_seed();
-        self.connections = rows;
-        self.connections_load = ConnectionsLoad::Loaded;
+        self.connections = Load::Done(rows);
         self.screen = Screen::Connections;
         self.card = None;
     }
@@ -269,8 +264,7 @@ impl App {
     /// Сид ошибки загрузки подключений (#2375).
     pub fn debug_open_connections_error(&mut self, error: &str) {
         self.debug_workspace_seed();
-        self.connections = Vec::new();
-        self.connections_load = ConnectionsLoad::Failed(error.to_string());
+        self.connections = Load::Failed(error.to_string());
         self.screen = Screen::Connections;
         self.card = None;
     }
@@ -278,7 +272,7 @@ impl App {
     /// Сид открытой модалки регистрации подключения (#2375).
     pub fn debug_open_connection_register(&mut self) {
         self.debug_workspace_seed();
-        self.connections_load = ConnectionsLoad::Loaded;
+        self.connections = Load::Done(Vec::new());
         self.screen = Screen::Connections;
         self.card = None;
         self.connection_modal = ConnectionModal {
@@ -317,14 +311,13 @@ impl App {
         };
         self.public = crate::public::PublicState {
             guide_title: "Работа в uwuwu".into(),
-            load: crate::public::PublicLoad::Loaded,
-            entries: vec![
+            entries: crate::load::Load::Done(vec![
                 entry("вход-и-доступ/как-войти-в-первый-раз", "Как войти в первый раз", "Вход и доступ"),
                 entry("вход-и-доступ/если-пароль-не-подошёл", "Если пароль не подошёл", "Вход и доступ"),
                 entry("задачи/как-понять-что-происходит-в-проекте", "Как понять, что происходит в проекте", "Задачи"),
                 entry("задачи/как-принять-решение-по-задаче", "Как принять решение по задаче", "Задачи"),
                 entry("цели/как-поставить-цель", "Как поставить цель", "Цели"),
-            ],
+            ]),
             active: Some("вход-и-доступ/как-войти-в-первый-раз".into()),
             doc: Some(crate::public::PublicDoc {
                 slug: "вход-и-доступ/как-войти-в-первый-раз".into(),
@@ -368,7 +361,7 @@ impl App {
     pub fn debug_open_public_docs_error(&mut self) {
         self.screen = Screen::PublicDocs;
         self.public = crate::public::PublicState {
-            load: crate::public::PublicLoad::Failed("Сервер недоступен".into()),
+            entries: crate::load::Load::Failed("Сервер недоступен".into()),
             ..crate::public::PublicState::default()
         };
     }
@@ -376,8 +369,7 @@ impl App {
     /// Сид вкладки «Секреты» (#2507): Loaded с заданными строками.
     pub fn debug_seed_secrets(&mut self, rows: Vec<crate::api::SecretRow>) {
         self.debug_workspace_seed();
-        self.secrets = rows;
-        self.secrets_load = SecretsLoad::Loaded;
+        self.secrets = Load::Done(rows);
         self.secrets_in_flight = false;
         self.tab = Tab::Secrets;
         self.card = None;
@@ -386,8 +378,7 @@ impl App {
     /// Сид ошибки чтения списка секретов (#2507).
     pub fn debug_open_secrets_error(&mut self, error: &str) {
         self.debug_workspace_seed();
-        self.secrets = Vec::new();
-        self.secrets_load = SecretsLoad::Failed(error.to_string());
+        self.secrets = Load::Failed(error.to_string());
         self.secrets_in_flight = false;
         self.tab = Tab::Secrets;
         self.card = None;
@@ -396,8 +387,7 @@ impl App {
     /// Сид загрузки вкладки секретов (#2507): Loading без списка.
     pub fn debug_open_secrets_loading(&mut self) {
         self.debug_workspace_seed();
-        self.secrets = Vec::new();
-        self.secrets_load = SecretsLoad::Loading;
+        self.secrets = Load::Loading;
         self.tab = Tab::Secrets;
         self.card = None;
     }

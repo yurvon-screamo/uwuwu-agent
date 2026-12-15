@@ -3,7 +3,8 @@
 //! Данные реальные (NFT-1): поле «Логин», счётчик попыток и бейдж
 //! «активен» не рендерятся — таких данных у сервера нет (план #2416).
 
-use super::app::{App, ProjectsLoad, Screen};
+use super::app::{App, Screen};
+use crate::load::Load;
 use crate::page::{self, PageHead};
 use crate::theme;
 use crate::widgets;
@@ -246,8 +247,7 @@ impl App {
     pub(crate) fn on_projects_list(&mut self, list: Vec<crate::api::ProjectRow>) {
         self.projects_in_flight = false;
         self.poll_in_flight = false;
-        self.projects = list;
-        self.projects_load = ProjectsLoad::Loaded;
+        self.projects = Load::Done(list);
         self.ensure_default_project();
         if self.screen == Screen::Workspace {
             self.refresh_board();
@@ -263,7 +263,7 @@ impl App {
                 self.login_error = None;
                 self.login_password.clear();
                 self.screen = Screen::Projects;
-                self.projects_load = ProjectsLoad::Loading;
+                self.projects = Load::Loading;
                 self.refresh_projects();
             }
             Err(e) => {
@@ -290,8 +290,8 @@ impl App {
         self.reply_to = None;
         self.card = None;
         self.project_selector_open = false;
-        self.projects_load = ProjectsLoad::Loading;
-        self.devices_load = super::app::DevicesLoad::Loading;
+        self.projects = Load::Loading;
+        self.devices = Load::Loading;
         self.device_modal.open = false;
         self.device_modal.error = None;
         self.device_disconnect.open = false;
@@ -300,7 +300,7 @@ impl App {
         self.delete_confirm = None;
         self.connection_modal.open = false;
         self.connection_error = None;
-        self.connections_load = super::app::ConnectionsLoad::Loading;
+        self.connections = Load::Loading;
     }
 
     /// Ошибка Done(Err) (#2416): Some(ошибка) — не обработана здесь,
@@ -369,7 +369,7 @@ impl App {
         if self.screen == Screen::Projects && self.projects_in_flight {
             self.projects_in_flight = false;
             self.poll_in_flight = false;
-            self.projects_load = ProjectsLoad::Failed(e);
+            self.projects = Load::Failed(e);
             return None;
         }
         // Ошибки чтения списка устройств идут отдельным каналом
@@ -601,7 +601,7 @@ impl App {
         };
         if nav(ui, "Проекты", current == Screen::Projects) && current != Screen::Projects {
             self.screen = Screen::Projects;
-            self.projects_load = ProjectsLoad::Loading;
+            self.projects = Load::Loading;
             self.refresh_projects();
         }
         if nav(ui, "Устройства", current == Screen::Devices) && current != Screen::Devices
@@ -644,42 +644,26 @@ impl App {
     /// ошибки чтения списков, а не только мутационные (status_line).
     /// Возвращает человеческий текст; повтор — `retry_current`.
     fn load_error_text(&self) -> Option<String> {
-        use super::app::{ConnectionsLoad, DevicesLoad, Tab};
-        use crate::wiki::{WikiCtx, WikiLoad};
-        let wiki_failed = |ctx: WikiCtx| match &self.wiki_state(ctx).load {
-            WikiLoad::Failed(e) => Some(crate::api::wiki_error_text(e)),
-            _ => None,
+        use super::app::Tab;
+        use crate::wiki::WikiCtx;
+        let wiki_failed = |ctx: WikiCtx| {
+            self.wiki_state(ctx)
+                .slugs
+                .error()
+                .map(crate::api::wiki_error_text)
         };
         match self.screen {
-            Screen::Projects => match &self.projects_load {
-                ProjectsLoad::Failed(e) => Some(crate::api::projects_error_text(e)),
-                _ => None,
-            },
-            Screen::Devices => match &self.devices_load {
-                DevicesLoad::Failed(e) => Some(crate::api::devices_error_text(e)),
-                _ => None,
-            },
-            Screen::Connections => match &self.connections_load {
-                ConnectionsLoad::Failed(e) => Some(e.clone()),
-                _ => None,
-            },
+            Screen::Projects => self.projects.error().map(crate::api::projects_error_text),
+            Screen::Devices => self.devices.error().map(crate::api::devices_error_text),
+            Screen::Connections => self.connections.error().map(str::to_string),
             Screen::Experience => wiki_failed(WikiCtx::Experience),
             // Гость (#2446): ошибка списка рисуется локально экраном.
             Screen::PublicDocs => None,
-            Screen::Workspace => {
-                if self.tab == Tab::Docs {
-                    wiki_failed(WikiCtx::Docs)
-                } else if self.tab == Tab::Secrets {
-                    match &self.secrets_load {
-                        super::app::SecretsLoad::Failed(e) => {
-                            Some(crate::api::secrets_error_text(e))
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
-                }
-            }
+            Screen::Workspace => match self.tab {
+                Tab::Docs => wiki_failed(WikiCtx::Docs),
+                Tab::Secrets => self.secrets.error().map(crate::api::secrets_error_text),
+                _ => None,
+            },
             Screen::Login => None,
         }
     }
@@ -745,11 +729,11 @@ impl App {
         use super::app::Tab;
         match self.screen {
             Screen::Projects => {
-                self.projects_load = ProjectsLoad::Loading;
+                self.projects = Load::Loading;
                 self.refresh_projects();
             }
             Screen::Devices => {
-                self.devices_load = super::app::DevicesLoad::Loading;
+                self.devices = Load::Loading;
                 self.refresh_devices();
             }
             Screen::Connections => self.refresh_connections(),
@@ -782,9 +766,10 @@ impl App {
     /// чтения; счётчик — по данным, чтобы загрузка не показывала «0
     /// проектов».
     fn projects_body(&mut self, ui: &mut egui::Ui) {
-        let loaded = matches!(self.projects_load, ProjectsLoad::Loaded);
-        let count =
-            loaded.then(|| widgets::plural(self.projects.len(), "проект", "проекта", "проектов"));
+        let projects = self.projects.clone();
+        let count = projects
+            .get()
+            .map(|rows| widgets::plural(rows.len(), "проект", "проекта", "проектов"));
         page::page_header(
             ui,
             PageHead {
@@ -795,19 +780,10 @@ impl App {
                 eyebrow: None,
             },
         );
-        match &self.projects_load {
-            ProjectsLoad::Loading => {
-                ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
-            }
-            ProjectsLoad::Failed(_) => {}
-            ProjectsLoad::Loaded => {
-                if self.projects.is_empty() {
-                    self.projects_empty(ui);
-                } else {
-                    self.projects_list(ui);
-                }
-            }
-        }
+        widgets::load_body(ui, &projects, |ui, projects| match projects.is_empty() {
+            true => self.projects_empty(ui),
+            false => self.projects_list(ui, projects),
+        });
     }
 
     /// Пустое состояние (#2416): без кнопки создания — модалка и
@@ -859,10 +835,9 @@ impl App {
 
     /// Список проектов одной колонкой (S4 #2508): карточка с именем,
     /// устройством моно-подписью слева и метриками из DTO справа.
-    fn projects_list(&mut self, ui: &mut egui::Ui) {
-        let projects = self.projects.clone();
+    fn projects_list(&mut self, ui: &mut egui::Ui, projects: &[crate::api::ProjectRow]) {
         let mut opened: Option<String> = None;
-        for p in &projects {
+        for p in projects {
             if project_card(ui, p) {
                 opened = Some(p.name.clone());
             }

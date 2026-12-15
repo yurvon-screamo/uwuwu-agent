@@ -12,7 +12,12 @@ use std::collections::BTreeSet;
 
 impl App {
     pub(crate) fn wiki_new_doc(&mut self, ctx: WikiCtx, folder: &str, prefix: &str) {
-        let taken: BTreeSet<String> = self.wiki_state(ctx).slugs.iter().cloned().collect();
+        let taken: BTreeSet<String> = self
+            .wiki_state(ctx)
+            .slugs
+            .get()
+            .map(|slugs| slugs.iter().cloned().collect())
+            .unwrap_or_default();
         // Папка — полный слаг папки дерева; корень — сам префикс.
         let rel = folder
             .strip_prefix(prefix)
@@ -371,8 +376,7 @@ impl App {
         let prefix = ctx.prefix(&self.project.clone());
         let st = self.wiki_state_mut(ctx);
         st.context_key = prefix;
-        st.load = crate::wiki::WikiLoad::Loaded;
-        st.slugs = slugs;
+        st.slugs = crate::load::Load::Done(slugs);
         if let Some(d) = &doc {
             st.active = Some(d.slug.clone());
         }
@@ -440,7 +444,7 @@ impl App {
         self.tab = crate::app::Tab::Docs;
         let st = self.wiki_state_mut(WikiCtx::Docs);
         st.context_key = "Projects/uwuwu".into();
-        st.load = crate::wiki::WikiLoad::Failed("сервер недоступен".into());
+        st.slugs = crate::load::Load::Failed("сервер недоступен".into());
     }
 
     /// Сид формы правки статьи опыта.

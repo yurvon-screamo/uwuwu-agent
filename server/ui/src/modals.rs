@@ -299,7 +299,7 @@ impl App {
                     ui,
                     &mut self.cron_modal.project,
                     &mut self.cron_modal.agent,
-                    &self.projects,
+                    self.projects.get().map(Vec::as_slice).unwrap_or(&[]),
                 );
                 field(ui, "Крон", |ui, lab| {
                     ui.add(
