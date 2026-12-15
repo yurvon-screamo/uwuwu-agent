@@ -103,22 +103,22 @@
   <div id="secret-modal" class="fixed inset-0 z-50 bg-surface/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="secret-modal-title">
     <div class="w-full max-w-lg bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
       <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
-        <h2 id="secret-modal-title" class="font-headline text-title-md text-on-surface">Изменить секрет</h2>
+        <h2 id="secret-modal-title" class="font-headline text-headline-md text-on-surface">Изменить секрет</h2>
         <button onclick="closeSecretModal()" type="button" aria-label="Закрыть" class="p-1 text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer rounded">
           <span class="material-symbols-outlined text-[18px]">close</span>
         </button>
       </div>
       <form onsubmit="saveSecret(event)" class="p-6 flex flex-col gap-4">
         <div>
-          <label for="secret-name-input" class="block font-label text-label-md text-on-surface-variant mb-1.5">Название</label>
+          <label for="secret-name-input" class="block font-label text-label-sm text-on-surface-variant uppercase tracking-wider mb-1.5">Название</label>
           <input id="secret-name-input" type="text" required value="OPENAI_API_KEY" placeholder="Например: OPENAI_API_KEY" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant font-label text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
         <div>
-          <label for="secret-desc-input" class="block font-label text-label-md text-on-surface-variant mb-1.5">Описание</label>
+          <label for="secret-desc-input" class="block font-label text-label-sm text-on-surface-variant uppercase tracking-wider mb-1.5">Описание</label>
           <input id="secret-desc-input" type="text" required value="Ключ для запуска воркеров и ночного аудита кода в конвейере uwuwu." placeholder="Для чего используется секрет в проекте" class="w-full px-3 py-2 bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
         </div>
         <div>
-          <label for="secret-val-input" class="block font-label text-label-md text-on-surface-variant mb-1.5">Значение</label>
+          <label for="secret-val-input" class="block font-label text-label-sm text-on-surface-variant uppercase tracking-wider mb-1.5">Значение</label>
           <div class="relative flex items-center">
             <input id="secret-val-input" type="password" required value="sk-proj-9fK2mL8xP4qR7vW1zA6nB3cT5yH0jD8e" placeholder="sk-..." class="w-full pl-3 pr-10 py-2 bg-surface-container-low border border-outline-variant font-label text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary transition-colors rounded">
             <button type="button" onclick="toggleModalValueVisibility()" aria-label="Показать или скрыть значение" class="absolute right-2 p-1 text-outline hover:text-on-surface transition-colors cursor-pointer">
@@ -142,7 +142,7 @@
   <div id="delete-secret-modal" class="hidden fixed inset-0 z-50 bg-surface/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="delete-secret-title">
     <div class="w-full max-w-md bg-surface-container/95 backdrop-blur-md border border-outline-variant shadow-2xl overflow-hidden rounded">
       <div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between">
-        <h2 id="delete-secret-title" class="font-headline text-title-md text-on-surface">Удалить секрет?</h2>
+        <h2 id="delete-secret-title" class="font-headline text-headline-md text-on-surface">Удалить секрет?</h2>
         <button onclick="closeDeleteModal()" type="button" aria-label="Закрыть" class="p-1 text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer rounded">
           <span class="material-symbols-outlined text-[18px]">close</span>
         </button>
