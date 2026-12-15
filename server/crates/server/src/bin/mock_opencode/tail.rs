@@ -14,6 +14,7 @@ pub(super) fn turn_tail(turn_ms: u64, stream_ms: u64, trap_ms: u64) -> Value {
     const FINAL_TEXT: &str = "turn final ok";
     let now = now_ms();
     let step1 = json!({
+        "id": format!("msg_turn_{turn_ms}"),
         "type": "assistant",
         "role": "assistant",
         "time": {
@@ -27,6 +28,7 @@ pub(super) fn turn_tail(turn_ms: u64, stream_ms: u64, trap_ms: u64) -> Value {
         ],
     });
     let user = json!({
+        "id": format!("msg_turn_user_{turn_ms}"),
         "type": "user",
         "time": { "created": turn_ms - 100 },
     });
@@ -43,6 +45,7 @@ pub(super) fn turn_tail(turn_ms: u64, stream_ms: u64, trap_ms: u64) -> Value {
         return json!({ "data": [msg, user] });
     }
     let final_msg = json!({
+        "id": format!("msg_turn_final_{}", turn_ms + trap_ms),
         "type": "assistant",
         "role": "assistant",
         "time": {
@@ -92,6 +95,49 @@ pub(super) async fn message_tail(store: Arc<Store>, id: String) -> Resp {
         }
         None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
     }
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct MessageQuery {
+    pub(super) limit: Option<usize>,
+    pub(super) order: Option<String>,
+    pub(super) cursor: Option<String>,
+}
+
+/// Листинг сообщений с пагинацией (#2562): хвост message_tail —
+/// newest-first (desc, форма пина #1254), order=asc разворачивает
+/// в хронологию; cursor — смещение «p{N}» как в list_sessions.
+/// Без параметров — прежний хвост целиком под cursor-обёрткой.
+pub(super) async fn message_tail_q(store: Arc<Store>, id: String, q: MessageQuery) -> Resp {
+    let (status, Json(body)) = message_tail(store, id).await;
+    if status != StatusCode::OK {
+        return (status, Json(body));
+    }
+    let mut data = body["data"].as_array().cloned().unwrap_or_default();
+    if q.order.as_deref() == Some("asc") {
+        data.reverse();
+    }
+    let offset = q
+        .cursor
+        .as_deref()
+        .and_then(|c| c.strip_prefix("p"))
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(0);
+    let chunk: Vec<Value> = data
+        .iter()
+        .skip(offset)
+        .take(q.limit.unwrap_or(usize::MAX))
+        .cloned()
+        .collect();
+    let next = if offset + chunk.len() < data.len() {
+        format!("p{}", offset + chunk.len())
+    } else {
+        String::new()
+    };
+    (
+        StatusCode::OK,
+        Json(json!({ "data": chunk, "cursor": { "previous": "", "next": next } })),
+    )
 }
 
 fn tail_shell_msgs(s: &MockSession) -> Vec<Value> {
@@ -152,6 +198,7 @@ fn tail_compactions(s: &MockSession, tail: &mut Vec<Value>) {
 fn tail_reply(s: &MockSession, tail: &mut Vec<Value>) {
     let msg = if let Some((created_ms, text)) = &s.reply {
         json!({
+            "id": format!("msg_reply_{created_ms}"),
             "type": "assistant",
             "role": "assistant",
             "time": {
@@ -169,6 +216,7 @@ fn tail_reply(s: &MockSession, tail: &mut Vec<Value>) {
         })
     } else {
         json!({
+            "id": format!("msg_idle_{}", s.updated_ms),
             "type": "idle",
             "time": { "created": s.updated_ms },
         })
