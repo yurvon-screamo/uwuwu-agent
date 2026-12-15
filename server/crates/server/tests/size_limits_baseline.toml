@@ -48,7 +48,7 @@
 "server/crates/server/src/gitea.rs" = 329
 "server/crates/server/src/gitea_tests.rs" = 292
 "server/crates/server/src/github/prgate.rs" = 655
-"server/crates/server/src/github/prgate_tests.rs" = 742
+"server/crates/server/src/github/prgate_tests.rs" = 777
 "server/crates/server/src/main.rs" = 1753
 "server/crates/server/src/mockhub.rs" = 2283
 "server/crates/server/src/prgate.rs" = 325
