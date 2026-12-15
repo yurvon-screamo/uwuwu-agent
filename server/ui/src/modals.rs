@@ -27,6 +27,9 @@ impl App {
 
     fn new_task_modal(&mut self, ctx: &egui::Context) {
         if !self.new_task.open {
+            // Аккордеон «ПАРАМЕТРЫ» при следующем открытии свёрнут
+            // (details эталона пересоздаётся с модалкой).
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("new_task_params_open"), false));
             return;
         }
         // Прямой/черновик режимы несовместимы с не-полной глубиной (#2372).
@@ -55,88 +58,203 @@ impl App {
                     },
                     &mut self.new_task.title,
                 );
-                // Сетка макета (E1 #2425): Тип+Глубина+Приоритет /
-                // Сложность+Автомерж.
-                ui.columns(3, |cols| {
-                    enum_field(
-                        &mut cols[0],
-                        EnumFieldCfg {
-                            label: "Тип",
-                            id: "new_task_kind",
-                            opts: &KIND_OPTIONS,
-                            enabled: true,
-                        },
-                        &mut self.new_task.kind,
-                    );
-                    enum_field(
-                        &mut cols[1],
-                        EnumFieldCfg {
-                            label: "Глубина",
-                            id: "new_task_depth",
-                            opts: &DEPTH_OPTIONS,
-                            enabled: depth_on,
-                        },
-                        &mut self.new_task.depth,
-                    );
-                    enum_field(
-                        &mut cols[2],
-                        EnumFieldCfg {
-                            label: "Приоритет",
-                            id: "new_task_priority",
-                            opts: &PRIORITY_OPTIONS,
-                            enabled: true,
-                        },
-                        &mut self.new_task.priority,
-                    );
+                // Порядок эталона create_task_modal (#2654 S3):
+                // НАЗВАНИЕ, ПОСТАНОВКА с кнопкой «Прикрепить» в её
+                // шапке, ниже — свёрнутый аккордеон «ПАРАМЕТРЫ»
+                // со сводкой значений. Прежде все параметры лежали
+                // развёрнутыми над Постановкой.
+                ui.horizontal(|ui| {
+                    widgets::field_label(ui, "Постановка");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::button::Btn::new("Прикрепить")
+                            .ghost()
+                            .icon(crate::button::Icon::Attach)
+                            .height(28.0)
+                            .show(ui)
+                        {
+                            self.attach_focus = Some(crate::attach::AttachTarget::NewStatement);
+                            #[cfg(target_arch = "wasm32")]
+                            crate::web_transport::open_file_picker(attach_ctx.tx.clone());
+                        }
+                    });
                 });
-                ui.columns(2, |cols| {
-                    enum_field(
-                        &mut cols[0],
-                        EnumFieldCfg {
-                            label: "Сложность",
-                            id: "new_task_complexity",
-                            opts: &COMPLEXITY_OPTIONS,
-                            enabled: true,
-                        },
-                        &mut self.new_task.complexity,
-                    );
-                    // Автомерж — чекбокс в прямоугольном контейнере
-                    // эталона (#2531 S1/S6): рамка на всю ширину
-                    // колонки, мятная заливка при выборе.
-                    cols[1].add_space(theme::SPACE_18);
-                    widgets::checkbox_row(
-                        &mut cols[1],
-                        &mut self.new_task.automerge,
-                        "Автомерж после прохождения гейтов",
-                        "Автомерж после прохождения гейтов",
-                    );
-                });
-                // Режим постановки — взаимоисключающие радио-карточки (S6 #2508).
-                widgets::field_label(ui, "Режим постановки");
                 ui.add_space(theme::SPACE_4);
-                mode_cards(ui, &mut self.new_task.mode);
+                crate::attach::attach_field_widget(
+                    ui,
+                    &mut self.new_task.statement,
+                    &mut self.new_task.attach_statement,
+                    &mut self.attach_focus,
+                    crate::attach::AttachTarget::NewStatement,
+                    &attach_ctx,
+                    crate::attach::AttachFieldCfg {
+                        hint: "Опишите задачу: контекст, цель, критерии готовности",
+                        rows: 5,
+                        height: Some(180.0),
+                        mono: true,
+                        attach_button: false,
+                    },
+                );
                 ui.add_space(theme::SPACE_12);
-                // Порядок эталона (#2531 S6): ПОСТАНОВКА (моноширинно),
-                // под ней «ВЛОЖЕНИЯ К ПОСТАНОВКЕ» со скрепкой-пикером
-                // справа и чипами вложений — заголовок внутри виджета.
-                field(ui, "Постановка", |ui, _lab| {
-                    crate::attach::attach_field_widget(
-                        ui,
-                        &mut self.new_task.statement,
-                        &mut self.new_task.attach_statement,
-                        &mut self.attach_focus,
-                        crate::attach::AttachTarget::NewStatement,
-                        &attach_ctx,
-                        crate::attach::AttachFieldCfg {
-                            hint: "Опишите задачу: контекст, цель, критерии готовности",
-                            rows: 5,
-                            height: Some(180.0),
-                            mono: true,
-                            attach_button: true,
-                            header: Some("ВЛОЖЕНИЯ К ПОСТАНОВКЕ"),
-                        },
-                    );
-                });
+                // Сводка свёрнутого аккордеона — подписи выбранных
+                // значений (JS updateCreateTaskSummary эталона).
+                let opt_label = |opts: &[(&str, &str)], v: &str| -> String {
+                    opts.iter()
+                        .find(|(val, _)| *val == v)
+                        .map(|(_, label)| label.to_string())
+                        .unwrap_or_else(|| v.to_string())
+                };
+                let mode_label = match self.new_task.mode {
+                    TaskMode::Normal => "Обычная",
+                    TaskMode::Direct => "Прямая",
+                    TaskMode::Draft => "Черновик",
+                };
+                let summary = format!(
+                    "{} · {} · {} · {}{} · {}",
+                    opt_label(&KIND_OPTIONS, &self.new_task.kind),
+                    opt_label(&DEPTH_OPTIONS, &self.new_task.depth),
+                    opt_label(&PRIORITY_OPTIONS, &self.new_task.priority),
+                    opt_label(&COMPLEXITY_OPTIONS, &self.new_task.complexity),
+                    if self.new_task.automerge {
+                        " · Автомерж"
+                    } else {
+                        ""
+                    },
+                    mode_label,
+                );
+                // Шапка аккордеона эталона: ПАРАМЕТРЫ + сводка
+                // (LayoutJob — паттерн project_label).
+                let head_job = {
+                    use egui::text::{ByteIndex, LayoutSection};
+                    let fmt = |color| egui::TextFormat {
+                        font_id: egui::FontId::monospace(theme::TEXT_11),
+                        color,
+                        ..Default::default()
+                    };
+                    let mut job = egui::text::LayoutJob::default();
+                    for (text, color) in [
+                        ("ПАРАМЕТРЫ  ", theme::TEXT_DIM),
+                        (summary.as_str(), theme::TEXT_DIM),
+                    ] {
+                        let start = job.text.len();
+                        job.text.push_str(text);
+                        job.sections.push(LayoutSection {
+                            leading_space: 0.0,
+                            byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
+                            format: fmt(color),
+                        });
+                    }
+                    job
+                };
+                // Аккордеон без анимации CollapsingHeader (#2654 S3):
+                // анимация раскрытия не укладывалась в кадры
+                // харнесса/cucumber (клики по карточкам мимо clip).
+                // Открытость — флаг в памяти Ui по id модалки.
+                let params_id = egui::Id::unique("new_task_params_open");
+                let mut params_open = ui
+                    .ctx()
+                    .data_mut(|d| *d.get_temp_mut_or_default::<bool>(params_id));
+                let mut head_atoms = egui::Atoms::new(());
+                head_atoms.push_right(head_job);
+                head_atoms.push_right(egui::Atom::paint(
+                    egui::vec2(13.0, 13.0),
+                    move |ui, args| {
+                        let c = args.rect.center();
+                        let w = 4.0;
+                        let h = 2.6;
+                        let stroke = egui::Stroke::new(1.2, args.fallback_text_color);
+                        let dir = if params_open { 1.0 } else { -1.0 };
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(c.x - w, c.y + dir * h),
+                                egui::pos2(c.x, c.y - dir * h),
+                            ],
+                            stroke,
+                        );
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(c.x, c.y - dir * h),
+                                egui::pos2(c.x + w, c.y + dir * h),
+                            ],
+                            stroke,
+                        );
+                    },
+                ));
+                let head_btn = egui::Button::new(head_atoms)
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::NONE);
+                // Плашка аккордеона эталона: bg-surface-container-low/60
+                // rounded px-3.5 py-2.5 во всю ширину тела модалки.
+                let head_clicked = crate::page::card_frame(theme::SURFACE_LOW)
+                    .inner_margin(theme::inset(theme::SPACE_14, theme::SPACE_10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(head_btn).clicked()
+                    })
+                    .inner;
+                if head_clicked {
+                    params_open = !params_open;
+                    ui.ctx().data_mut(|d| d.insert_temp(params_id, params_open));
+                }
+                if params_open {
+                    ui.columns(3, |cols| {
+                        enum_field(
+                            &mut cols[0],
+                            EnumFieldCfg {
+                                label: "Тип",
+                                id: "new_task_kind",
+                                opts: &KIND_OPTIONS,
+                                enabled: true,
+                            },
+                            &mut self.new_task.kind,
+                        );
+                        enum_field(
+                            &mut cols[1],
+                            EnumFieldCfg {
+                                label: "Глубина",
+                                id: "new_task_depth",
+                                opts: &DEPTH_OPTIONS,
+                                enabled: depth_on,
+                            },
+                            &mut self.new_task.depth,
+                        );
+                        enum_field(
+                            &mut cols[2],
+                            EnumFieldCfg {
+                                label: "Приоритет",
+                                id: "new_task_priority",
+                                opts: &PRIORITY_OPTIONS,
+                                enabled: true,
+                            },
+                            &mut self.new_task.priority,
+                        );
+                    });
+                    ui.columns(2, |cols| {
+                        enum_field(
+                            &mut cols[0],
+                            EnumFieldCfg {
+                                label: "Сложность",
+                                id: "new_task_complexity",
+                                opts: &COMPLEXITY_OPTIONS,
+                                enabled: true,
+                            },
+                            &mut self.new_task.complexity,
+                        );
+                        // Автомерж — чекбокс в прямоугольном контейнере
+                        // эталона (#2531 S1/S6): рамка на всю ширину
+                        // колонки, мятная заливка при выборе.
+                        cols[1].add_space(theme::SPACE_18);
+                        widgets::checkbox_row(
+                            &mut cols[1],
+                            &mut self.new_task.automerge,
+                            "Автомерж после прохождения гейтов",
+                            "Автомерж после прохождения гейтов",
+                        );
+                    });
+                    // Режим постановки — взаимоисключающие радио-карточки (S6 #2508).
+                    widgets::field_label(ui, "Режим постановки");
+                    ui.add_space(theme::SPACE_4);
+                    mode_cards(ui, &mut self.new_task.mode);
+                }
                 // Поля «Итог» при создании нет (S6 #2508): создаётся
                 // пустым, заполняется на карточке задачи.
             },
@@ -221,7 +339,6 @@ impl App {
                             height: Some(92.0),
                             mono: false,
                             attach_button: false,
-                            header: None,
                         },
                     );
                 });
@@ -327,7 +444,6 @@ impl App {
                             height: Some(120.0),
                             mono: true,
                             attach_button: false,
-                            header: None,
                         },
                     );
                 });
@@ -515,7 +631,6 @@ impl App {
                                 height: Some(110.0),
                                 mono: false,
                                 attach_button: false,
-                                header: None,
                             },
                         );
                     },

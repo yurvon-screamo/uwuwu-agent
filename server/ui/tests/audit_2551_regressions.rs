@@ -276,6 +276,9 @@ fn mode_cards_match_etalon_height() {
     let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
     ui.seed(|app| seed_for_screen(app, "new-task"));
     ui.settle();
+    // #2654 S3: карточки режима под свёрнутым аккордеоном «ПАРАМЕТРЫ».
+    ui.click_label_contains("ПАРАМЕТРЫ");
+    ui.settle();
     for needle in [
         "Обычная задача",
         "Прямая задача",

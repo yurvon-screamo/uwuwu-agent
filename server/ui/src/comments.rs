@@ -133,7 +133,6 @@ impl App {
                     // Кнопку прикрепления рисует ряд отправки ниже
                     // (S4: одна строка со скрепкой и Отправить).
                     attach_button: false,
-                    header: None,
                 },
             );
             ui.add_space(theme::SPACE_8);

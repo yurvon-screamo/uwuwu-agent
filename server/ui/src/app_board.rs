@@ -181,12 +181,14 @@ impl App {
         // атмосферы; в «Требует внимания» — красноватые тон и рамка.
         let danger = t.status == "Needs attention";
         let (fill, stroke_c) = if danger {
+            // Карточка «Требует внимания» эталона (#2654 S3, JS
+            // renderTaskCard): border-error/40 + bg-error/[0.04]
+            // — нейтральный фон с тонкой красной рамкой; прежние
+            // 64/190 заливали карточку бордовым (#2531 тонировка
+            // оказалась плотнее контракта эталона).
             (
-                // Карточка «Требует внимания» эталона (#2531 S3):
-                // рамка border-error/40 + лёгкая красная тонировка
-                // фона вместо сплошной красной заливки/рамки.
-                theme::alpha(theme::ERROR, 64),
-                theme::alpha(theme::ERROR, 190),
+                theme::alpha(theme::ERROR, 10),
+                theme::alpha(theme::ERROR, 102),
             )
         } else {
             (theme::SURFACE, theme::BORDER)
@@ -288,15 +290,28 @@ impl App {
                         ui.add_space(CARD_STAGE_PAD);
                         ui.label(RichText::new(stage).size(theme::TEXT_11).color(theme::SKY));
                         ui.add_space(CARD_STAGE_PAD);
-                    } else {
-                        ui.add_space(CARD_TAG_GAP);
                     }
+                    // Мета-блок эталона (#2654 S3): mt-2.5 + линия
+                    // border-t + pt-2 перед строками; значения —
+                    // font-medium текущего текста (приоритет: high —
+                    // error, low — приглушённый, средний — обычный;
+                    // цветной точки перед значением в JS-шаблоне нет,
+                    // priorityDotClass не рендерится).
+                    ui.add_space(theme::SPACE_10);
+                    ui.separator();
+                    ui.add_space(theme::SPACE_8);
+                    let prio_color = match prio_raw {
+                        "high" => theme::ERROR,
+                        "low" => theme::TEXT_DIM,
+                        _ => theme::TEXT,
+                    };
+                    let _ = ppill;
                     // Мета-строки аллокациями точной высоты эталона
                     // (#2551-ревью High): шаг 15px без интервалов стека.
                     let meta_row = |ui: &mut egui::Ui,
                                     label: &str,
                                     value: &str,
-                                    dot: Option<egui::Color32>| {
+                                    value_color: egui::Color32| {
                         ui.allocate_ui_with_layout(
                             egui::vec2(max_w, 15.0),
                             egui::Layout::left_to_right(egui::Align::Center),
@@ -309,25 +324,14 @@ impl App {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        ui.label(
-                                            RichText::new(value)
-                                                .size(theme::TEXT_11)
-                                                .color(theme::TEXT),
-                                        );
-                                        if let Some(c) = dot {
-                                            let (dot_rect, _) = ui.allocate_exact_size(
-                                                egui::vec2(10.0, 13.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().circle_filled(dot_rect.center(), 3.0, c);
-                                        }
+                                        ui.label(theme::medium(value, theme::TEXT_11, value_color));
                                     },
                                 );
                             },
                         );
                     };
-                    meta_row(ui, "Приоритет", &lower_first(plabel), Some(ppill.fg));
-                    meta_row(ui, "Сложность", &lower_first(clabel), None);
+                    meta_row(ui, "Приоритет", &lower_first(plabel), prio_color);
+                    meta_row(ui, "Сложность", &lower_first(clabel), theme::TEXT);
                 });
             })
             .response;
@@ -425,23 +429,60 @@ impl App {
                                 .wrap_mode(egui::TextWrapMode::Wrap),
                         );
                         if work_toggle {
+                            // Кнопка раскрытия эталона (#2654 S3):
+                            // px-1.5 py-0.5, текст + шеврон-иконка
+                            // (Material unfold_*), в линии заголовка;
+                            // прежний текст «Свернуть ×» и высота
+                            // штатной кнопки выбивались из строки.
                             let (label, accessible) = if detail {
-                                ("Свернуть ×".to_string(), "Свернуть этапы")
+                                ("Свернуть".to_string(), "Свернуть этапы")
                             } else {
-                                (format!("{count} ⇕"), "Развернуть этапы")
+                                (count.to_string(), "Развернуть этапы")
                             };
-                            let btn = egui::Button::new(
+                            let mut atoms = egui::Atoms::new(());
+                            atoms.push_right(
                                 RichText::new(label)
                                     .monospace()
                                     .size(theme::TEXT_11)
                                     .color(theme::TEXT_DIM),
-                            )
-                            .fill(theme::SURFACE_HIGH)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
-                            if col.add(btn).accessible_name(accessible).clicked() {
-                                toggled = true;
-                            }
+                            );
+                            atoms.push_right(egui::Atom::paint(
+                                egui::vec2(13.0, 13.0),
+                                move |ui, args| {
+                                    let c = args.rect.center();
+                                    let w = 4.0;
+                                    let h = 2.6;
+                                    let stroke = egui::Stroke::new(1.2, args.fallback_text_color);
+                                    // detail: шеврон вверх (свернуть),
+                                    // иначе вниз (развернуть этапы).
+                                    let dir = if detail { 1.0 } else { -1.0 };
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::pos2(c.x - w, c.y + dir * h),
+                                            egui::pos2(c.x, c.y - dir * h),
+                                        ],
+                                        stroke,
+                                    );
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::pos2(c.x, c.y - dir * h),
+                                            egui::pos2(c.x + w, c.y + dir * h),
+                                        ],
+                                        stroke,
+                                    );
+                                },
+                            ));
+                            let btn = egui::Button::new(atoms)
+                                .fill(theme::SURFACE)
+                                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                                .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                                .gap(theme::SPACE_2);
+                            col.scope(|col| {
+                                col.style_mut().spacing.button_padding = egui::vec2(6.0, 2.0);
+                                if col.add(btn).accessible_name(accessible).clicked() {
+                                    toggled = true;
+                                }
+                            });
                         }
                     });
                 });
@@ -471,9 +512,11 @@ impl App {
             .show(ui, |ui| {
                 toggled = Self::column_header(ui, &cfg, rows.len());
                 ui.add_space(theme::SPACE_6);
-                // Нижняя линия шапки во всю ширину колонки.
+                // Нижняя линия шапки — в ширину карточки колонки
+                // (#2654 S3): прежде линия на 20pt шире карточки
+                // торчала справа на планшете.
                 let (line_rect, _) = ui.allocate_exact_size(
-                    egui::vec2((card_col_w - 20.0).max(60.0), 1.0),
+                    egui::vec2((card_col_w - 40.0).max(60.0), 1.0),
                     egui::Sense::hover(),
                 );
                 ui.painter().line_segment(
@@ -555,21 +598,12 @@ impl App {
     ) -> (Option<i64>, bool) {
         let mut clicked: Option<i64> = None;
         let mut toggle_detail = false;
-        // Полоса видна в покое (#2443, ревью C1): одного AlwaysVisible
-        // мало — floating-стиль egui рисует ручку с dormant-альфой 0.
-        // Сплошная (не floating) полоса всегда непрозрачна.
+        // Полоса — floating по умолчанию (#2654 S3): в покое её не
+        // видно, как в эталоне; прежняя сплошная AlwaysVisible
+        // рисовала толстую линию внизу доски/мобильной карусели.
         ui.scope(|ui| {
-            let st = ui.style_mut();
-            // Сплошная полоса (#2531 S1), не плавающая; толщина и цвет
-            // ручки — общие токены темы (theme::apply).
-            st.spacing.scroll.floating = false;
-            st.visuals.widgets.inactive.bg_fill = theme::SURFACE_HIGHEST;
-            st.visuals.widgets.hovered.bg_fill = theme::SURFACE_HIGHEST;
             ScrollArea::horizontal()
                 .id_salt("board-detail-h")
-                .scroll_bar_visibility(
-                    egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                )
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.horizontal_top(|ui| {
@@ -695,9 +729,36 @@ impl App {
             .id_salt("board-stack")
             .show(ui, |ui| {
                 if two_col {
-                    ui.columns(2, |cols| {
-                        for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                            let res = self.stack_column(&mut cols[ci % 2], ci, name, rows, detail);
+                    // Поток эталона board_tablet (#2654 S3): CSS
+                    // columns-2 — группы идут подряд вниз по первой
+                    // колонке, далее второй, без выравнивания рядов
+                    // и пустых дыр прежней сетки ui.columns(2).
+                    // Деление пополам по числу групп — баланс потока.
+                    let half = (columns_data.len() + 1) / 2;
+                    let col_w = ((ui.available_width() - theme::SPACE_8) / 2.0).max(120.0);
+                    ui.horizontal_top(|ui| {
+                        for (pi, part) in [&columns_data[..half], &columns_data[half..]]
+                            .iter()
+                            .enumerate()
+                        {
+                            let first_ci = pi * half;
+                            let res = ui
+                                .vertical(|ui| {
+                                    ui.set_width(col_w);
+                                    let mut acc = (None, false);
+                                    for (off, (name, rows)) in part.iter().enumerate() {
+                                        let r = self.stack_column(
+                                            ui,
+                                            first_ci + off,
+                                            name,
+                                            rows,
+                                            detail,
+                                        );
+                                        Self::absorb(&mut acc.0, &mut acc.1, r);
+                                    }
+                                    acc
+                                })
+                                .inner;
                             Self::absorb(&mut clicked, &mut toggle_detail, res);
                         }
                     });

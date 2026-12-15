@@ -12,12 +12,16 @@ pub enum Icon {
     Logout,
     Send,
     Trash,
+    /// Скрепка «Прикрепить» (#2654 S3): атом с gap — прежний
+    /// пейтер поверх текста с ведущими пробелами слипался с текстом.
+    Attach,
 }
 
 /// Коробки иконок, точки: входят в высоту кнопки вместе с полями.
 const LOGOUT_BOX: egui::Vec2 = egui::vec2(18.0, 20.0);
 const SEND_BOX: egui::Vec2 = egui::vec2(15.0, 15.0);
 const TRASH_BOX: egui::Vec2 = egui::vec2(16.0, 14.0);
+const ATTACH_BOX: egui::Vec2 = egui::vec2(15.0, 15.0);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Variant {
@@ -180,6 +184,9 @@ fn icon_atom(icon: Icon) -> egui::Atom<'static> {
         }),
         Icon::Trash => egui::Atom::paint(TRASH_BOX, |ui, args| {
             crate::icons::trash_glyph(ui.painter(), args.rect, args.fallback_text_color);
+        }),
+        Icon::Attach => egui::Atom::paint(ATTACH_BOX, |ui, args| {
+            crate::icons::clip_icon_at(ui.painter(), args.rect, 15.0, args.fallback_text_color);
         }),
     }
 }

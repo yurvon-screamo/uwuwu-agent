@@ -194,6 +194,37 @@ fn tablet_board_topbar_is_one_line() {
     );
 }
 
+/// S3 модалка новой задачи: после раскрытия аккордеона «ПАРАМЕТРЫ»
+/// выбор режима «Прямая» уходит в теле создания (`direct=true`) —
+/// путь пользователя эталона целиком.
+#[test]
+fn new_task_direct_mode_after_expanding_params_submits() {
+    let mut ui = seeded(common::DESKTOP, "new-task");
+    // Без лишних кадров: последовательность шагов cucumber-фичи.
+    ui.click_label_contains("ПАРАМЕТРЫ");
+    ui.click_label("Прямая задача (сразу в работе)");
+    ui.click_label("Создать");
+    let requests = ui.requests();
+    let post = requests
+        .iter()
+        .find(|r| r.method == "POST" && r.path.ends_with("/tasks"))
+        .unwrap_or_else(|| {
+            panic!(
+                "POST создания не записан: {:?}",
+                ui.requests()
+                    .iter()
+                    .map(|r| format!("{} {}", r.method, r.path))
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(
+        post.body.get("direct").and_then(|v| v.as_bool()),
+        Some(true),
+        "режим direct в теле: {}",
+        post.body
+    );
+}
+
 /// S1 селекты: штатная стрелка egui заменена кастомной иконкой
 /// комбобокса (`.icon(`) — пейтерный оверлей combo_chevron поверх
 /// штатной стрелки давал артефакт «··∨» слева от шеврона.
