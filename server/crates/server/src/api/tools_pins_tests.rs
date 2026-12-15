@@ -3806,9 +3806,35 @@ fn return_form_trap_hints_present() {
                 "receipt with key and URL",
                 "no size until upload",
                 "not an object",
+                "![alt](<URL>)",
+                "on its own line",
             ],
         ),
-        ("blob_get", &["receipt with a fresh URL", "not an object"]),
+        (
+            "blob_get",
+            &[
+                "receipt with a fresh URL",
+                "not an object",
+                "![alt](<URL>)",
+                "on its own line",
+            ],
+        ),
+        (
+            "attachment_put",
+            &["![alt](<URL>)", "on its own line", "eternal URL"],
+        ),
+        (
+            "attachment_confirm",
+            &[
+                "![alt](<URL>)",
+                "on its own line",
+                "same receipt as attachment_put",
+            ],
+        ),
+        (
+            "attachment_get",
+            &["![alt](<URL>)", "on its own line", "eternal URL"],
+        ),
         ("task_list", &["rows", "null"]),
         (
             "docs_append",
