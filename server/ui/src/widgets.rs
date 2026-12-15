@@ -1334,16 +1334,55 @@ pub fn field_label_plain(ui: &mut egui::Ui, text: &str) -> egui::Response {
 /// вызывающий пейтером (painter_label) — атомный текст с тёмным
 /// override нечитаем на тёмной строке.
 fn native_checkbox(ui: &mut egui::Ui, value: &mut bool, name: &str) -> egui::Response {
+    // Визуал по состоянию (#2551-ревью раунд 2): checked — мятный
+    // квадрат с тёмной галочкой, unchecked — тёмный контурный.
+    // Цвета ставим на все состояния виджета: hover не меняет вид.
+    let (box_fill, box_stroke, check_color) = if *value {
+        (theme::MINT, theme::MINT, theme::ON_MINT)
+    } else {
+        (theme::FIELD_BG, theme::TEXT_DIM, theme::TEXT)
+    };
     ui.scope(|ui| {
         let st = ui.style_mut();
-        st.visuals.override_text_color = Some(theme::ON_MINT);
-        st.visuals.selection.bg_fill = theme::MINT;
-        st.visuals.widgets.inactive.bg_fill = theme::MINT;
-        st.visuals.widgets.inactive.weak_bg_fill = theme::MINT;
-        st.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, theme::MINT);
-        st.visuals.widgets.hovered.bg_fill = theme::MINT;
-        st.visuals.widgets.hovered.weak_bg_fill = theme::MINT;
-        ui.add(egui::Checkbox::new(value, "")).accessible_name(name)
+        st.visuals.override_text_color = Some(check_color);
+        st.visuals.selection.bg_fill = box_fill;
+        for w in [
+            &mut st.visuals.widgets.inactive,
+            &mut st.visuals.widgets.hovered,
+            &mut st.visuals.widgets.active,
+            &mut st.visuals.widgets.open,
+        ] {
+            w.bg_fill = box_fill;
+            w.weak_bg_fill = box_fill;
+            w.bg_stroke = Stroke::new(1.0, box_stroke);
+        }
+        let resp = ui.add(egui::Checkbox::new(value, "")).accessible_name(name);
+        // Галочка нативного виджета рисуется светлой даже под скоупом:
+        // перекрываем квадрат целиком и рисуем тёмную галочку по центру
+        // (состояние уже новое после клика: виджет переключает значение
+        // до отрисовки).
+        if *value {
+            let r = resp.rect;
+            let p = ui.painter();
+            p.rect_filled(r.shrink(1.0), CornerRadius::same(3), theme::MINT);
+            let c = r.center();
+            let st = Stroke::new(2.0, theme::ON_MINT);
+            p.line_segment(
+                [
+                    egui::pos2(c.x - 5.0, c.y + 0.5),
+                    egui::pos2(c.x - 1.5, c.y + 4.0),
+                ],
+                st,
+            );
+            p.line_segment(
+                [
+                    egui::pos2(c.x - 1.5, c.y + 4.0),
+                    egui::pos2(c.x + 5.5, c.y - 4.0),
+                ],
+                st,
+            );
+        }
+        resp
     })
     .inner
 }
@@ -1353,7 +1392,7 @@ fn native_checkbox(ui: &mut egui::Ui, value: &mut bool, name: &str) -> egui::Res
 fn painter_label(ui: &mut egui::Ui, label: &str, color: Color32) {
     // Кегль подписи чекбокса — компактный (строка обязана влезать
     // в колонку эталона); не влезает — эллипсис, не обрезка слова.
-    let font_id = egui::FontId::proportional(13.5);
+    let font_id = egui::FontId::proportional(12.0);
     let avail = ui.available_width().max(0.0);
     let measure = |ui: &egui::Ui, s: &str| {
         ui.ctx()

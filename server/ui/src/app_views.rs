@@ -245,7 +245,7 @@ impl App {
                 if closed {
                     crate::icons::diamond_icon(ui, 12.0, glyph_color);
                 } else {
-                    crate::icons::spark_icon(ui, 12.0, glyph_color);
+                    crate::icons::spark_icon(ui, 14.0, glyph_color);
                 }
                 ui.label(RichText::new(label).color(glyph_color));
                 action = row_icons(

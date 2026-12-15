@@ -185,3 +185,75 @@ fn board_card_meta_rows_tight_pitch() {
         "шаг строк меты {pitch:.1}px против эталонных ~15px"
     );
 }
+
+/// Копирование скрытого секрета одним кликом (#2551-ревью раунд 2):
+/// клик «Копировать» шлёт ровно один reveal, по приходу значения
+/// оно показано без второго клика (copy_text срабатывает в
+/// on_secret_revealed по флагу copy_after_reveal), повторный клик
+/// копирует напрямую без нового reveal.
+#[test]
+fn secret_copy_when_hidden_reveals_once() {
+    use common::{secret_rows, DESKTOP};
+    use uwuwu_ui::api::Msg;
+    let mut ui = UiTest::new(DESKTOP);
+    ui.seed(|app| app.debug_seed_board(vec![]));
+    ui.settle();
+    ui.click_label("Секреты");
+    ui.inject(Msg::Secrets(secret_rows()));
+    ui.settle();
+    ui.click_label("Копировать секрет: SENTRY_AUTH_TOKEN");
+    let reveal_count = |ui: &UiTest| {
+        ui.request_paths()
+            .iter()
+            .filter(|p| p.ends_with("/reveal"))
+            .count()
+    };
+    assert_eq!(
+        reveal_count(&ui),
+        1,
+        "один reveal по клику копии: {:?}",
+        ui.request_paths()
+    );
+    ui.inject(Msg::SecretRevealed {
+        project: "uwuwu".into(),
+        key: "SENTRY_AUTH_TOKEN".into(),
+        value: Ok("sentryvalue2507".into()),
+    });
+    ui.settle();
+    assert!(
+        ui.has_label_contains("sentryvalue"),
+        "значение показано по приходу ответа без второго клика"
+    );
+    assert!(
+        ui.has_label_contains("Скрыть секрет: SENTRY_AUTH_TOKEN"),
+        "действие стало «Скрыть»"
+    );
+    ui.click_label("Копировать секрет: SENTRY_AUTH_TOKEN");
+    assert_eq!(
+        reveal_count(&ui),
+        1,
+        "второй клик копирует напрямую, без нового reveal: {:?}",
+        ui.request_paths()
+    );
+}
+
+/// Карточки режима постановки — высота эталона ~38px: замер одной
+/// строки и рендер с truncate согласованы, глобальная высота
+/// контролов (34) ряд не раздувает.
+#[test]
+fn mode_cards_match_etalon_height() {
+    let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "new-task"));
+    ui.settle();
+    for needle in [
+        "Обычная задача",
+        "Прямая задача",
+        "вне пайплайна до подъёма",
+    ] {
+        let r = first_rect(&ui, needle);
+        assert!(
+            r.height() <= 42.0,
+            "карточка {needle} выше эталонных ~38px: {r:?}"
+        );
+    }
+}

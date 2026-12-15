@@ -370,11 +370,31 @@ impl App {
                                 .circle_filled(rect.center(), 3.0, theme::ERROR);
                         }
                         let title_color = if danger { theme::ERROR } else { theme::TEXT };
-                        // «Требует внимания» не режется многоточием на
-                        // узкой колонке (#2551-ревью High): заголовок
-                        // опасности — чуть мельче и переносится, не
-                        // обрезается.
-                        let title_size = if danger { 11.0 } else { 14.0 };
+                        // Кегль заголовка по замеру ширины (#2551-ревью Low):
+                        // 14px где влезает в ячейку, уже — пропорционально
+                        // уже только на узкой колонке; обрезки/переноса нет.
+                        let title_size = {
+                            let avail = title_w
+                                - if danger { 14.0 } else { 0.0 }
+                                - if work_toggle { 76.0 } else { 0.0 };
+                            let w14 = col.ctx().fonts_mut(|f| {
+                                f.layout_no_wrap(
+                                    name.to_string(),
+                                    egui::FontId::new(
+                                        14.0,
+                                        egui::FontFamily::Name(theme::HEADING_FAMILY.into()),
+                                    ),
+                                    egui::Color32::WHITE,
+                                )
+                                .size()
+                                .x
+                            });
+                            if w14 > avail && w14 > 0.0 {
+                                (14.0 * avail / w14).max(10.0)
+                            } else {
+                                14.0
+                            }
+                        };
                         col.add(
                             egui::Label::new(theme::heading(name, title_size, title_color))
                                 .wrap_mode(egui::TextWrapMode::Wrap),

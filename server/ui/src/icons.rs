@@ -530,7 +530,7 @@ pub fn spark_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
     let c = rect.center();
     let r = size / 2.0;
-    let inner = r * 0.38;
+    let inner = r * 0.25;
     let pts = vec![
         Pos2::new(c.x, c.y - r),
         Pos2::new(c.x + inner, c.y - inner),
