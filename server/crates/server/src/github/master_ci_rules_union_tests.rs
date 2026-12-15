@@ -75,6 +75,7 @@ fn absent_plus_rules_success_classifies_green() {
     // B успешен — Green, а не Uncovered и не ложный Red.
     let body = json!([required(json!([entry("B")]))]);
     let contexts = resolve(ClassicOutcome::Absent, rules_required_contexts(&body));
+    assert_eq!(contexts, vec!["B".to_string()]);
     let runs = json!({ "check_runs": [
         run("B", "success", "https://example/run/2")
     ] });
