@@ -10,9 +10,9 @@ use uwuwu_usecase::docs_delete::{
 };
 use uwuwu_usecase::{
     cron_journal, fm_guard, jst_stamp, sanitize_slug, slug_guard, BlobPlace, BlobUseCase, Clock,
-    DocsGrepUseCase, DocsView, DocsWriteError, DocsWriteUseCase, ExpectedSha, GrepRequest,
-    PersonView, PostCheck, SectionWrite, TaskView, TaskWriteUseCase, TaskWriter, UsecaseError,
-    WriteRequest,
+    DocsGrepUseCase, DocsView, DocsWriteError, DocsWriteUseCase, DuplicateWorsening, ExpectedSha,
+    GrepRequest, IdClass, PersonView, PostCheck, SectionWrite, TaskView, TaskWriteUseCase,
+    TaskWriter, UsecaseError, WriteRequest,
 };
 
 pub struct ToolHub {
@@ -75,6 +75,7 @@ const MUTATION_TOOLS: &[&str] = &[
     "docs_write",
     "docs_append",
     "docs_edit",
+    "docs_insert_row",
     "docs_delete",
 ];
 
@@ -536,6 +537,34 @@ pub fn tool_descriptors() -> Value {
             }))
         ),
         tool(
+            "docs_insert_row",
+            "Returns a string: receipt with the issued global ID, anchor line, \
+             bytes and lines before→after and doc_hash before→after; not the doc. \
+             Atomic insert of a table row into an EXISTING wiki doc with a \
+             server-issued global ID (#2614): in one transaction under the doc \
+             row lock the server reads the fresh doc, takes max over the first \
+             cells of the given class (US|UC|NFT) and inserts your row template \
+             right after the anchor line — parallel transfers get different IDs \
+             with no renumbering. The template carries exactly one {id} \
+             placeholder inside the first cell; a literal number is refused \
+             (id-placeholder) — the caller never picks the number. Anchor must \
+             occur exactly once (anchor-not-found carries the current doc_hash, \
+             anchor-multi the line numbers). The staff path: anchor = the \
+             actual last row of the class, re-read right before the call, so \
+             rows stay in order; two concurrent calls after the same anchor \
+             get sequential IDs, physical order may invert. Generic writes \
+             (docs_write/docs_edit/docs_append) refuse a write that worsens a \
+             duplicated global ID (duplicate-id). Slug is sanitized like \
+             docs_read",
+            object(json!({
+                "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
+                "anchor": string("literal fragment occurring exactly once; the row is inserted after the line containing its end"),
+                "id_class": string("US | UC | NFT — class of the global ID to issue next"),
+                "row": string("single-line table-row template with exactly one {id} placeholder in the first cell, e.g. | {id} | text | source |"),
+                "message": string("revision message; default insert-row: <slug>")
+            }))
+        ),
+        tool(
             "docs_delete",
             "Returns a string: receipt with the branch, backup key and post-check; \
              not the doc. Delete a wiki doc by full slug. A verbatim backup is stored \
@@ -885,6 +914,7 @@ impl ToolHub {
             "docs_append" => self.docs_append(args).await,
             "docs_write" => self.docs_write(args).await,
             "docs_edit" => self.docs_edit(args).await,
+            "docs_insert_row" => self.docs_insert_row(args).await,
             "docs_delete" => self.docs_delete(&project, args).await,
             "cron_list" => self.cron_list(args).await,
             "search" => self.search(args).await,
@@ -1255,6 +1285,15 @@ impl ToolHub {
                 suffix_collision_error(&slug, &candidates)
             }
             DocsWriteError::Conflict { slug } => format!("refused: conflict — «{slug}» changed"),
+            DocsWriteError::DuplicateId {
+                slug,
+                id,
+                before,
+                after,
+            } => uwuwu_usecase::docs_insert::duplicate_message(
+                &slug,
+                &DuplicateWorsening { id, before, after },
+            ),
             DocsWriteError::Wiki(e) => write_refusal_error(&e),
         })?;
         let mut fact = match outcome.verdict {
@@ -1305,6 +1344,11 @@ impl ToolHub {
         } else {
             content.replacen(&old, &new, 1)
         };
+        // Дифф-гард дублей #2614 (S5): после сборки следующего контента,
+        // до checked-записи; предсуществующий дубль без ухудшения проходит.
+        if let Some(d) = uwuwu_usecase::docs_insert::duplicate_worsening(content, &next) {
+            return Err(uwuwu_usecase::docs_insert::duplicate_message(&slug, &d));
+        }
         let expected_sha = (!snapshot.blob_sha.is_empty()).then_some(snapshot.blob_sha.as_str());
         self.wiki
             .write_doc_checked(&slug, &next, &message, expected_sha)
@@ -1322,6 +1366,58 @@ impl ToolHub {
             hash_before,
             hash_after
         ))
+    }
+
+    /// Атомарная вставка строки с серверной выдачей ID (#2614): тонкий
+    /// хендлер — санитизация, строгий класс и журнальный гард до чтения;
+    /// чтение+max+вставка в одной транзакции адаптера порта.
+    async fn docs_insert_row(&self, args: &Value) -> Result<Value, String> {
+        require_args(args, &["slug", "anchor", "id_class", "row"])?;
+        let slug = sanitize_slug(&arg_str(args, "slug"));
+        if slug.is_empty() {
+            return Err(empty_slug_error());
+        }
+        let class_raw = arg_str(args, "id_class");
+        let class = IdClass::parse(&class_raw).ok_or_else(|| {
+            format!(
+                "refused: id-class — «{class_raw}» is not one of US|UC|NFT; nothing was written"
+            )
+        })?;
+        cron_journal::refuse(&slug)?;
+        let message = message_or(args, format!("insert-row: {slug}"));
+        let now = jst_stamp(crate::clock::SystemClock.now_ms());
+        let out = self
+            .wiki
+            .insert_numbered_row(
+                &slug,
+                &arg_str(args, "anchor"),
+                class,
+                &arg_str(args, "row"),
+                &message,
+                &now,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut fact = format!(
+            "inserted {} into «{slug}» after line {}; bytes {}→{}; lines {}→{}; \
+             doc_hash {}→{}",
+            out.issued_id,
+            out.anchor_line,
+            out.bytes_before,
+            out.bytes_after,
+            out.lines_before,
+            out.lines_after,
+            out.hash_before,
+            out.hash_after
+        );
+        match out.fm {
+            fm_guard::AppendFm::Refreshed => fact.push_str("; lastmod refreshed"),
+            fm_guard::AppendFm::NoHeader => fact.push_str("; no fm header — lastmod not refreshed"),
+            fm_guard::AppendFm::Unreadable => {
+                fact.push_str("; lastmod not refreshed — fm block unreadable")
+            }
+        }
+        ok_text(fact)
     }
 
     /// Валидация и снимок docs_edit: гарды, no-op, отсутствующий док.
@@ -3174,7 +3270,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 34, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 35, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -3280,7 +3376,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 34, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 35, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

@@ -7,6 +7,8 @@ use std::sync::Mutex;
 struct MemoryWiki {
     docs: Mutex<HashMap<String, (String, String)>>,
     writes: Mutex<Vec<(String, String, Option<String>)>>,
+    fail_list: std::sync::atomic::AtomicBool,
+    fail_read: std::sync::atomic::AtomicBool,
 }
 impl MemoryWiki {
     fn seeded() -> Self {
@@ -21,6 +23,8 @@ impl MemoryWiki {
         Self {
             docs: Mutex::new(docs),
             writes: Mutex::new(Vec::new()),
+            fail_list: std::sync::atomic::AtomicBool::new(false),
+            fail_read: std::sync::atomic::AtomicBool::new(false),
         }
     }
     fn content(&self, slug: &str) -> Option<String> {
@@ -37,6 +41,9 @@ impl WikiRepo for MemoryWiki {
         Ok(self.content(slug))
     }
     async fn read_doc_snapshot(&self, slug: &str) -> UsecaseResult<Option<DocSnapshot>> {
+        if self.fail_read.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::UsecaseError::Board("read down".into()));
+        }
         Ok(self
             .docs
             .lock()
@@ -48,6 +55,9 @@ impl WikiRepo for MemoryWiki {
             }))
     }
     async fn list_docs(&self, prefix: &str) -> UsecaseResult<Vec<String>> {
+        if self.fail_list.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::UsecaseError::Board("tree down".into()));
+        }
         Ok(self
             .docs
             .lock()
@@ -197,4 +207,78 @@ async fn empty_slug_and_root_prefix_refused() {
         .await
         .expect_err("root");
     assert!(matches!(err, DocsWriteError::RootPrefix { .. }), "{err:?}");
+}
+#[tokio::test]
+async fn duplicate_id_worsening_refused_before_write() {
+    let wiki = Arc::new(MemoryWiki::seeded());
+    let uc = DocsWriteUseCase::new(wiki.clone());
+    let err = uc
+        .write(
+            request(
+                "Projects/uwuwu/Guide",
+                "# тело\n\n| UC-1 | а |\n| UC-1 | дубль |\n",
+                ExpectedSha::FromSnapshot,
+            ),
+            "N",
+        )
+        .await
+        .expect_err("дубль — отказ");
+    assert!(
+        matches!(
+            err,
+            DocsWriteError::DuplicateId { ref id, before: 0, after: 2, .. } if id == "UC-1"
+        ),
+        "{err:?}"
+    );
+    assert!(
+        wiki.writes.lock().expect("writes").is_empty(),
+        "записи не было"
+    );
+}
+#[tokio::test]
+async fn tree_unavailable_new_doc_duplicate_still_refused() {
+    // Ревью-раунд 1 (Common): деградация slug-дерева — не сбой чтения
+    // снимка; before нового дока достоверно пуст, гард обязан сработать.
+    let wiki = Arc::new(MemoryWiki::seeded());
+    wiki.fail_list
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let uc = DocsWriteUseCase::new(wiki.clone());
+    let err = uc
+        .write(
+            request(
+                "Projects/uwuwu/NewDup",
+                "# тело\n\n| UC-1 | а |\n| UC-1 | дубль |\n",
+                ExpectedSha::Absent,
+            ),
+            "N",
+        )
+        .await
+        .expect_err("дубль нового дока при недоступном дереве — отказ");
+    assert!(matches!(err, DocsWriteError::DuplicateId { .. }), "{err:?}");
+    assert!(
+        wiki.writes.lock().expect("writes").is_empty(),
+        "записи не было"
+    );
+}
+#[tokio::test]
+async fn snapshot_read_failed_skips_duplicate_guard() {
+    // Раскрытый пропуск гарда: чтение снимка упало — before неизвестен,
+    // запись идёт прежней деградированной веткой (квитанция называет это).
+    let wiki = Arc::new(MemoryWiki::seeded());
+    wiki.fail_read
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let uc = DocsWriteUseCase::new(wiki.clone());
+    let out = uc
+        .write(
+            request(
+                "Projects/uwuwu/Guide",
+                "---\ntitle: X\n---\n\n| UC-1 | а |\n| UC-1 | дубль |\n",
+                ExpectedSha::FromSnapshot,
+            ),
+            "N",
+        )
+        .await
+        .expect("деградированная ветка пишет как прежде");
+    assert_eq!(out.degraded, Some("doc read failed"));
+    assert_eq!(wiki.writes.lock().expect("writes").len(), 1);
 }
