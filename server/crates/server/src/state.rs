@@ -1445,6 +1445,43 @@ impl TickStateStore for StateStore {
             )
     }
 
+    fn master_role_of_session(
+        &self,
+        session: &str,
+        project: Option<&str>,
+    ) -> uwuwu_usecase::MasterRoleLookup {
+        use uwuwu_usecase::MasterRoleLookup as Lookup;
+        let guard = self.state.lock().expect("state lock");
+        let hits: Vec<(String, String)> = guard
+            .master
+            .iter()
+            .filter(|(_, r)| r.session.as_deref() == Some(session))
+            .filter_map(|(k, _)| k.split_once(':').map(|(a, b)| (a.into(), b.into())))
+            .collect();
+        if let Some(p) = project {
+            if let Some((role, _)) = hits.iter().find(|(_, pr)| pr == p) {
+                return Lookup::Found(role.clone());
+            }
+        }
+        let mut roles: Vec<String> = hits.into_iter().map(|(r, _)| r).collect();
+        roles.sort();
+        roles.dedup();
+        match roles.as_slice() {
+            [] => Lookup::NotFound,
+            [one] => Lookup::Found(one.clone()),
+            _ => Lookup::Ambiguous,
+        }
+    }
+
+    fn is_dreamer_session(&self, session: &str) -> bool {
+        self.state
+            .lock()
+            .expect("state lock")
+            .dreamer_links
+            .values()
+            .any(|d| d == session)
+    }
+
     fn set_master_binding(
         &self,
         role: &str,
@@ -2472,6 +2509,40 @@ mod tests {
             CronStateStore::cron_row(&*s, "cron-7").last_fire_ms,
             Some(719)
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn master_role_reverse_lookup_project_first_then_unique() {
+        // #2605: обратный резолв сессии в роль для штампа автора.
+        use uwuwu_usecase::MasterRoleLookup as Lookup;
+        let dir = std::env::temp_dir().join(format!("uwuwu-state-rev-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = store(dir.join("state.json"));
+        s.set_master_binding("analyst", "aaa", "ses_both", "m", "/c");
+        s.set_master_binding("analyst-reviewer", "bbb", "ses_both", "m", "/c");
+        s.set_master_binding("analyst", "ccc", "ses_solo", "m", "/c");
+        assert_eq!(
+            s.master_role_of_session("ses_both", Some("aaa")),
+            Lookup::Found("analyst".into()),
+            "проект строки в приоритете"
+        );
+        assert_eq!(
+            s.master_role_of_session("ses_both", None),
+            Lookup::Ambiguous,
+            "две роли без проекта — неоднозначность"
+        );
+        assert_eq!(
+            s.master_role_of_session("ses_solo", None),
+            Lookup::Found("analyst".into())
+        );
+        assert_eq!(
+            s.master_role_of_session("ses_nobody", None),
+            Lookup::NotFound
+        );
+        s.link_dreamer_session("ses_src", "ses_dream");
+        assert!(s.is_dreamer_session("ses_dream"));
+        assert!(!s.is_dreamer_session("ses_src"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

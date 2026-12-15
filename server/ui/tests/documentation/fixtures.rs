@@ -35,6 +35,9 @@ pub fn build(name: &str, ui: &mut UiTest) {
             app.debug_seed_card(card);
         }),
         "card-comments" => ui.seed(|app| seed_for_screen(app, "card-comments")),
+        "card-authors-user" => ui.seed(|app| seed_for_screen(app, "card-authors-user")),
+        "card-authors-analys" => ui.seed(|app| seed_for_screen(app, "card-authors-analys")),
+        "card-authors-system" => ui.seed(|app| seed_for_screen(app, "card-authors-system")),
         "board-card" => ui.seed(|app| seed_for_screen(app, "board-card")),
         "board-card-wide" => ui.seed(|app| seed_for_screen(app, "board-card-wide")),
         "board-narrow-long-titles" => {

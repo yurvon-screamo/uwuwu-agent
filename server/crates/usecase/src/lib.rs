@@ -88,14 +88,15 @@ pub use pipeline::{
     STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
-    AgentSessionGateway, AppendOutcome, AssistantReply, BodyEdit, BodyEdits, Clock, CommentChannel,
-    CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
-    DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
-    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead,
-    MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, PostCheck, PostedComment,
-    PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
-    SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore,
-    TickStateStore, WikiRepo,
+    comment_oauth_author, scoped_comment_oauth_author, AgentSessionGateway, AppendOutcome,
+    AssistantReply, BodyEdit, BodyEdits, Clock, CommentAuthor, CommentChannel, CommentRef,
+    CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute, DeviceRouteSource,
+    DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest, IssueDigest,
+    IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead, MasterCiMark,
+    MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup, PostCheck,
+    PostedComment, PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef,
+    SessionInfo, SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream,
+    TaskDreamerStore, TickStateStore, WikiRepo,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};

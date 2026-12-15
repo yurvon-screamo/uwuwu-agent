@@ -248,6 +248,12 @@ fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
     assert!(wave.contains("Analytics wave") && wave_review.contains("Analytics review"));
     for prompt in [&wave, &wave_review] {
         assert!(prompt.contains("owner_answer") && prompt.contains("verbatim"));
+        // #2605: волна обязана передать session — иначе сервер не
+        // разрешит автора комментария в роль волны.
+        assert!(
+            prompt.contains("Pass session (echo $OPENCODE_SESSION_ID)"),
+            "промпт волны не велит передавать session: {prompt}"
+        );
     }
 }
 

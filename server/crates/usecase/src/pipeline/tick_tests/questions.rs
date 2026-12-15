@@ -34,13 +34,13 @@ fn question(
 
 fn comments() -> Vec<CommentRef> {
     vec![
-        CommentRef {actor_kind: String::new(), channel: crate::ports::CommentChannel::System,
+        CommentRef {actor_kind: String::new(), actor_ref: None, channel: crate::ports::CommentChannel::System,
             id: "c_q".into(),
             database_id: None,
             created_ms: 10,
             body: "**Вопрос q-1 к роли author** (спрашивающий: ses_asker)\n\nЧто с грамматикой?\n\n_Ответ: task_answer(...)_".into(),
         },
-        CommentRef {actor_kind: String::new(), channel: crate::ports::CommentChannel::System,
+        CommentRef {actor_kind: String::new(), actor_ref: None, channel: crate::ports::CommentChannel::System,
             id: "c_a".into(),
             database_id: None,
             created_ms: 150,
@@ -524,6 +524,7 @@ fn addressed_comments_do_not_become_round_material_or_dev_boundary() {
     let comments = vec![
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "c_old".into(),
             database_id: None,
@@ -532,6 +533,7 @@ fn addressed_comments_do_not_become_round_material_or_dev_boundary() {
         },
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "c_verdict".into(),
             database_id: None,
@@ -540,6 +542,7 @@ fn addressed_comments_do_not_become_round_material_or_dev_boundary() {
         },
         CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "c_q".into(),
             database_id: None,
@@ -824,6 +827,7 @@ async fn raw_tail_drops_addressed_comments_but_moves_the_cursor() {
         comments: vec![
             CommentRef {
                 actor_kind: String::new(),
+                actor_ref: None,
                 channel: crate::ports::CommentChannel::System,
                 id: "c_seen".into(),
                 database_id: None,
@@ -832,6 +836,7 @@ async fn raw_tail_drops_addressed_comments_but_moves_the_cursor() {
             },
             CommentRef {
                 actor_kind: String::new(),
+                actor_ref: None,
                 channel: crate::ports::CommentChannel::System,
                 id: "c_plain".into(),
                 database_id: None,
@@ -840,6 +845,7 @@ async fn raw_tail_drops_addressed_comments_but_moves_the_cursor() {
             },
             CommentRef {
                 actor_kind: String::new(),
+                actor_ref: None,
                 channel: crate::ports::CommentChannel::System,
                 id: "c_q".into(),
                 database_id: None,
@@ -880,6 +886,7 @@ async fn raw_tail_first_wakeup_delivers_all_after_dev_birth() {
         comments: vec![
             CommentRef {
                 actor_kind: String::new(),
+                actor_ref: None,
                 channel: crate::ports::CommentChannel::System,
                 id: "c_before".into(),
                 database_id: None,
@@ -888,6 +895,7 @@ async fn raw_tail_first_wakeup_delivers_all_after_dev_birth() {
             },
             CommentRef {
                 actor_kind: String::new(),
+                actor_ref: None,
                 channel: crate::ports::CommentChannel::System,
                 id: "c_verdict".into(),
                 database_id: None,
@@ -896,6 +904,7 @@ async fn raw_tail_first_wakeup_delivers_all_after_dev_birth() {
             },
             CommentRef {
                 actor_kind: String::new(),
+                actor_ref: None,
                 channel: crate::ports::CommentChannel::System,
                 id: "c_later".into(),
                 database_id: None,

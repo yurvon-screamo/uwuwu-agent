@@ -800,6 +800,7 @@ async fn low_complexity_lost_resurrection_passes_peak() {
             vec![row],
             vec![CommentRef {
                 actor_kind: String::new(),
+                actor_ref: None,
                 channel: crate::ports::CommentChannel::System,
                 id: "c1".into(),
                 created_ms: 3000,

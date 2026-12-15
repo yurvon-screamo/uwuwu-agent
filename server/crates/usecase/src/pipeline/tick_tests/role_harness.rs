@@ -972,6 +972,7 @@ pub(super) fn listed_sighting(sessions: &FakeSessions, id: &str) {
 pub(super) fn foreign_comment() -> Vec<CommentRef> {
     vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "c1".into(),
         created_ms: 1999,
