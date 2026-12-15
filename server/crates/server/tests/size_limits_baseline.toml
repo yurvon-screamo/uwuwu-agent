@@ -82,7 +82,7 @@
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 360
 "server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 494
 "server/crates/server/tests/search/support.rs" = 218
-"server/crates/server/tests/semantic_comments.rs" = 484
+"server/crates/server/tests/semantic_comments.rs" = 485
 "server/crates/server/tests/semantic_contract.rs" = 793
 "server/crates/server/tests/semantic_live_probe.rs" = 379
 "server/crates/server/tests/size_limits.rs" = 901
