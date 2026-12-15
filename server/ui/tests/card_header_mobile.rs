@@ -44,11 +44,7 @@ fn assert_buttons_inside(ui: &UiTest, viewport: egui::Vec2, labels: &[&str]) {
 #[test]
 fn mobile_in_progress_header_buttons_inside_and_extreme_clickable() {
     let mut ui = card_ui(MOBILE, "In Progress");
-    assert_buttons_inside(
-        &ui,
-        MOBILE,
-        &["Ревью кода", "Тестирование", "Удалить"],
-    );
+    assert_buttons_inside(&ui, MOBILE, &["Ревью кода", "Тестирование", "Удалить"]);
     // Крайняя кнопка ряда — «Удалить»: клик открывает модалку причины.
     // (#2608: In Progress → Ревью плана и Пауза удалены из матрицы.)
     ui.click_label("Удалить");
@@ -88,11 +84,7 @@ fn mobile_needs_attention_without_prev_header_buttons_inside() {
 fn mobile_390_in_progress_header_buttons_inside_and_not_overlapping() {
     let ui = card_ui(egui::vec2(390.0, 844.0), "In Progress");
     let viewport = egui::vec2(390.0, 844.0);
-    assert_buttons_inside(
-        &ui,
-        viewport,
-        &["Ревью кода", "Тестирование", "Удалить"],
-    );
+    assert_buttons_inside(&ui, viewport, &["Ревью кода", "Тестирование", "Удалить"]);
     let testing = ui.rect_label("Тестирование");
     let delete = ui.rect_label("Удалить");
     assert!(
@@ -136,11 +128,7 @@ fn mobile_390_deleted_restore_button_inside_and_clickable() {
 #[test]
 fn desktop_in_progress_header_stays_one_row() {
     let ui = card_ui(DESKTOP, "In Progress");
-    assert_buttons_inside(
-        &ui,
-        DESKTOP,
-        &["Ревью кода", "Тестирование", "Удалить"],
-    );
+    assert_buttons_inside(&ui, DESKTOP, &["Ревью кода", "Тестирование", "Удалить"]);
     let first_top = ui.rect_label("Ревью кода").top();
     let delete = ui.rect_label("Удалить");
     assert_eq!(

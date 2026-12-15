@@ -169,7 +169,8 @@ impl App {
             }
         }
         // Done: возврат в работу — обычная кнопка, не залитая (#2608).
-        if from == Status::Done && crate::widgets::ghost_button(ui, "▷  Вернуть в работу") {
+        if from == Status::Done && crate::widgets::ghost_button(ui, "▷  Вернуть в работу")
+        {
             self.reopen_modal(card);
         }
     }
@@ -858,7 +859,9 @@ fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> 
     S::ALL
         .into_iter()
         .filter(|to| {
-            *to != current && *to != S::NeedsAttention && *to != S::Deleted
+            *to != current
+                && *to != S::NeedsAttention
+                && *to != S::Deleted
                 && S::can_transition_with(current, *to, card.direct, depth)
         })
         .collect()

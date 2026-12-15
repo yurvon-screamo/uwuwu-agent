@@ -551,10 +551,7 @@ async fn review_composite_edit_and_rest_refusal_on_pg() {
             .await
             .expect("body restore");
         let text = String::from_utf8_lossy(&bytes);
-        assert!(
-            text.contains("outside the pipeline canon"),
-            "тело несёт канон-отказ, не override: {text}"
-        );
+        assert!(text.contains("#2482"), "тело несёт маркер рецепта: {text}");
         assert_eq!(
             pg.row_status("Задачи uwuwu", b).await.expect("status b"),
             Some(uwuwu_domain::Status::Deleted),
@@ -696,7 +693,18 @@ async fn close_with_reason_rest_passes_and_without_reason_refused() {
             }
         };
         // Без причины: отказ гарда молчаливого Done, статус цел.
+        // #2608: can_close пускает только Todo/Wait/NA/Review — сид Todo.
         let bare = mk("Закрытие без причины #2497").await;
+        pg.pool()
+            .get()
+            .await
+            .expect("client")
+            .execute(
+                "UPDATE tasks SET status = 'Todo' WHERE number = $1",
+                &[&(bare as i64)],
+            )
+            .await
+            .expect("seed todo bare");
         let res = post_close(bare, json!({})).await;
         assert_eq!(
             res.status(),
@@ -712,12 +720,22 @@ async fn close_with_reason_rest_passes_and_without_reason_refused() {
             pg.row_status("Задачи uwuwu", bare)
                 .await
                 .expect("status bare"),
-            Some(uwuwu_domain::Status::Analys),
-            "отказ до записи: строка осталась в Analys"
+            Some(uwuwu_domain::Status::Todo),
+            "отказ до записи: строка осталась в Todo"
         );
         // С причиной модалки: явное отклонение проходит, причина
         // записана комментарием владельца.
         let reasoned = mk("Закрытие с причиной #2497").await;
+        pg.pool()
+            .get()
+            .await
+            .expect("client")
+            .execute(
+                "UPDATE tasks SET status = 'Todo' WHERE number = $1",
+                &[&(reasoned as i64)],
+            )
+            .await
+            .expect("seed todo reasoned");
         let res = post_close(reasoned, json!({ "reason": "дубль волны, причина #2497" })).await;
         assert_eq!(res.status(), StatusCode::OK, "close с причиной проходит");
         assert_eq!(

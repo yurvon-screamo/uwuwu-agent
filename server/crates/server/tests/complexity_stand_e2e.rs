@@ -205,18 +205,30 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     )
     .await;
     assert!(card.contains("complexity: high"), "карта high: {card}");
-    let moved = mcp_call(
+    // #2608: Analys → In Progress закрыт — легальная цепочка быстрой
+    // глубины Analys → Review Analys → Todo → In Progress.
+    mcp_call(
         &http,
         stand.port,
         &stand.token,
         "task_edit",
-        json!({ "project": "stand", "number": high, "status": "In Progress" }),
+        json!({ "project": "stand", "number": high, "depth": "fast" }),
     )
     .await;
-    assert!(
-        moved.contains("updated"),
-        "перевод high в In Progress: {moved}"
-    );
+    for status in ["Review Analys", "Todo", "In Progress"] {
+        let moved = mcp_call(
+            &http,
+            stand.port,
+            &stand.token,
+            "task_edit",
+            json!({ "project": "stand", "number": high, "status": status }),
+        )
+        .await;
+        assert!(
+            moved.contains("updated"),
+            "перевод high в {status}: {moved}"
+        );
+    }
 
     // 2. low: код-ревьювер получает −1 уровень (smart → common).
     let created = mcp_call(
@@ -242,7 +254,15 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     )
     .await;
     assert!(card.contains("complexity: low"), "карта low: {card}");
-    for status in ["In Progress", "Result review"] {
+    mcp_call(
+        &http,
+        stand.port,
+        &stand.token,
+        "task_edit",
+        json!({ "project": "stand", "number": low, "depth": "fast" }),
+    )
+    .await;
+    for status in ["Review Analys", "Todo", "In Progress", "Result review"] {
         let moved = mcp_call(
             &http,
             stand.port,

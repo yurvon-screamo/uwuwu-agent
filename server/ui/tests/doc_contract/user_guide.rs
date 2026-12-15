@@ -205,13 +205,21 @@ fn user_guide_transition_matrix_matches_domain() {
         "Стадия-источник".into(),
         BUTTON.into(),
     ));
-    repair("Любой статус, кроме «Удалена»", label(Status::Deleted), &mut specials);
+    repair(
+        "Любой статус, кроме «Удалена»",
+        label(Status::Deleted),
+        &mut specials,
+    );
     for from in Status::ALL {
         if Status::can_close(from) {
             repair(label(from), label(Status::Done), &mut specials);
         }
     }
-    repair(label(Status::Done), label(Status::InProgress), &mut specials);
+    repair(
+        label(Status::Done),
+        label(Status::InProgress),
+        &mut specials,
+    );
     repair(label(Status::Deleted), "Прежний статус", &mut specials);
     repair(label(Status::Deleted), label(Status::Todo), &mut specials);
     assert!(Status::can_reopen(Status::Done, true));
