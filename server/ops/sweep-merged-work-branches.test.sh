@@ -87,6 +87,23 @@ grep -q "стоп без классификации" <<<"$OUT"; check "усеч�
 if grep -q "CANDIDATE:" <<<"$OUT"; then RES=1; else RES=0; fi
 check "усечённая лента: классификации нет" "$RES"
 
+# --- Fail-closed входы: отсутствующий файл, битый JSON ленты ------------
+OUT="$(UWUWU_SWEEP_LSREMOTE_FILE="$WORK/no-such-file.txt" UWUWU_SWEEP_PRS_FILE="$WORK/prs.json" bash "$SCRIPT" 2>&1)"
+RC=$?
+if [ $RC -ne 0 ]; then RES=0; else RES=1; fi
+check "отсутствующий ls-remote файл: стоп с ошибкой" "$RES"
+grep -q "ОШИБКА" <<<"$OUT"; check "отсутствующий ls-remote файл: громкое сообщение" "$?"
+if grep -q "веток work/\*: 0" <<<"$OUT"; then RES=1; else RES=0; fi
+check "отсутствующий ls-remote файл: нет ложного «0 веток»" "$RES"
+
+STUB2="$WORK/bin2"; mkdir -p "$STUB2"
+printf '#!/usr/bin/env bash\necho "this is not json"\n' > "$STUB2/gh"; chmod +x "$STUB2/gh"
+OUT="$(PATH="$STUB2:$PATH" UWUWU_SWEEP_LSREMOTE_FILE="$WORK/lsr.txt" bash "$SCRIPT" 2>&1)"
+RC=$?
+if [ $RC -ne 0 ]; then RES=0; else RES=1; fi
+check "битая JSON-лента: стоп с ошибкой" "$RES"
+grep -q "не парсится как JSON" <<<"$OUT"; check "битая JSON-лента: названа причина, а не потолок лимита" "$?"
+
 # --- Apply: локальный bare origin ---------------------------------------
 make_remote() { # $1 — имя; печатает путь клона
   local dir="$WORK/$1"

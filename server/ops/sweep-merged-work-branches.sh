@@ -44,13 +44,13 @@ CAND="$WORK/candidates.tsv"
 
 read_lsremote() { # $1 — файл назначения; $2 — env-файл источника или пуст
   if [ -n "$2" ]; then
-    cat "$2" > "$1"
+    cat "$2" > "$1" || { echo "ОШИБКА: ls-remote фикстуры не читается: $2" >&2; return 1; }
   else
-    git ls-remote --heads origin 'work/*' > "$1"
+    git ls-remote --heads origin 'work/*' > "$1" || { echo "ОШИБКА: git ls-remote упал, стоп до классификации" >&2; return 1; }
   fi
 }
 
-read_lsremote "$LSR" "${UWUWU_SWEEP_LSREMOTE_FILE:-}"
+read_lsremote "$LSR" "${UWUWU_SWEEP_LSREMOTE_FILE:-}" || exit 1
 
 if [ -n "${UWUWU_SWEEP_PRS_FILE:-}" ]; then
   cat "${UWUWU_SWEEP_PRS_FILE}" > "$PRS"
@@ -60,7 +60,10 @@ else
     gh pr list --state all --limit "$LIMIT" \
       --json number,state,headRefName,headRefOid,baseRefName,mergedAt \
       --repo "$REPO" > "$PRS" || exit 1
-    COUNT="$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' < "$PRS")"
+    COUNT="$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' < "$PRS")" || { echo "ОШИБКА: PR-лента не парсится как JSON (лимит $LIMIT), стоп без классификации" >&2; exit 1; }
+    case "$COUNT" in
+      ''|*[!0-9]*) echo "ОШИБКА: счётчик PR-ленты не число ('$COUNT'), стоп без классификации" >&2; exit 1 ;;
+    esac
     if [ "$COUNT" -lt "$LIMIT" ]; then break; fi
     LIMIT=$((LIMIT * 2))
     if [ "$LIMIT" -gt 100000 ]; then
@@ -136,7 +139,7 @@ DELETED=0
 SKIPPED=0
 for ((start = 0; start < TOTAL; start += BATCH_SIZE)); do
   BATCH=("${CAND_LINES[@]:start:BATCH_SIZE}")
-  read_lsremote "$LSR2" "$check_src"
+  read_lsremote "$LSR2" "$check_src" || { echo "ОШИБКА: перепроверка ls-remote упала, apply остановлен (удалено $DELETED)" >&2; exit 1; }
   NAMES=()
   MISMATCH=""
   for row in "${BATCH[@]}"; do
