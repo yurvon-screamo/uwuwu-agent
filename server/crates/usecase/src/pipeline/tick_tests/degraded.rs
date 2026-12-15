@@ -63,6 +63,8 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(

@@ -219,6 +219,11 @@ pub struct ProjectCfg {
     /// Корень env задач на исполнителе (~/agents-env).
     #[serde(default)]
     pub env_root: Option<String>,
+    /// Watcher красного master применим к доске проекта (uwuwu#2492):
+    /// явный флаг вместо угадывания вендора репозитория. Дефолт false —
+    /// старый конфиг стартует без watcher.
+    #[serde(default)]
+    pub master_ci_watch: bool,
     // Привязка проекта к устройству-исполнителю живёт в реестре
     // устройств (`device_projects`, #2475), не в конфиге.
 }
@@ -359,6 +364,11 @@ pub struct PipelineCfg {
     pub questions_round_cap: u32,
     /// TTL вопроса: исход «ответа нет» и снятие подавления пинга.
     pub questions_ttl_ms: u64,
+    /// Окно перепроба watcher красного master (uwuwu#2492): повторный
+    /// create по Red без задачи — не чаще. Дефолт 300_000 — старый
+    /// прод-конфиг без ключа стартует без изменений.
+    #[serde(default = "default_master_ci_reprobe_ms")]
+    pub master_ci_reprobe_ms: u64,
 }
 
 /// MCP-слой и карточки задач.
@@ -449,6 +459,10 @@ fn default_asset_name_max_bytes() -> usize {
 
 fn default_poll() -> u64 {
     180
+}
+
+fn default_master_ci_reprobe_ms() -> u64 {
+    300_000
 }
 
 fn default_true() -> bool {
@@ -626,6 +640,7 @@ impl Config {
             questions_enabled: self.pipeline.questions_enabled,
             questions_round_cap: self.pipeline.questions_round_cap,
             questions_ttl_ms: self.pipeline.questions_ttl_ms,
+            master_ci_reprobe_ms: self.pipeline.master_ci_reprobe_ms,
         }
     }
 
@@ -671,6 +686,7 @@ impl Config {
             ("cron_late_fire_window_ms", p.cron_late_fire_window_ms > 0),
             ("questions_round_cap", p.questions_round_cap > 0),
             ("questions_ttl_ms", p.questions_ttl_ms > 0),
+            ("master_ci_reprobe_ms", p.master_ci_reprobe_ms > 0),
             ("incident_threshold", p.incident_threshold > 0),
             ("incident_window_ms", p.incident_window_ms > 0),
             ("incident_cooldown_ms", p.incident_cooldown_ms > 0),
@@ -1134,6 +1150,7 @@ impl Config {
                         repo: p.repo.as_deref().unwrap_or_default().trim().to_string(),
                         checkout: p.checkout.as_deref().unwrap_or_default().trim().to_string(),
                         env_root: p.env_root.as_deref().unwrap_or_default().trim().to_string(),
+                        master_ci_applies: p.master_ci_watch,
                     })
                 })
                 .collect(),
@@ -1472,6 +1489,23 @@ env_root = "/tmp/env"
         assert!(err.to_string().contains("executor"), "{err}");
     }
 
+    /// uwuwu#2492: старый прод-конфиг без новых ключей стартует —
+    /// watcher инертен (дефолты), деплой: код, затем флаг перезапуском.
+    #[test]
+    fn master_ci_keys_default_to_inert_on_old_config() {
+        let cfg = parse_test_config(&minimal()).expect("старый конфиг парсится без новых ключей");
+        assert_eq!(cfg.pipeline.master_ci_reprobe_ms, 300_000);
+        assert!(
+            cfg.project.iter().all(|p| !p.master_ci_watch),
+            "watcher по умолчанию выключен на всех проектах"
+        );
+        let plan = cfg.to_tick_plan().expect("план тика строится");
+        assert!(
+            plan.boards.iter().all(|b| !b.master_ci_applies),
+            "ни одна доска не применима без явного флага"
+        );
+    }
+
     #[test]
     fn env_gc_defaults_are_off_and_observe() {
         // Safe defaults (#1431): kill-switch 0 + observe — деструктивная
@@ -1515,6 +1549,66 @@ env_root = "/tmp/env"
             q.provider, "zai-coding-plan",
             "#2271 срез F: провайдер гейта обязателен в живом конфиге — \
              без него лимитная пауза применялась к чужим моделям (#2244)"
+        );
+    }
+
+    /// uwuwu#2558: пин активации watcher красного master в проде —
+    /// механика #2492 без флага молча инертна (дефолт false), и именно
+    /// так она жила до этой задачи. Снятие флага — осознанный откат:
+    /// правьте этот пин тем же PR. В примере у uwuwu прежний дефолт.
+    #[test]
+    fn committed_config_carries_master_ci_watch_2558() {
+        let prod = parse_test_config(&committed_config()).expect("прод-конфиг валиден");
+        let p = prod
+            .project
+            .iter()
+            .find(|p| p.name == "uwuwu")
+            .expect("проект uwuwu в прод-конфиге");
+        assert!(
+            p.master_ci_watch,
+            "watcher красного master активирован в проде (#2558): \
+             без флага механика #2492 молча инертна; снять флаг — \
+             осознанный откат правкой этого пина тем же PR"
+        );
+        let ex = parse_test_config(example()).expect("пример валиден");
+        let p = ex
+            .project
+            .iter()
+            .find(|p| p.name == "uwuwu")
+            .expect("проект uwuwu в примере");
+        assert!(
+            !p.master_ci_watch,
+            "в примере прежний дефолт false — включён только прод (#2558)"
+        );
+    }
+
+    /// uwuwu#2558 (tester): коммитнутый прод-конфиг доходит до плана тика —
+    /// `master_ci_applies` включён ровно у доски uwuwu, у остальных досок
+    /// плана выключен (прочие проекты ключ не получают, #2559 отдельно).
+    #[test]
+    fn committed_prod_tick_plan_applies_master_ci_watch_only_to_uwuwu_2558() {
+        // Arrange
+        let prod = parse_test_config(&committed_config()).expect("прод-конфиг валиден");
+
+        // Act
+        let plan = prod.to_tick_plan().expect("план тика строится");
+
+        // Assert
+        let uwuwu = plan
+            .boards
+            .iter()
+            .find(|b| b.project == "uwuwu")
+            .expect("доска uwuwu в плане тика");
+        assert!(
+            uwuwu.master_ci_applies,
+            "план тика применяет watcher к доске uwuwu (#2558)"
+        );
+        assert!(
+            plan.boards
+                .iter()
+                .filter(|b| b.project != "uwuwu")
+                .all(|b| !b.master_ci_applies),
+            "прочие доски прод-конфига watcher не получают (#2558, #2559 отдельно)"
         );
     }
 

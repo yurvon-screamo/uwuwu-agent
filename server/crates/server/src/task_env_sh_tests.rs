@@ -11,6 +11,245 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// Резолв bash для task_env-тестов (uwuwu#2561): на Windows нативный спавн
+// по голому имени находит WSL-заглушку System32/bash.exe раньше Git Bash
+// (порядок поиска CreateProcess). Приоритет: env UWUWU_TEST_BASH →
+// известные пути Git Bash (только существующий файл) → bare `bash`.
+// Чистый выбор без ОС-зависимостей: env-значение, кандидаты и предикат
+// существования — входом; cfg(windows) строит только список кандидатов
+// у вызывающего (resolve_bash), поэтому пины работают и на Linux.
+// Копия механизма #2511: эталон — `tests/size_limits.rs`, здесь локальная
+// копия, потому что крейт — только [[bin]] и tests/common bin-тестам
+// недоступен; расхождение копий ловят идентичные пины в обоих файлах.
+#[derive(Debug, PartialEq)]
+enum BashPick {
+    Cmd(String),
+    Skip(String),
+}
+
+fn pick_bash(
+    env_bash: Option<&str>,
+    candidates: &[String],
+    is_windows: bool,
+    exists: &dyn Fn(&str) -> bool,
+) -> BashPick {
+    if let Some(v) = env_bash.filter(|s| !s.is_empty()) {
+        return BashPick::Cmd(v.to_string());
+    }
+    for c in candidates {
+        if exists(c) {
+            return BashPick::Cmd(c.clone());
+        }
+    }
+    if is_windows {
+        BashPick::Skip(
+            "нет рабочего bash: UWUWU_TEST_BASH не задан, Git Bash по известным путям не найден (bare bash на Windows — WSL-заглушка System32)"
+                .into(),
+        )
+    } else {
+        BashPick::Cmd("bash".into())
+    }
+}
+
+fn git_bash_candidates(
+    program_files: Option<String>,
+    program_files_x86: Option<String>,
+    local_appdata: Option<String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for base in [program_files, program_files_x86] {
+        if let Some(b) = base.filter(|s| !s.is_empty()) {
+            out.push(format!("{b}\\Git\\bin\\bash.exe"));
+        }
+    }
+    if let Some(b) = local_appdata.filter(|s| !s.is_empty()) {
+        out.push(format!("{b}\\Programs\\Git\\bin\\bash.exe"));
+    }
+    out
+}
+
+fn resolve_bash() -> BashPick {
+    #[cfg(windows)]
+    let candidates = git_bash_candidates(
+        std::env::var("ProgramFiles").ok(),
+        std::env::var("ProgramFiles(x86)").ok(),
+        std::env::var("LOCALAPPDATA").ok(),
+    );
+    #[cfg(not(windows))]
+    let candidates: Vec<String> = Vec::new();
+    pick_bash(
+        std::env::var("UWUWU_TEST_BASH").ok().as_deref(),
+        &candidates,
+        cfg!(windows),
+        &|p| Path::new(p).is_file(),
+    )
+}
+
+// Expect-вариант для хелперов спавна: после пробы skip_if_no_bash в начале
+// теста резолв скипнуть не может; скип здесь — пропуск пробы, громкая
+// паника, а не тихий уход в WSL-заглушку.
+fn bash_cmd() -> (String, Command) {
+    match resolve_bash() {
+        BashPick::Cmd(p) => {
+            let cmd = Command::new(&p);
+            (p, cmd)
+        }
+        BashPick::Skip(reason) => {
+            panic!("bash не зарезолвился (проба skip_if_no_bash пропущена): {reason}")
+        }
+    }
+}
+
+// Проба в начале теста: True = тест скипнут с напечатанной причиной
+// (в дефолтном прогоне libtest stderr прячет — скип виден с `-- --nocapture`).
+fn skip_if_no_bash() -> bool {
+    match resolve_bash() {
+        BashPick::Cmd(_) => false,
+        BashPick::Skip(reason) => {
+            eprintln!("SKIP task_env-тест (#2561): {reason}");
+            true
+        }
+    }
+}
+
+#[test]
+fn bash_pick_priority_pins() {
+    let cands = vec!["C:\\a\\bash.exe".to_string(), "C:\\b\\bash.exe".to_string()];
+    let only_a = |p: &str| p.contains("\\a\\");
+    // 1: заданный env выигрывает у существующего кандидата.
+    assert_eq!(
+        pick_bash(Some("/opt/mybash"), &cands, true, &only_a),
+        BashPick::Cmd("/opt/mybash".into())
+    );
+    // Пустой env = отсутствует: дальше по приоритету.
+    assert_eq!(
+        pick_bash(Some(""), &cands, true, &only_a),
+        BashPick::Cmd(cands[0].clone())
+    );
+    // 2: первый существующий кандидат; несуществующие пропускаются.
+    let only_b = |p: &str| p.contains("\\b\\");
+    assert_eq!(
+        pick_bash(None, &cands, true, &only_b),
+        BashPick::Cmd(cands[1].clone())
+    );
+    // Windows без env и без существующего кандидата — SKIP с причиной.
+    match pick_bash(None, &cands, true, &|_| false) {
+        BashPick::Skip(reason) => {
+            assert!(reason.contains("UWUWU_TEST_BASH"), "{reason}");
+            assert!(reason.contains("Git Bash"), "{reason}");
+        }
+        other => panic!("ожидался Skip, вышло {other:?}"),
+    }
+    // 3: не-Windows без env и кандидатов — прежний bare `bash`.
+    assert_eq!(
+        pick_bash(None, &cands, false, &|_| false),
+        BashPick::Cmd("bash".into())
+    );
+    // Края пустых входов: Windows с пустым списком кандидатов — SKIP,
+    // не bare bash; пустой env без кандидатов не-Windows — bare `bash`;
+    // заданный env выигрывает и без кандидатов на Windows.
+    assert!(matches!(
+        pick_bash(None, &[], true, &|_| false),
+        BashPick::Skip(_)
+    ));
+    assert_eq!(
+        pick_bash(Some(""), &[], false, &|_| true),
+        BashPick::Cmd("bash".into())
+    );
+    assert_eq!(
+        pick_bash(Some("/opt/mybash"), &[], true, &|_| false),
+        BashPick::Cmd("/opt/mybash".into())
+    );
+}
+
+#[test]
+fn git_bash_candidates_shape() {
+    let got = git_bash_candidates(Some("C:\\PF".into()), None, Some("C:\\LA".into()));
+    assert_eq!(
+        got,
+        vec![
+            "C:\\PF\\Git\\bin\\bash.exe".to_string(),
+            "C:\\LA\\Programs\\Git\\bin\\bash.exe".to_string()
+        ]
+    );
+    assert!(git_bash_candidates(None, Some(String::new()), None).is_empty());
+    // Пустая база PF пропускается, PF(x86) на своём месте одна.
+    assert_eq!(
+        git_bash_candidates(Some(String::new()), Some("C:\\PF86".into()), None),
+        vec!["C:\\PF86\\Git\\bin\\bash.exe".to_string()]
+    );
+    // Порядок контракта: PF → PF(x86) → LOCALAPPDATA (все три заданы).
+    let all = git_bash_candidates(
+        Some("C:\\PF".into()),
+        Some("C:\\PF86".into()),
+        Some("C:\\LA".into()),
+    );
+    assert_eq!(
+        all,
+        vec![
+            "C:\\PF\\Git\\bin\\bash.exe".to_string(),
+            "C:\\PF86\\Git\\bin\\bash.exe".to_string(),
+            "C:\\LA\\Programs\\Git\\bin\\bash.exe".to_string()
+        ]
+    );
+}
+
+// Пин подключения (uwuwu#2561, фаза тестера; усилен по ревью тестов):
+// пины чистой логики выше зелёны даже при возврате bare-спавна — на Linux
+// такой откат невидим, краснеет только Windows-нода (класс #2511). Пин
+// держит само подключение: каждая из трёх точек спавна вызывает
+// expect-хелпер резолвера, а сам хелпер спавнит через разрешённый путь.
+// Все иглы собраны из фрагментов, чтобы пин не поддерживал себя сам:
+// ни одна проверяемая строка не встречается в этом тесте дословно.
+#[test]
+fn task_env_tests_have_no_bare_bash_spawn() {
+    // Arrange
+    fn region<'a>(src: &'a str, start: &str) -> &'a str {
+        let i = src
+            .find(start)
+            .unwrap_or_else(|| panic!("не найден регион: {start}"));
+        let rest = &src[i..];
+        match rest[1..].find("\nfn ") {
+            Some(j) => &rest[..j + 1],
+            None => rest,
+        }
+    }
+    let src_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/task_env_sh_tests.rs");
+    let src = std::fs::read_to_string(&src_path)
+        .unwrap_or_else(|e| panic!("не читается {}: {e}", src_path.display()));
+    let q = '"';
+    let bare = format!("Command::new({q}bash{q})");
+    let resolved_spawn = format!("Command::new(&{})", "p");
+    let helper_call = format!("{}_{}()", "bash", "cmd");
+
+    // Act + Assert: каноническая bare-форма по файлу отсутствует (прежняя
+    // проверка ревью сохранена), хелпер спавнит через разрешённый путь,
+    // и каждая точка спавна проходит через хелпер — нелитеральный возврат
+    // bare-спавна в точку роняет третью проверку, возврат внутри хелперa —
+    // вторую.
+    assert!(
+        !src.contains(&bare),
+        "найден bare-спавн bash по голому имени: точки спавна обязаны идти через резолвер (#2511)"
+    );
+    assert!(
+        region(&src, &format!("fn {}", helper_call)).contains(&resolved_spawn),
+        "хелпер резолвера не спавнит через разрешённый путь: в теле хелпера потерян спавн по разрешённому пути"
+    );
+    for start in [
+        format!("fn {}(", "run_task_env"),
+        format!("fn {}(", "run_installer"),
+        format!(
+            "fn {}",
+            "size_limits_installer_fails_loudly_naming_both_paths_when_no_driver_executable"
+        ),
+    ] {
+        assert!(
+            region(&src, &start).contains(&helper_call),
+            "точка спавна не проходит через хелпер резолвера: {start}"
+        );
+    }
+}
+
 fn script_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/task-env.sh")
 }
@@ -93,13 +332,13 @@ fn fixture() -> Fixture {
 }
 
 fn run_task_env(env_root: &Path, cwd: &Path, row: &str) -> std::process::Output {
-    Command::new("bash")
-        .arg(script_path())
+    let (bash, mut cmd) = bash_cmd();
+    cmd.arg(script_path())
         .arg(row)
         .env("UWUWU_ENV_ROOT", env_root)
         .current_dir(cwd)
         .output()
-        .expect("bash вызывается")
+        .unwrap_or_else(|e| panic!("bash вызывается: {bash}: {e}"))
 }
 
 fn cleanup(fx: Fixture) {
@@ -108,6 +347,9 @@ fn cleanup(fx: Fixture) {
 
 #[test]
 fn task_env_creates_worktree_carrying_carrier_code() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let env_root = fx.root.join("env");
     let out = run_task_env(&env_root, &fx.carrier, "1333fx");
@@ -146,6 +388,9 @@ fn task_env_creates_worktree_carrying_carrier_code() {
 
 #[test]
 fn task_env_reuses_existing_worktree_without_touching_working_state() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let env_root = fx.root.join("env");
     let first = run_task_env(&env_root, &fx.carrier, "1504fx");
@@ -178,6 +423,9 @@ fn task_env_reuses_existing_worktree_without_touching_working_state() {
 
 #[test]
 fn task_env_reuses_classic_checkout_with_git_directory() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let env_root = fx.root.join("env");
     let repo = env_root.join("1504fx").join("repo");
@@ -208,6 +456,9 @@ fn task_env_reuses_classic_checkout_with_git_directory() {
 
 #[test]
 fn task_env_does_not_report_ready_over_stray_git_marker() {
+    if skip_if_no_bash() {
+        return;
+    }
     // Гард re-use требует не только наличия .git, но и настоящего git-носителя:
     // указатель на несуществующий gitdir не должен молча считаться живым env.
     // Оракул — код возврата, а не формулировка stdout.
@@ -232,6 +483,9 @@ fn task_env_does_not_report_ready_over_stray_git_marker() {
 
 #[test]
 fn task_env_creates_worktree_for_empty_dir_inside_foreign_git_tree() {
+    if skip_if_no_bash() {
+        return;
+    }
     // Первая половина гарда: пустой repo без .git внутри чужого git-дерева —
     // не env. Без проверки [ -e "$repo/.git" ] git нашёл бы родителя и
     // ушёл в re-use, не создав ворктри.
@@ -263,6 +517,9 @@ fn task_env_creates_worktree_for_empty_dir_inside_foreign_git_tree() {
 
 #[test]
 fn task_env_reuse_refreshes_remote_refs_without_moving_head() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let env_root = fx.root.join("env");
     let first = run_task_env(&env_root, &fx.carrier, "1504fx");
@@ -348,6 +605,9 @@ fn advance_origin(fx: &Fixture, tag: &str, name: &str, content: &str) -> String 
 
 #[test]
 fn task_env_refresh_ff_advances_clean_master() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let env_root = fx.root.join("env");
     let new_head = advance_origin(&fx, "ff", "fresh-marker.txt", "origin fresh\n");
@@ -390,6 +650,9 @@ fn task_env_refresh_ff_advances_clean_master() {
 
 #[test]
 fn task_env_refresh_skips_dirty_master_and_spawn_survives() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let env_root = fx.root.join("env");
     advance_origin(&fx, "dirty", "fresh-marker.txt", "origin fresh\n");
@@ -420,6 +683,9 @@ fn task_env_refresh_skips_dirty_master_and_spawn_survives() {
 
 #[test]
 fn task_env_refresh_skips_diverged_master() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let env_root = fx.root.join("env");
     advance_origin(&fx, "div", "fresh-marker.txt", "origin fresh\n");
@@ -442,6 +708,9 @@ fn task_env_refresh_skips_diverged_master() {
 
 #[test]
 fn task_env_refresh_reports_untracked_file_blocking_ff() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let env_root = fx.root.join("env");
     advance_origin(&fx, "untracked", "blocked.txt", "upstream\n");
@@ -468,6 +737,9 @@ fn task_env_refresh_reports_untracked_file_blocking_ff() {
 
 #[test]
 fn task_env_refresh_skips_classic_checkout() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let env_root = fx.root.join("env");
     let repo = env_root.join("2321classic/repo");
@@ -503,8 +775,39 @@ fn task_env_refresh_skips_classic_checkout() {
     cleanup(fx);
 }
 
+fn copy_script(src: &Path, dst: &Path) {
+    let text =
+        std::fs::read_to_string(src).unwrap_or_else(|e| panic!("{} читается: {e}", src.display()));
+    std::fs::write(dst, text).unwrap_or_else(|e| panic!("{} записан: {e}", dst.display()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dst, std::fs::Permissions::from_mode(0o755))
+            .expect("исполняемость выставлена");
+    }
+}
+
+fn run_installer(installer: &Path, target: &Path) -> String {
+    let (bash, mut cmd) = bash_cmd();
+    let out = cmd
+        .arg(installer)
+        .arg(target)
+        .output()
+        .unwrap_or_else(|e| panic!("установщик вызывается: {bash}: {e}"));
+    assert!(
+        out.status.success(),
+        "установщик зелёный: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (cmd, _) = git_out(target, &["config", "merge.size-limits.driver"]);
+    cmd.trim().to_owned()
+}
+
 #[test]
 fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
+    if skip_if_no_bash() {
+        return;
+    }
     // uwuwu#2465: task-env зовёт установщик драйвера снимка, когда носитель
     // его несёт; конфиг после спавна виден из env-ворктри (он общий).
     let fx = fixture();
@@ -515,16 +818,7 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
         "install-size-limits-driver.sh",
         "size-limits-merge-driver.sh",
     ] {
-        let text = std::fs::read_to_string(ops_src.join(name))
-            .unwrap_or_else(|e| panic!("{name} читается: {e}"));
-        let dst = ops_dst.join(name);
-        std::fs::write(&dst, text).expect("скрипт драйвера записан в носитель");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))
-                .expect("исполняемость выставлена");
-        }
+        copy_script(&ops_src.join(name), &ops_dst.join(name));
     }
     git_out(&fx.carrier, &["add", "server/ops"]);
     git_out(
@@ -534,10 +828,10 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     git_out(&fx.carrier, &["push", "-q", "origin", "master"]);
     git_out(&fx.carrier, &["fetch", "-q", "origin"]);
 
-    // env_root с пробелом: путь драйвера в конфиг обязан быть закавычен,
-    // иначе best-effort вызов task-env молча не поставит драйвер (Low
-    // ревью раунда 3: регрессия квотинга тестами не ловилась).
-    let env_root = fx.root.join("env with space");
+    // uwuwu#2518: установщик из носителя обязан писать стабильный путь —
+    // драйвер в носителе, не в эфемерном env, иначе после сноса env путь
+    // в общем конфиге висячий.
+    let env_root = fx.root.join("env");
     let out = run_task_env(&env_root, &fx.carrier, "2465fx");
     assert!(
         out.status.success(),
@@ -546,21 +840,23 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     );
     let repo = env_root.join("2465fx").join("repo");
     let (driver_cmd, _) = git_out(&repo, &["config", "merge.size-limits.driver"]);
-    let driver_cmd = driver_cmd.trim();
+    let driver_cmd = driver_cmd.trim().to_owned();
+    let carrier_driver = fx.carrier.join("server/ops/size-limits-merge-driver.sh");
     assert!(
-        driver_cmd.contains("size-limits-merge-driver.sh") && driver_cmd.contains("%O %A %B %L %P"),
-        "конфиг драйвера установлен: {driver_cmd}"
+        driver_cmd.contains(carrier_driver.to_str().expect("utf8"))
+            && driver_cmd.contains("%O %A %B %L %P"),
+        "путь драйвера — в носителе: {driver_cmd}"
     );
     assert!(
-        driver_cmd.starts_with('"'),
-        "путь с пробелом в конфиге закавычен: {driver_cmd}"
+        !driver_cmd.contains(env_root.to_str().expect("utf8")),
+        "путь драйвера не внутри эфемерного env: {driver_cmd}"
     );
-    let quoted_path = driver_cmd
-        .trim_start_matches('"')
-        .split('"')
-        .next()
-        .expect("первый токен команды");
-    let driver_path = Path::new(quoted_path);
+    let first_token = match driver_cmd.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().expect("закавыченный путь"),
+        None => driver_cmd.split_whitespace().next().expect("первый токен"),
+    };
+    let driver_path = Path::new(first_token);
+    std::fs::remove_dir_all(&env_root).expect("env-ворктри снесён");
     assert!(
         driver_path.is_file(),
         "путь из конфига указывает на файл: {}",
@@ -581,32 +877,249 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
         );
     }
 
-    // Fallback установщика: целевой репозиторий без драйвера — путь берётся
-    // из места самого установщика, конфиг ставится в целевой репозиторий.
-    let plain = fx.root.join("plain repo");
+    // Цель без драйвера: путь берётся из места самого установщика,
+    // конфиг ставится в целевой репозиторий.
+    let plain = fx.root.join("plain");
     std::fs::create_dir_all(&plain).expect("целевой каталог создан");
     git_out(&plain, &["init", "-q", "-b", "master", "."]);
-    let installer = ops_src.join("install-size-limits-driver.sh");
-    let out = Command::new("bash")
-        .arg(&installer)
-        .arg(&plain)
-        .output()
-        .expect("установщик вызывается");
+    let fallback_cmd = run_installer(&ops_src.join("install-size-limits-driver.sh"), &plain);
     assert!(
-        out.status.success(),
-        "установщик на репозиторий без драйвера зелёный: stderr={}",
-        String::from_utf8_lossy(&out.stderr)
+        fallback_cmd.contains(
+            std::fs::canonicalize(ops_src.join("size-limits-merge-driver.sh"))
+                .expect("канонический путь драйвера")
+                .to_str()
+                .expect("utf8")
+        ),
+        "путь — собственный драйвер установщика целиком, конфиг в целевой репозиторий: {fallback_cmd}"
     );
-    let (fallback_cmd, _) = git_out(&plain, &["config", "merge.size-limits.driver"]);
+
+    // Идемпотентность: тот же установщик носителя на другой целевой
+    // репозиторий даёт ту же строку команды, что спавн выше.
+    let plain2 = fx.root.join("plain2");
+    std::fs::create_dir_all(&plain2).expect("целевой каталог создан");
+    git_out(&plain2, &["init", "-q", "-b", "master", "."]);
+    let again_cmd = run_installer(&ops_dst.join("install-size-limits-driver.sh"), &plain2);
+    assert_eq!(again_cmd, driver_cmd, "повторная установка — тот же путь");
+    cleanup(fx);
+}
+
+#[test]
+fn size_limits_installer_quotes_stable_path_with_space_to_existing_executable() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // uwuwu#2465/#2518, вынесено из спавн-теста по Low ревью тестов:
+    // квотинг пинится на стабильном пути с пробелом (не на пути env), а
+    // закавыченный путь обязан существовать и быть исполняемым.
+    let fx = fixture();
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+
+    // Arrange: установщик и драйвер в каталоге с пробелом.
+    let stable = fx.root.join("stable with space");
+    std::fs::create_dir_all(&stable).expect("стабильный каталог создан");
+    for name in [
+        "install-size-limits-driver.sh",
+        "size-limits-merge-driver.sh",
+    ] {
+        copy_script(&ops_src.join(name), &stable.join(name));
+    }
+    let plain = fx.root.join("plain");
+    std::fs::create_dir_all(&plain).expect("целевой каталог создан");
+    git_out(&plain, &["init", "-q", "-b", "master", "."]);
+
+    // Act
+    let quoted_cmd = run_installer(&stable.join("install-size-limits-driver.sh"), &plain);
+
+    // Assert: путь закавычен, и закавыченное — существующий исполняемый драйвер.
     assert!(
-        fallback_cmd.contains("size-limits-merge-driver.sh"),
-        "fallback-конфиг установлен в целевой репозиторий: {fallback_cmd}"
+        quoted_cmd.starts_with('"') && quoted_cmd.contains("stable with space"),
+        "путь с пробелом в конфиге закавычен: {quoted_cmd}"
+    );
+    let quoted_path = quoted_cmd
+        .trim_start_matches('"')
+        .split('"')
+        .next()
+        .expect("закавыченный путь");
+    let driver_path = Path::new(quoted_path);
+    assert!(
+        driver_path.is_file(),
+        "закавыченный путь указывает на файл: {}",
+        driver_path.display()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(
+            std::fs::metadata(driver_path)
+                .expect("метаданные драйвера")
+                .permissions()
+                .mode()
+                & 0o111
+                != 0,
+            "закавыченный драйвер исполняемый: {}",
+            driver_path.display()
+        );
+    }
+    cleanup(fx);
+}
+
+#[test]
+fn size_limits_installer_without_own_driver_takes_target_driver() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // uwuwu#2518, вынесено из спавн-теста по Low ревью тестов:
+    // установщик без драйвера рядом берёт драйвер целевого дерева.
+    let fx = fixture();
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+
+    // Arrange: lonely установщик без собственного драйвера; цель с драйвером.
+    let lonely = fx.root.join("lonely");
+    std::fs::create_dir_all(&lonely).expect("каталог установщика создан");
+    copy_script(
+        &ops_src.join("install-size-limits-driver.sh"),
+        &lonely.join("install-size-limits-driver.sh"),
+    );
+    let target = fx.root.join("target");
+    let target_ops = target.join("server/ops");
+    std::fs::create_dir_all(&target_ops).expect("каталог драйвера цели создан");
+    git_out(&target, &["init", "-q", "-b", "master", "."]);
+    copy_script(
+        &ops_src.join("size-limits-merge-driver.sh"),
+        &target_ops.join("size-limits-merge-driver.sh"),
+    );
+
+    // Act
+    let lonely_cmd = run_installer(&lonely.join("install-size-limits-driver.sh"), &target);
+
+    // Assert
+    assert!(
+        lonely_cmd.contains(
+            target_ops
+                .join("size-limits-merge-driver.sh")
+                .to_str()
+                .expect("utf8")
+        ),
+        "fallback — драйвер целевого дерева: {lonely_cmd}"
+    );
+    cleanup(fx);
+}
+
+#[test]
+fn size_limits_installer_falls_back_to_target_driver_when_own_driver_not_executable() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // uwuwu#2518 пин приоритета: собственный драйвер первичен лишь будучи
+    // исполняемым; файл без бита +x обязан уступить драйверу целевого дерева
+    // (мутация -x в -e здесь краснеет).
+    let fx = fixture();
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+
+    // Arrange: установщик в lonely с НЕисполняемым собственным драйвером.
+    let lonely = fx.root.join("lonely");
+    std::fs::create_dir_all(&lonely).expect("каталог установщика создан");
+    copy_script(
+        &ops_src.join("install-size-limits-driver.sh"),
+        &lonely.join("install-size-limits-driver.sh"),
+    );
+    copy_script(
+        &ops_src.join("size-limits-merge-driver.sh"),
+        &lonely.join("size-limits-merge-driver.sh"),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            lonely.join("size-limits-merge-driver.sh"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .expect("бит исполняемости снят у собственного драйвера");
+    }
+
+    // Arrange: целевой репозиторий с исполняемым драйвером.
+    let target = fx.root.join("target");
+    let target_ops = target.join("server/ops");
+    std::fs::create_dir_all(&target_ops).expect("каталог драйвера цели создан");
+    git_out(&target, &["init", "-q", "-b", "master", "."]);
+    copy_script(
+        &ops_src.join("size-limits-merge-driver.sh"),
+        &target_ops.join("size-limits-merge-driver.sh"),
+    );
+
+    // Act
+    let cmd = run_installer(&lonely.join("install-size-limits-driver.sh"), &target);
+
+    // Assert: выбран драйвер целевого дерева, не собственный неисполняемый.
+    assert!(
+        cmd.contains(
+            target_ops
+                .join("size-limits-merge-driver.sh")
+                .to_str()
+                .expect("utf8")
+        ) && !cmd.contains(lonely.to_str().expect("utf8")),
+        "fallback при неисполняемом собственном драйвере: {cmd}"
+    );
+    cleanup(fx);
+}
+
+#[test]
+fn size_limits_installer_fails_loudly_naming_both_paths_when_no_driver_executable() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // uwuwu#2518 пин отказа: нет ни собственного, ни целевого исполняемого
+    // драйвера — громкий отказ с обоими проверенными путями и без записи
+    // конфига (мутация тихого fallback/пропуска здесь краснеет).
+    let fx = fixture();
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+
+    // Arrange: lonely установщик без драйвера рядом; пустая цель без драйвера.
+    let lonely = fx.root.join("lonely");
+    std::fs::create_dir_all(&lonely).expect("каталог установщика создан");
+    copy_script(
+        &ops_src.join("install-size-limits-driver.sh"),
+        &lonely.join("install-size-limits-driver.sh"),
+    );
+    let empty = fx.root.join("empty");
+    std::fs::create_dir_all(&empty).expect("целевой каталог создан");
+    git_out(&empty, &["init", "-q", "-b", "master", "."]);
+
+    // Act
+    let (bash, mut cmd) = bash_cmd();
+    let out = cmd
+        .arg(lonely.join("install-size-limits-driver.sh"))
+        .arg(&empty)
+        .output()
+        .unwrap_or_else(|e| panic!("установщик вызывается: {bash}: {e}"));
+
+    // Assert: отказ, оба пути в stderr, конфиг не записан.
+    assert!(!out.status.success(), "отказ без исполняемого драйвера");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let own = lonely.join("size-limits-merge-driver.sh");
+    let tgt = empty.join("server/ops/size-limits-merge-driver.sh");
+    assert!(
+        stderr.contains(own.to_str().expect("utf8"))
+            && stderr.contains(tgt.to_str().expect("utf8")),
+        "отказ называет оба проверенных пути: {stderr}"
+    );
+    let cfg = Command::new("git")
+        .args(["-C", empty.to_str().expect("utf8")])
+        .args(["config", "--get", "merge.size-limits.driver"])
+        .output()
+        .expect("git config вызывается");
+    assert!(
+        !cfg.status.success(),
+        "конфиг драйвера не записан при отказе"
     );
     cleanup(fx);
 }
 
 #[test]
 fn task_env_rejects_empty_row_loudly() {
+    if skip_if_no_bash() {
+        return;
+    }
     let fx = fixture();
     let out = run_task_env(&fx.root.join("env"), &fx.carrier, "");
     assert!(

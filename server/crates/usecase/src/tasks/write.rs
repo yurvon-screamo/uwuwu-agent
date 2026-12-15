@@ -86,6 +86,19 @@ pub trait TaskWriter: Send + Sync {
     /// Закрытие: Status=Done + issue closed (reason: completed|not_planned).
     /// Доска строки резолвится по всему конфигу (мультиборд, #1135).
     async fn close(&self, number: u64, not_planned: bool) -> UsecaseResult<()>;
+
+    /// Закрытие с явной причиной (#2497 UC-1): непустая причина —
+    /// легальное закрытие не по результату (отклонение владельца из
+    /// UI-модалки) поверх пустой тройки PR/Branch/результат. Дефолт
+    /// делегирует `close` (адаптеры без причины гард не ослабляют).
+    async fn close_with_reason(
+        &self,
+        number: u64,
+        not_planned: bool,
+        _reason: Option<&str>,
+    ) -> UsecaseResult<()> {
+        self.close(number, not_planned).await
+    }
     /// Полная замена тела (fm и дисплей-шапка task_get на границе
     /// срезаются — тела без fm, поля нативные и от тела не зависят);
     /// возвращает честную квитанцию: контрольное чтение носителя после
@@ -129,6 +142,73 @@ pub struct TaskWriteUseCase {
 }
 
 impl TaskWriteUseCase {
+    /// Общий путь закрытия (#2497): гард молчаливого Done стоит здесь,
+    /// до записи статуса, — его делят MCP `task_close` и UI-кнопка
+    /// «Закрыть» (оба зовут этот метод). Явное отклонение
+    /// (`not_planned`) и непустая причина гард минует без чтения
+    /// (#1236: вердикт аналитика «дубль → close» не платит ридом);
+    /// молчаливый путь читает строку одним `read_issue` (PG-носитель:
+    /// статус + ячейки + результат) и отказывается с рецептом до
+    /// мутаций, если тройка пуста. Нечитаемая строка молча не
+    /// закрывается: громкая ошибка с исходной причиной.
+    async fn close_impl(
+        &self,
+        number: u64,
+        not_planned: bool,
+        reason: Option<&str>,
+    ) -> UsecaseResult<()> {
+        // доска строки резолвится по всему конфигу (мультиборд, #1135):
+        // вердикт аналитика «дубль/мусор → close» обязан работать на любой
+        // доске волны, не только на первой (пин живого прогона).
+        // Поиск — row_exists (носитель), не read_board (#1236): close
+        // не тянет GraphQL-снапшот при исчерпанном GraphQL-бакете.
+        for (_, board) in &self.boards {
+            if self.board.row_exists(board, number).await? {
+                self.guard_silent_close(board, number, not_planned, reason)
+                    .await?;
+                self.board.set_status(board, number, Status::Done).await?;
+                return self.board.close_issue_ext(number, not_planned).await;
+            }
+        }
+        Err(UsecaseError::Board(format!(
+            "row #{number} is not on the configured boards"
+        )))
+    }
+
+    /// Гард молчаливого закрытия (#2497 UC-1): предикат
+    /// `silent_close_refused` по свежему чтению строки.
+    async fn guard_silent_close(
+        &self,
+        board: &str,
+        number: u64,
+        not_planned: bool,
+        reason: Option<&str>,
+    ) -> UsecaseResult<()> {
+        let explained = not_planned || reason.is_some_and(|r| !r.trim().is_empty());
+        if explained {
+            return Ok(());
+        }
+        let view = self.board.read_issue(board, number).await.map_err(|e| {
+            UsecaseError::Board(format!(
+                "close #{number} refused (#2497): the row could not be read to \
+                 judge a silent close — {e}"
+            ))
+        })?;
+        let has_pr = view.task.pr().is_some();
+        let has_branch = view.task.branch().is_some();
+        if guards::silent_close_refused(guards::SilentCloseProbe {
+            not_planned,
+            reason_present: reason.is_some_and(|r| !r.trim().is_empty()),
+            current: view.task.status(),
+            has_pr,
+            has_branch,
+            result_empty: view.result.trim().is_empty(),
+        }) {
+            return Err(UsecaseError::Board(guards::close_refusal_text(number)));
+        }
+        Ok(())
+    }
+
     fn board_of(&self, project: &str) -> String {
         self.boards
             .iter()
@@ -180,22 +260,16 @@ impl TaskWriter for TaskWriteUseCase {
     }
 
     async fn close(&self, number: u64, not_planned: bool) -> UsecaseResult<()> {
-        // доска строки резолвится по всему конфигу (мультиборд, #1135):
-        // вердикт аналитика «дубль/мусор → close» обязан работать на любой
-        // доске волны, не только на первой (пин живого прогона).
-        // Поиск — row_exists (носитель), не read_board (#1236): close
-        // не тянет GraphQL-снапшот при исчерпанном GraphQL-бакете.
-        // Предикат присутствия строки, не читаемости статуса (ревью 1
-        // Common-2): строка без Status-поля/в лаге закрывается как прежде.
-        for (_, board) in &self.boards {
-            if self.board.row_exists(board, number).await? {
-                self.board.set_status(board, number, Status::Done).await?;
-                return self.board.close_issue_ext(number, not_planned).await;
-            }
-        }
-        Err(UsecaseError::Board(format!(
-            "row #{number} is not on the configured boards"
-        )))
+        self.close_impl(number, not_planned, None).await
+    }
+
+    async fn close_with_reason(
+        &self,
+        number: u64,
+        not_planned: bool,
+        reason: Option<&str>,
+    ) -> UsecaseResult<()> {
+        self.close_impl(number, not_planned, reason).await
     }
 
     async fn set_body(

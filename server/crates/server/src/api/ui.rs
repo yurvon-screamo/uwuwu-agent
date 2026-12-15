@@ -13,7 +13,9 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
-use uwuwu_usecase::{CronUseCase, NewTask, SessionRouter, TaskWriteUseCase, TaskWriter, WikiRepo};
+use uwuwu_usecase::{
+    CronUseCase, NewTask, SecretsUseCase, SessionRouter, TaskWriteUseCase, TaskWriter, WikiRepo,
+};
 
 pub struct UiState {
     pub pg: Arc<PostgresBoard>,
@@ -25,6 +27,8 @@ pub struct UiState {
     pub attachments: Arc<uwuwu_usecase::AttachmentUseCase>,
     /// Blob-канал общего delete-пути вики-UI (#2414): бэкап перед сносом.
     pub blobs: Arc<uwuwu_usecase::BlobUseCase>,
+    /// Хранилище секретов (#2507): тот же юзкейс, что у MCP `secret_*`.
+    pub secrets: Arc<SecretsUseCase>,
     /// (project, board)
     pub boards: Vec<(String, String)>,
 }
@@ -103,6 +107,19 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/spawn-settings",
             get(super::ui_spawn_settings::get_spawn_settings)
                 .patch(super::ui_spawn_settings::patch_spawn_settings),
+        )
+        .route(
+            "/api/projects/{p}/secrets",
+            get(super::ui_secrets::list_secrets),
+        )
+        .route(
+            "/api/projects/{p}/secrets/{key}",
+            axum::routing::put(super::ui_secrets::put_secret)
+                .delete(super::ui_secrets::delete_secret),
+        )
+        .route(
+            "/api/projects/{p}/secrets/{key}/reveal",
+            get(super::ui_secrets::reveal_secret),
         )
 }
 

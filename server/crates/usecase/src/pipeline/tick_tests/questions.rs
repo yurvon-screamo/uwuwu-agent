@@ -103,6 +103,8 @@ fn fixture_at(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, sessions, state)
 }

@@ -34,6 +34,7 @@ fn board() -> BoardPlan {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     }
 }
 

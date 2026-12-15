@@ -20,6 +20,10 @@ pub struct BoardPlan {
     pub checkout: String,
     /// Корень env задач на исполнителе (~/agents-env).
     pub env_root: String,
+    /// Применимость watcher красного master (uwuwu#2492): явный
+    /// пер-проектный флаг конфига. Доска без него пропускается
+    /// проходом до любой пробы — вендор по строке репо не угадывается.
+    pub master_ci_applies: bool,
 }
 
 impl BoardPlan {
@@ -114,6 +118,11 @@ pub struct TickOutcome {
     /// Спавнов, удержанных слепотой: список исполнителя проекта недоступен,
     /// спавн без зрения невозможен (#1263).
     pub held_blind: usize,
+    /// Plain-спавнов, удержанных префлайтом MCP (#2519, UC-1): сессия не
+    /// создана, ход не стартовал; ретрай следующим тиком без
+    /// actions_failed. Respawn-путь счётчика не несёт (событие +
+    /// откат луп-гварда в respawn_dead_stage).
+    pub held_mcp_preflight: usize,
     /// Гашений low/empty-активов при отдаче слота кандидату (#1259).
     pub preempts: usize,
     /// Прерванных идущих ходов целевого провайдера в пик-окне (#2206):
@@ -166,4 +175,6 @@ pub struct TickOutcome {
     pub questions_inputs_stale: usize,
     /// Подавленных сталл-пингов: у держателя открыт вопрос (#2007).
     pub stall_question_pending: usize,
+    /// Задач «master красный», заведённых watcher (uwuwu#2492).
+    pub master_red_flagged: usize,
 }

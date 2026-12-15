@@ -397,6 +397,7 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         // молчание 16 мин, ход завершён (idle)
         activity_ms: Some(100_000_000 - 16 * 60_000),
         idle_reply: true,
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
@@ -418,6 +419,8 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.soft_pings, 1, "мягкий пинг ушёл в сессию");
@@ -517,6 +520,8 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(out.soft_pings, 0, "кап полон — мягкий пинг не доставляется");
@@ -605,6 +610,8 @@ async fn soft_ping_mass_stall_oversell_is_capped() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(
@@ -688,6 +695,8 @@ async fn restored_counters_from_previous_process_do_not_escalate_on_first_tick()
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -769,6 +778,8 @@ async fn counters_earned_by_current_process_still_escalate() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -864,6 +875,8 @@ async fn design_phantom_stall_escalates_and_frees_cup_slot() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -934,6 +947,8 @@ async fn probe_failure_records_outcome_without_escalation_or_counters() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.probe_failed, 1, "недостоверная проба видна в outcome");
@@ -1020,6 +1035,8 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -1111,6 +1128,8 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: BOOT,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
 
     // тик 1 (сразу после рестарта): раунд переживает рестарт без сброса —
@@ -1214,6 +1233,8 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -1277,6 +1298,7 @@ async fn busy_session_not_pinged_early() {
         live: Mutex::default(),
         busy_ids: Mutex::default(),
         extra: Mutex::default(),
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
@@ -1298,6 +1320,8 @@ async fn busy_session_not_pinged_early() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(

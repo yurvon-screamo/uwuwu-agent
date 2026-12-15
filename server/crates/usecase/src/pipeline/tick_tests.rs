@@ -32,6 +32,7 @@ mod kit;
 mod limit;
 mod loss;
 mod lost;
+mod master_ci;
 mod pass_analyst;
 mod pass_compact;
 mod pass_dreamer;

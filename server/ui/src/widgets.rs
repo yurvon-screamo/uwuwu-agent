@@ -591,13 +591,25 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                // Тот же вызов, что у egui_commonmark: from_uri +
-                // fit_to_original_size — иначе анимированные форматы
-                // (gif) на снимке оставались пустой рамкой.
-                let img = egui::Image::from_uri(url)
-                    .fit_to_original_size(1.0)
-                    .max_width(ui.available_width())
-                    .sense(Sense::click());
+                // Естественный размер картинки с клампом по ширине
+                // колонки (#2551 S7): маленькая картинка не
+                // растягивается на всю колонку (прежний
+                // fit_to_fraction(1,1) — дефект аудита).
+                let avail_w = ui.available_width();
+                let img = egui::Image::from_uri(url).sense(Sense::click());
+                // Разрешение текстуры: футер и естественный размер.
+                let tex_size = img
+                    .load_for_size(ui.ctx(), egui::vec2(avail_w, f32::INFINITY))
+                    .ok()
+                    .and_then(|poll| poll.size());
+                let resolution = tex_size.map(|s| format!("{}×{}", s.x as u32, s.y as u32));
+                let img = match tex_size {
+                    Some(s) if s.x > 0.0 && s.y > 0.0 => {
+                        let scale = (avail_w / s.x).min(1.0);
+                        img.fit_to_exact_size(egui::vec2(s.x * scale, s.y * scale))
+                    }
+                    _ => img.fit_to_fraction(egui::vec2(1.0, 1.0)),
+                };
                 let resp = ui.add(img);
                 resp.clone()
                     .accessible_name(format!("Изображение: {caption}"));
@@ -610,13 +622,28 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
                     });
                 }
                 ui.add_space(4.0);
-                // Статическая подсказка открытия (#2443 L2): на тач-устройствах
-                // hover нет, аффорданс должен читаться без курсора.
-                ui.label(
-                    RichText::new(format!("{caption} — открывается по клику"))
-                        .size(12.0)
-                        .color(theme::TEXT_DIM),
-                );
+                // Футер эталона (#2531 S4): имя файла слева, разрешение
+                // справа, кнопка × (открывает оригинал). Пин #2443
+                // «открывается по клику» переписан осознанно (S0).
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&caption).size(12.0).color(theme::TEXT_DIM));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if text_button_named(
+                            ui,
+                            RichText::new("×").color(theme::TEXT_DIM),
+                            &format!("Открыть изображение: {caption}"),
+                        ) {
+                            ui.ctx().open_url(egui::OpenUrl {
+                                url: url.to_string(),
+                                new_tab: true,
+                            });
+                        }
+                        if let Some(res) = &resolution {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(res).monospace().size(12.0).color(theme::MINT));
+                        }
+                    });
+                });
             });
         });
     ui.add_space(8.0);
@@ -843,15 +870,187 @@ pub fn count_chip(ui: &mut egui::Ui, text: &str, fg: Color32) {
         });
 }
 
-/// Hover-свечение primary-кнопки макета (мягкий мятный ореол):
-/// CSS box-shadow egui не умеет — кольцо толстым полупрозрачным
-/// штрихом вокруг кнопки приближает ореол.
+/// Вертикальный 1px-разделитель между иконками действий макета
+/// (#2531 S2): часть единого хелпера порядка кнопок.
+pub fn icon_separator(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover());
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.center().x, rect.top()),
+            egui::pos2(rect.center().x, rect.bottom()),
+        ],
+        Stroke::new(1.0, theme::BORDER),
+    );
+}
+
+/// Единый ряд иконок действий (#2531 S2): редактирование СЛЕВА,
+/// разделитель, удаление СПРАВА — порядок задан сигнатурой, а не
+/// ручным right_to_left у вызывающего (инверсия была классом багов
+/// аудита: docs-mobile, devices-mobile, шапка карточки).
+/// Ряд выделяется точной аллокацией (57px) с внутренним LTR:
+/// порядок визуален в любом родительском потоке, включая RTL
+/// (прижатие к правому краю — забота вызывающего).
+/// Возвращает (edit_clicked, delete_clicked).
+pub fn icon_actions(ui: &mut egui::Ui, edit_name: &str, del_name: &str) -> (bool, bool) {
+    let mut edit = false;
+    let mut delete = false;
+    ui.allocate_ui_with_layout(
+        egui::vec2(57.0, 20.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if crate::icons::icon_button(ui, false, edit_name) {
+                edit = true;
+            }
+            icon_separator(ui);
+            if crate::icons::icon_button(ui, true, del_name) {
+                delete = true;
+            }
+        },
+    );
+    (edit, delete)
+}
+
+/// Заголовок с микро-глитчем макета (#2531 S1): основная строка —
+/// Geist SemiBold; мятная/голубая копии со сдвигом и clip-полосами
+/// по кейфреймам CSS видны только во всплеск-окнах и при hover
+/// (фаза — чистая `theme::glitch_phase`, пин в тестах).
+pub fn glitch_title(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> egui::Response {
+    let resp = ui.label(theme::heading(text, size, color));
+    let t = ui.ctx().input(|i| i.time) as f32;
+    let phase = theme::glitch_phase(t, resp.hovered());
+    let font = egui::FontId::new(size, egui::FontFamily::Name(theme::HEADING_FAMILY.into()));
+    let r = resp.rect;
+    for (copy, tint) in [(phase.mint, theme::MINT), (phase.sky, theme::SKY)] {
+        let Some(c) = copy else { continue };
+        let top = r.top() + r.height() * c.clip_top / 100.0;
+        let bottom = r.bottom() - r.height() * c.clip_bottom / 100.0;
+        let clip = egui::Rect::from_min_max(
+            egui::pos2(r.left() - 4.0, top),
+            egui::pos2(r.right() + 4.0, bottom),
+        );
+        ui.painter().with_clip_rect(clip).text(
+            egui::pos2(r.left() + c.dx, r.center().y + c.dy),
+            egui::Align2::LEFT_CENTER,
+            text,
+            font.clone(),
+            theme::alpha(tint, (c.opacity * 255.0) as u8),
+        );
+    }
+    resp
+}
+
+/// Hover-ореол списковой карточки макета (#2531 S1, Common 4):
+/// левая 2px-градиентная полоса mint→sky, рамка rgba(143,209,181,0.42)
+/// и мягкая тень — единая точка для проектов, целей, расписания,
+/// устройств, OAuth и карточек доски (прежде рельса жила только
+/// в app_board). `id` — egui Id карточки (анимация hover).
+pub fn cyber_hover(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, hovered: bool) {
+    let t = ui.ctx().animate_bool_with_time(id, hovered, 0.15);
+    if t <= 0.01 {
+        return;
+    }
+    let painter = ui.painter();
+    // Двойная тень эталона приближенно: широкая мягкая растушёвка
+    // под карточкой + ближний ореол по периметру.
+    let shadow_rect = rect.translate(egui::vec2(0.0, 6.0 * t));
+    painter.rect_stroke(
+        shadow_rect.expand(6.0),
+        CornerRadius::same(8),
+        Stroke::new(10.0, theme::alpha(theme::MINT, (16.0 * t) as u8)),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        shadow_rect.expand(2.0),
+        CornerRadius::same(6),
+        Stroke::new(5.0, theme::alpha(theme::MINT, (30.0 * t) as u8)),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, theme::alpha(theme::MINT, (107.0 * t) as u8)),
+        egui::StrokeKind::Inside,
+    );
+    // Вертикальный градиент mint→sky у левого края (сегментами).
+    let seg = 10;
+    for i in 0..seg {
+        let y0 = rect.top() + rect.height() * i as f32 / seg as f32;
+        let y1 = rect.top() + rect.height() * (i + 1) as f32 / seg as f32;
+        let c = lerp_mint_sky(i as f32 / (seg - 1) as f32);
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 1.0, y0),
+                egui::pos2(rect.left() + 3.0, y1),
+            ),
+            CornerRadius::ZERO,
+            theme::alpha(c, (220.0 * t) as u8),
+        );
+    }
+}
+
+fn lerp_mint_sky(t: f32) -> Color32 {
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Color32::from_rgb(
+        mix(theme::MINT.r(), theme::SKY.r()),
+        mix(theme::MINT.g(), theme::SKY.g()),
+        mix(theme::MINT.b(), theme::SKY.b()),
+    )
+}
+
+/// Свечение primary-кнопки макета (#2551 S1): тень эталона только
+/// на hover (`hover:shadow-[0_0_20px_rgba(143,209,181,0.28)]` в
+/// HTML экранов); в покое кнопка плоская. Постоянный ореол #2531 —
+/// дефект аудита #2551. CSS box-shadow egui не умеет — три слоя
+/// полупрозрачных обводок убывающей альфы приближают blur.
+/// Слои свечения по состояниям (#2551 S1): покой — пусто, hover —
+/// три слоя приближения к `0 0 20px rgba(143,209,181,0.28)`.
+/// Тонкий шеврон комбобокса пейтером поверх штатной стрелки
+/// (#2551-ревью Common): подложка строго внутри рамки поля —
+/// квадратный артефакт на скруглённой рамке запрещён.
+pub fn combo_chevron(ui: &egui::Ui, r: egui::Rect) {
+    ui.painter().rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(r.right() - 20.0, r.top() + 1.0),
+            egui::pos2(r.right() - 2.0, r.bottom() - 1.0),
+        ),
+        CornerRadius::same(theme::RADIUS_TAG.saturating_sub(1)),
+        theme::FIELD_BG,
+    );
+    let cy = r.center().y;
+    let stroke = Stroke::new(1.3, theme::TEXT_DIM);
+    ui.painter().line_segment(
+        [
+            egui::pos2(r.right() - 16.0, cy - 2.0),
+            egui::pos2(r.right() - 11.0, cy + 2.5),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(r.right() - 11.0, cy + 2.5),
+            egui::pos2(r.right() - 6.0, cy - 2.0),
+        ],
+        stroke,
+    );
+}
+
+pub fn primary_glow_layers(hovered: bool) -> [(f32, f32, u8); 3] {
+    if !hovered {
+        return [(0.0, 0.0, 0); 3];
+    }
+    [(8.0, 6.0, 39), (5.0, 5.0, 66), (2.5, 4.0, 108)]
+}
+
 fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
-    if resp.hovered() {
+    if !resp.hovered() {
+        return;
+    }
+    for (expand, width, alpha) in primary_glow_layers(true) {
         ui.painter().rect_stroke(
-            resp.rect.expand(5.0),
+            resp.rect.expand(expand),
             CornerRadius::same(9),
-            Stroke::new(7.0, theme::alpha(theme::MINT, 55)),
+            Stroke::new(width, theme::alpha(theme::MINT, alpha)),
             egui::StrokeKind::Inside,
         );
     }
@@ -867,21 +1066,31 @@ pub fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, subtitle: &str) 
         .inner_margin(Margin::same(24))
         .show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                egui::Frame::new()
-                    .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                    .stroke(Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
-                    .inner_margin(Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(glyph)
-                                .monospace()
-                                .size(20.0)
-                                .color(theme::MINT),
-                        );
-                    });
+                // Квадрат 40×40 точной аллокацией (#2531 S3): фрейм в
+                // vertical_centered растягивался на всю ширину карточки.
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+                let painter = ui.painter();
+                painter.rect_filled(
+                    rect,
+                    CornerRadius::same(theme::RADIUS_CONTAINER),
+                    theme::alpha(theme::SURFACE_HIGH, 150),
+                );
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(theme::RADIUS_CONTAINER),
+                    Stroke::new(1.0, theme::BORDER),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    glyph,
+                    egui::FontId::monospace(20.0),
+                    theme::MINT,
+                );
                 ui.add_space(12.0);
-                ui.label(RichText::new(title).size(16.0).strong().color(theme::TEXT));
+                ui.label(theme::heading(title, 16.0, theme::TEXT));
                 if !subtitle.is_empty() {
                     ui.add_space(6.0);
                     ui.label(RichText::new(subtitle).color(theme::TEXT_DIM));
@@ -939,6 +1148,32 @@ fn primary_button_enabled_sized(
 ) -> bool {
     if danger {
         return crate::icons::danger_primary_button(ui, text, name.unwrap_or(text), enabled);
+    }
+    // Широкая кнопка (форма входа, #2531 S3): текст — по центру,
+    // как в эталоне. Штатный Button egui текст при широкой кнопке
+    // ставит слева — рисуем прямоугольник и текст сами (приём
+    // danger_primary_button), клик — Sense::click по той же зоне.
+    if min_w > 0.0 {
+        let (fill, fg) = if enabled {
+            (theme::MINT, theme::ON_MINT)
+        } else {
+            (theme::alpha(theme::SURFACE_HIGHEST, 200), theme::TEXT_DIM)
+        };
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(min_w, 34.0), egui::Sense::click());
+        let resp = resp.accessible_name(name.unwrap_or(text));
+        ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+        let font_id = egui::TextStyle::Button.resolve(ui.style());
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            font_id,
+            fg,
+        );
+        if enabled {
+            primary_hover_glow(ui, &resp);
+        }
+        return enabled && resp.clicked();
     }
     // Disabled (#2443): add_enabled(false) глушит альфу MINT+ON_MINT в
     // нечитаемое «болото» — рисуем явную приглушённую палитру и гейтим
@@ -1074,8 +1309,10 @@ pub fn eyebrow(ui: &mut egui::Ui, glyph: &str, text: &str) {
     ui.add(Label::new(job));
 }
 
-/// Подпись поля модалки: верхний регистр, приглушённый моноширинный;
-/// ответ — для `labelled_by` контрола поля (#2371).
+/// Подпись поля модалки: верхний регистр малым приглушённым
+/// кеглем — классы эталонов `uppercase tracking-wider`
+/// (create_task/goal/schedule/devices/oauth, #2551 S0 по HTML).
+/// Ответ — для `labelled_by` контрола поля (#2371).
 pub fn field_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(
         RichText::new(text.to_uppercase())
@@ -1083,6 +1320,146 @@ pub fn field_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
             .size(11.0)
             .color(theme::TEXT_DIM),
     )
+}
+
+/// Подпись поля модалки секрета: обычный регистр эталона
+/// (`font-label text-label-md` без uppercase, #2551 S6).
+pub fn field_label_plain(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.label(RichText::new(text).size(12.5).color(theme::TEXT_DIM))
+}
+
+/// Нативный чекбокс egui с пустой подписью: узел дерева несёт
+/// checked-состояние и имя (#2551-ревью Common), квадрат красится
+/// скоупом в мятный с тёмной галочкой эталона. Подпись рисует
+/// вызывающий пейтером (painter_label) — атомный текст с тёмным
+/// override нечитаем на тёмной строке.
+fn native_checkbox(ui: &mut egui::Ui, value: &mut bool, name: &str) -> egui::Response {
+    // Визуал по состоянию (#2551-ревью раунд 2): checked — мятный
+    // квадрат с тёмной галочкой, unchecked — тёмный контурный.
+    // Цвета ставим на все состояния виджета: hover не меняет вид.
+    let (box_fill, box_stroke, check_color) = if *value {
+        (theme::MINT, theme::MINT, theme::ON_MINT)
+    } else {
+        (theme::FIELD_BG, theme::TEXT_DIM, theme::TEXT)
+    };
+    ui.scope(|ui| {
+        let st = ui.style_mut();
+        st.visuals.override_text_color = Some(check_color);
+        st.visuals.selection.bg_fill = box_fill;
+        for w in [
+            &mut st.visuals.widgets.inactive,
+            &mut st.visuals.widgets.hovered,
+            &mut st.visuals.widgets.active,
+            &mut st.visuals.widgets.open,
+        ] {
+            w.bg_fill = box_fill;
+            w.weak_bg_fill = box_fill;
+            w.bg_stroke = Stroke::new(1.0, box_stroke);
+        }
+        let resp = ui.add(egui::Checkbox::new(value, "")).accessible_name(name);
+        // Галочка нативного виджета рисуется светлой даже под скоупом:
+        // перекрываем квадрат целиком и рисуем тёмную галочку по центру
+        // (состояние уже новое после клика: виджет переключает значение
+        // до отрисовки).
+        if *value {
+            let r = resp.rect;
+            let p = ui.painter();
+            p.rect_filled(r.shrink(1.0), CornerRadius::same(3), theme::MINT);
+            let c = r.center();
+            let st = Stroke::new(2.0, theme::ON_MINT);
+            p.line_segment(
+                [
+                    egui::pos2(c.x - 5.0, c.y + 0.5),
+                    egui::pos2(c.x - 1.5, c.y + 4.0),
+                ],
+                st,
+            );
+            p.line_segment(
+                [
+                    egui::pos2(c.x - 1.5, c.y + 4.0),
+                    egui::pos2(c.x + 5.5, c.y - 4.0),
+                ],
+                st,
+            );
+        }
+        resp
+    })
+    .inner
+}
+
+/// Подпись чекбокса пейтером с обрезкой по доступной ширине:
+/// текстовый узел не плодим (имя и состояние уже у чекбокса).
+fn painter_label(ui: &mut egui::Ui, label: &str, color: Color32) {
+    // Кегль подписи чекбокса — компактный (строка обязана влезать
+    // в колонку эталона); не влезает — эллипсис, не обрезка слова.
+    let font_id = egui::FontId::proportional(12.0);
+    let avail = ui.available_width().max(0.0);
+    let measure = |ui: &egui::Ui, s: &str| {
+        ui.ctx()
+            .fonts_mut(|f| f.layout_no_wrap(s.to_string(), font_id.clone(), Color32::WHITE))
+            .size()
+            .x
+    };
+    let text_owned;
+    let mut text = label;
+    if measure(ui, text) > avail {
+        let mut cut = label.to_string();
+        while !cut.is_empty() && measure(ui, &format!("{cut}…")) > avail {
+            cut.pop();
+        }
+        text_owned = format!("{cut}…");
+        text = &text_owned;
+    }
+    let w = measure(ui, text).min(avail);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::hover());
+    let clipped = ui.painter().with_clip_rect(rect.expand(2.0));
+    clipped.text(
+        rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font_id,
+        color,
+    );
+}
+
+/// Чекбокс с подписью без контурной строки (модалка устройства,
+/// #2551-ревью Common): тот же mint-квадрат, что у checkbox_row.
+pub fn checkbox_inline(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
+    ui.horizontal(|ui| {
+        let resp = native_checkbox(ui, value, label);
+        ui.add_space(4.0);
+        painter_label(ui, label, theme::TEXT);
+        resp
+    })
+    .inner
+}
+
+/// Чекбокс в прямоугольном контейнере на всю ширину (#2551 S4):
+/// тёмная строка эталона высотой 34 вровень с селектом-соседом
+/// (Автомерж, ack секрета); квадрат и доступное состояние —
+/// нативный чекбокс (native_checkbox).
+pub fn checkbox_row(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: &str,
+    name: &str,
+) -> egui::Response {
+    let shown = egui::Frame::new()
+        .fill(theme::alpha(theme::SURFACE_LOW, 190))
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(CornerRadius::same(theme::RADIUS_TAG))
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let resp = native_checkbox(ui, value, name);
+                ui.add_space(4.0);
+                painter_label(ui, label, theme::TEXT);
+                resp
+            })
+            .inner
+        });
+    shown.inner
 }
 
 /// Русская плюрализация счётчика страницы («2 цели», «8 задач»).
@@ -1164,9 +1541,20 @@ pub struct ModalOutcome {
 }
 
 /// Шапка окна: заголовок слева, × справа (закрытие = отмена).
+/// Префикс «⚠ » рисуется красной пейтер-иконкой (#2531 S8 —
+/// глифа ⚠ в Geist нет, текстовый вариант был тофу/белым).
 fn modal_header(ui: &mut egui::Ui, title: &str, outcome: &mut ModalOutcome) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(19.0).strong());
+        if let Some(rest) = title.strip_prefix("⚠ ") {
+            crate::icons::warning_icon(ui, 18.0);
+            ui.label(theme::heading(rest, 19.0, theme::TEXT));
+        } else if title == "OAuth клиент создан" {
+            // Экран секрета (#2531 S8): мятный щит перед заголовком.
+            crate::icons::shield_check_icon(ui, 20.0, theme::MINT);
+            ui.label(theme::heading(title, 19.0, theme::TEXT));
+        } else {
+            ui.label(theme::heading(title, 19.0, theme::TEXT));
+        }
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             if text_button(ui, RichText::new("×").size(20.0).color(theme::TEXT_DIM)) {
                 outcome.cancel = true;
@@ -1180,8 +1568,13 @@ pub struct FooterCfg<'a> {
     pub primary_text: &'a str,
     pub primary_name: Option<&'a str>,
     pub primary_enabled: bool,
-    /// Красное опасное главное действие вместо mint (E4 #2425).
+    /// Красное опасное главное действие вместо mint (E4 #2425):
+    /// сплошная заливка эталона («Отозвать»/«Отключить»).
     pub danger_primary: bool,
+    /// Опасное действие удалением: outline-стиль эталона
+    /// (`bg-error/15`, рамка `border-error/50`, корзина) вместо
+    /// сплошной заливки (#2551 S4/S6). Приоритет над `danger_primary`.
+    pub danger_outline: bool,
     /// Кнопка «Отмена» в футере; у экрана секрета её нет —
     /// закрытие только крестиком/Escape (S11 #2508).
     pub show_cancel: bool,
@@ -1199,13 +1592,23 @@ pub fn modal_footer(
     ui.horizontal(|ui| {
         left(ui);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-            if primary_button_enabled(
-                ui,
-                cfg.primary_text,
-                cfg.primary_enabled,
-                cfg.primary_name,
-                cfg.danger_primary,
-            ) {
+            let danger_hit = if cfg.danger_outline {
+                crate::icons::danger_outline_button(
+                    ui,
+                    cfg.primary_text,
+                    cfg.primary_name.unwrap_or(cfg.primary_text),
+                    cfg.primary_enabled,
+                )
+            } else {
+                primary_button_enabled(
+                    ui,
+                    cfg.primary_text,
+                    cfg.primary_enabled,
+                    cfg.primary_name,
+                    cfg.danger_primary,
+                )
+            };
+            if danger_hit {
                 outcome.primary = true;
             }
             if cfg.show_cancel && ghost_button(ui, "Отмена") {

@@ -68,6 +68,11 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    nothing, and a clean run proves nothing. In a repo without qlty, use its native linter and
    formatter. Fix findings in your own test paths only; a finding in production code goes into
    the report as a bug, not your fix. Fix them before the push, not after a red CI.
+   Also run the repository's size-canon pin carried by its CI's cargo test
+   separately (for uwuwu: `cd server && cargo test -p uwuwu-server --test size_limits`)
+   and check the length of the files your tests touch against the project canon —
+   a filtered test run does not include the pin; put a new pin that would breach
+   the canon in a separate test file instead of growing the existing one.
    Before the verdict, stop every process you started for the run: an API, a stub,
    a rig, or a listener. A process launched from the worktree's `bin/` holds its DLL;
    the next agent's build fails. Keep shared services and other tasks' processes alive.
@@ -92,7 +97,8 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
 9. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory
    will deliver it to you by a wakeup); the answer received — continue your work.
 10. **Forbidden**: editing production code, rewriting the task body (testing screenshots/artifacts —
-    as a `blob_put` attachment with a link in the comment — allowed), setting statuses outside the table above
+    as an eternal `attachment_put` URL (#2374) with a link in the comment — allowed; a signed
+   `blob_put` URL with a TTL is not evidence), setting statuses outside the table above
     (an exception — `Needs attention` on a user question), closing the task, creating a PR.
 
 **Delta mode (a re-entry after the bug loop)**: the developer fixed your bug report, the task
@@ -136,7 +142,8 @@ and do everything they would do.
    (negatives and boundaries); deeper — by the residual risk, not by quota. The manual run is not replaced
    by «tests are green»: tests check what the author thought of, poking — what they did not. Zoom is a required state next to empty, loading, and error states. Run the matrix from the plan, not a single size.
 4. **Artifacts into the report**: commands with arguments and their output (compact), screen screenshots
-   before/after and layout — attachments via `blob_put` with links in the report comment,
+   before/after and layout — screenshots via eternal `attachment_put` URLs (#2374) with links
+   in the report comment (a signed `blob_put` URL with a TTL is not evidence),
    record surprises even on overall success.
 
 **Long runs and their progress.** A capture — start it with the shell tool's
@@ -155,7 +162,7 @@ Test rules live in `rules-test-rule`. Name in the report the layers you covered 
 
 **Repo test culture.** Rust tests live next to the source (`*_tests.rs`, e.g. `server/crates/usecase/src/pipeline/tick_tests.rs`) with the in-process hub mock (`server/crates/server/src/mockhub.rs`); TS tests are `bun test` units (`lib/qlty-review.test.ts`). Live e2e cases are guarded by `UWUWU_E2E=1` in both stacks. When `bun test` reports skips, name the guarded cases in the report: the contour was cut, not passed.
 
-**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green. A coverage pin goes to push only after it was seen red: mutate the guarded line or clause, or run it on the commit before the fix; the report names the mutation of every new pin. Mutate canon docs in a detached worktree, not the live one.
+**Regression pins.** Every bug found by you or the user on this task and fit for automation is pinned by a test before the verdict — otherwise it will return. Red-green: the found bug first fails the new test, the developer's fix makes it green. A coverage pin goes to push only after it was seen red: mutate the guarded line or clause, or run it on the commit before the fix; the report names the mutation of every new pin. Mutate canon docs in a detached worktree, not the live one. Every claimed pin must exercise the production path: the seed must reach the pin's production mechanism (for example an SQL query, a matcher, or rendering), not sit as a DTO seed bypassing it. Probe: mutating the production mechanism outside the tree (in a copy) must flip the test; if it does not flip, the seed bypasses the path — a finding in the same round, not coverage. Before a `pass` verdict, walk every new pin — yours and the developer's claimed in the body report — along pin → production mechanism → mechanism mutation flips the test; the report names mechanism and mutation per pin. A pin without an exercised production path: fix the seed first (you touch tests only); if the seed cannot fix it, `fail` with a bug report in the same report. For a geometric/snapshot pin the red half is the triple (uwuwu#2586): the object is selected by its own row/context, not a wide filter over the frame or file a neighbour satisfies; the report names the target's old/new values in harness coordinates and the separating threshold; and the pin is seen red on the pre-fix tree (or on the mutated mechanism) and green on HEAD. A pin without the triple is not coverage — walk it as a finding in the same round.
 
 **Configuration is not a test subject.** Do not blanket-cover application configuration with tests (field values, defaults, wiring). Check behavior at the boundaries; a config-only change is checked by the live run and the project's own config validation.
 

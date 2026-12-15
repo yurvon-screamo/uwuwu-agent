@@ -29,7 +29,7 @@ fn esc(s: &str) -> String {
 
 fn form_page(next: &str, error: bool) -> String {
     let err = if error {
-        "<p style=\"color:#f87171\">Неверный пароль</p>"
+        "<p style=\"color:#f87171\">Неверный логин или пароль</p>"
     } else {
         ""
     };
@@ -204,12 +204,11 @@ async fn login_submit(
         h.insert(header::RETRY_AFTER, retry.to_string().parse().unwrap());
         if json_branch {
             h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                h,
-                "{\"error\":\"rate limited\"}",
-            )
-                .into_response();
+            // retry_after в теле (#2531 S5): транспортный слой UI заголовок
+            // Retry-After не пробрасывает, экран входа читает остаток из JSON.
+            let body =
+                serde_json::json!({ "error": "rate limited", "retry_after": retry }).to_string();
+            return (StatusCode::TOO_MANY_REQUESTS, h, body).into_response();
         }
         return (StatusCode::TOO_MANY_REQUESTS, h, "rate limited").into_response();
     }
@@ -230,9 +229,16 @@ async fn login_submit(
         && bool::from(password.as_bytes().ct_eq(expected.as_bytes()));
     if !ok {
         return if json_branch {
+            // Форма 401 (#2531 S5): эталон login_error — «Неверный логин
+            // или пароль» + attempts_left из остатка окна IpLimiter
+            // (check выше уже посчитал эту попытку).
+            let attempts_left = state.web_login_limiter.remaining(&ip);
             json_response(
                 StatusCode::UNAUTHORIZED,
-                serde_json::json!({ "error": "Неверный пароль" }),
+                serde_json::json!({
+                    "error": "Неверный логин или пароль",
+                    "attempts_left": attempts_left,
+                }),
             )
         } else {
             page(StatusCode::UNAUTHORIZED, form_page(&next, true))

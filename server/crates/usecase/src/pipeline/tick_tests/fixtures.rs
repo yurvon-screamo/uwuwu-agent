@@ -16,6 +16,7 @@ pub(super) fn board_plan() -> BoardPlan {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     }
 }
 
@@ -75,6 +76,8 @@ pub(super) fn usecase_with_state(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions, prs)
 }
@@ -134,6 +137,8 @@ pub(super) fn fixture_usecase_with_models(
         models,
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions, prs)
 }
@@ -261,6 +266,8 @@ pub(super) fn usecase_with_sessions(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions, prs)
 }
@@ -313,6 +320,8 @@ pub(super) fn routed_usecase(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     }
 }
 
@@ -334,6 +343,7 @@ pub(super) fn routed_plan(mode: Mode) -> TickPlan {
             repo: "a/c".into(),
             checkout: "/tmp/checkout".into(),
             env_root: "/tmp/env".into(),
+            master_ci_applies: false,
         }],
     }
 }

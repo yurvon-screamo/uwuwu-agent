@@ -197,10 +197,85 @@ pub(super) fn canon_verdict(
     }
 }
 
+/// Маркер отказа гарда закрытия (#2497) в тексте ошибки: REST-хендлеры
+/// адаптера по нему маппят отказ в 400 (рецепт), не в 500 (транспорт) —
+/// зеркало `REVIEW_REFUSAL_MARK` адаптера (#2482).
+pub(crate) const CLOSE_REFUSAL_MARK: &str = "#2497";
+
+/// Чистый предикат гарда молчаливого закрытия (#2497, UC-1): строка
+/// без PR-ячейки, без Branch и с пустым результатом (секция «Итог»)
+/// молча в Done не закрывается. Легальные исходы прежние: заполненная
+/// PR-ячейка или результат, явное отклонение (`not_planned`) либо
+/// непустая причина закрытия (UI-модалка владельца). Повторное
+/// закрытие уже Done строки не судится (идемпотентность close).
+pub(super) struct SilentCloseProbe {
+    pub(super) not_planned: bool,
+    pub(super) reason_present: bool,
+    pub(super) current: Status,
+    pub(super) has_pr: bool,
+    pub(super) has_branch: bool,
+    pub(super) result_empty: bool,
+}
+
+pub(super) fn silent_close_refused(probe: SilentCloseProbe) -> bool {
+    let explained = probe.not_planned || probe.reason_present;
+    let empty_row = !probe.has_pr && !probe.has_branch && probe.result_empty;
+    !explained && probe.current != Status::Done && empty_row
+}
+
+/// Текст отказа гарда закрытия (#2497) с рецептом трёх легальных путей.
+pub(super) fn close_refusal_text(number: u64) -> String {
+    format!(
+        "close #{number} refused ({CLOSE_REFUSAL_MARK}): the row has an empty PR cell, \
+         an empty Branch and an empty result — silent Done of a row that never reached \
+         development is the loss pattern of #2379/#2407/#2462; fill the result \
+         (Итог section) or the PR cell/branch and retry, or close explicitly as \
+         rejected (task_close not_planned: true, with a reason comment; \
+         UI: Close with a reason)"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use uwuwu_domain::Status as S;
+
+    /// #2497 UC-1: молчаливое Done пустой pre-dev строки запрещено;
+    /// легальные исходы — PR-ячейка, ветка, результат, явное
+    /// отклонение, причина UI и идемпотентное повторное закрытие.
+    #[test]
+    fn silent_close_refusal_table() {
+        let cases = [
+            // (not_planned, reason, current, pr, branch, result_empty, refused)
+            (false, None, S::Todo, false, false, true, true),
+            (false, None, S::Analys, false, false, true, true),
+            (false, Some("  "), S::Todo, false, false, true, true),
+            (false, None, S::Todo, true, false, true, false),
+            (false, None, S::Todo, false, true, true, false),
+            (false, None, S::Todo, false, false, false, false),
+            (true, None, S::Todo, false, false, true, false),
+            (false, Some("дубль #1"), S::Todo, false, false, true, false),
+            (false, None, S::Done, false, false, true, false),
+        ];
+        for (np, reason, current, pr, branch, empty, expected) in cases {
+            let refused = silent_close_refused(SilentCloseProbe {
+                not_planned: np,
+                reason_present: reason.is_some_and(|r| !r.trim().is_empty()),
+                current,
+                has_pr: pr,
+                has_branch: branch,
+                result_empty: empty,
+            });
+            assert_eq!(
+                refused, expected,
+                "np={np} reason={reason:?} current={current:?} pr={pr} branch={branch} empty={empty}"
+            );
+        }
+        assert!(
+            close_refusal_text(7).contains(CLOSE_REFUSAL_MARK),
+            "рецепт назван маркером"
+        );
+    }
 
     /// #2373: выход из Needs attention форсится в стадию-источник —
     /// с ответом только в prev, без ответа не открывается вовсе,

@@ -121,6 +121,8 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -509,6 +511,8 @@ async fn orphan_deleted_when_set_session_fails() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.actions_failed, 1, "отказ записи ячейки виден");
@@ -525,6 +529,7 @@ async fn orphan_deleted_when_prompt_fails() {
     // промпт не дошёл: сессия без промпта — мусор, гасится симметрично
     // bootstrap-зачистке (#1163)
     let sessions = FakeSessions {
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: true,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
@@ -1004,4 +1009,64 @@ async fn dead_probe_with_fresh_404s_resurrects_once_per_tick_and_parks_on_fifth(
     // тик 6: пятая respawn-попытка — луп-гвард >4 → «Респавн-петля»
     u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert!(parked(&board), "луп-гвард паркует после 5 respawn-попыток");
+}
+
+/// Hold префлайта на respawn-пути (#2519): мёртвая сессия, префлайт
+/// отклоняет рабочую сессию — луп-гвард откачен к до-регистрационному
+/// состоянию, эскалации в Needs attention и комментария про петлю нет
+/// (сессия не создавалась), actions_failed не начислен.
+#[tokio::test]
+async fn mcp_preflight_hold_rolls_back_respawn_loop_guard() {
+    // Arrange
+    let mut t = task(68, Status::InProgress);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dead_68").unwrap(),
+    );
+    t.apply_fields(f);
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .loops
+        .push((68, Slot::Dev, Status::InProgress, 2));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((68, Status::InProgress));
+    let (u, board, sessions, _) = usecase_with_state(vec![t], PrState::Missing, state.clone());
+    sessions
+        .dead_sessions
+        .lock()
+        .unwrap()
+        .push("ses_dead_68".into());
+    sessions
+        .create_preflight_fails
+        .store(true, Ordering::SeqCst);
+
+    // Act
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert
+    assert_eq!(out.spawns_done, 0, "респавн не состоялся: префлайт отказал");
+    assert_eq!(out.actions_failed, 0, "hold префлайта — не провал действия");
+    assert_eq!(
+        state.spawn_loop("B", 68, Slot::Dev),
+        Some((Status::InProgress, 2)),
+        "луп-гвард откачен к до-регистрационному repeats=2"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.starts_with("status#68=")),
+        "строка не запаркована эскалацией: {log:?}"
+    );
+    assert!(
+        !log.iter()
+            .any(|l| l.starts_with("comment#68=") && l.contains("Respawn loop")),
+        "ложного комментария про умирающие сессии нет: {log:?}"
+    );
 }

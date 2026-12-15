@@ -34,32 +34,49 @@ impl App {
                                 self.login_panel(ui, true);
                             });
                         let edge = panel.response.rect.right();
-                        ui.painter().line_segment(
-                            [
-                                egui::pos2(edge, panel.response.rect.top()),
-                                egui::pos2(edge, panel.response.rect.bottom()),
-                            ],
-                            egui::Stroke::new(1.0, theme::BORDER),
-                        );
+                        let panel_rect = panel.response.rect;
                         let right_w = (total - left_w).max(0.0);
                         let (rect, _resp) =
                             ui.allocate_exact_size(egui::vec2(right_w, h), egui::Sense::hover());
-                        // Орбы клипятся своей областью: на левую панель не лезут.
+                        // Орбы геометрии ПОЛНОГО экрана, клип — по правой
+                        // панели (#2531 S1-ревью): от прямоугольника панели
+                        // радиусы мельче эталонных сфер входа в ~1.5 раза.
                         let painter = ui.painter().with_clip_rect(rect);
-                        crate::backdrop::paint(&painter, rect);
+                        let full = egui::Rect::from_min_size(
+                            egui::pos2(0.0, rect.top()),
+                            egui::vec2(total, h),
+                        );
+                        crate::backdrop::paint_scaled(&painter, full, 3.4, 2.2);
+                        // Вертикальный 1px-разделитель панели — поверх
+                        // фона (#2531 S3): раньше фон перекрывал кромку.
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(edge, panel_rect.top()),
+                                egui::pos2(edge, panel_rect.bottom()),
+                            ],
+                            egui::Stroke::new(1.0, theme::BORDER),
+                        );
                     });
                 } else {
-                    // Мобильная: форма сверху, квадрат орб ниже.
+                    // Мобильная: форма сверху на всю ширину (#2531 S3:
+                    // панель без чёрной полосы справа), квадрат орб ниже.
                     egui::Frame::new()
                         .fill(theme::SURFACE_LOW)
                         .inner_margin(egui::Margin::same(24))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             self.login_panel(ui, false);
                         });
                     let h = ui.available_height().max(160.0);
                     let (rect, _resp) =
                         ui.allocate_exact_size(egui::vec2(total, h), egui::Sense::hover());
-                    crate::backdrop::paint(ui.painter(), rect);
+                    // Геометрия полного окна под клипом нижней области.
+                    let painter = ui.painter().with_clip_rect(rect);
+                    let full = egui::Rect::from_min_size(
+                        egui::pos2(0.0, 0.0),
+                        egui::vec2(total, rect.bottom()),
+                    );
+                    crate::backdrop::paint_scaled(&painter, full, 3.4, 2.2);
                 }
             });
     }
@@ -68,8 +85,16 @@ impl App {
     fn login_panel(&mut self, ui: &mut egui::Ui, wide: bool) {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("◈").monospace().size(16.0).color(theme::MINT));
-                ui.label(RichText::new("uwuwu").size(16.0).color(theme::MINT));
+                // Бренд эталона (#2551 S2): маленький ромб + UWUWU
+                // капсом с разрядкой (пробелы между буквами).
+                crate::icons::diamond_icon(ui, 10.0, theme::MINT);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("U W U W U")
+                        .monospace()
+                        .size(11.0)
+                        .color(theme::MINT),
+                );
             });
             if wide {
                 ui.add_space(((ui.available_height() - 320.0) / 2.0).clamp(16.0, 260.0));
@@ -77,18 +102,20 @@ impl App {
                 ui.add_space(28.0);
             }
             let w = 320.0f32.min(ui.available_width());
-            let side = ((ui.available_width() - w) / 2.0).max(0.0);
+            // Единая левая направляющая (#2551 S2): форма начинается
+            // там же, где бренд, и на мобилке, и на десктопе.
+            let side = 0.0;
             ui.horizontal_top(|ui| {
                 ui.add_space(side);
                 ui.vertical(|ui| {
                     ui.set_width(w);
-                    ui.label(RichText::new("Вход").size(28.0).strong().color(theme::TEXT));
+                    widgets::glitch_title(ui, "Вход", 28.0, theme::TEXT);
                     ui.add_space(16.0);
                     self.login_form(ui);
                 });
             });
             if wide {
-                ui.add_space(((ui.available_height() - 24.0) / 2.0).clamp(12.0, 260.0));
+                ui.add_space((ui.available_height() - 24.0).max(12.0));
             } else {
                 ui.add_space(28.0);
             }
@@ -105,7 +132,9 @@ impl App {
     /// входа (#2416, S3 #2508): красная рамка поля при ошибке,
     /// «Войти →» / «Повторить вход →» во всю ширину формы.
     fn login_form(&mut self, ui: &mut egui::Ui) {
-        let lab = widgets::field_label(ui, "Пароль");
+        // Подпись поля входа эталона — капсом («ПАРОЛЬ», login_error),
+        // в отличие от обычных подписей модалок (#2551 S2).
+        let lab = ui.label(RichText::new("ПАРОЛЬ").size(11.0).color(theme::TEXT_DIM));
         let has_error = self.login_error.is_some();
         // Поле с глазом внутри рамки (L2 #2508-ревью): рамка окрашена
         // в красный макета при ошибке всегда, не только в фокусе;
@@ -121,10 +150,11 @@ impl App {
                 },
             ))
             .corner_radius(egui::CornerRadius::same(3))
-            .inner_margin(egui::Margin::symmetric(6, 2))
+            .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 let w = ui.available_width();
-                ui.horizontal_top(|ui| {
+                // Контент по центру высоты поля (#2551 S2), не прижат вверх.
+                ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let edit = egui::TextEdit::singleline(&mut self.login_password)
                         // #2524: внешний Frame выше — единственная рамка;
@@ -154,15 +184,16 @@ impl App {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     egui::Frame::new()
-                        .fill(theme::alpha(theme::ERROR, 26))
-                        .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 160)))
+                        .fill(theme::alpha(theme::ERROR, 20))
+                        .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 110)))
                         .corner_radius(egui::CornerRadius::same(3))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("(!)").strong().color(theme::ERROR));
-                                ui.label(RichText::new(err.clone()).color(theme::TEXT));
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                crate::icons::error_circle_icon(ui, 16.0, theme::ERROR);
+                                ui.label(RichText::new(err.clone()).color(theme::ERROR));
                             });
                         });
                 },
@@ -177,13 +208,19 @@ impl App {
         } else {
             ("Войти →", "Войти")
         };
-        // Полная ширина формы (min_size кнопки); доступное имя без
-        // стрелки — шаги кликают по «Войти».
+        // Полная ширина формы; доступное имя без стрелки — шаги
+        // кликают по «Войти». Кнопка всегда мятная эталона (#2531 S3):
+        // пустоту пароля гейтит клик, не серая заливка.
         let form_w = ui.available_width();
         let clicked =
-            widgets::primary_button_enabled_wide(ui, text, can, Some(name), false, form_w);
-        if clicked || (enter && can) {
+            widgets::primary_button_enabled_wide(ui, text, true, Some(name), false, form_w);
+        if (clicked && can) || (enter && can) {
             self.submit_login();
+        }
+        // Публичная документация гостю (#2446): тихая ссылка под формой.
+        ui.add_space(8.0);
+        if widgets::text_button(ui, RichText::new("Документация").color(theme::MINT)) {
+            self.open_public_docs();
         }
     }
 
@@ -268,6 +305,11 @@ impl App {
     /// (ревью #2416, Low про гонку флагов).
     pub(crate) fn on_done_error(&mut self, e: String) -> Option<String> {
         use super::app::SaveKind;
+        // Гостевой экран (#2446): центральный контур ошибку не ведёт
+        // на вход — публичные запросы идут своими каналами Msg.
+        if self.screen == Screen::PublicDocs {
+            return None;
+        }
         if e.starts_with("HTTP 401") && self.screen != Screen::Login {
             self.enter_login_on_401();
             return None;
@@ -279,7 +321,8 @@ impl App {
         if matches!(
             self.save_pending,
             Some(SaveKind::Connection) | Some(SaveKind::ConnectionDelete)
-        ) {
+        ) || (self.save_pending == Some(SaveKind::ConnectionPatch) && self.connection_modal.open)
+        {
             self.save_pending = None;
             self.connection_error = Some(crate::api::connection_error_text(&e));
             return None;
@@ -291,17 +334,30 @@ impl App {
         match pending {
             Some(SaveKind::Device) => {
                 self.device_modal.error = Some(crate::api::device_mutation_error_text(&e));
-                return None;
             }
             Some(SaveKind::SpawnSettings) => {
                 self.spawn_settings_modal.error = Some(crate::api::device_mutation_error_text(&e));
-                return None;
             }
             Some(SaveKind::DeviceDisconnect) => {
                 self.device_disconnect.error = Some(crate::api::device_mutation_error_text(&e));
-                return None;
+            }
+            // Мутации секретов (#2507): ошибка — текстом внутри окна.
+            Some(SaveKind::Secret) | Some(SaveKind::SecretDelete) => {
+                if let Some(kind) = pending {
+                    self.on_secret_done_error(kind, &e);
+                }
             }
             _ => {}
+        }
+        if matches!(
+            pending,
+            Some(SaveKind::Device)
+                | Some(SaveKind::SpawnSettings)
+                | Some(SaveKind::DeviceDisconnect)
+                | Some(SaveKind::Secret)
+                | Some(SaveKind::SecretDelete)
+        ) {
+            return None;
         }
         if self.screen == Screen::Projects && self.projects_in_flight {
             self.projects_in_flight = false;
@@ -373,6 +429,32 @@ impl App {
                 self.connection_error = None;
                 self.refresh_connections();
             }
+            // PATCH паузы/имени (#2531 S5): модалка правки закрывается,
+            // список перечитывается (пауза видна сразу).
+            Some(SaveKind::ConnectionPatch) => {
+                self.connection_modal.open = false;
+                self.connection_modal.editing_id = None;
+                self.connection_error = None;
+                self.refresh_connections();
+            }
+            // Сохранение секрета (#2507): окно закрывается, показ этого
+            // ключа сбрасывается — новое значение видно новым reveal.
+            Some(SaveKind::Secret) => {
+                let name = self.secret_modal.name.trim().to_string();
+                self.revealed.remove(&name);
+                self.secret_modal.open = false;
+                self.secret_modal.error = None;
+                self.secret_modal.value.clear();
+                self.secret_modal.show_value = false;
+                self.refresh_secrets();
+            }
+            Some(SaveKind::SecretDelete) => {
+                if let Some(k) = self.secret_delete.take() {
+                    self.revealed.remove(&k);
+                }
+                self.secret_delete_error = None;
+                self.refresh_secrets();
+            }
             None => {}
         }
         self.refresh_board();
@@ -433,7 +515,6 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     self.top_bar_logo(ui);
-                    ui.separator();
                     self.top_bar_nav(ui, current);
                     self.top_bar_status(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -444,14 +525,12 @@ impl App {
     }
 
     fn top_bar_logo(&self, ui: &mut egui::Ui) {
+        // Ромб — контурная иконка пейтером (#2531 Low 1): текстовый
+        // глиф ◈ фолбэком шрифта рисуется залитым.
+        crate::icons::diamond_icon(ui, 13.0, theme::MINT);
+        ui.add_space(2.0);
         ui.label(
-            RichText::new("◈ ")
-                .monospace()
-                .size(15.0)
-                .color(theme::MINT),
-        );
-        ui.label(
-            RichText::new("UWUWU")
+            RichText::new("uwuwu")
                 .monospace()
                 .size(15.0)
                 .strong()
@@ -464,7 +543,7 @@ impl App {
     fn top_bar_nav(&mut self, ui: &mut egui::Ui, current: Screen) {
         let nav = |ui: &mut egui::Ui, text: &str, active: bool| {
             let (fill, fg) = if active {
-                (theme::SURFACE_HIGHEST, theme::TEXT)
+                (theme::SURFACE_HIGH, theme::TEXT)
             } else {
                 (egui::Color32::TRANSPARENT, theme::TEXT_DIM)
             };
@@ -547,9 +626,18 @@ impl App {
                 _ => None,
             },
             Screen::Experience => wiki_failed(WikiCtx::Experience),
+            // Гость (#2446): ошибка списка рисуется локально экраном.
+            Screen::PublicDocs => None,
             Screen::Workspace => {
                 if self.tab == Tab::Docs {
                     wiki_failed(WikiCtx::Docs)
+                } else if self.tab == Tab::Secrets {
+                    match &self.secrets_load {
+                        super::app::SecretsLoad::Failed(e) => {
+                            Some(crate::api::secrets_error_text(e))
+                        }
+                        _ => None,
+                    }
                 } else {
                     None
                 }
@@ -622,12 +710,14 @@ impl App {
             }
             Screen::Connections => self.refresh_connections(),
             Screen::Experience => self.ensure_wiki_loaded(crate::wiki::WikiCtx::Experience, true),
+            Screen::PublicDocs => self.ensure_public_loaded(true),
             Screen::Login => {}
             Screen::Workspace => match self.tab {
                 Tab::Board => self.refresh_board(),
                 Tab::Goals => self.refresh_goals(),
                 Tab::Schedule => self.refresh_crons(),
                 Tab::Docs => self.ensure_wiki_loaded(crate::wiki::WikiCtx::Docs, true),
+                Tab::Secrets => self.load_secrets(),
             },
         }
     }
@@ -643,8 +733,14 @@ impl App {
                     .id_salt("projects_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Контейнер max-w-5xl эталона (S4 #2508).
-                        let w = ui.available_width().min(1024.0);
+                        // Контейнер max-w-5xl эталона; мобильные поля
+                        // px-4 (#2531 S2) — заголовок не липнет к краю.
+                        let avail = ui.available_width();
+                        let w = if avail < 620.0 {
+                            (avail - 32.0).max(160.0)
+                        } else {
+                            avail.min(1024.0)
+                        };
                         let side = ((ui.available_width() - w) / 2.0).max(0.0);
                         ui.horizontal_top(|ui| {
                             ui.add_space(side);
@@ -670,18 +766,24 @@ impl App {
                 let n = self.projects.len();
                 // Заголовок макета: название + серый счётчик plain-текстом.
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Проекты")
-                            .size(22.0)
-                            .strong()
-                            .color(theme::TEXT),
-                    );
-                    ui.label(
-                        RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
-                            .color(theme::TEXT_DIM),
-                    );
+                    widgets::glitch_title(ui, "Проекты", 22.0, theme::TEXT);
+                    // Счётчик пустого состояния — тег в рамке (#2531 S3).
+                    if n == 0 {
+                        widgets::count_chip(
+                            ui,
+                            &widgets::plural(n, "проект", "проекта", "проектов"),
+                            theme::TEXT_DIM,
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
+                                .color(theme::TEXT_DIM),
+                        );
+                    }
                 });
-                ui.add_space(16.0);
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(14.0);
                 if n == 0 {
                     self.projects_empty(ui);
                 } else {
@@ -692,15 +794,54 @@ impl App {
     }
 
     /// Пустое состояние (#2416): без кнопки создания — модалка и
-    /// реестр проектов — объём #2424.
+    /// реестр проектов — объём #2424. Высокая карточка эталона
+    /// projects_empty (#2551 S5): поля по вертикали центрируют блок.
     fn projects_empty(&self, ui: &mut egui::Ui) {
-        ui.add_space(40.0);
-        widgets::empty_state(
-            ui,
-            "◈",
-            "Нет активных проектов",
-            "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
-        );
+        ui.add_space(24.0);
+        egui::Frame::new()
+            .fill(theme::alpha(crate::theme::SURFACE_LOW, 175))
+            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::symmetric(24, 72))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    painter.rect_filled(
+                        rect,
+                        egui::CornerRadius::same(4),
+                        theme::alpha(crate::theme::SURFACE_HIGH, 150),
+                    );
+                    painter.rect_stroke(
+                        rect,
+                        egui::CornerRadius::same(4),
+                        egui::Stroke::new(1.0, crate::theme::BORDER),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "◈",
+                        egui::FontId::monospace(20.0),
+                        crate::theme::MINT,
+                    );
+                    ui.add_space(12.0);
+                    ui.label(crate::theme::heading(
+                        "Нет активных проектов",
+                        16.0,
+                        crate::theme::TEXT,
+                    ));
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
+                        )
+                        .color(crate::theme::TEXT_DIM),
+                    );
+                });
+            });
     }
 
     /// Список проектов одной колонкой (S4 #2508): карточка с именем,
@@ -721,7 +862,55 @@ impl App {
 }
 
 /// Карточка проекта: клик по всей площади открывает проект.
+/// Метрики — одной горизонтальной строкой перед стрелкой
+/// (#2531 S3): «N требуют внимания» красным, «N в работе» и имя
+/// устройства голубым #7eb6f7, остальные приглушённо; на мобильном
+/// строка метрик — под описанием слева.
 fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
+    fn metrics(ui: &mut egui::Ui, p: &crate::api::ProjectRow, dot_before_time: bool) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            if p.needs_attention_count > 0 {
+                ui.label(
+                    RichText::new(widgets::plural(
+                        p.needs_attention_count.max(0) as usize,
+                        "требует внимания",
+                        "требуют внимания",
+                        "требуют внимания",
+                    ))
+                    .size(12.0)
+                    .color(theme::ERROR),
+                );
+            }
+            ui.label(
+                RichText::new(format!("{} в работе", p.in_work_count))
+                    .size(12.0)
+                    .color(theme::SKY),
+            );
+            ui.label(
+                RichText::new(widgets::plural(
+                    p.total_count.max(0) as usize,
+                    "задача",
+                    "задачи",
+                    "задач",
+                ))
+                .size(12.0)
+                .color(theme::TEXT_DIM),
+            );
+            if let Some(rel) = p
+                .last_activity_ms
+                .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
+            {
+                // Точка-разделитель перед временем мобильной строки
+                // эталона (#2551 S5); на десктопе точка не рисуется.
+                if dot_before_time {
+                    ui.label(RichText::new("·").size(12.0).color(theme::TEXT_DIM));
+                }
+                ui.label(RichText::new(rel).size(12.0).color(theme::TEXT_DIM));
+            }
+        });
+    }
+    let narrow = ui.available_width() < 620.0;
     let inner = egui::Frame::new()
         .fill(theme::SURFACE)
         .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -729,74 +918,117 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
         .corner_radius(egui::CornerRadius::same(4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("◈").monospace().color(theme::MINT));
-                        ui.label(RichText::new(&p.name).strong().color(theme::TEXT));
-                        if let Some(device) = &p.device {
-                            crate::icons::monitor_icon(ui, 16.0);
-                            ui.label(
-                                RichText::new(device.clone())
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                        }
-                    });
-                    if !p.description.is_empty() {
-                        ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
-                    }
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let header = |ui: &mut egui::Ui| {
+                ui.label(RichText::new("◈").monospace().color(theme::MINT));
+                ui.label(theme::heading(&p.name, 16.0, theme::TEXT));
+                if let Some(device) = &p.device {
+                    crate::icons::monitor_icon(ui, 16.0);
+                    ui.label(
+                        RichText::new(device.clone())
+                            .monospace()
+                            .size(12.0)
+                            .color(theme::SKY),
+                    );
+                }
+            };
+            if narrow {
+                // Мобилка эталона (#2551 S5): стрелка — на строке
+                // метрик справа, над метриками разделитель.
+                ui.horizontal(|ui| header(ui));
+                if !p.description.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
+                }
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.horizontal_top(|ui| {
+                    let mw = (ui.available_width() - 24.0).max(80.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(mw, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| metrics(ui, p, true),
+                    );
                     ui.label(RichText::new("→").color(theme::TEXT_DIM));
-                    ui.add_space(12.0);
-                    ui.vertical(|ui| {
-                        let right = egui::Layout::right_to_left(egui::Align::Min);
-                        if p.needs_attention_count > 0 {
-                            ui.with_layout(right, |ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} требуют внимания",
-                                        p.needs_attention_count
-                                    ))
-                                    .size(12.0)
-                                    .color(theme::ERROR),
-                                );
-                            });
-                        }
-                        ui.with_layout(right, |ui| {
-                            ui.label(
-                                RichText::new(format!("{} в работе", p.in_work_count))
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                        });
-                        ui.with_layout(right, |ui| {
-                            // plural уже возвращает «N задач» целиком.
-                            ui.label(
-                                RichText::new(widgets::plural(
-                                    p.total_count.max(0) as usize,
-                                    "задача",
-                                    "задачи",
-                                    "задач",
-                                ))
-                                .size(12.0)
-                                .color(theme::TEXT_DIM),
-                            );
-                        });
-                        if let Some(rel) = p
-                            .last_activity_ms
-                            .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
-                        {
-                            ui.with_layout(right, |ui| {
-                                ui.label(RichText::new(rel).size(12.0).color(theme::TEXT_DIM));
-                            });
-                        }
-                    });
                 });
-            });
+            } else {
+                // Десктоп (#2551 S5): метрики слева направо от срочных
+                // ко времени перед стрелкой — прежний RTL-контейнер
+                // зеркалил ряд. Зона метрик меряется по шрифту строки.
+                let rel = p
+                    .last_activity_ms
+                    .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()));
+                let texts: Vec<String> = {
+                    let mut v: Vec<String> = Vec::new();
+                    if p.needs_attention_count > 0 {
+                        v.push(widgets::plural(
+                            p.needs_attention_count.max(0) as usize,
+                            "требует внимания",
+                            "требуют внимания",
+                            "требуют внимания",
+                        ));
+                    }
+                    v.push(format!("{} в работе", p.in_work_count));
+                    v.push(widgets::plural(
+                        p.total_count.max(0) as usize,
+                        "задача",
+                        "задачи",
+                        "задач",
+                    ));
+                    if let Some(r) = &rel {
+                        v.push(r.clone());
+                    }
+                    v
+                };
+                let mw = ui.ctx().fonts_mut(|f| {
+                    texts
+                        .iter()
+                        .map(|t| {
+                            f.layout_no_wrap(
+                                t.clone(),
+                                egui::FontId::proportional(12.0),
+                                egui::Color32::WHITE,
+                            )
+                            .size()
+                            .x
+                        })
+                        .sum::<f32>()
+                }) + 12.0 * (texts.len().saturating_sub(1) as f32);
+                let zone_w = mw + 40.0;
+                let left_w = (ui.available_width() - zone_w - 8.0).max(120.0);
+                egui::Grid::new(("project_card", p.name.clone()))
+                    .num_columns(2)
+                    .spacing([8.0, 0.0])
+                    .show(ui, |ui| {
+                        ui.scope(|ui| {
+                            ui.set_width(left_w);
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| header(ui));
+                                if !p.description.is_empty() {
+                                    ui.add_space(2.0);
+                                    ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(mw.max(80.0), 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| metrics(ui, p, false),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("→").color(theme::TEXT_DIM));
+                        });
+                        ui.end_row();
+                    });
+            }
             false
         });
+    widgets::cyber_hover(
+        ui,
+        inner.response.rect,
+        inner.response.id,
+        inner.response.hovered(),
+    );
     inner.response.interact(egui::Sense::click()).clicked()
 }

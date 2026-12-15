@@ -71,6 +71,7 @@ pub(crate) enum Tab {
     Goals,
     Schedule,
     Docs,
+    Secrets,
 }
 
 /// Экран приложения (#2416): вход, общий список проектов, workspace
@@ -84,6 +85,8 @@ pub(crate) enum Screen {
     Devices,
     Connections,
     Experience,
+    /// Публичная документация гостя без авторизации (#2446).
+    PublicDocs,
 }
 
 /// Состояние загрузки общего списка проектов (#2416, C3): ошибка
@@ -114,9 +117,37 @@ pub(crate) enum ConnectionsLoad {
     Failed(String),
 }
 
+/// Состояние загрузки вкладки секретов (#2507): образец DevicesLoad,
+/// пустой список при Loading не вспыхивает.
+#[derive(PartialEq)]
+pub(crate) enum SecretsLoad {
+    Loading,
+    Loaded,
+    Failed(String),
+}
+
+/// Модалка создания/правки секрета (#2507): имя при правке только
+/// чтение; пустое значение при правке — «не менять» (кодировка PUT
+/// среза 2); ошибка сервера — внутри окна.
+pub(crate) struct SecretModal {
+    pub(crate) open: bool,
+    pub(crate) editing: bool,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) value: String,
+    /// Явная замена значения при правке (#2595): поле значения видно
+    /// и уходит в PUT только при включённом тоггле.
+    pub(crate) replace_value: bool,
+    pub(crate) show_value: bool,
+    pub(crate) error: Option<String>,
+}
+
 /// Модалка регистрации подключения (#2375): redirect URI построчно.
 pub(crate) struct ConnectionModal {
     pub(crate) open: bool,
+    /// Редактирование существующего клиента (#2531 S5): Some(id) —
+    /// та же модалка, сохранение уходит PATCH, не POST.
+    pub(crate) editing_id: Option<String>,
     pub(crate) name: String,
     pub(crate) redirect_uris: String,
     pub(crate) scopes: String,
@@ -242,6 +273,10 @@ pub(crate) enum SaveKind {
     SpawnSettings,
     Connection,
     ConnectionDelete,
+    /// PATCH паузы/имени/scope (#2531 S5): перечитывает список.
+    ConnectionPatch,
+    Secret,
+    SecretDelete,
 }
 
 pub struct App {
@@ -308,6 +343,25 @@ pub struct App {
     /// Вики-контексты (#2414): Документация проекта и глобальный Опыт.
     pub(crate) wiki_docs: crate::wiki::WikiState,
     pub(crate) wiki_exp: crate::wiki::WikiState,
+    /// Публичная документация гостя (#2446): отдельное состояние,
+    /// авторизованной вики не касается.
+    pub(crate) public: crate::public::PublicState,
+    /// Вкладка секретов (#2507): список без значений, карта показанных
+    /// значений (снимок момента reveal, решение 2 плана).
+    pub(crate) secrets: Vec<crate::api::SecretRow>,
+    pub(crate) secrets_load: SecretsLoad,
+    pub(crate) secrets_in_flight: bool,
+    pub(crate) revealed: std::collections::HashMap<String, String>,
+    /// Reveal-запросы в полёте по ключу (#2507 ревью): двойной клик
+    /// «Показать» не плодит второй GET и второе событие в лог.
+    pub(crate) revealing: std::collections::HashSet<String>,
+    /// Ключи, для которых клик «Копировать» сделан до reveal:
+    /// значение копируется в буфер сразу по приходу ответа (#2551-ревью).
+    pub(crate) copy_after_reveal: std::collections::HashSet<String>,
+    pub(crate) secret_modal: SecretModal,
+    /// Подтверждение удаления секрета: ключ + ошибка внутри окна.
+    pub(crate) secret_delete: Option<String>,
+    pub(crate) secret_delete_error: Option<String>,
 }
 
 impl App {
@@ -377,6 +431,7 @@ impl App {
             connections_load: ConnectionsLoad::Loading,
             connection_modal: ConnectionModal {
                 open: false,
+                editing_id: None,
                 name: String::new(),
                 redirect_uris: String::new(),
                 scopes: String::new(),
@@ -389,7 +444,7 @@ impl App {
             comment_attach: Default::default(),
             attach_focus: None,
             attach_seq: 0,
-            comment_filter: String::new(), // пустой = все каналы (чипа «Все» нет, #2524)
+            comment_filter: String::new(), // пуст = ещё не выбран; резолвится в первый таб при рендере (#2530)
             reply_to: None,
             awaiting_comment: false,
             save_pending: None,
@@ -442,6 +497,25 @@ impl App {
             poll_in_flight: false,
             wiki_docs: crate::wiki::WikiState::default(),
             wiki_exp: crate::wiki::WikiState::default(),
+            public: crate::public::PublicState::default(),
+            secrets: Vec::new(),
+            secrets_load: SecretsLoad::Loading,
+            secrets_in_flight: false,
+            revealed: std::collections::HashMap::new(),
+            revealing: std::collections::HashSet::new(),
+            copy_after_reveal: std::collections::HashSet::new(),
+            secret_modal: SecretModal {
+                open: false,
+                editing: false,
+                name: String::new(),
+                description: String::new(),
+                value: String::new(),
+                replace_value: false,
+                show_value: false,
+                error: None,
+            },
+            secret_delete: None,
+            secret_delete_error: None,
         };
         app.refresh_projects();
         app
@@ -513,6 +587,15 @@ impl App {
         self.wiki_exp = crate::wiki::WikiState::default();
         self.connection_error = None;
         self.connections_load = ConnectionsLoad::Loading;
+        // Показанные значения секретов на экране входа не живут (#2507).
+        self.revealed.clear();
+        self.revealing.clear();
+        self.secret_modal.open = false;
+        self.secret_modal.error = None;
+        self.secret_delete = None;
+        self.secret_delete_error = None;
+        self.secrets_load = SecretsLoad::Loading;
+        self.secrets_in_flight = false;
     }
     pub(crate) fn refresh_board(&self) {
         self.api.spawn_board(self.tx(), self.project.clone());
@@ -522,6 +605,17 @@ impl App {
     }
     pub(crate) fn refresh_crons(&self) {
         self.api.spawn_crons(self.tx());
+    }
+    /// Перечитать список секретов без сброса Loaded (опрос и
+    /// перечитывание после мутации не моргают списком).
+    pub(crate) fn refresh_secrets(&mut self) {
+        self.secrets_in_flight = true;
+        self.api.spawn_secrets(self.tx(), self.project.clone());
+    }
+    /// Вход на вкладку секретов (#2507): Loading и чтение списка.
+    pub(crate) fn load_secrets(&mut self) {
+        self.secrets_load = SecretsLoad::Loading;
+        self.refresh_secrets();
     }
     /// Перечитать список устройств без сброса Loaded (опрос и
     /// перечитывание после мутации не моргают списком).
@@ -621,6 +715,8 @@ impl App {
             self.login_pending,
             self.wiki_docs.editing.is_some(),
             self.wiki_exp.editing.is_some(),
+            self.secret_modal.open,
+            self.secret_delete.is_some(),
         ]
         .contains(&true)
     }
@@ -657,6 +753,8 @@ impl App {
             }
             // Опыт (#2414): глобальный экран доску не опрашивает.
             Screen::Experience => return,
+            // Публичные доки (#2446): гость опросов не делает вовсе.
+            Screen::PublicDocs => return,
             Screen::Workspace => {}
         }
         self.poll_in_flight = true;
@@ -673,10 +771,13 @@ impl App {
             // Вики (#2414): автоопрос не перечитывает дерево — черновик
             // и открытый снимок живут до явного перечитывания/сохранения.
             Tab::Docs => {}
+            // Секреты (#2507): опрос перечитывает только ключи и
+            // описания; показанные значения в карте не освежаются.
+            Tab::Secrets => self.refresh_secrets(),
         }
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             // Контур подключений (#2375) вынесен в connections_view.
             let Some(msg) = self.take_connection_msg(msg) else {
@@ -713,6 +814,15 @@ impl App {
                 Msg::WikiDoc(ctx, prefix, slug, r) => self.on_wiki_doc(ctx, prefix, slug, r),
                 Msg::WikiSaved(ctx, prefix, r) => self.on_wiki_saved(ctx, prefix, r),
                 Msg::WikiDeleted(ctx, prefix, r) => self.on_wiki_deleted(ctx, prefix, r),
+                Msg::PublicList(r) => self.on_public_list(r),
+                Msg::PublicDoc(slug, r) => self.on_public_doc(slug, r),
+                Msg::Secrets(list) => self.on_secrets_list(list),
+                Msg::SecretsFailed(e) => self.on_secrets_failed(e),
+                Msg::SecretRevealed {
+                    project,
+                    key,
+                    value,
+                } => self.on_secret_revealed(ctx, &project, &key, value),
                 // Варианты подключений разобраны take_connection_msg выше.
                 Msg::Connections(_) | Msg::ConnectionsFailed(_) | Msg::Registered { .. } => {}
                 Msg::AttachFile { name, bytes } => {
@@ -822,6 +932,9 @@ pub(crate) fn enum_combo_w(
             }
         })
         .response;
+    // Тонкий шеврон пейтером вместо залитого треугольника egui
+    // во всех модальных селектах (#2551-ревью Common).
+    crate::widgets::combo_chevron(ui, resp.rect);
     match label_id {
         Some(id) => {
             resp.labelled_by(id);
@@ -863,7 +976,7 @@ pub(crate) fn actor_label(kind: &str) -> &str {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.poll();
+        self.poll(ui.ctx());
         let now = ui.ctx().input(|i| i.time);
         self.tick_poll(now);
         // Экраны (#2416): Login без top_bar и модалок, Projects со
@@ -895,6 +1008,7 @@ impl eframe::App for App {
                 // подтверждения Опыта не рендерятся вовсе.
                 self.modals(ui.ctx());
             }
+            Screen::PublicDocs => self.public_view(ui),
             Screen::Workspace => {
                 // Открытая карточка задачи несёт контекстный топбар
                 // вместо проектного (S7 #2508, card_view).
@@ -907,6 +1021,7 @@ impl eframe::App for App {
                     Tab::Goals => self.goals_view(ui),
                     Tab::Schedule => self.schedule_view(ui),
                     Tab::Docs => self.wiki_docs_view(ui),
+                    Tab::Secrets => self.secrets_view(ui),
                 }
                 self.modals(ui.ctx());
             }

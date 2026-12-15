@@ -5,37 +5,48 @@ use crate::theme;
 use egui::RichText;
 
 impl App {
-    /// Комментарии макета (#2370): вкладки по ролям со счётчиками,
-    /// карточки с иконкой актора и датой, форма ответа внизу.
+    /// Комментарии макета: единый контейнер с рамкой (#2531 S4,
+    /// эталон task_wide) — шапка, вкладки каналов, лента и форма
+    /// комментария ВНИЗУ контейнера (прежняя форма над лентой и
+    /// без контейнера — расхождение аудита).
     pub(crate) fn card_comments(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Ответы владельцу").size(18.0).strong());
-            crate::widgets::count_chip(ui, &card.comments.len().to_string(), theme::TEXT);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        egui::Frame::new()
+            .fill(theme::alpha(theme::SURFACE_LOW, 175))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(theme::heading("Ответы владельцу", 18.0, theme::TEXT));
+                    crate::widgets::count_chip(ui, &card.comments.len().to_string(), theme::TEXT);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("по времени")
+                                .monospace()
+                                .size(12.0)
+                                .color(theme::TEXT_DIM),
+                        );
+                    });
+                });
                 ui.add_space(6.0);
-                ui.label(
-                    RichText::new("по времени")
-                        .monospace()
-                        .size(12.0)
-                        .color(theme::TEXT_DIM),
-                );
+                self.comments_tabs(ui, card);
+                ui.separator();
+                self.comments_list(ui, card);
+                ui.separator();
+                self.comment_form(ui, card);
             });
-        });
-        ui.add_space(6.0);
-        // Быстрая форма — вверху секции (S7 #2508), лента ниже.
-        self.comment_form(ui, card);
-        ui.add_space(10.0);
-        self.comments_tabs(ui, card);
-        ui.separator();
-        self.comments_list(ui, card);
     }
 
-    /// Вкладки ленты по каналам (#2399; чипа «Все» нет с #2524):
-    /// присутствующие каналы в каноническом порядке; повторный клик
-    /// по активной вкладке сбрасывает фильтр (показать все).
+    /// Вкладки ленты по каналам (#2399; режима «все» нет с #2530):
+    /// фильтр — всегда ровно один присутствующий канал; открытие
+    /// карточки (или пустой/протухший фильтр) = первый таб.
     fn comments_tabs(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        let tabs = comment_tab_kinds(card);
+        let tabs = comment_tab_kinds(&card.comments);
+        if !tabs.contains(&self.comment_filter) {
+            self.comment_filter = tabs.first().cloned().unwrap_or_default();
+        }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             for f in tabs {
@@ -63,8 +74,7 @@ impl App {
                         .stroke(egui::Stroke::NONE)
                         .corner_radius(egui::CornerRadius::same(4));
                     if ui.add(btn).clicked() {
-                        // Повторный клик по активной вкладке — сброс в «все».
-                        self.comment_filter = if active { String::new() } else { f.clone() };
+                        self.comment_filter = f.clone();
                     }
                     crate::widgets::count_chip(ui, &n.to_string(), theme::TEXT_DIM);
                 });
@@ -88,95 +98,149 @@ impl App {
         }
     }
 
-    /// Форма нового комментария (#2370): панель, подсказка, «Отправить».
+    /// Форма нового комментария: поле, подсказка, «Отправить».
+    /// Без собственной рамки (#2531 S4): живёт внутри единого
+    /// контейнера секции; скрепка и Отправить — одной строкой.
     fn comment_form(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Comment);
-        egui::Frame::new()
-            .fill(theme::alpha(theme::SURFACE_LOW, 190))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
-            .show(ui, |ui| {
-                if let Some(rid) = self.reply_to {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("Ответ на комментарий #{rid}"))
-                                .color(theme::TEXT_DIM),
-                        );
-                        if crate::widgets::text_button(
-                            ui,
-                            RichText::new("Снять ответ").color(theme::MINT),
-                        ) {
-                            self.reply_to = None;
-                        }
-                    });
-                }
-                crate::attach::attach_field_widget(
-                    ui,
-                    &mut self.comment_text,
-                    &mut self.comment_attach,
-                    &mut self.attach_focus,
-                    crate::attach::AttachTarget::Comment,
-                    &attach_ctx,
-                    crate::attach::AttachFieldCfg {
-                        hint: "Написать комментарий...",
-                        rows: 5,
-                        height: None,
-                        mono: false,
-                        attach_button: true,
-                    },
-                );
-                ui.add_space(10.0);
-                // Кнопка — в горизонтальном ряду: голый with_layout в
-                // вертикали забирает весь остаток высоты скролла и
-                // уносит кнопку вниз (проба #2370, высокий вьюпорт).
+        ui.vertical(|ui| {
+            if let Some(rid) = self.reply_to {
                 ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let can =
-                            !self.comment_text.trim().is_empty() && !self.comment_attach.is_busy();
-                        if crate::widgets::primary_button_enabled(ui, "Отправить", can, None, false)
-                        {
-                            let text = self.comment_text.clone();
-                            let mut payload = serde_json::json!({ "text": text });
-                            // Канал формы (#2399 UC-3): канал цели ответа,
-                            // иначе выбранная вкладка, иначе — пользовательский.
-                            let form_channel = match self.reply_to {
-                                // Ответ на системный комментарий тоже не может
-                                // уйти в system (зарезервирован): пользователь
-                                // пишет в user с цитатой, а не получает 400.
-                                Some(rid) => card
-                                    .comments
-                                    .iter()
-                                    .find(|c| c.id == rid)
-                                    .map(|c| c.channel_name())
-                                    .filter(|ch| ch != "system")
-                                    .unwrap_or_else(|| "user".to_string()),
-                                // Системный канал владельцу запрещён сервером:
-                                // с вкладки «Система» без цели ответа форма
-                                // пишет в пользовательский канал, а не падает.
-                                // Быстрая форма «Ответы владельцу» пишет
-                                // в user независимо от выбранной вкладки (S7).
-                                None => "user".to_string(),
-                            };
-                            payload["channel"] = serde_json::json!(form_channel);
-                            let ids = self.comment_attach.ids();
-                            if !ids.is_empty() {
-                                payload["attachment_ids"] = serde_json::json!(ids);
-                            }
-                            if let Some(rid) = self.reply_to {
-                                payload["reply_to"] = serde_json::json!(rid.to_string());
-                            }
-                            self.api.spawn_send(
-                                self.tx(),
-                                "POST".into(),
-                                format!("/api/tasks/{}/comments", card.number),
-                                payload,
+                    ui.label(
+                        RichText::new(format!("Ответ на комментарий #{rid}"))
+                            .color(theme::TEXT_DIM),
+                    );
+                    if crate::widgets::text_button(
+                        ui,
+                        RichText::new("Снять ответ").color(theme::MINT),
+                    ) {
+                        self.reply_to = None;
+                    }
+                });
+            }
+            crate::attach::attach_field_widget(
+                ui,
+                &mut self.comment_text,
+                &mut self.comment_attach,
+                &mut self.attach_focus,
+                crate::attach::AttachTarget::Comment,
+                &attach_ctx,
+                crate::attach::AttachFieldCfg {
+                    hint: "Написать комментарий...",
+                    rows: 5,
+                    height: None,
+                    mono: false,
+                    // Кнопку прикрепления рисует ряд отправки ниже
+                    // (S4: одна строка со скрепкой и Отправить).
+                    attach_button: false,
+                    header: None,
+                },
+            );
+            ui.add_space(8.0);
+            // Ряд отправки эталона: скрепка+«Прикрепить файл или
+            // картинку» слева, «Отправить» с самолётиком справа
+            // mint. Узкая форма (#2551 S4): две строки вместо
+            // слипшегося ряда на 380px.
+            let can_send = !self.comment_text.trim().is_empty() && !self.comment_attach.is_busy();
+            let mut clip_clicked = false;
+            let mut send_clicked = false;
+            if ui.available_width() < 460.0 {
+                ui.vertical(|ui| {
+                    clip_clicked = Self::attach_clip_button(ui);
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            send_clicked = crate::icons::send_primary_button(
+                                ui,
+                                "Отправить",
+                                "Отправить",
+                                can_send,
                             );
-                            self.awaiting_comment = true;
-                        }
+                        });
                     });
                 });
-            });
+            } else {
+                ui.horizontal(|ui| {
+                    clip_clicked = Self::attach_clip_button(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        send_clicked = crate::icons::send_primary_button(
+                            ui,
+                            "Отправить",
+                            "Отправить",
+                            can_send,
+                        );
+                    });
+                });
+            }
+            if clip_clicked {
+                self.attach_focus = Some(crate::attach::AttachTarget::Comment);
+                #[cfg(target_arch = "wasm32")]
+                crate::web_transport::open_file_picker(attach_ctx.tx.clone());
+            }
+            if send_clicked {
+                let text = self.comment_text.clone();
+                let mut payload = serde_json::json!({ "text": text });
+                // Канал формы (#2399 UC-3): канал цели ответа,
+                // иначе выбранная вкладка, иначе — пользовательский.
+                let form_channel = match self.reply_to {
+                    // Ответ на системный комментарий тоже не может
+                    // уйти в system (зарезервирован): пользователь
+                    // пишет в user с цитатой, а не получает 400.
+                    Some(rid) => card
+                        .comments
+                        .iter()
+                        .find(|c| c.id == rid)
+                        .map(|c| c.channel_name())
+                        .filter(|ch| ch != "system")
+                        .unwrap_or_else(|| "user".to_string()),
+                    // Системный канал владельцу запрещён сервером:
+                    // с вкладки «Система» без цели ответа форма
+                    // пишет в пользовательский канал, а не падает.
+                    // Быстрая форма «Ответы владельцу» пишет
+                    // в user независимо от выбранной вкладки (S7).
+                    None => "user".to_string(),
+                };
+                payload["channel"] = serde_json::json!(form_channel);
+                let ids = self.comment_attach.ids();
+                if !ids.is_empty() {
+                    payload["attachment_ids"] = serde_json::json!(ids);
+                }
+                if let Some(rid) = self.reply_to {
+                    payload["reply_to"] = serde_json::json!(rid.to_string());
+                }
+                self.api.spawn_send(
+                    self.tx(),
+                    "POST".into(),
+                    format!("/api/tasks/{}/comments", card.number),
+                    payload,
+                );
+                self.awaiting_comment = true;
+            }
+        });
+    }
+
+    /// Кнопка прикрепления формы комментария (#2551 S4): скрепка
+    /// пейтером слева от текста; возвращает клик, фокус и пикер
+    /// ставит вызывающий (общая точка широкой и узкой форм).
+    fn attach_clip_button(ui: &mut egui::Ui) -> bool {
+        let clip_btn = egui::Button::new(
+            // Ведущие пробелы освобождают место скрепке слева от
+            // текста (иконка рисуется пейтером поверх кнопки ниже).
+            egui::RichText::new("    Прикрепить файл или картинку").color(theme::TEXT_DIM),
+        )
+        .fill(egui::Color32::TRANSPARENT)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(4))
+        .min_size(egui::vec2(0.0, 34.0));
+        let clip_resp = ui.add(clip_btn);
+        crate::icons::clip_icon_at(
+            ui.painter(),
+            egui::Rect::from_min_size(clip_resp.rect.min, egui::vec2(18.0, 18.0))
+                .translate(egui::vec2(6.0, 8.0)),
+            18.0,
+            theme::TEXT_DIM,
+        );
+        clip_resp.clicked()
     }
 
     /// Карточка одного комментария: иконка-глиф актора, автор, дата,
@@ -187,7 +251,7 @@ impl App {
         card: &crate::api::TaskCard,
         c: &crate::api::CommentRow,
     ) {
-        let (glyph, tint) = actor_glyph(&c.actor_kind);
+        let tint = actor_tint(&c.actor_kind);
         let mut reply = false;
         egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 175))
@@ -198,32 +262,17 @@ impl App {
                 // Аватар слева, текст — колонкой у него (макет): тело
                 // комментария выровнено по имени актора, не под аватар.
                 ui.horizontal_top(|ui| {
-                    // Квадратная аватарка 4px макета (S7 #2508) вместо
-                    // кружка: глиф актора по центру бокса.
-                    {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
-                        let center = rect.center();
-                        let painter = ui.painter();
-                        painter.rect_filled(
-                            rect,
-                            egui::CornerRadius::same(4),
-                            theme::alpha(tint, 24),
-                        );
-                        painter.rect_stroke(
-                            rect,
-                            egui::CornerRadius::same(4),
-                            egui::Stroke::new(1.0, theme::alpha(tint, 160)),
-                            egui::StrokeKind::Inside,
-                        );
-                        painter.text(
-                            center,
-                            egui::Align2::CENTER_CENTER,
-                            glyph,
-                            egui::FontId::proportional(15.0),
-                            tint,
-                        );
-                    }
+                    // Квадратная аватарка 4px макета: линейная иконка
+                    // актора по роли внутри бокса (#2531 S4 — вместо
+                    // шрифтовых глифов и примитивов).
+                    egui::Frame::new()
+                        .fill(theme::alpha(tint, 24))
+                        .stroke(egui::Stroke::new(1.0, theme::alpha(tint, 160)))
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            crate::icons::actor_icon(ui, &c.actor_kind, 22.0, tint);
+                        });
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.label(
@@ -272,15 +321,18 @@ impl App {
 /// Список вкладок ленты по каналам (#2399): присутствующие каналы
 /// в каноническом порядке; каналы вне списка — следом по алфавиту.
 /// («Все» как вкладки нет с #2524: пустой фильтр = все каналы.)
-fn comment_tab_kinds(card: &crate::api::TaskCard) -> Vec<String> {
-    let mut tabs: Vec<String> = Vec::new();
+fn comment_tab_kinds(comments: &[crate::api::CommentRow]) -> Vec<String> {
+    // #2546: «Главная» (user) — всегда первая вкладка и дефолт,
+    // даже если юзерских комментариев ещё нет (счётчик 0).
+    // #2557: канонический цикл «user» пропускает — предустановлен выше,
+    // иначе вкладка «Главная» рендерилась дважды.
+    let mut tabs: Vec<String> = vec!["user".to_string()];
     for k in TAB_CHANNELS {
-        if card.comments.iter().any(|c| c.channel_name() == *k) {
+        if k != "user" && comments.iter().any(|c| c.channel_name() == *k) {
             tabs.push(k.to_string());
         }
     }
-    let mut extra: Vec<String> = card
-        .comments
+    let mut extra: Vec<String> = comments
         .iter()
         .map(|c| c.channel_name())
         .filter(|k| !tabs.contains(k))
@@ -308,17 +360,43 @@ pub(crate) fn tab_label(channel: &str) -> &'static str {
     }
 }
 
-/// Глиф и тинт актора для кружка комментария.
-fn actor_glyph(kind: &str) -> (&'static str, egui::Color32) {
+/// Тинт актора для аватарки комментария (#2531 S4): глиф заменён
+/// линейной иконкой `icons::actor_icon`, цвет роли сохранён.
+fn actor_tint(kind: &str) -> egui::Color32 {
     match kind {
-        "owner" => ("◆", theme::SKY),
-        "developer" => ("■", theme::MINT),
-        "design" => ("◆", theme::LAVENDER),
-        "analyst" => ("▲", theme::SKY),
-        "tester" => ("●", theme::MINT),
-        "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => ("★", theme::LAVENDER),
-        // «!» — alert-стиль системных событий (независим от шрифта).
-        "system" => ("!", theme::ERROR),
-        _ => ("●", theme::TEXT_DIM),
+        "owner" | "analyst" => theme::SKY,
+        "developer" | "tester" => theme::MINT,
+        "design" | "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => theme::LAVENDER,
+        "system" => theme::ERROR,
+        _ => theme::TEXT_DIM,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::comment_tab_kinds;
+    use crate::api::CommentRow;
+
+    fn row(actor_kind: &str) -> CommentRow {
+        CommentRow {
+            id: 1,
+            actor_kind: actor_kind.into(),
+            actor_ref: None,
+            channel: String::new(),
+            body: String::new(),
+            reply_to: None,
+            created_ms: 0,
+        }
+    }
+
+    /// #2557: «Главная» (user) — ровно одна и первая, есть юзерские
+    /// комментарии или нет.
+    #[test]
+    fn tab_kinds_user_first_and_once() {
+        let with_user = vec![row("owner"), row("developer")];
+        assert_eq!(comment_tab_kinds(&with_user), vec!["user", "dev"]);
+        let without_user = vec![row("developer")];
+        assert_eq!(comment_tab_kinds(&without_user), vec!["user", "dev"]);
+        assert!(comment_tab_kinds(&[]).iter().eq(["user"].iter()));
     }
 }

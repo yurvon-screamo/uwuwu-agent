@@ -9,13 +9,14 @@ mod data;
 use data::{orb_specs, Stop};
 use egui::{Color32, CornerRadius, Mesh, Painter, Pos2, Rect};
 
-/// Сегментов на кольцо и шаг колец долей радиуса (ступень не видна).
-const SEGMENTS: usize = 48;
-const RING_STEP: f32 = 1.0 / 16.0;
-/// Шаг колец стеклянных орб мельче: на открытом фоне фасетки колец
-/// диска читаются глазом раньше, бюджета вершин NFT-1 хватает (#2441).
-const GLASS_RING_STEP: f32 = 1.0 / 24.0;
-const GLASS_SEGMENTS: usize = 40;
+/// Сегментов на кольцо и шаг колец долей радиуса: кольца мельче
+/// (#2551 S1 — ступени альфы читались концентрическими кольцами
+/// на тёмном фоне), сегменты уже ради бюджета вершин NFT-1.
+const SEGMENTS: usize = 32;
+const RING_STEP: f32 = 1.0 / 32.0;
+/// Шаг колец стеклянных орб мельче по той же причине (#2441/#2551).
+const GLASS_RING_STEP: f32 = 1.0 / 28.0;
+const GLASS_SEGMENTS: usize = 30;
 
 /// Профиль в доле радиуса: гауссово сглаживание по стопам
 /// (премультипликация) — C1 без изломов; линейная/Smoothstep дают
@@ -96,32 +97,43 @@ fn orb_mesh(center: Pos2, radius: f32, stops: &[Stop], ring_step: f32, segments:
 }
 
 pub fn paint(painter: &Painter, rect: Rect) {
+    paint_scaled(painter, rect, 1.0, 1.0);
+}
+
+/// Фон с масштабом альф стопов (#2531 S1-ревью, Common 3): экран
+/// входа в эталоне выводит стеклянные орбы без понижающей opacity
+/// доски (45–50%), поэтому login рисует усиленные стопы; остальные
+/// экраны — базовые (масштаб 1).
+pub fn paint_scaled(painter: &Painter, rect: Rect, glass_scale: f32, disc_scale: f32) {
     painter.rect_filled(rect, CornerRadius::ZERO, theme::BG);
     let w = rect.width();
     let h = rect.height();
     for (fx, fy, radius, stops, glass) in orb_specs(w, h) {
+        let scale = if glass { glass_scale } else { disc_scale };
         let center = Pos2::new(rect.left() + w * fx, rect.top() + h * fy);
+        // Усиленные стопы делятся мельче (Low 3 ревью раунда 2):
+        // шаг альфы между кольцами при масштабе больше — ступени
+        // меша («бычий глаз») пропорционально меньше.
+        let sub_div = scale.clamp(1.0, 3.0);
         let (step, segs) = if glass {
-            (GLASS_RING_STEP, GLASS_SEGMENTS)
+            (GLASS_RING_STEP / sub_div, GLASS_SEGMENTS)
         } else {
-            (RING_STEP, SEGMENTS)
+            (RING_STEP / sub_div, SEGMENTS)
         };
+        // Колец-ободков нет (#2531 S1): жёсткие circle_stroke поверх
+        // меша читались концентрическими кольцами на снимках — край
+        // орба даёт сам гауссов профиль стопов, как blur эталона.
+        let stops: Vec<Stop> = stops
+            .iter()
+            .map(|&(f, c)| {
+                // Компоненты — unmultiplied (Color32 хранит premultiplied:
+                // c.r() уже умножен на альфу, повторное умножение гасило орб).
+                let u = c.to_srgba_unmultiplied();
+                let a = ((u[3] as f32 * scale).clamp(0.0, 255.0)) as u8;
+                (f, Color32::from_rgba_unmultiplied(u[0], u[1], u[2], a))
+            })
+            .collect();
         painter.add(orb_mesh(center, radius, &stops, step, segs));
-        if glass {
-            // Стеклянный ободок макета: CSS внутреннее свечение egui
-            // не рисует — приближаем тонким светлым кольцом по краю
-            // диска и второй, внутренней дугой блика.
-            painter.circle_stroke(
-                center,
-                radius * 0.985,
-                egui::Stroke::new(1.5, theme::alpha(theme::TEXT, 30)),
-            );
-            painter.circle_stroke(
-                center,
-                radius * 0.82,
-                egui::Stroke::new(1.0, theme::alpha(theme::TEXT, 10)),
-            );
-        }
     }
 }
 #[cfg(test)]

@@ -17,15 +17,33 @@ struct EnumParamCfg<'a> {
 }
 
 impl App {
-    fn close_button(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        // «Закрыть» — сразу, без вопроса о причине (#2373).
+    fn close_button(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         if crate::widgets::danger_button(ui, "◎  Закрыть", Some("Закрыть")) {
-            self.api.spawn_send(
-                self.tx(),
-                "POST".into(),
-                format!("/api/tasks/{}/close", card.number),
-                serde_json::json!({ "reason": "" }),
-            );
+            // #2587: пустая pre-dev строка (нет Branch, нет PR-ячейки,
+            // пуст результат) молча в Done не закроется — гард #2497
+            // отказывает с рецептом «Close with a reason», а путь без
+            // причины из UI отсутствовал: сначала модалка причины,
+            // потом POST /close с ней. Непустым строкам — сразу (#2373).
+            let empty_row = card.branch.as_deref().is_none_or(|b| b.trim().is_empty())
+                && card.pr.as_deref().is_none_or(|p| p.trim().is_empty())
+                && card.result.trim().is_empty();
+            if empty_row {
+                self.reason_modal = ReasonModal {
+                    attach: Default::default(),
+                    open: true,
+                    action: "close".into(),
+                    number: card.number,
+                    reason: String::new(),
+                    target: String::new(),
+                };
+            } else {
+                self.api.spawn_send(
+                    self.tx(),
+                    "POST".into(),
+                    format!("/api/tasks/{}/close", card.number),
+                    serde_json::json!({ "reason": "" }),
+                );
+            }
         }
     }
 
@@ -74,7 +92,16 @@ impl App {
     /// легальная следующая стадия — кнопка; невозможных кнопок нет.
     /// Из Needs attention — только в стадию-источник и через причину.
     /// Возвращает true — показать «Закрыть» (список владельца).
-    fn status_primary(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
+    /// «Закрыть» виден для этих статусов (список владельца #2373):
+    /// чистый предикат — рендер порядка L2R в card_context_bar.
+    fn show_close(card: &crate::api::TaskCard) -> bool {
+        matches!(
+            card.status.as_str(),
+            "Todo" | "Wait" | "Needs attention" | "Review"
+        )
+    }
+
+    fn status_primary(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         // NA без prev (#2409): одна кнопка — выбор стадии внутри модалки
         // причины (resume-набор остаётся доступен, ряда из девяти
         // статусов в шапке больше нет).
@@ -89,7 +116,7 @@ impl App {
                     target: String::new(),
                 };
             }
-            return true;
+            return;
         }
         let mut first = true;
         for to in transition_targets(card) {
@@ -120,10 +147,6 @@ impl App {
         {
             self.reopen_modal(card);
         }
-        matches!(
-            card.status.as_str(),
-            "Todo" | "Wait" | "Needs attention" | "Review"
-        )
     }
 
     /// Статус в «Параметрах» — только показ пилюлей (#2373): переходы
@@ -134,8 +157,22 @@ impl App {
         card: &crate::api::TaskCard,
         label_id: egui::Id,
     ) -> egui::Rect {
-        // Значение статуса — plain-цветной текст (S7 #2508), не пилюля.
+        // Needs attention — красный тег в рамке эталона (bg-error/10,
+        // border-error/40, #2531 S4); прочие статусы — plain-текст.
         let accent = theme::status_accent(&card.status);
+        if card.status == "Needs attention" {
+            return egui::Frame::new()
+                .fill(theme::alpha(theme::ERROR, 26))
+                .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 102)))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                .inner_margin(egui::Margin::symmetric(8, 2))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(status_label(&card.status)).color(accent))
+                })
+                .response
+                .labelled_by(label_id)
+                .rect;
+        }
         ui.label(RichText::new(status_label(&card.status)).color(accent))
             .labelled_by(label_id)
             .rect
@@ -190,34 +227,27 @@ impl App {
             .map(|(_, l)| *l)
             .unwrap_or(&v)
             .to_string();
-        let color = match cfg.field {
-            "kind" => theme::kind_pill(&v).1.fg,
-            "priority" => theme::priority_pill(&v).1.fg,
-            _ => theme::TEXT,
-        };
-        // Пилюля-селект макета (D1 #2421): компактная ширина, полное
-        // скругление, тонировка цветом поля вместо прямоугольного комбо.
+        // Все четыре селекта — строго нейтральные тёмные эталона
+        // (#2531 S4): рамка #262b30, белый текст, радиус поля 3px.
+        // Акцентная тонировка цветом поля (D1) эталоном не принята.
+        let color = theme::TEXT;
         let resp = ui
             .scope(|ui| {
                 let st = ui.style_mut();
-                // Шаг строк макета ~26px (D1 #2425): глобальная высота
-                // контролов 34pt здесь сужается локально; шеврон
-                // комбобокса красится override-цветом в цвет поля.
                 st.spacing.interact_size.y = 20.0;
                 st.spacing.button_padding = egui::vec2(10.0, 2.0);
                 st.visuals.override_text_color = Some(color);
-                let (bg, border) = (theme::alpha(color, 26), theme::alpha(color, 150));
                 for w in [
                     &mut st.visuals.widgets.inactive,
                     &mut st.visuals.widgets.hovered,
                     &mut st.visuals.widgets.open,
                 ] {
-                    w.bg_fill = bg;
-                    w.weak_bg_fill = bg;
-                    w.bg_stroke = egui::Stroke::new(1.0, border);
-                    w.corner_radius = egui::CornerRadius::same(4);
+                    w.bg_fill = theme::FIELD_BG;
+                    w.weak_bg_fill = theme::FIELD_BG;
+                    w.bg_stroke = egui::Stroke::new(1.0, theme::BORDER);
+                    w.corner_radius = egui::CornerRadius::same(theme::RADIUS_TAG);
                 }
-                egui::ComboBox::from_id_salt(cfg.id)
+                let resp = egui::ComboBox::from_id_salt(cfg.id)
                     .selected_text(RichText::new(selected).color(color))
                     .width(132.0)
                     .show_ui(ui, |ui| {
@@ -225,7 +255,10 @@ impl App {
                             ui.selectable_value(&mut v, (*val).to_string(), *label);
                         }
                     })
-                    .response
+                    .response;
+                // Тонкий шеврон пейтером (общий хелпер комбобоксов).
+                crate::widgets::combo_chevron(ui, resp.rect);
+                resp
             })
             .inner;
         let rect = resp.labelled_by(cfg.label_id).rect;
@@ -261,34 +294,25 @@ impl App {
         ui.add_space(step - used);
     }
 
-    /// Шапка панели параметров: «ПАРАМЕТРЫ» слева, номер задачи справа.
-    fn params_header(ui: &mut egui::Ui, number: i64) {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("ПАРАМЕТРЫ")
-                    .monospace()
-                    .size(12.0)
-                    .color(theme::TEXT_DIM),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("ЗАДАЧА-{number}"))
-                        .monospace()
-                        .size(12.0)
-                        .color(theme::MINT),
-                );
-            });
-        });
+    /// Шапка панели параметров: только «ПАРАМЕТРЫ» — тега
+    /// «ЗАДАЧА-N» справа эталон не имеет (#2531 S4).
+    fn params_header(ui: &mut egui::Ui, _number: i64) {
+        ui.label(
+            RichText::new("ПАРАМЕТРЫ")
+                .monospace()
+                .size(12.0)
+                .color(theme::TEXT_DIM),
+        );
     }
 
-    /// Строка параметров «да/нет» plain-текстом (S7 #2508): «да» —
-    /// mint, «нет» — приглушённо; пилюль в параметрах больше нет.
+    /// Строка параметров «Да/Нет» plain-текстом эталона (#2531 S4):
+    /// «Да» — mint, «Нет» — приглушённо, с заглавной буквы.
     fn param_yes_no(ui: &mut egui::Ui, label: &str, yes: bool) {
         Self::param_row(ui, label, |ui, lab| {
             let (text, color) = if yes {
-                ("да", theme::MINT)
+                ("Да", theme::MINT)
             } else {
-                ("нет", theme::TEXT_DIM)
+                ("Нет", theme::TEXT_DIM)
             };
             ui.label(RichText::new(text).color(color))
                 .labelled_by(lab)
@@ -296,32 +320,32 @@ impl App {
         });
     }
 
-    /// Автомерж: пилюля-переключатель макета (D3 #2421) вместо чекбокса:
-    /// клик переключает значение тем же PATCH.
+    /// Автомерж: обычный текст «Да»/«Нет» эталона (#2531 S4),
+    /// клик переключает значение тем же PATCH (плашка-пилюля
+    /// прежней формы эталоном не принята).
     fn params_automerge(
         &mut self,
         ui: &mut egui::Ui,
         card: &crate::api::TaskCard,
         lab: egui::Id,
     ) -> egui::Rect {
-        let (text, pill) = if card.automerge {
-            ("да", theme::pill(theme::MINT))
+        let (text, color) = if card.automerge {
+            ("Да", theme::MINT)
         } else {
-            ("нет", theme::pill_dim())
+            ("Нет", theme::TEXT_DIM)
         };
-        let btn = egui::Button::new(RichText::new(text).color(pill.fg))
-            .fill(pill.bg)
-            .stroke(egui::Stroke::new(1.0, pill.border))
-            .corner_radius(egui::CornerRadius::same(4));
-        // Высота слота строки Параметров (~26px, D1): кнопка дефолтной
-        // высоты 34 налезала на соседей — тот же локальный стиль, что
-        // у комбо-пилюль (interact 20, padding y=2).
+        // Высота слота строки Параметров (~26px): глобальная высота
+        // контролов 34pt сужается локально, как у комбо-пилюль.
         let resp = ui
             .scope(|ui| {
                 let st = ui.style_mut();
                 st.spacing.interact_size.y = 20.0;
                 st.spacing.button_padding = egui::vec2(10.0, 2.0);
-                ui.add(btn)
+                ui.add(
+                    egui::Button::new(RichText::new(text).color(color))
+                        .fill(egui::Color32::TRANSPARENT)
+                        .stroke(egui::Stroke::NONE),
+                )
             })
             .inner
             .labelled_by(lab);
@@ -343,7 +367,7 @@ impl App {
                         &card.branch.clone().unwrap_or_else(|| "—".into()),
                     ))
                     .monospace()
-                    .color(theme::SKY),
+                    .color(theme::TEXT_DIM),
                 )
                 .rect
             })
@@ -364,8 +388,12 @@ impl App {
                 ui.scope(|ui| {
                     ui.set_max_width(320.0);
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                    ui.hyperlink_to(crate::widgets::soft_breaks(&pr_link_label(pr)), pr.clone())
-                        .rect
+                    ui.hyperlink_to(
+                        egui::RichText::new(crate::widgets::soft_breaks(&pr_link_label(pr)))
+                            .color(theme::MINT),
+                        pr.clone(),
+                    )
+                    .rect
                 })
                 .inner
             }
@@ -375,13 +403,22 @@ impl App {
 
     /// Панель «Параметры» макета (#2370): статус и enum-поля редактируемы
     /// (#2372), пустое показывает дефолт создания; ветка/PR/direct — показ.
-    fn card_params(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> egui::Rect {
+    fn card_params(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        stretch_h: f32,
+    ) -> egui::Rect {
         let resp = egui::Frame::new()
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(4))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
+                // Правая панель тянется по высоте левой колонки
+                // (items-stretch эталона, #2531 S4): min_height минус
+                // поля фрейма (16×2).
+                ui.set_min_height((stretch_h - 32.0).max(0.0));
                 // Шаг строк макета ~26px (D1 #2425): вертикальный
                 // интервал дефолтного стека egui съедал ~17px на строку.
                 ui.spacing_mut().item_spacing.y = 1.0;
@@ -477,6 +514,11 @@ impl App {
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 if !title.is_empty() {
+                    // Заголовок секции эталона (#2531 S4): капс без
+                    // ромбиков, кнопка «Вложение» в шапке справа.
+                    // Клик заявляет целью поле комментария: у живого
+                    // контура нет поля-якоря секции, файл уходит в
+                    // форму комментария и виден в её чипах.
                     let color = if title.eq_ignore_ascii_case("Итог") {
                         theme::MINT
                     } else if title.eq_ignore_ascii_case("Постановка") {
@@ -485,13 +527,40 @@ impl App {
                         theme::TEXT_DIM
                     };
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("◈").monospace().color(color));
                         ui.label(
-                            RichText::new(title.to_lowercase())
+                            RichText::new(title.to_uppercase())
                                 .monospace()
                                 .size(12.0)
                                 .color(color),
                         );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // Скрепка у «Вложение» эталона (#2551 S4):
+                            // иконка рисуется поверх кнопки слева от текста.
+                            let btn = egui::Button::new(
+                                RichText::new("   Вложение")
+                                    .size(12.0)
+                                    .color(theme::TEXT_DIM),
+                            )
+                            .fill(egui::Color32::TRANSPARENT)
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(3));
+                            let btn_resp = ui.add(btn).accessible_name("Вложение");
+                            crate::icons::clip_icon_at(
+                                ui.painter(),
+                                egui::Rect::from_min_size(
+                                    btn_resp.rect.min,
+                                    egui::vec2(14.0, 14.0),
+                                )
+                                .translate(egui::vec2(5.0, 5.0)),
+                                14.0,
+                                theme::TEXT_DIM,
+                            );
+                            if btn_resp.clicked() {
+                                self.attach_focus = Some(crate::attach::AttachTarget::Comment);
+                                #[cfg(target_arch = "wasm32")]
+                                crate::web_transport::open_file_picker(self.tx());
+                            }
+                        });
                     });
                     ui.separator();
                 }
@@ -521,17 +590,20 @@ impl App {
         rect
     }
 
-    /// Контекстный топбар карточки (S7 #2508): «← Доска» | `#N` |
-    /// вкладки каналов со счётчиками; действия по статусу справа.
-    /// true — нажат возврат на доску. Широкая ширина — одна строка;
-    /// узкая — возврат и действия первой строкой, вкладки второй
-    /// (вложенные horizontal-группы в скролле страницу не врапят).
+    /// Контекстный топбар карточки (S7 #2508): «← Доска» | `#N`;
+    /// действия по статусу справа. true — нажат возврат на доску.
+    /// Табы каналов здесь НЕ рисуем (#2528): фильтр комментариев живёт
+    /// только в секции комментариев (comments_tabs) — дубль из топбара
+    /// удалён по слову владельца.
     fn card_context_bar(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
+        // Шапка карточки (#2531 S4): ← Доска | #N слева; действия
+        // справа в ПОРЯДКЕ ЭТАЛОНА слева направо: ▶ primary-стадия |
+        // ⊘ Закрыть | Удалить. В RTL-потоке добавляем от правого края
+        // наоборот (удалить первым) — прежний порядок был инверсией.
+        // Вкладки каналов остаются в секции комментариев: дубль в
+        // топбаре удалён словом владельца #2528 (новей эталона —
+        // поименованное отклонение матрицы S0).
         let mut back = false;
-        let mut channels: Vec<&str> = vec!["user", "design", "dev", "test", "analys"];
-        if card.comments.iter().any(|c| c.channel_name() == "system") {
-            channels.push("system");
-        }
         let mut back_btn = |ui: &mut egui::Ui, this: &mut Self| {
             if crate::widgets::text_button_named(
                 ui,
@@ -545,69 +617,45 @@ impl App {
             ui.label(
                 RichText::new(format!("#{}", card.number))
                     .strong()
-                    .color(theme::TEXT),
+                    .color(theme::MINT),
             );
         };
-        let tabs = |ui: &mut egui::Ui, this: &mut Self| {
-            for ch in &channels {
-                let n = card
-                    .comments
-                    .iter()
-                    .filter(|c| c.channel_name() == *ch)
-                    .count();
-                let active = this.comment_filter == *ch;
-                let label = crate::comments::tab_label(ch);
-                let btn =
-                    egui::Button::new(RichText::new(format!("{label} {n}")).color(if active {
-                        theme::TEXT
-                    } else {
-                        theme::TEXT_DIM
-                    }))
-                    .fill(if active {
-                        theme::SURFACE_HIGHEST
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    })
-                    .stroke(egui::Stroke::NONE)
-                    .corner_radius(egui::CornerRadius::same(4));
-                // Доступное имя с префиксом: подписи каналов совпадают
-                // с подписями статусных кнопок («Тестирование») —
-                // дереву доступности нужны разные имена.
-                let resp = ui.add(btn).accessible_name(format!("Канал «{label}»"));
-                if resp.clicked() {
-                    // Повторный клик по активной вкладке — сброс в «все» (#2524).
-                    this.comment_filter = if active {
-                        String::new()
-                    } else {
-                        ch.to_string()
-                    };
-                }
-            }
-        };
-        let actions = |ui: &mut egui::Ui, this: &mut Self| {
-            let show_close = this.status_primary(ui, card);
-            if show_close {
-                this.close_button(ui, card);
-            }
-            this.header_delete(ui, card);
-        };
-        if ui.available_width() >= 1150.0 {
+        let avail = ui.available_width();
+        // Однорядная шапка — только где ряд действий влезает (≥700):
+        // на 461 прежний порог распирал страницу за вьюпорт (S4).
+        if avail >= 700.0 {
             ui.horizontal(|ui| {
                 back_btn(ui, self);
-                ui.separator();
-                tabs(ui, self);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    actions(ui, self);
+                    self.header_delete(ui, card);
+                    if Self::show_close(card) {
+                        ui.add_space(6.0);
+                        self.close_button(ui, card);
+                    }
+                    ui.add_space(6.0);
+                    // Переходы — LTR-группой: первичная первой слева
+                    // (в чистом RTL ряд переходов шёл наоборот, S4).
+                    ui.horizontal(|ui| {
+                        self.status_primary(ui, card);
+                    });
                 });
             });
         } else {
-            ui.horizontal_wrapped(|ui| {
+            // Мобильная (#2531 S4, эталон task_mobile_actions_wrap):
+            // Закрыть/Удалить справа в первой строке, primary — второй.
+            ui.horizontal(|ui| {
                 back_btn(ui, self);
-                actions(ui, self);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.header_delete(ui, card);
+                    if Self::show_close(card) {
+                        ui.add_space(6.0);
+                        self.close_button(ui, card);
+                    }
+                });
             });
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                tabs(ui, self);
+                self.status_primary(ui, card);
             });
         }
         ui.separator();
@@ -628,11 +676,20 @@ impl App {
                 return;
             }
             ui.add_space(10.0);
+            // Мобильный кегль 22: сегмент заголовка SemiBold 26px
+            // не влезал в 380px вьюпорт (#2531 S3, пин контура).
+            let title_size = if ui.available_width() < 620.0 {
+                22.0
+            } else {
+                26.0
+            };
             crate::widgets::wrap_label(
                 ui,
-                RichText::new(crate::widgets::soft_breaks(&card.title))
-                    .size(26.0)
-                    .strong(),
+                theme::heading(
+                    &crate::widgets::soft_breaks(&card.title),
+                    title_size,
+                    theme::TEXT,
+                ),
             );
             ui.add_space(14.0);
             let result_md = if card.result.trim().is_empty() {
@@ -650,26 +707,27 @@ impl App {
                 // horizontal_top ширину не держит (textarea формы
                 // с desired_width INF распирает колонку за страницу).
                 ui.horizontal_top(|ui| {
-                    ui.allocate_ui_with_layout(
+                    let left_resp = ui.allocate_ui_with_layout(
                         egui::vec2(total * 0.65 - 8.0, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             self.card_comments(ui, &card);
                         },
                     );
+                    let left_h = left_resp.response.rect.height();
                     ui.add_space(16.0);
                     ui.allocate_ui_with_layout(
                         egui::vec2(total * 0.35 - 8.0, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            self.card_params(ui, &card);
+                            self.card_params(ui, &card, left_h);
                         },
                     );
                 });
             } else {
                 self.card_comments(ui, &card);
                 ui.add_space(12.0);
-                self.card_params(ui, &card);
+                self.card_params(ui, &card, 0.0);
             }
             ui.add_space(12.0);
             self.section_panel(ui, &card, "Итог", &result_md);
@@ -700,9 +758,10 @@ const STATUS_PAIRS: [(uwuwu_domain::Status, &str); 15] = [
     (uwuwu_domain::Status::Deleted, "Deleted"),
 ];
 
-/// Человекочитаемая подпись ссылки PR (#2443): «PR #2371 · owner/repo»
-/// из URL вида host/owner/repo/pull(s)/N; что не разобралось — URL
-/// целиком (разрыв по мягким точкам — у вызывающего).
+/// Подпись ссылки PR эталона (#2531 S4): «uwuwu-agent#567» из URL
+/// вида host/owner/repo/pull(s)/N; что не разобралось — URL
+/// целиком (разрыв по мягким точкам — у вызывающего). Прежний
+/// формат #2443 «PR #N · owner/repo» эталоном не принят.
 pub(crate) fn pr_link_label(url: &str) -> String {
     let path = url
         .split_once("://")
@@ -714,7 +773,7 @@ pub(crate) fn pr_link_label(url: &str) -> String {
         if (*seg == "pull" || *seg == "pulls") && i >= 2 {
             if let Some(num) = segs.get(i + 1) {
                 if num.chars().all(|c| c.is_ascii_digit()) && !num.is_empty() {
-                    return format!("PR #{num} · {}/{}", segs[i - 2], segs[i - 1]);
+                    return format!("{}#{num}", segs[i - 1]);
                 }
             }
         }
@@ -824,17 +883,17 @@ mod tests {
     fn pr_link_label_shortens_pull_url() {
         assert_eq!(
             pr_link_label("https://github.com/yurvon-screamo/uwuwu-agent/pull/2371"),
-            "PR #2371 · yurvon-screamo/uwuwu-agent"
+            "uwuwu-agent#2371"
         );
         assert_eq!(
             pr_link_label("https://git.example.com/owner/repo/pulls/42"),
-            "PR #42 · owner/repo"
+            "repo#42"
         );
         // Не PR-URL — без изменений; относительный путь тоже разбирается.
         assert_eq!(
             pr_link_label("https://example.com/some/page"),
             "https://example.com/some/page"
         );
-        assert_eq!(pr_link_label("owner/repo/pull/7"), "PR #7 · owner/repo");
+        assert_eq!(pr_link_label("owner/repo/pull/7"), "repo#7");
     }
 }

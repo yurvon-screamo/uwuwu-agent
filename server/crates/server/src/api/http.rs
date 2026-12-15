@@ -45,6 +45,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(super::ui_attachments::serve_attachment),
         )
         .route("/wiki/{*slug}", get(wiki_artifact))
+        .merge(super::public_docs::router())
         .merge(super::ui::router(state.clone()))
         .merge(super::web_ui::router(state.clone()))
         .merge(super::login::router(state.clone()))

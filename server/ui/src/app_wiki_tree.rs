@@ -98,13 +98,15 @@ impl App {
             }
             crate::icons::folder_icon(ui, 16.0);
             widgets::wrap_label(ui, RichText::new(&node.name).color(theme::TEXT));
-            if widgets::text_button_named(
-                ui,
-                RichText::new("+").color(theme::MINT),
-                &format!("Новый документ в папке {}", node.name),
-            ) {
-                out.new_in = Some(node.path.clone());
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::text_button_named(
+                    ui,
+                    RichText::new("+").color(theme::MINT),
+                    &format!("Новый документ в папке {}", node.name),
+                ) {
+                    out.new_in = Some(node.path.clone());
+                }
+            });
         });
     }
 
@@ -118,44 +120,73 @@ impl App {
     ) {
         let slug = node.slug.as_deref().expect("file node");
         let is_active = render.active == Some(slug) || render.draft == Some(slug);
-        ui.horizontal(|ui| {
-            ui.add_space(depth as f32 * 14.0);
-            // Активный файл — левая мятная полоса 2px (S9 #2508).
-            if is_active {
-                let (bar, _) = ui.allocate_exact_size(egui::vec2(2.0, 16.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(bar, egui::CornerRadius::ZERO, theme::MINT);
-                ui.add_space(4.0);
-            }
-            crate::icons::file_icon(ui, 15.0);
-            let label = RichText::new(&node.name).color(if is_active {
-                theme::TEXT
-            } else {
-                theme::TEXT_DIM
+        // Фон активной строки — тонировка bg-primary/10 эталона
+        // (#2531 S7); полоса рисуется по левому краю ПАНЕЛИ после
+        // замера строки (rect отклика фрейма).
+        let fill = if is_active {
+            theme::alpha(theme::MINT, 26)
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        let frame = egui::Frame::new()
+            .fill(fill)
+            .corner_radius(egui::CornerRadius::same(3))
+            // Высота активной плашки от края до края эталона (#2551 S7).
+            .inner_margin(egui::Margin::symmetric(6, 4))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.add_space(depth as f32 * 14.0);
+                    crate::icons::file_icon(ui, 15.0);
+                    let label = RichText::new(&node.name).color(if is_active {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_DIM
+                    });
+                    // #2525: врап законопротивно Button — иначе длинные заголовки
+                    // задают естественную ширину скролла и распирают сайдбар.
+                    let resp = ui.add(
+                        egui::Label::new(label)
+                            .wrap_mode(egui::TextWrapMode::Wrap)
+                            .sense(egui::Sense::click()),
+                    );
+                    let clicked = resp.clicked();
+                    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if clicked && !is_active {
+                        out.opened = Some(slug.to_string());
+                    }
+                });
             });
-            // #2525: врап законопротивно Button — иначе длинные заголовки
-            // задают естественную ширину скролла и распирают сайдбар.
-            let resp = ui.add(
-                egui::Label::new(label)
-                    .wrap_mode(egui::TextWrapMode::Wrap)
-                    .sense(egui::Sense::click()),
+        if is_active {
+            // Светящаяся мятная полоса по левому краю строки.
+            let r = frame.response.rect;
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(r.min, egui::vec2(5.0, r.height())),
+                egui::CornerRadius::same(2),
+                theme::alpha(theme::MINT, 70),
             );
-            let clicked = resp.clicked();
-            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if clicked && !is_active {
-                out.opened = Some(slug.to_string());
-            }
-        });
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(r.min, egui::vec2(2.0, r.height())),
+                egui::CornerRadius::ZERO,
+                theme::MINT,
+            );
+        }
         // Подстроки вложений открытого документа — под его строкой
-        // (тело известно только для загруженного документа).
+        // (тело известно только для загруженного документа): цветные
+        // иконки типов вместо серых точек (#2531 S7).
         if render.active == Some(slug) {
             if let Some(body) = render.active_body {
                 for att in crate::wiki_links::derived_attachments(body) {
                     ui.horizontal(|ui| {
-                        ui.add_space((depth as f32 + 1.0) * 14.0);
+                        ui.add_space((depth as f32 + 1.0) * 14.0 + 4.0);
+                        if att.image {
+                            crate::icons::image_icon(ui, 13.0, theme::MINT);
+                        } else {
+                            crate::icons::clip_icon(ui, 13.0, theme::SKY);
+                        }
                         widgets::wrap_label(
                             ui,
-                            RichText::new(format!("· {}", att.name))
+                            RichText::new(att.name.clone())
                                 .size(12.0)
                                 .color(theme::TEXT_DIM),
                         );

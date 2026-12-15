@@ -88,6 +88,8 @@ fn probe_failing_usecase_class(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board)
 }
@@ -170,6 +172,8 @@ fn switchable_probe_usecase(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, probe)
 }
@@ -424,6 +428,8 @@ async fn automerge_merge_race_already_merged_no_bounce() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.automerge_bounced, 0, "гонка мержа — не bounce (#2440)");
@@ -462,6 +468,8 @@ fn usecase_with_prs(number: u64, prs: Arc<dyn PrGateway>) -> (TickUseCase, Arc<F
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board)
 }
@@ -945,6 +953,8 @@ async fn automerge_probe_transient_no_bounce_one_comment_next_row_processed() {
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
 
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();

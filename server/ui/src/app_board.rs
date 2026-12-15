@@ -59,6 +59,10 @@ struct ColumnCfg<'a> {
     /// Шапка несёт переключатель этапов (S5 #2508): группа «В работе»
     /// в обычном виде, первая подколонка — в детальном.
     work_toggle: bool,
+    /// Ширина колонки ДО рамки колонки, замеренная вызывающим
+    /// (#2551-ревью раунд 3): карточка обязана влезать в колонку
+    /// целиком, замер внутри скролла врал на второй колонке стека.
+    card_col_w: f32,
 }
 
 /// Позиция колонки с переключателем этапов в данных доски.
@@ -68,11 +72,6 @@ fn work_toggle_at(columns_data: &[(String, Vec<TaskRow>)], ci: usize, detail: bo
     } else {
         columns_data[ci].0 == "В работе"
     }
-}
-
-fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
-    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    egui::Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }
 
 /// Колонки доски (#2368): обычный вид — шесть групп; детальный вид
@@ -152,21 +151,27 @@ impl App {
     }
 
     /// Карточка строки доски: рамка + мета; возвращает клик.
-    fn board_card(ui: &mut egui::Ui, t: &TaskRow) -> bool {
-        // Ширина карточки = ширина колонки/стека минус рамка и поля (#2368):
-        // без явного ограничения Frame растягивается по самому длинному
-        // слову заголовка и уезжает за край на узком экране.
-        let max_w = (ui.available_width() - 24.0).max(40.0);
+    /// `col_w` — ширина колонки, замеренная вызывающим ДО скролла:
+    /// внутри ScrollArea available_width ненадёжен (карточка
+    /// «Требует внимания» уезжала за край сетки на 700px, #2551 S3).
+    fn board_card(ui: &mut egui::Ui, t: &TaskRow, in_detail: bool, col_w: f32) -> bool {
+        // Ширина карточки = ширина колонки минус рамка, поля и
+        // жёлоб между колонками (#2551 S3): прежде рамка карточки
+        // «Требует внимания» на 700px уходила за правый край сетки
+        // и налезала на соседнюю колонку. Без явного ограничения
+        // Frame также растягивается по самому длинному слову (#2368).
+        let max_w = (col_w - 40.0).max(40.0);
         let mut num_clicked = false;
         // Карточка макета (#2370): полупрозрачная поверхность поверх
         // атмосферы; в «Требует внимания» — красноватые тон и рамка.
         let danger = t.status == "Needs attention";
         let (fill, stroke_c) = if danger {
             (
-                // Оттенок колонки внимания — к эталонному (28,30,35):
-                // краснит рамкой, а не заливкой (A4 #2425).
-                egui::Color32::from_rgba_unmultiplied(34, 28, 30, 195),
-                theme::alpha(theme::ERROR, 170),
+                // Карточка «Требует внимания» эталона (#2531 S3):
+                // рамка border-error/40 + лёгкая красная тонировка
+                // фона вместо сплошной красной заливки/рамки.
+                theme::alpha(theme::ERROR, 24),
+                theme::alpha(theme::ERROR, 102),
             )
         } else {
             (theme::alpha(theme::SURFACE, 195), theme::BORDER)
@@ -179,6 +184,10 @@ impl App {
                 // Frame по умолчанию top_down_justified: Label наследует
                 // justify=true и растягивает строки на всю ширину (#2368).
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    // Вертикальный ритм карточки эталона: интервал стека
+                    // egui (~8) раздувал строки меты; отступы ниже —
+                    // явными add_space по местам (#2551-ревью High).
+                    ui.style_mut().spacing.item_spacing.y = 0.0;
                     ui.set_width(max_w);
                     // Явный Wrap (#2368): в вертикальном стеке Frame иначе не
                     // ограничивает ширину лейбла и заголовок уезжает за край.
@@ -226,6 +235,7 @@ impl App {
                                 },
                             );
                         });
+                        ui.add_space(5.0);
                         // wrap_label + soft_breaks (#2397-overflow): длинные токены
                         // заголовка рвутся внутри карточки, не за её край.
                         crate::widgets::wrap_label(
@@ -233,19 +243,20 @@ impl App {
                             RichText::new(crate::widgets::soft_breaks(&t.title)),
                         );
                     }
-                    // Строка этапа синим под заголовком (S5 #2508).
-                    let stage = t
-                        .stage_slot
-                        .as_deref()
-                        .map(stage_label)
-                        .or_else(|| stage_slot_of(&t.status).map(stage_label));
-                    if let Some(stage) = stage {
-                        ui.label(RichText::new(stage).small().color(theme::SKY));
-                    }
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.add_space(4.0);
-                    // Нижняя таблица свойств (S5 #2508): без пилюль.
+                    // Строка этапа синим под заголовком — только в
+                    // свёрнутой колонке (#2531 S3): в detail заголовок
+                    // подколонки и есть стадия, дубль убран.
+                    let stage = if in_detail {
+                        None
+                    } else {
+                        t.stage_slot
+                            .as_deref()
+                            .map(stage_label)
+                            .or_else(|| stage_slot_of(&t.status).map(stage_label))
+                    };
+                    // Мета-блок плотным ритмом эталона (#2551-ревью High):
+                    // шаг строк Приоритет/Сложность — высота строки
+                    // ~11px текста без межстрочного интервала стека.
                     let prio_raw = if t.priority.is_empty() {
                         "medium"
                     } else {
@@ -258,59 +269,62 @@ impl App {
                         &t.complexity
                     };
                     let (clabel, _) = theme::complexity_pill(cx_raw);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Приоритет:").small().color(theme::TEXT_DIM));
-                        ui.label(RichText::new("•").small().color(ppill.fg));
-                        ui.label(
-                            RichText::new(lower_first(plabel))
-                                .small()
-                                .color(theme::TEXT),
+                    if let Some(stage) = stage {
+                        ui.add_space(3.0);
+                        ui.label(RichText::new(stage).size(11.0).color(theme::SKY));
+                        ui.add_space(3.0);
+                    } else {
+                        ui.add_space(5.0);
+                    }
+                    // Мета-строки аллокациями точной высоты эталона
+                    // (#2551-ревью High): шаг 15px без интервалов стека.
+                    let meta_row = |ui: &mut egui::Ui,
+                                    label: &str,
+                                    value: &str,
+                                    dot: Option<egui::Color32>| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(max_w, 15.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.label(RichText::new(label).size(11.0).color(theme::TEXT_DIM));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(value).size(11.0).color(theme::TEXT),
+                                        );
+                                        if let Some(c) = dot {
+                                            let (dot_rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(10.0, 13.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(dot_rect.center(), 3.0, c);
+                                        }
+                                    },
+                                );
+                            },
                         );
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Сложность:").small().color(theme::TEXT_DIM));
-                        ui.label(
-                            RichText::new(lower_first(clabel))
-                                .small()
-                                .color(theme::TEXT),
-                        );
-                    });
+                    };
+                    meta_row(ui, "Приоритет", &lower_first(plabel), Some(ppill.fg));
+                    meta_row(ui, "Сложность", &lower_first(clabel), None);
                 });
             })
             .response;
-        // Hover-подсветка карточки с анимацией (#2368): рамка плавно
-        // уходит в мятную, карточка чуть светлеет; курсор — рука.
+        // Hover-подсветка карточки: осветление + общий cyber-ореол
+        // макета (#2531 S1-ревью: единый хелпер для всех списков).
         let hover_t = ui
             .ctx()
             .animate_bool_with_time(resp.id, resp.hovered(), 0.15);
         if hover_t > 0.01 {
-            let stroke = egui::Stroke::new(1.0, lerp_color(theme::BORDER, theme::MINT, hover_t));
             ui.painter().rect(
                 resp.rect,
                 egui::CornerRadius::same(4),
                 egui::Color32::from_rgba_unmultiplied(30, 35, 39, (28.0 * hover_t) as u8),
-                stroke,
+                egui::Stroke::NONE,
                 egui::StrokeKind::Inside,
             );
-            // Кинетическая рельса макета (DESIGN.md): вертикальный
-            // градиент mint→sky у левого края при наведении.
-            let r = resp.rect;
-            let seg = 10;
-            for i in 0..seg {
-                let y0 = r.top() + r.height() * i as f32 / seg as f32;
-                let y1 = r.top() + r.height() * (i + 1) as f32 / seg as f32;
-                let c = lerp_color(theme::MINT, theme::SKY, i as f32 / (seg - 1) as f32);
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_max(
-                        egui::pos2(r.left() + 1.0, y0),
-                        egui::pos2(r.left() + 4.0, y1),
-                    ),
-                    // Hover-рельса карточки: полоса 3px, радиус не применим.
-                    egui::CornerRadius::ZERO,
-                    theme::alpha(c, (220.0 * hover_t) as u8),
-                );
-            }
         }
+        crate::widgets::cyber_hover(ui, resp.rect, resp.id, resp.hovered());
         let frame_clicked = resp.clicked();
         resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         num_clicked || frame_clicked
@@ -320,85 +334,101 @@ impl App {
     /// справа; на «В работе» (а в детальном виде — на первой её
     /// подколонке) переключатель этапов вместо счётчика/рядом.
     /// Возвращает true по клику переключателя.
-    fn column_header(
-        col: &mut egui::Ui,
-        name: &str,
-        count: usize,
-        detail: bool,
-        work_toggle: bool,
-    ) -> bool {
+    fn column_header(col: &mut egui::Ui, cfg: &ColumnCfg, count: usize) -> bool {
+        let name = cfg.name;
+        let detail = cfg.detail;
+        let work_toggle = cfg.work_toggle;
+        // Ширина внутри маржи фрейма колонки — от явной ширины конфига.
+        let content_w = (cfg.card_col_w - 20.0).max(60.0);
+        // Шапка колонки (#2531 S3): имя + бейдж «N ⇕»/«Свернуть ×»
+        // инлайн, счётчик plain справа (Grid — урок #2443: scope в
+        // horizontal растягивал счётчик на весь рост колонки).
+        // Красная точка опасности — 6px кружком пейтером; заголовок
+        // опасности не режется многоточием: кегль по замеру ширины
+        // ячейки (принятая дельта узкой колонки — см. тело #2551).
         let danger = name == "Требует внимания";
-        let title = if danger {
-            format!("● {name}")
-        } else {
-            name.to_string()
-        };
-        // Резерв справа: plain-счётчик, а с переключателем — его подпись.
-        let right_w = if work_toggle && !detail {
-            44.0
-        } else if work_toggle {
-            86.0
-        } else {
-            10.0 + 8.0 * count.to_string().len() as f32
-        };
-        let title_w = (col.available_width() - right_w - 8.0).max(60.0);
         let mut toggled = false;
-        // Grid, а не horizontal со scope (#2443, доказано снимком
-        // board-detail): scope с set_max_width внутри horizontal_top
-        // растягивал счётчик на весь рост колонки. Ячейка Grid
-        // с set_width враппит заголовок честно.
+        // Ширина ячейки заголовка явная (урок #2443): считается ДО
+        // Grid (внутри ячейки Grid уже урезал колонку по слову).
+        // Резерв под счётчик: длинному заголовку опасности оставляем
+        // больше ширины (пин одной строки #2531 на 1200px), прочие
+        // колонки не расширяем — иначе детальный скролл уводил
+        // карточки из кликабельной зоны (#2551-ревью).
+        let reserve = if name == "Требует внимания" {
+            20.0
+        } else {
+            34.0
+        };
+        let title_w = (content_w - reserve).max(60.0);
         egui::Grid::new(("column_header", name))
             .num_columns(2)
             .spacing([8.0, 0.0])
             .show(col, |col| {
                 col.scope(|col| {
                     col.set_width(title_w);
-                    let resp = col.add(
-                        egui::Label::new(RichText::new(title).strong().color(if danger {
-                            theme::ERROR
-                        } else {
-                            theme::TEXT
-                        }))
-                        .wrap_mode(egui::TextWrapMode::Wrap),
-                    );
-                    if danger {
-                        resp.on_hover_text(name);
-                    }
-                });
-                col.horizontal(|col| {
-                    if work_toggle {
-                        // Счётчик plain-текстом перед переключателем.
-                        col.label(RichText::new(count.to_string()).color(if danger {
-                            theme::ERROR
-                        } else {
-                            theme::TEXT_DIM
-                        }));
-                        let (label, accessible) = if detail {
-                            ("Свернуть", "Свернуть этапы")
-                        } else {
-                            ("↕", "Развернуть этапы")
+                    col.horizontal(|col| {
+                        if danger {
+                            let (rect, _) = col
+                                .allocate_exact_size(egui::vec2(6.0, 14.0), egui::Sense::hover());
+                            col.painter()
+                                .circle_filled(rect.center(), 3.0, theme::ERROR);
+                        }
+                        let title_color = if danger { theme::ERROR } else { theme::TEXT };
+                        // Кегль заголовка по замеру ширины (#2551-ревью Low):
+                        // 14px где влезает в ячейку, уже — пропорционально
+                        // уже только на узкой колонке; обрезки/переноса нет.
+                        let title_size = {
+                            let avail = title_w
+                                - if danger { 14.0 } else { 0.0 }
+                                - if work_toggle { 76.0 } else { 0.0 };
+                            let w14 = col.ctx().fonts_mut(|f| {
+                                f.layout_no_wrap(
+                                    name.to_string(),
+                                    egui::FontId::new(
+                                        14.0,
+                                        egui::FontFamily::Name(theme::HEADING_FAMILY.into()),
+                                    ),
+                                    egui::Color32::WHITE,
+                                )
+                                .size()
+                                .x
+                            });
+                            if w14 > avail && w14 > 0.0 {
+                                (14.0 * avail / w14).max(10.0)
+                            } else {
+                                14.0
+                            }
                         };
-                        // Развёрнутое состояние — шеврон пейтером перед
-                        // текстом (L4 раунда 2): глиф ⤡ в шрифте — тофу.
-                        if detail {
-                            crate::icons::chevron_icon(col, 14.0, true);
+                        col.add(
+                            egui::Label::new(theme::heading(name, title_size, title_color))
+                                .wrap_mode(egui::TextWrapMode::Wrap),
+                        );
+                        if work_toggle {
+                            let (label, accessible) = if detail {
+                                ("Свернуть ×".to_string(), "Свернуть этапы")
+                            } else {
+                                (format!("{count} ⇕"), "Развернуть этапы")
+                            };
+                            let btn = egui::Button::new(
+                                RichText::new(label)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(theme::TEXT_DIM),
+                            )
+                            .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(3));
+                            if col.add(btn).accessible_name(accessible).clicked() {
+                                toggled = true;
+                            }
                         }
-                        let btn =
-                            egui::Button::new(RichText::new(label).color(theme::MINT).small())
-                                .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                                .corner_radius(egui::CornerRadius::same(4));
-                        if col.add(btn).accessible_name(accessible).clicked() {
-                            toggled = true;
-                        }
-                    } else {
-                        col.label(RichText::new(count.to_string()).color(if danger {
-                            theme::ERROR
-                        } else {
-                            theme::TEXT_DIM
-                        }));
-                    }
+                    });
                 });
+                col.label(RichText::new(count.to_string()).color(if danger {
+                    theme::ERROR
+                } else {
+                    theme::TEXT_DIM
+                }));
                 col.end_row();
             });
         toggled
@@ -408,23 +438,21 @@ impl App {
     /// линией (красная у «Требует внимания»), карточки скроллом ниже.
     fn column_frame(ui: &mut egui::Ui, cfg: ColumnCfg, rows: &[TaskRow]) -> (Option<i64>, bool) {
         let ColumnCfg {
-            name,
-            salt,
-            detail,
-            fill_height,
-            work_toggle,
-        } = cfg;
+            name, card_col_w, ..
+        } = &cfg;
+        let name = *name;
+        let card_col_w = *card_col_w;
         let danger = name == "Требует внимания";
         let mut clicked: Option<i64> = None;
         let mut toggled = false;
         egui::Frame::new()
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
-                toggled = Self::column_header(ui, name, rows.len(), detail, work_toggle);
+                toggled = Self::column_header(ui, &cfg, rows.len());
                 ui.add_space(6.0);
                 // Нижняя линия шапки во всю ширину колонки.
                 let (line_rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 1.0),
+                    egui::vec2((card_col_w - 20.0).max(60.0), 1.0),
                     egui::Sense::hover(),
                 );
                 ui.painter().line_segment(
@@ -442,48 +470,58 @@ impl App {
                     ),
                 );
                 ui.add_space(8.0);
-                clicked = Self::column_cards(ui, salt, rows, fill_height);
+                clicked = Self::column_cards(ui, &cfg, rows);
             });
         (clicked, toggled)
     }
 
     /// Скролл карточек колонки; пустая колонка — без лейбла (C3 #2421,
     /// эталон пустые колонки оставляет чистыми).
-    fn column_cards(
-        ui: &mut egui::Ui,
-        salt: String,
-        rows: &[TaskRow],
-        fill_height: bool,
-    ) -> Option<i64> {
+    fn column_cards(ui: &mut egui::Ui, cfg: &ColumnCfg, rows: &[TaskRow]) -> Option<i64> {
+        let salt = cfg.salt.clone();
+        let fill_height = cfg.fill_height;
+        let in_detail = cfg.detail;
+        let card_col_w = cfg.card_col_w;
         let mut clicked: Option<i64> = None;
-        ScrollArea::vertical()
-            .id_salt(salt)
-            // Мобильный стек: колонка по контенту, не на весь вьюпорт.
-            .auto_shrink([!fill_height, !fill_height])
-            .show(ui, |ui| {
-                if rows.is_empty() && fill_height {
-                    // Пустая высокая колонка (#2443): приглушённая метка
-                    // вверху, чтобы туннель не читался как сломанный рендер.
-                    ui.add_space(10.0);
-                    ui.label(
-                        RichText::new("Пусто")
-                            .small()
-                            .color(theme::alpha(theme::TEXT_DIM, 160)),
-                    );
-                }
-                if rows.is_empty() && !fill_height {
-                    // Пустая колонка мобильного стека — компактный отступ
-                    // вместо лейбла по центру (C3 #2421: эталон пустые
-                    // колонки оставляет чистыми).
-                    ui.add_space(16.0);
-                }
-                for t in rows {
-                    if Self::board_card(ui, t) {
-                        clicked = Some(t.number);
+        // Ширина от вызывающего (причина в board_card, #2551 S3):
+        // внутри скролла available_width второй колонки стека врёт.
+        let col_w = (card_col_w - 20.0).max(60.0);
+        // Вертикальные скроллы колонок — тем же тонким тёмным стилем
+        // макета (foreground_color=false, см. board_detail_scroll).
+        ui.scope(|ui| {
+            let st = ui.style_mut();
+            st.spacing.scroll.bar_width = 6.0;
+            st.spacing.scroll.foreground_color = false;
+            ScrollArea::vertical()
+                .id_salt(salt)
+                // Мобильный стек: колонка по контенту, не на весь вьюпорт.
+                .auto_shrink([!fill_height, !fill_height])
+                .show(ui, |ui| {
+                    ui.set_width(col_w);
+                    if rows.is_empty() && fill_height {
+                        // Пустая высокая колонка (#2443): приглушённая метка
+                        // вверху, чтобы туннель не читался как сломанный рендер.
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new("пусто")
+                                .small()
+                                .color(theme::alpha(theme::TEXT_DIM, 160)),
+                        );
                     }
-                    ui.add_space(8.0);
-                }
-            });
+                    if rows.is_empty() && !fill_height {
+                        // Пустая колонка мобильного стека — компактный отступ
+                        // вместо лейбла по центру (C3 #2421: эталон пустые
+                        // колонки оставляет чистыми).
+                        ui.add_space(16.0);
+                    }
+                    for t in rows {
+                        if Self::board_card(ui, t, in_detail, col_w) {
+                            clicked = Some(t.number);
+                        }
+                        ui.add_space(8.0);
+                    }
+                });
+        });
         clicked
     }
 
@@ -505,7 +543,13 @@ impl App {
         ui.scope(|ui| {
             let st = ui.style_mut();
             st.spacing.scroll.floating = false;
-            st.spacing.scroll.bar_width = 10.0;
+            // Скроллбар макета (#2531 S1): 6px, тёмная ручка по токену.
+            // foreground_color=false: иначе egui красит ручку светлым
+            // fg_stroke пресета floating() — белая полоса аудита (S1-ревью).
+            st.spacing.scroll.foreground_color = false;
+            st.spacing.scroll.bar_width = 6.0;
+            st.visuals.widgets.inactive.bg_fill = theme::SURFACE_HIGHEST;
+            st.visuals.widgets.hovered.bg_fill = theme::SURFACE_HIGHEST;
             ScrollArea::horizontal()
                 .id_salt("board-detail-h")
                 .scroll_bar_visibility(
@@ -515,9 +559,19 @@ impl App {
                 .show(ui, |ui| {
                     ui.horizontal_top(|ui| {
                         for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                            // Первая подколонка детали шире (#2531 S3):
+                            // заголовок + бейдж «Свернуть ×» в одну строку;
+                            // прочие колонки 205 — «Разработка» в кадре.
+                            let col_w = if detail && name == stage_label("design") {
+                                252.0
+                            } else if detail {
+                                180.0
+                            } else {
+                                min_col_w
+                            };
                             let (c, t) = ui
                                 .allocate_ui_with_layout(
-                                    egui::vec2(min_col_w, ui.available_height()),
+                                    egui::vec2(col_w, ui.available_height()),
                                     egui::Layout::top_down(egui::Align::Min),
                                     |ui| {
                                         Self::column_frame(
@@ -527,6 +581,7 @@ impl App {
                                                 salt: format!("board-col-{ci}"),
                                                 detail,
                                                 fill_height: true,
+                                                card_col_w: col_w,
                                                 work_toggle: work_toggle_at(
                                                     columns_data,
                                                     ci,
@@ -561,6 +616,10 @@ impl App {
         rows: &[TaskRow],
         detail: bool,
     ) -> (Option<i64>, bool) {
+        // Ширина ячейки — замером в Ui колонки (не внутри рамки и не
+        // в скролле: те замеры врали на второй колонке стека) минус
+        // межколоночный интервал: columns() отдаёт Ui ширину с ним.
+        let card_col_w = (ui.available_width() - ui.spacing().item_spacing.x).max(60.0);
         let (c, t) = Self::column_frame(
             ui,
             ColumnCfg {
@@ -568,6 +627,7 @@ impl App {
                 salt: format!("board-stack-{ci}"),
                 detail,
                 fill_height: false,
+                card_col_w,
                 work_toggle: (name == "В работе" && !detail)
                     || (detail && name == stage_label("design")),
             },
@@ -587,6 +647,11 @@ impl App {
         // Телефонная ширина (S5 #2508): горизонтальная карусель
         // колонок — следующая выглядывает из-под края. Планшетная зона
         // (C4 #2421, эталон board_tablet): две колонки сеткой стеком.
+        // Ультра-узкий экран board-300 (#2531 S3): вертикальный стек
+        // колонок на всю ширину; 340..560 — карусель board-mobile.
+        if ui.available_width() < 340.0 {
+            return self.board_stack(ui, columns_data, detail);
+        }
         if ui.available_width() < 560.0 {
             let col_w = (ui.available_width() * 0.85).clamp(140.0, 340.0);
             return self.board_detail_scroll(ui, columns_data, detail, col_w);
@@ -594,7 +659,7 @@ impl App {
         if ui.available_width() < 900.0 {
             return self.board_stack(ui, columns_data, detail);
         }
-        if detail && (columns_data.len() as f32 * 205.0) > ui.available_width() {
+        if detail && (columns_data.len() as f32 * 205.0 + 47.0) > ui.available_width() {
             return self.board_detail_scroll(ui, columns_data, detail, 205.0);
         }
         Self::board_wide(ui, columns_data, detail)
@@ -641,6 +706,7 @@ impl App {
         let mut toggle_detail = false;
         ui.columns(columns_data.len(), |cols| {
             for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                let col_w = cols[ci].available_width();
                 let res = Self::column_frame(
                     &mut cols[ci],
                     ColumnCfg {
@@ -648,6 +714,7 @@ impl App {
                         salt: format!("board-col-{ci}"),
                         detail,
                         fill_height: true,
+                        card_col_w: col_w,
                         work_toggle: work_toggle_at(columns_data, ci, detail),
                     },
                     rows,

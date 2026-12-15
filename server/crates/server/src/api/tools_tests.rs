@@ -2500,6 +2500,16 @@ async fn task_list_excludes_closed_unless_include_closed() {
     };
     let open_n = create("t: open row", true).await;
     let closed_n = create("t: closed row", true).await;
+    // Фикстура закрывает завершённую строку: результат (секция
+    // «Итог») обязателен — молчаливое Done пустой строки гард
+    // #2497 отказывает законно.
+    call(
+        &tools,
+        "task_body",
+        json!({ "project": "uwuwu", "number": closed_n, "body": "## Итог\n\nготово" }),
+    )
+    .await
+    .expect("result");
     call(
         &tools,
         "task_close",
@@ -2545,6 +2555,62 @@ async fn task_list_excludes_closed_unless_include_closed() {
         assert!(all.iter().any(|x| x == t), "{t} в полном списке: {all:?}");
     }
     let _ = open_n;
+}
+
+/// #2497 UC-1 (пин tester): главный пользовательский вход — MCP
+/// `task_close` — молчаливое Done пустой pre-dev строки отклоняет
+/// громко с маркером #2497 и рецептом, строка остаётся открытой;
+/// явное отклонение `not_planned=true` закрывает прежним путём.
+#[tokio::test]
+async fn task_close_silent_done_of_empty_row_refused_via_mcp_2497() {
+    let (tools, _memory) = hub();
+    let created = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "t: silent close row 2497", "body": "Тело без итога.", "direct": true }),
+    )
+    .await
+    .expect("create");
+    let n = class_receipt_number(&created);
+
+    // Act: молчаливое закрытие пустой строки через MCP.
+    let err = call(
+        &tools,
+        "task_close",
+        json!({ "number": n, "not_planned": false }),
+    )
+    .await
+    .expect_err("молчаливое Done пустой строки отказывается");
+    assert!(err.contains("#2497"), "отказ назван маркером: {err}");
+    assert!(
+        err.contains("not_planned"),
+        "рецепт называет явное отклонение: {err}"
+    );
+
+    // Assert: строка не закрыта — видна в открытом списке.
+    let list = call(&tools, "task_list", json!({ "project": "uwuwu" }))
+        .await
+        .expect("list");
+    assert!(
+        list.contains("t: silent close row 2497"),
+        "строка осталась открытой после отказа: {list}"
+    );
+
+    // Явное отклонение проводит прежним путём и прячет строку.
+    call(
+        &tools,
+        "task_close",
+        json!({ "number": n, "not_planned": true }),
+    )
+    .await
+    .expect("not_planned закрывает");
+    let list = call(&tools, "task_list", json!({ "project": "uwuwu" }))
+        .await
+        .expect("list after");
+    assert!(
+        !list.contains("t: silent close row 2497"),
+        "строка закрыта явным отклонением: {list}"
+    );
 }
 
 /// #2422: вход в Review на automerge-строке без явного PR запрещён;
@@ -2809,6 +2875,42 @@ async fn mock_comments_window_beyond_first_hundred() {
     );
 }
 
+/// #2546: коммент с сессией в dev-слоте штампуется actor_kind роли
+/// слота («developer»), а не абстрактным «agent» — из этого штампа
+/// UI рисует подпись роли автора.
+#[tokio::test]
+async fn task_comment_with_session_stamps_slot_actor() {
+    let (tools, _memory) = hub();
+    let (number, _) = create_task(&tools, "t: actor stamp", "## П\n\nx.\n").await;
+    let session = "ses_actor2546";
+    call(
+        &tools,
+        "task_claim",
+        json!({ "number": number, "session": session }),
+    )
+    .await
+    .expect("заявка dev-слота");
+    call(
+        &tools,
+        "task_comment",
+        json!({ "number": number, "text": "по сессии слота", "session": session }),
+    )
+    .await
+    .expect("коммент с сессией");
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": number, "comments_channel": "dev" }),
+    )
+    .await
+    .expect("карточка dev");
+    assert!(card.contains("по сессии слота"), "{card}");
+    assert!(
+        card.contains("actor: developer"),
+        "штамп роли слота: {card}"
+    );
+}
+
 /// #2399 UC-4: каналы комментариев сквозь MCP — явный канал пишется,
 /// ответ наследует канал цели, без канала — пользовательский,
 /// фильтр task_get режет ленту по каналу, мусор/system/чужой парный
@@ -2935,6 +3037,7 @@ async fn task_comment_channels_filter_and_defaults() {
             number,
             "чужой парный коммент",
             uwuwu_usecase::CommentChannel::Test,
+            None,
         )
         .await
         .expect("чужой коммент напрямую в носитель");

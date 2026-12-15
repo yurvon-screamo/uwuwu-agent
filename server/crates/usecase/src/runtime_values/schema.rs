@@ -93,4 +93,7 @@ pub struct RuntimeValues {
     pub questions_enabled: bool,
     pub questions_round_cap: u32,
     pub questions_ttl_ms: u64,
+    /// Окно перепроба watcher красного master (uwuwu#2492): повторный
+    /// create по Red без задачи — не чаще этого окна.
+    pub master_ci_reprobe_ms: u64,
 }

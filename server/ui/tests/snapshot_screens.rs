@@ -226,3 +226,71 @@ fn experience_edit_snapshot() {
 fn experience_new_snapshot() {
     run_snapshot_by_id("experience-new");
 }
+// Публичная документация гостя (#2446) по инвентарю.
+#[test]
+fn public_list_snapshot() {
+    run_snapshot_by_id("public-list");
+}
+#[test]
+fn public_read_snapshot() {
+    run_snapshot_by_id("public-read");
+}
+#[test]
+fn public_image_snapshot() {
+    run_snapshot_by_id("public-image");
+}
+#[test]
+fn public_search_snapshot() {
+    run_snapshot_by_id("public-search");
+}
+#[test]
+fn public_error_snapshot() {
+    run_snapshot_by_id("public-error");
+}
+#[test]
+fn public_mobile_snapshot() {
+    run_snapshot_by_id("public-mobile");
+}
+
+// Вкладка «Секреты» (#2507): список, пусто, загрузка, ошибка,
+// мобильная ширина, показанное значение, диалоги и объём.
+#[test]
+fn secrets_desktop_snapshot() {
+    run_snapshot_by_id("secrets-desktop");
+}
+#[test]
+fn secrets_empty_snapshot() {
+    run_snapshot_by_id("secrets-empty");
+}
+#[test]
+fn secrets_loading_snapshot() {
+    run_snapshot_by_id("secrets-loading");
+}
+#[test]
+fn secrets_error_snapshot() {
+    run_snapshot_by_id("secrets-error");
+}
+#[test]
+fn secrets_mobile_snapshot() {
+    run_snapshot_by_id("secrets-mobile");
+}
+#[test]
+fn secrets_revealed_snapshot() {
+    run_snapshot_by_id("secrets-revealed");
+}
+#[test]
+fn secrets_modal_create_snapshot() {
+    run_snapshot_by_id("secrets-modal-create");
+}
+#[test]
+fn secrets_modal_edit_snapshot() {
+    run_snapshot_by_id("secrets-modal-edit");
+}
+#[test]
+fn secrets_delete_snapshot() {
+    run_snapshot_by_id("secrets-delete");
+}
+#[test]
+fn secrets_volume_snapshot() {
+    run_snapshot_by_id("secrets-volume");
+}

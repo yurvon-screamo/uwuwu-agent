@@ -526,6 +526,9 @@ impl crate::ports::IssueFieldStore for FakeFields {
 pub(super) struct CloseBoard {
     pub(super) boards: Vec<(String, Vec<u64>)>,
     pub(super) log: Mutex<Vec<String>>,
+    /// Low тест-ревью #2497: нечитаемость — явный флаг доски, а не
+    /// магический номер строки: `read_issue` падает для каждой строки.
+    pub(super) unreadable: bool,
 }
 
 impl CloseBoard {
@@ -606,8 +609,30 @@ impl TaskBoardRepo for CloseBoard {
     async fn latest_comments(&self, _: u64) -> UsecaseResult<Vec<CommentRef>> {
         Ok(vec![])
     }
-    async fn read_issue(&self, _: &str, _: u64) -> UsecaseResult<crate::ports::IssueView> {
-        Err(crate::error::UsecaseError::Board("мок".into()))
+    async fn read_issue(&self, _: &str, n: u64) -> UsecaseResult<crate::ports::IssueView> {
+        // Гард молчаливого закрытия (#2497) читает строку одним
+        // read_issue: строка №1 несёт результат (легальный финиш),
+        // остальные — пустую тройку PR/Branch/результат; доска с
+        // флагом unreadable — нечитаемый носитель (Low тест-ревью
+        // #2497: молчаливый путь на нечитаемой строке отказывает
+        // громко, явные отклонения чтения не платят).
+        if self.unreadable {
+            return Err(crate::error::UsecaseError::Board(
+                "носитель недоступен (CloseBoard unreadable)".into(),
+            ));
+        }
+        Ok(crate::ports::IssueView {
+            task: Task::new(n, format!("строка {n}"), Status::Todo),
+            body: String::new(),
+            statement: String::new(),
+            result: if n == 1 {
+                "готово".to_string()
+            } else {
+                String::new()
+            },
+            comments: vec![],
+            comments_total: None,
+        })
     }
     async fn create_issue(
         &self,
@@ -693,6 +718,8 @@ pub(super) fn tick_with_clock(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions, prs)
 }
@@ -825,6 +852,8 @@ pub(super) fn multi_board_usecase_with_clock(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     }
 }
 
@@ -847,6 +876,7 @@ pub(super) fn two_board_plan(mode: Mode) -> TickPlan {
                 repo: "a/c".into(),
                 checkout: "/tmp/c1".into(),
                 env_root: "/tmp/env".into(),
+                master_ci_applies: false,
             },
             BoardPlan {
                 project: "p2".into(),
@@ -854,6 +884,7 @@ pub(super) fn two_board_plan(mode: Mode) -> TickPlan {
                 repo: "a/c".into(),
                 checkout: "/tmp/c2".into(),
                 env_root: "/tmp/env".into(),
+                master_ci_applies: false,
             },
         ],
     }
@@ -911,6 +942,8 @@ pub(super) fn lost_usecase(
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     (u, board, sessions)
 }

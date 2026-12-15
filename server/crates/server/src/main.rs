@@ -874,8 +874,11 @@ async fn run(
     // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269);
     // кэш проб (#2439) шарится между тиком автомержа и MCP-тулом
     // pr_status — одна проба на TTL-окно на весь флот.
+    // Один экземпляр GitHub-шлюза: PR-гейт и watcher красного master
+    // (#2492) шарят defer-гейт квоты — клон дешёв (Client+Arc).
+    let gh_gateway = github::GhPrGateway::new(secrets.gh_token.clone());
     let routed: Arc<dyn uwuwu_usecase::PrGateway> = Arc::new(prgate::RoutedPrGateway::new(
-        github::GhPrGateway::new(secrets.gh_token.clone()),
+        gh_gateway.clone(),
         gitea::GiteaPrGateway::new(secrets.gitea_tokens.clone()),
     ));
     let prs_cached = Arc::new(uwuwu_usecase::CachedPrGateway::new(routed));
@@ -927,6 +930,20 @@ async fn run(
         }
         None => None,
     };
+    // Писатель один (тот же экземпляр у тулов и у watcher #2492):
+    // поднят до TickUseCase — проходу нужен TaskWriter.
+    let boards_cfg: Vec<(String, String)> = plan
+        .boards
+        .iter()
+        .map(|b| (b.project.clone(), b.board.clone()))
+        .collect();
+    let task_writer = Arc::new(uwuwu_usecase::TaskWriteUseCase {
+        board: board.clone(),
+        fields: field_store,
+        boards: boards_cfg.clone(),
+        clock: clock.clone(),
+        state: state.clone(),
+    });
     let usecase = Arc::new(TickUseCase {
         board: board.clone(),
         sessions: sessions.clone(),
@@ -936,18 +953,14 @@ async fn run(
         models: spawn_models.clone(),
         boot_ms: clock.now_ms(),
         quota,
+        master_ci: Some(Arc::new(gh_gateway) as Arc<dyn uwuwu_usecase::MasterCiProbe>),
+        writer: Some(task_writer.clone() as Arc<dyn uwuwu_usecase::TaskWriter>),
     });
 
     let mode_label: &'static str = match plan.mode {
         uwuwu_usecase::Mode::Observe => "observe",
         uwuwu_usecase::Mode::Live => "live",
     };
-    // Query-вьюхи для MCP-инструментов (чтения)
-    let boards_cfg: Vec<(String, String)> = plan
-        .boards
-        .iter()
-        .map(|b| (b.project.clone(), b.board.clone()))
-        .collect();
     let task_view = Arc::new(uwuwu_usecase::TaskView::new(
         board.clone(),
         boards_cfg.clone(),
@@ -1038,14 +1051,7 @@ async fn run(
     let secrets_usecase = build_secrets_usecase(&cfg, &config_path);
 
     // Писатель один: комментарий вопроса/ответа публикуется тем же
-    // write-путём, что и обычный коммент (#2007).
-    let task_writer = Arc::new(uwuwu_usecase::TaskWriteUseCase {
-        board: board.clone(),
-        fields: field_store,
-        boards: boards_cfg.clone(),
-        clock: clock.clone(),
-        state: state.clone(),
-    });
+    // write-путём, что и обычный коммент (#2007); собран выше у TickUseCase.
     let questions = Arc::new(uwuwu_usecase::QuestionsUseCase {
         board: board.clone(),
         boards: boards_cfg.clone(),
@@ -1059,7 +1065,7 @@ async fn run(
         task_writer,
         blobs_usecase: blobs_usecase.clone(),
         attachments_usecase: attachments_usecase.clone(),
-        secrets_usecase,
+        secrets_usecase: secrets_usecase.clone(),
         task_view,
         goals_view,
         wiki: wiki.clone(),
@@ -1093,6 +1099,7 @@ async fn run(
             crons: crons_usecase.clone(),
             attachments: attachments_usecase.clone(),
             blobs: blobs_usecase.clone(),
+            secrets: secrets_usecase.clone(),
             boards: boards_cfg.clone(),
         })
     });

@@ -8,10 +8,16 @@ mod board;
 #[path = "../src/db/mod.rs"]
 mod db;
 
+use std::fmt::Debug;
+use std::sync::{Arc, Mutex, Once, OnceLock};
+
+use tracing::field::{Field, Visit};
+use tracing_subscriber::layer::{Context, Layer};
+use tracing_subscriber::prelude::*;
 use uwuwu_domain::{Depth, Slot, Status};
 use uwuwu_usecase::{CommentChannel, GoalsRepo, IssueFieldStore, IssueIndexSource, TaskBoardRepo};
 
-use board::{cleanup, pg_board};
+use board::{cleanup, pg_board, pg_board_at};
 
 #[tokio::test]
 async fn board_crud_sessions_comments_body_goals() {
@@ -662,6 +668,10 @@ async fn closed_at_tracks_done_transitions() {
         .await
         .expect("done again");
     board.soft_delete(n, "owner").await.expect("soft delete");
+    assert!(
+        !has_closed(&pool, n).await,
+        "soft_delete Done → Deleted чистит closed_at (инвариант #2495)"
+    );
     board.restore_row_repair(n, "owner").await.expect("restore");
     assert!(
         has_closed(&pool, n).await,
@@ -702,7 +712,7 @@ async fn channel_window_on_pg_counts_offset_within_channel() {
         ("dev3", CommentChannel::Dev),
     ] {
         board
-            .post_comment_in_channel(n, body, channel)
+            .post_comment_in_channel(n, body, channel, None)
             .await
             .expect("коммент в канал");
     }
@@ -769,7 +779,7 @@ async fn owner_comment_channel_resolution_on_pg() {
         .await
         .expect("create");
     let dev = board
-        .post_comment_in_channel(n, "цель dev", CommentChannel::Dev)
+        .post_comment_in_channel(n, "цель dev", CommentChannel::Dev, None)
         .await
         .expect("dev-цель");
     let dev_id = dev.database_id.expect("id dev-цели") as i64;
@@ -804,5 +814,341 @@ async fn owner_comment_channel_resolution_on_pg() {
         .expect("окно test");
     assert_eq!(win.total, 1);
     assert_eq!(win.comments[0].body, "явный test поверх dev-цели");
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Фикстура расщеплённой строки (#2495): колонка — Needs attention с
+/// resume-валидным источником, closed_at заполнен мимо писателей.
+async fn seed_split_row(client: &deadpool_postgres::Object, number: i64, node: &str) {
+    client
+        .execute(
+            "INSERT INTO tasks (number, project, title, status, prev_status, closed_at, statement, result) \
+             VALUES ($1, 'uwuwu', $2, 'Needs attention', 'In Progress', now(), 'Тело фантомной строки', '')",
+            &[&number, &format!("Фантом {number}")],
+        )
+        .await
+        .expect("seed расщеплённой строки");
+    client
+        .execute(
+            "INSERT INTO task_comments (node_id, number, actor_kind, body) VALUES ($1, $2, 'agent', 'Комментарий фантома')",
+            &[&node, &number],
+        )
+        .await
+        .expect("seed комментария");
+}
+
+/// Захват warn-событий расхождения (#2495, Low тест-ревьюера): Layer в
+/// глобальный subscriber (паттерн db_pool_checkout.rs), фильтр по событию
+/// и номеру — параллельным тестам бинарника не мешает.
+#[derive(Clone, Debug, Default)]
+struct DivergentEvent {
+    event: String,
+    number: Option<u64>,
+    column: String,
+    closed: Option<bool>,
+}
+
+#[derive(Clone, Default)]
+struct DivergentCapture(Arc<Mutex<Vec<DivergentEvent>>>);
+
+static DIVERGENT_CAPTURE: OnceLock<DivergentCapture> = OnceLock::new();
+
+fn divergent_capture() -> &'static DivergentCapture {
+    DIVERGENT_CAPTURE.get_or_init(DivergentCapture::default)
+}
+
+fn init_divergent_capture() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(divergent_capture().clone()),
+        )
+        .expect("один глобальный subscriber на бинарник теста");
+    });
+}
+
+#[derive(Default)]
+struct DivergentVisitor {
+    out: DivergentEvent,
+}
+
+impl DivergentVisitor {
+    fn set_str(&mut self, name: &str, v: &str) {
+        match name {
+            "event" => self.out.event = v.trim_matches('"').to_string(),
+            "column" => self.out.column = v.trim_matches('"').to_string(),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for DivergentVisitor {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.set_str(field.name(), value);
+    }
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        if field.name() == "number" {
+            self.out.number = Some(value);
+        }
+    }
+    fn record_i64(&mut self, field: &Field, value: i64) {
+        if field.name() == "number" && value >= 0 {
+            self.out.number = Some(value as u64);
+        }
+    }
+    fn record_bool(&mut self, field: &Field, value: bool) {
+        if field.name() == "closed" {
+            self.out.closed = Some(value);
+        }
+    }
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        self.set_str(field.name(), &format!("{value:?}"));
+    }
+}
+
+impl<S> Layer<S> for DivergentCapture
+where
+    S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+{
+    fn on_event(&self, event: &tracing::Event<'_>, _ctx: Context<'_, S>) {
+        let mut v = DivergentVisitor::default();
+        event.record(&mut v);
+        if v.out.event == "board.status_divergent" {
+            self.0.lock().expect("lock").push(v.out);
+        }
+    }
+}
+
+/// Дорожка (а) #2495 на схеме V13: список и гард читают одну правду —
+/// колонку status. До фикса w_row_status видел Done по дате и тест
+/// краснел на row_status.
+#[tokio::test]
+async fn split_row_on_v13_board_and_guard_read_the_column() {
+    let Some((board, pool, dbname, admin)) = pg_board_at("split-v13", Some(13)).await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    seed_split_row(&client, 2495101, "split-v13-c1").await;
+
+    let rows = board.read_board("Задачи uwuwu").await.expect("board");
+    assert_eq!(
+        rows[0].status(),
+        Status::NeedsAttention,
+        "список показывает колонку"
+    );
+    init_divergent_capture();
+    assert_eq!(
+        board
+            .row_status("Задачи uwuwu", 2495101)
+            .await
+            .expect("guard read"),
+        Some(Status::NeedsAttention),
+        "гард читает ту же колонку, а не Done по дате"
+    );
+    let divergent = divergent_capture()
+        .0
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|e| e.number == Some(2495101))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert!(
+        divergent
+            .iter()
+            .any(|e| { e.column == "Needs attention" && e.closed == Some(true) }),
+        "расхождение warn-ит board.status_divergent с полями колонки и даты: {divergent:?}"
+    );
+
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Вставка обязана отклониться CHECK инварианта #2495 по имени
+/// constraint (общий хелпер пары дорожок (б) в обе стороны).
+async fn assert_insert_rejected_by_invariant(client: &deadpool_postgres::Object, sql: &str) {
+    let err = client
+        .execute(sql, &[])
+        .await
+        .expect_err("CHECK обязан отклонить расщеплённую вставку");
+    let message = err
+        .as_db_error()
+        .map(|e| e.message().to_string())
+        .unwrap_or_else(|| err.to_string());
+    assert!(
+        message.contains("tasks_done_closed_at_invariant"),
+        "отказ называет constraint: {message}"
+    );
+}
+
+/// Дорожка (б) #2495 на свежей V14: та же вставка отклоняется CHECK
+/// по имени constraint — расщепление невозможно конструкцией носителя.
+#[tokio::test]
+async fn split_row_insert_is_rejected_by_check_on_fresh_v14() {
+    let Some((_, pool, dbname, admin)) = pg_board("split-v14").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    assert_insert_rejected_by_invariant(
+        &client,
+        "INSERT INTO tasks (number, project, title, status, prev_status, closed_at, statement, result) \
+         VALUES (2495102, 'uwuwu', 'Фантом 2495102', 'Needs attention', 'In Progress', now(), 'Тело', '')",
+    )
+    .await;
+
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Фиксированные часы писателя канона: минуты эпохи достаточно гарду.
+struct FixedClock;
+
+impl uwuwu_usecase::Clock for FixedClock {
+    fn utc_minute(&self) -> uwuwu_domain::UtcMinute {
+        uwuwu_domain::UtcMinute {
+            minute_of_day: 0,
+            weekday: 1,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        0
+    }
+}
+
+/// Дорожка (в) #2495: заполненный апгрейд V13 → голова свипает
+/// расщеплённую строку в колонку, выход из NA по owner_answer
+/// проходит, тело и комментарии целы (NFT-1 без пересоздания).
+#[tokio::test]
+async fn filled_upgrade_to_v14_sweeps_split_row_and_owner_answer_exits() {
+    let Some((board, pool, dbname, admin)) = pg_board_at("split-upgrade", Some(13)).await else {
+        return;
+    };
+    let number = 2495103u64;
+    {
+        let client = pool.get().await.expect("client");
+        seed_split_row(&client, number as i64, "split-upgrade-c1").await;
+    }
+    let test_url = board::replace_dbname(&admin, &dbname);
+    db::migrations::migrate(&test_url)
+        .await
+        .expect("апгрейд до головы");
+
+    let client = pool.get().await.expect("client");
+    let row = client
+        .query_one(
+            "SELECT status, prev_status, (closed_at IS NOT NULL) AS h, statement FROM tasks WHERE number = $1",
+            &[&(number as i64)],
+        )
+        .await
+        .expect("строка после свипа");
+    assert_eq!(row.get::<_, String>("status"), "Needs attention");
+    assert_eq!(
+        row.get::<_, Option<String>>("prev_status").as_deref(),
+        Some("In Progress")
+    );
+    assert!(!row.get::<_, bool>("h"), "свип чистит дату у не-Done");
+    assert_eq!(row.get::<_, String>("statement"), "Тело фантомной строки");
+    let comments: i64 = client
+        .query_one(
+            "SELECT count(*) FROM task_comments WHERE number = $1",
+            &[&(number as i64)],
+        )
+        .await
+        .expect("комментарии")
+        .get(0);
+    assert_eq!(comments, 1, "комментарии целы");
+    drop(client);
+
+    let writer = uwuwu_usecase::TaskWriteUseCase {
+        board: std::sync::Arc::new(board) as std::sync::Arc<dyn TaskBoardRepo>,
+        fields: std::sync::Arc::new(board::inner::PostgresBoard::new(
+            pool.clone(),
+            vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        )) as std::sync::Arc<dyn IssueFieldStore>,
+        boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        clock: std::sync::Arc::new(FixedClock),
+        state: std::sync::Arc::new(board::tick_state_stub::NoopTickState),
+    };
+    use uwuwu_usecase::TaskWriter;
+    writer
+        .edit(
+            "uwuwu",
+            number,
+            uwuwu_usecase::TaskPatch {
+                status: Some(Status::InProgress),
+                owner_answer: Some("слово владельца: продолжать".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("выход из NA по owner_answer проходит");
+    let client = pool.get().await.expect("client");
+    let status: String = client
+        .query_one(
+            "SELECT status FROM tasks WHERE number = $1",
+            &[&(number as i64)],
+        )
+        .await
+        .expect("статус после выхода")
+        .get(0);
+    assert_eq!(status, "In Progress");
+
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Зеркальная дорожка (б) #2495 (тестер): Done без closed_at на свежей
+/// V14 тоже отклоняется CHECK по имени — эквивалентность двусторонняя,
+/// однонаправленный CHECK такое не ловит.
+#[tokio::test]
+async fn done_without_closed_at_insert_is_rejected_by_check_on_fresh_v14() {
+    let Some((_, pool, dbname, admin)) = pg_board("done-nodate-v14").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    assert_insert_rejected_by_invariant(
+        &client,
+        "INSERT INTO tasks (number, project, title, status, closed_at, statement, result) \
+         VALUES (2495104, 'uwuwu', 'Done без даты 2495104', 'Done', NULL, 'Тело', '')",
+    )
+    .await;
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Зеркальная дорожка (в) #2495 (тестер): Done без даты на V13 — свип
+/// V14 бэкфиллит closed_at из updated_at; без второго UPDATE миграции
+/// добавление CHECK на такой базе падает, пин это ловит.
+#[tokio::test]
+async fn filled_upgrade_to_v14_backfills_done_without_date() {
+    let Some((_, pool, dbname, admin)) = pg_board_at("done-nodate-upgrade", Some(13)).await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    client
+        .execute(
+            "INSERT INTO tasks (number, project, title, status, closed_at, statement, result, \
+             updated_at) VALUES (2495105, 'uwuwu', 'Done без даты 2495105', 'Done', NULL, \
+             'Тело done-строки', '', '2026-01-02 03:04:05+00')",
+            &[],
+        )
+        .await
+        .expect("seed Done без даты");
+    drop(client);
+    let test_url = board::replace_dbname(&admin, &dbname);
+    db::migrations::migrate(&test_url)
+        .await
+        .expect("апгрейд до головы проходит на Done без даты");
+    let client = pool.get().await.expect("client");
+    let row = client
+        .query_one(
+            "SELECT status, (closed_at = updated_at) AS backfilled, statement \
+             FROM tasks WHERE number = 2495105",
+            &[],
+        )
+        .await
+        .expect("строка после свипа");
+    assert_eq!(row.get::<_, String>("status"), "Done");
+    assert!(
+        row.get::<_, bool>("backfilled"),
+        "бэкфилл берёт дату из updated_at"
+    );
+    assert_eq!(row.get::<_, String>("statement"), "Тело done-строки");
     cleanup(pool, dbname, admin).await;
 }

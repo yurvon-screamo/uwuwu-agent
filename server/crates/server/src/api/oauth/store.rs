@@ -115,6 +115,41 @@ impl FileClientStore {
         Ok(file.clients.into_values().collect())
     }
 
+    /// PATCH-правка строки (#2531 S5): только paused/name/scopes,
+    /// обновляет файл и память под `write_lock`; None — клиента нет.
+    /// Scopes ставятся в allowed и default разом, как при регистрации
+    /// библиотеки (пустой набор сюда не доходит — валидация в admin).
+    pub async fn patch_client(
+        &self,
+        client_id: &str,
+        paused: Option<bool>,
+        name: Option<String>,
+        scopes: Option<oauth_as::ScopeSet>,
+    ) -> Result<Option<super::file::ClientRow>, StorageError> {
+        let _guard = self.write_lock.lock().await;
+        let mut file = read_clients(&self.path).map_err(logged)?;
+        let Some(row) = file.clients.get_mut(client_id) else {
+            return Ok(None);
+        };
+        if let Some(p) = paused {
+            row.paused = p;
+        }
+        if let Some(n) = name {
+            row.client.name = Some(n);
+        }
+        if let Some(s) = scopes {
+            row.client.allowed_scopes = s.clone();
+            row.client.default_scopes = s;
+        }
+        row.updated_ms = self.clock.now_ms();
+        let updated = row.clone();
+        save_clients(&self.path, &file).map_err(logged)?;
+        // Память обязана видеть новое имя/scope сразу (пауза читается
+        // из файла в get_client, имя/scope — из памяти библиотеки).
+        let _ = self.inner.put_client(updated.client.clone()).await;
+        Ok(Some(updated))
+    }
+
     /// Свип под уже взятым локом: общую точку вызывают put и sweep.
     /// Чистит файл и память разом — иначе «просрочка» живёт в inner.
     pub(crate) async fn sweep_locked(&self) -> Result<(), StorageError> {

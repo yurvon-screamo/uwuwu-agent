@@ -303,16 +303,16 @@ png = "screens/topbar_status_error/index.png"
 reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
 [[state]]
 id = "connections-desktop"
-reason = "эталона вкладки подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
+reason = "эталона экрана подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
 [[state]]
 id = "connections-empty"
-reason = "эталона вкладки подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
+reason = "эталона экрана подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
 [[state]]
 id = "connections-error"
-reason = "эталона вкладки подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
+reason = "эталона экрана подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
 [[state]]
 id = "connections-mobile"
-reason = "эталона вкладки подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
+reason = "эталона экрана подключений в макетах нет; вид собран по образцу расписания (задача #2375)"
 [[state]]
 id = "connection-register-modal"
 reason = "эталона модалки регистрации подключения в макетах нет; общий вид модалки — по образцу макета (#2375)"
@@ -363,34 +363,68 @@ references = ["screens/experience_edit/index.png"]
 id = "experience-new"
 references = ["screens/experience_new_empty/index.png"]
 
-[[design_only]]
-png = "screens/secrets/index.png"
-reason = "состояния контура нет: экран секретов в UI ещё не реализован (дизайн впереди кода; учтён синком #2504)"
+[[state]]
+id = "public-list"
+references = ["screens/public_docs/index.png"]
 
-[[design_only]]
-png = "screens/secrets_empty/index.png"
-reason = "состояния контура нет: пустое состояние экрана секретов не реализовано в UI (учтён синком #2504)"
+[[state]]
+id = "public-read"
+references = ["screens/public_docs/index.png"]
 
-[[design_only]]
-png = "screens/secrets_mobile/index.png"
-reason = "состояния контура нет: мобильная форма экрана секретов не реализована в UI (учтён синком #2504)"
+[[state]]
+id = "public-image"
+references = ["screens/public_docs/index.png"]
 
-[[design_only]]
-png = "screens/secrets_modal_create/index.png"
-reason = "состояния контура нет: модалка создания секрета не реализована в UI (учтён синком #2504)"
+[[state]]
+id = "public-search"
+references = ["screens/public_docs/index.png"]
 
-[[design_only]]
-png = "screens/secrets_modal_edit/index.png"
-reason = "состояния контура нет: модалка правки секрета не реализована в UI (учтён синком #2504)"
+[[state]]
+id = "public-error"
+references = ["screens/public_docs/index.png"]
 
-[[design_only]]
-png = "screens/secrets_delete_confirm/index.png"
-reason = "состояния контура нет: подтверждение удаления секрета не реализовано в UI (учтён синком #2504)"
+[[state]]
+id = "public-mobile"
+references = ["screens/public_docs/index.png"]
 
-[[design_only]]
-png = "screens/secrets_revealed/index.png"
-reason = "состояния контура нет: показ секрета не реализован в UI (учтён синком #2504)"
 
-[[design_only]]
-png = "screens/public_docs/index.png"
-reason = "состояния контура нет: публичный вид доков не реализован в UI (учтён синком #2504)"
+[[state]]
+id = "secrets-desktop"
+references = ["screens/secrets/index.png"]
+
+[[state]]
+id = "secrets-empty"
+references = ["screens/secrets_empty/index.png"]
+
+[[state]]
+id = "secrets-loading"
+reason = "состояния загрузки списка в макетах нет; текст загрузки — по образцу соседних вкладок"
+
+[[state]]
+id = "secrets-error"
+reason = "состояния ошибки загрузки списка в макетах нет; текст ошибки с повтором — по образцу соседних вкладок"
+
+[[state]]
+id = "secrets-mobile"
+references = ["screens/secrets_mobile/index.png"]
+
+[[state]]
+id = "secrets-revealed"
+references = ["screens/secrets_revealed/index.png"]
+
+[[state]]
+id = "secrets-modal-create"
+references = ["screens/secrets_modal_create/index.png"]
+
+[[state]]
+id = "secrets-modal-edit"
+references = ["screens/secrets_modal_edit/index.png"]
+
+[[state]]
+id = "secrets-delete"
+references = ["screens/secrets_delete_confirm/index.png"]
+
+[[state]]
+id = "secrets-volume"
+reason = "объёмный seeded-список на презентационном объёме: отдельного эталона в макетах нет, те же строки, что screens/secrets"
+

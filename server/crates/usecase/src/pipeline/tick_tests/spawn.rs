@@ -147,6 +147,8 @@ async fn dev_spawn_pins_the_developer_agent() {
         )),
         boot_ms: 0,
         quota: None,
+        master_ci: None,
+        writer: None,
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.spawns_done, 1);
@@ -393,6 +395,7 @@ fn stage_prompts_spawned_per_slot() {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     };
     let task = Task::new(7, "t".into(), Status::Design);
     for (slot, marker) in crate::pipeline::actions::STAGE_PROMPTS {
@@ -414,6 +417,7 @@ async fn spawn_prompt_demands_finish_transaction() {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     };
     let task = Task::new(7, "t".into(), Status::Design);
     let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, Slot::Design, "ses_pin");
@@ -462,6 +466,7 @@ async fn spawn_prompt_test_stage_marker_contract() {
         repo: "a/c".into(),
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
+        master_ci_applies: false,
     };
     let tester_prompt = crate::pipeline::actions::spawn_prompt(
         &board,
@@ -797,4 +802,43 @@ async fn stale_env_session_does_not_hold_spawn() {
     assert_eq!(out.spawns_done, 1, "протухший след спавн не держит");
     assert_eq!(out.held_live, 0);
     assert_eq!(sessions.spawned.lock().unwrap().len(), 2);
+}
+
+/// Hold префлайта на plain-спавне (#2519): create рабочей сессии
+/// отклонён McpPreflight — не actions_failed, не спавн, ячейка пуста,
+/// луп-гвард не заряжен; bootstrap при этом проходит (пробой не покрыт).
+#[tokio::test]
+async fn mcp_preflight_hold_blocks_plain_spawn_without_charges() {
+    // Arrange
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, board, sessions, _) = usecase_with_state(
+        vec![task(67, Status::InProgress)],
+        PrState::Missing,
+        state.clone(),
+    );
+    sessions
+        .create_preflight_fails
+        .store(true, Ordering::SeqCst);
+
+    // Act
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    // Assert
+    assert_eq!(out.held_mcp_preflight, 1, "холд учтён счётчиком исхода");
+    assert_eq!(out.actions_failed, 0, "hold — не провал действия");
+    assert_eq!(out.spawns_done, 0, "рабочая сессия не создана");
+    let specs = sessions.specs.lock().unwrap();
+    assert!(
+        specs.iter().all(|s| s.bootstrap),
+        "создана только bootstrap-сессия (task-env), рабочей нет: {specs:?}"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.starts_with("session#67=")),
+        "ячейка сессии не записана: {log:?}"
+    );
+    assert!(
+        state.spawn_loop("B", 67, Slot::Dev).is_none(),
+        "луп-гвард не заряжен отказом префлайта"
+    );
 }
