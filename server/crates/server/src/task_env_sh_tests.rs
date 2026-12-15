@@ -194,29 +194,60 @@ fn git_bash_candidates_shape() {
     );
 }
 
-// Пин подключения (uwuwu#2561, фаза тестера): пины чистой логики выше зелёны
-// даже при возврате bare-спавна в точку спавна — на Linux такой откат
-// невидим, краснеет только Windows-нода (класс #2511). Этот пин держит
-// приёмку платы дословно: греп bare-спавна bash по файлу пуст, а спавн идёт
-// через разрешённый путь. Игла собрана из кусочков, чтобы пин не ловил сам себя.
+// Пин подключения (uwuwu#2561, фаза тестера; усилен по ревью тестов):
+// пины чистой логики выше зелёны даже при возврате bare-спавна — на Linux
+// такой откат невидим, краснеет только Windows-нода (класс #2511). Пин
+// держит само подключение: каждая из трёх точек спавна вызывает
+// expect-хелпер резолвера, а сам хелпер спавнит через разрешённый путь.
+// Все иглы собраны из фрагментов, чтобы пин не поддерживал себя сам:
+// ни одна проверяемая строка не встречается в этом тесте дословно.
 #[test]
 fn task_env_tests_have_no_bare_bash_spawn() {
     // Arrange
+    fn region<'a>(src: &'a str, start: &str) -> &'a str {
+        let i = src
+            .find(start)
+            .unwrap_or_else(|| panic!("не найден регион: {start}"));
+        let rest = &src[i..];
+        match rest[1..].find("\nfn ") {
+            Some(j) => &rest[..j + 1],
+            None => rest,
+        }
+    }
     let src_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/task_env_sh_tests.rs");
     let src = std::fs::read_to_string(&src_path)
         .unwrap_or_else(|e| panic!("не читается {}: {e}", src_path.display()));
     let q = '"';
-    let needle = format!("Command::new({q}bash{q})");
+    let bare = format!("Command::new({q}bash{q})");
+    let resolved_spawn = format!("Command::new(&{})", "p");
+    let helper_call = format!("{}_{}()", "bash", "cmd");
 
-    // Act + Assert
+    // Act + Assert: каноническая bare-форма по файлу отсутствует (прежняя
+    // проверка ревью сохранена), хелпер спавнит через разрешённый путь,
+    // и каждая точка спавна проходит через хелпер — нелитеральный возврат
+    // bare-спавна в точку роняет третью проверку, возврат внутри хелперa —
+    // вторую.
     assert!(
-        !src.contains(&needle),
-        "найден bare-спавн bash по голому имени: точки спавна обязаны идти через bash_cmd()/resolve_bash (#2511)"
+        !src.contains(&bare),
+        "найден bare-спавн bash по голому имени: точки спавна обязаны идти через резолвер (#2511)"
     );
     assert!(
-        src.contains("Command::new(&p)"),
-        "спавн через разрешённый путь потерян: ожидается Command::new(&p) в bash_cmd()"
+        region(&src, &format!("fn {}", helper_call)).contains(&resolved_spawn),
+        "хелпер резолвера не спавнит через разрешённый путь: в теле хелпера потерян спавн по разрешённому пути"
     );
+    for start in [
+        format!("fn {}(", "run_task_env"),
+        format!("fn {}(", "run_installer"),
+        format!(
+            "fn {}",
+            "size_limits_installer_fails_loudly_naming_both_paths_when_no_driver_executable"
+        ),
+    ] {
+        assert!(
+            region(&src, &start).contains(&helper_call),
+            "точка спавна не проходит через хелпер резолвера: {start}"
+        );
+    }
 }
 
 fn script_path() -> PathBuf {
