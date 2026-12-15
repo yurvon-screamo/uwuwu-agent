@@ -10,7 +10,9 @@ use egui::RichText;
 
 /// Кегль моно-расписания в карточке крона — дробный, по строке эталона
 /// (#2531 S3); вне шкалы кеглей.
-const CRON_SCHEDULE_SIZE: f32 = 11.5;
+/// Кегль мета-строки расписания эталона: text-label-sm 10pt
+/// (вне лестницы TEXT_11+, #2654 S5).
+const CRON_META_SIZE: f32 = 10.0;
 
 enum RowAction {
     None,
@@ -26,7 +28,7 @@ fn row_icons(ui: &mut egui::Ui, edit_name: &str, del_name: &str) -> RowAction {
     // RTL-обёртка только прижимает ряд к правому краю.
     let mut action = RowAction::None;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let (edit, delete) = widgets::icon_actions(ui, edit_name, del_name);
+        let (edit, delete) = widgets::icon_actions(ui, edit_name, del_name, true);
         if edit {
             action = RowAction::Edit;
         } else if delete {
@@ -54,6 +56,7 @@ impl App {
                             action: Some(("+  Новая цель", "＋ Цель")),
                             eyebrow: Some(("◈", "OBJECTIVES // ВЕКТОРЫ РАЗВИТИЯ")),
                             separator: true,
+                            inline_action_mobile: true,
                         },
                     ) {
                         self.goal_modal = GoalModal {
@@ -128,12 +131,15 @@ impl App {
         let mut action = RowAction::None;
         let frame = crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
             ui.horizontal(|ui| {
+                // Глиф/статус эталона (#2654 S5): label-md 11pt,
+                // статус text-[11px] font-medium; заголовок —
+                // headline-md 18 medium, описание — body-md 14.
                 if closed {
-                    crate::icons::diamond_icon(ui, 12.0, glyph_color);
+                    crate::icons::diamond_icon(ui, 11.0, glyph_color);
                 } else {
-                    crate::icons::spark_icon(ui, 14.0, glyph_color);
+                    crate::icons::spark_icon(ui, 11.0, glyph_color);
                 }
-                ui.label(RichText::new(label).color(glyph_color));
+                ui.label(theme::medium(label, theme::TEXT_11, glyph_color));
                 action = row_icons(
                     ui,
                     &format!("Редактировать цель: {}", g.title),
@@ -143,13 +149,15 @@ impl App {
             ui.add_space(theme::SPACE_6);
             widgets::wrap_label(
                 ui,
-                theme::heading(&widgets::soft_breaks(&g.title), theme::TEXT_17, theme::TEXT),
+                theme::medium(&widgets::soft_breaks(&g.title), theme::TEXT_18, theme::TEXT),
             );
             if !g.body.is_empty() {
                 ui.add_space(theme::SPACE_4);
                 widgets::wrap_label(
                     ui,
-                    RichText::new(widgets::soft_breaks(&g.body)).color(theme::TEXT_DIM),
+                    RichText::new(widgets::soft_breaks(&g.body))
+                        .size(theme::TEXT_14)
+                        .color(theme::TEXT_DIM),
                 );
             }
         });
@@ -181,12 +189,16 @@ impl App {
                     ui.scope(|ui| {
                         ui.set_width(title_w);
                         ui.horizontal_top(|ui| {
-                            ui.label(RichText::new("◈").monospace().color(theme::MINT));
+                            // Контурный ромб пейтером (#2654 S5):
+                            // текстовый глиф фолбэком рисовался
+                            // сплошным зелёным ◆; заголовок эталона —
+                            // body-md 14 font-medium.
+                            crate::icons::diamond_icon(ui, 11.0, theme::MINT);
                             widgets::wrap_label(
                                 ui,
-                                theme::heading(
+                                theme::medium(
                                     &widgets::soft_breaks(&c.title),
-                                    theme::TEXT_15,
+                                    theme::TEXT_14,
                                     theme::TEXT,
                                 ),
                             );
@@ -197,6 +209,7 @@ impl App {
                             ui,
                             &format!("Редактировать расписание: {}", c.title),
                             &format!("Удалить расписание: {}", c.title),
+                            false,
                         );
                         if edit_clicked {
                             action = RowAction::Edit;
@@ -207,49 +220,76 @@ impl App {
                     ui.end_row();
                 });
             ui.add_space(theme::SPACE_8);
-            // Вторая строка эталона (#2551-ревью High): бейдж cron,
-            // подпись, статус и Прошлый/Следующий одним рядом
-            // (на узкой ширине ряд переносится, структура та же).
-            ui.horizontal_wrapped(|ui| {
-                egui::Frame::new()
-                    .fill(theme::SURFACE_HIGHEST)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
-                    .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_1))
-                    .show(ui, |ui| {
+            // Мета-строка эталона (#2654 S5): отступ pl-5 под
+            // заголовком, кегль label-sm (10px mono); бейдж —
+            // px-1.5 py-0.5 компактный; «Прошлый» приглушён,
+            // яркий только «Следующий». Сегменты — неделимые
+            // единицы переноса: лейбл не отрывается от значения.
+            ui.horizontal(|ui| {
+                ui.add_space(theme::SPACE_16);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::SPACE_12;
+                    ui.horizontal(|ui| {
+                        egui::Frame::new()
+                            .fill(theme::SURFACE_HIGHEST)
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                            .inner_margin(theme::inset(theme::SPACE_6, theme::SPACE_2))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(&c.schedule)
+                                        .monospace()
+                                        .size(CRON_META_SIZE)
+                                        .color(theme::MINT),
+                                );
+                            });
+                        if !c.schedule_ru.is_empty() {
+                            ui.label(
+                                RichText::new(format!("({})", c.schedule_ru))
+                                    .monospace()
+                                    .size(CRON_META_SIZE)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                        if c.active {
+                            ui.label(theme::medium("активно", theme::TEXT_11, theme::MINT));
+                        } else {
+                            ui.label(
+                                RichText::new("неактивно")
+                                    .size(theme::TEXT_11)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                    });
+                    ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(&c.schedule)
+                            RichText::new("Прошлый:")
                                 .monospace()
-                                .size(CRON_SCHEDULE_SIZE)
-                                .color(theme::MINT),
+                                .size(CRON_META_SIZE)
+                                .color(theme::TEXT_DIM),
+                        );
+                        ui.label(
+                            RichText::new(widgets::fmt_dt_short(c.last_fire_ms))
+                                .monospace()
+                                .size(CRON_META_SIZE)
+                                .color(theme::TEXT_DIM),
                         );
                     });
-                if !c.schedule_ru.is_empty() {
-                    ui.label(
-                        RichText::new(format!("({})", c.schedule_ru))
-                            .size(theme::TEXT_12)
-                            .color(theme::TEXT_DIM),
-                    );
-                }
-                if c.active {
-                    ui.label(RichText::new("активно").color(theme::MINT));
-                } else {
-                    ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
-                }
-                ui.add_space(theme::SPACE_6);
-                ui.label(RichText::new("Прошлый:").color(theme::TEXT_DIM));
-                ui.label(
-                    RichText::new(widgets::fmt_dt_short(c.last_fire_ms))
-                        .monospace()
-                        .color(theme::TEXT),
-                );
-                ui.add_space(theme::SPACE_10);
-                ui.label(RichText::new("Следующий:").color(theme::TEXT_DIM));
-                ui.label(
-                    RichText::new(widgets::fmt_dt_short(c.next_fire_ms))
-                        .monospace()
-                        .color(theme::TEXT),
-                );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Следующий:")
+                                .monospace()
+                                .size(CRON_META_SIZE)
+                                .color(theme::TEXT_DIM),
+                        );
+                        ui.label(
+                            RichText::new(widgets::fmt_dt_short(c.next_fire_ms))
+                                .monospace()
+                                .size(CRON_META_SIZE)
+                                .color(theme::TEXT),
+                        );
+                    });
+                });
             });
         });
         widgets::cyber_hover(
@@ -278,6 +318,7 @@ impl App {
                             action: Some(("+ Новое расписание", "＋ Расписание")),
                             eyebrow: Some(("⌘", "CRON // ПЛАНИРОВЩИК ЗАДАЧ")),
                             separator: true,
+                            inline_action_mobile: false,
                         },
                     ) {
                         self.cron_modal = CronModal {

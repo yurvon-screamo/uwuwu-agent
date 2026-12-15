@@ -107,7 +107,7 @@ impl App {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (edit_clicked, delete_clicked) =
-                    widgets::icon_actions(ui, "Редактировать документ", "Удалить документ");
+                    widgets::icon_actions(ui, "Редактировать документ", "Удалить документ", true);
                 if edit_clicked {
                     if let Some(e) = self.wiki_state_mut(ctx).editing.as_mut() {
                         e.viewing_new = false;

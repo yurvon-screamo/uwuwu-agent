@@ -357,6 +357,7 @@ impl App {
                                     ui,
                                     &format!("Редактировать OAuth клиент: {name}"),
                                     &format!("Удалить OAuth клиент: {name}"),
+                                    true,
                                 );
                                 if edit {
                                     action = ConnAction::Edit;

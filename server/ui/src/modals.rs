@@ -305,26 +305,49 @@ impl App {
             &mut self.goal_modal.open,
             672.0,
             |ui, _out| {
-                enum_field(
-                    ui,
-                    EnumFieldCfg {
-                        label: "Статус",
-                        id: "goal_status",
-                        opts: &[("open", "В работе"), ("closed", "Достигнута")],
-                        enabled: true,
-                    },
-                    &mut self.goal_modal.status,
-                );
-                text_field(
-                    ui,
-                    TextFieldCfg {
-                        label: "Название",
-                        mono: false,
-                        enabled: true,
-                        hint: "Название цели",
-                    },
-                    &mut self.goal_modal.title,
-                );
+                // Ряд эталона goal_modal (#2654 S5): НАЗВАНИЕ широкое
+                // + СТАТУС узкое (180px) в одну строку; прежде статус
+                // шёл отдельной строкой над названием на всю ширину.
+                ui.horizontal_top(|ui| {
+                    let avail = ui.available_width();
+                    let status_w = 180.0f32.min(avail * 0.4);
+                    // Высота строки поля (label+control+space12 ≈ 65):
+                    // аллокации с высотой 0 режутся клипом скролла тела.
+                    let row_h = 68.0f32;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2((avail - status_w - theme::SPACE_12).max(80.0), row_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            text_field(
+                                ui,
+                                TextFieldCfg {
+                                    label: "Название",
+                                    mono: false,
+                                    enabled: true,
+                                    hint: "Название цели",
+                                },
+                                &mut self.goal_modal.title,
+                            );
+                        },
+                    );
+                    ui.add_space(theme::SPACE_12);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(status_w, row_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            enum_field(
+                                ui,
+                                EnumFieldCfg {
+                                    label: "Статус",
+                                    id: "goal_status",
+                                    opts: &[("open", "В работе"), ("closed", "Достигнута")],
+                                    enabled: true,
+                                },
+                                &mut self.goal_modal.status,
+                            );
+                        },
+                    );
+                });
                 field(ui, "Описание", |ui, _lab| {
                     crate::attach::attach_field_widget(
                         ui,
@@ -334,9 +357,11 @@ impl App {
                         crate::attach::AttachTarget::GoalBody,
                         &attach_ctx,
                         crate::attach::AttachFieldCfg {
+                            // Высота эталона rows=8 (#2654 S5): прежде
+                            // поле было вдвое ниже.
                             hint: "Описание цели",
-                            rows: 3,
-                            height: Some(92.0),
+                            rows: 8,
+                            height: Some(170.0),
                             mono: false,
                             attach_button: false,
                         },
@@ -388,6 +413,7 @@ impl App {
 
     fn cron_modal(&mut self, ctx: &egui::Context) {
         if !self.cron_modal.open {
+            crate::widgets::accordion_reset(ctx, "cron_params");
             return;
         }
         let editing = self.cron_modal.editing;
@@ -402,33 +428,51 @@ impl App {
             &mut self.cron_modal.open,
             672.0,
             |ui, _out| {
-                // Порядок и виджеты макета (E3 #2421): Название+Имя,
-                // Проект+Агент комбобоксами, Крон, Инструкция моноширинно.
-                // Имя при редактировании неизменяемо (ключ записи) —
-                // поле показывается задизейбленным, как в эталоне.
-                Self::cron_title_name(
-                    ui,
-                    &mut self.cron_modal.title,
-                    &mut self.cron_modal.name,
-                    self.cron_modal.editing,
-                );
-                Self::cron_project_agent(
-                    ui,
-                    &mut self.cron_modal.project,
-                    &mut self.cron_modal.agent,
-                    self.projects.get().map(Vec::as_slice).unwrap_or(&[]),
-                );
-                field(ui, "Крон", |ui, lab| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.cron_modal.schedule)
-                            .font(egui::FontId::monospace(theme::TEXT_13))
-                            .hint_text(
-                                egui::RichText::new("cron-expr, интервал 30m, daily 09:00")
-                                    .color(crate::theme::TEXT_DIM),
-                            )
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
+                // Структура эталона schedule_modal (#2654 S5):
+                // НАЗВАНИЕ (широкое) + КРОН (240px) в ряд, большая
+                // ИНСТРУКЦИЯ, свёрнутые «ПАРАМЕТРЫ» (Имя/Проект/Агент;
+                // имя при редактировании неизменяемо — ключ записи).
+                ui.horizontal_top(|ui| {
+                    let avail = ui.available_width();
+                    let cron_w = 240.0f32.min(avail * 0.45);
+                    let row_h = 68.0f32;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2((avail - cron_w - theme::SPACE_12).max(80.0), row_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            text_field(
+                                ui,
+                                TextFieldCfg {
+                                    label: "Название",
+                                    mono: false,
+                                    enabled: true,
+                                    hint: "Название задачи",
+                                },
+                                &mut self.cron_modal.title,
+                            );
+                        },
+                    );
+                    ui.add_space(theme::SPACE_12);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(cron_w, row_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            field(ui, "Крон", |ui, lab| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.cron_modal.schedule)
+                                        .font(egui::FontId::monospace(theme::TEXT_13))
+                                        .hint_text(
+                                            egui::RichText::new(
+                                                "cron-expr, интервал 30m, daily 09:00",
+                                            )
+                                            .color(crate::theme::TEXT_DIM),
+                                        )
+                                        .desired_width(f32::INFINITY),
+                                )
+                                .labelled_by(lab);
+                            });
+                        },
+                    );
                 });
                 field(ui, "Инструкция", |ui, _lab| {
                     crate::attach::attach_field_widget(
@@ -439,14 +483,92 @@ impl App {
                         crate::attach::AttachTarget::CronBody,
                         &attach_ctx,
                         crate::attach::AttachFieldCfg {
+                            // Высота эталона rows=8 (#2654 S5).
                             hint: "Инструкция для агента по расписанию",
-                            rows: 4,
-                            height: Some(120.0),
+                            rows: 8,
+                            height: Some(180.0),
                             mono: true,
                             attach_button: false,
                         },
                     );
                 });
+                // Сводка свёрнутых параметров эталона:
+                // «имя · проект · агент».
+                let summary = format!(
+                    "{} · {} · {}",
+                    self.cron_modal.name, self.cron_modal.project, self.cron_modal.agent
+                );
+                let head_job = {
+                    use egui::text::{ByteIndex, LayoutSection};
+                    let fmt = |color| egui::TextFormat {
+                        font_id: egui::FontId::monospace(theme::TEXT_11),
+                        color,
+                        ..Default::default()
+                    };
+                    let mut job = egui::text::LayoutJob::default();
+                    for (text, color) in [
+                        ("ПАРАМЕТРЫ  ", theme::TEXT_DIM),
+                        (summary.as_str(), theme::TEXT_DIM),
+                    ] {
+                        let start = job.text.len();
+                        job.text.push_str(text);
+                        job.sections.push(LayoutSection {
+                            leading_space: 0.0,
+                            byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
+                            format: fmt(color),
+                        });
+                    }
+                    job
+                };
+                if widgets::accordion_header(ui, "cron_params", head_job) {
+                    ui.add_space(theme::SPACE_8);
+                    ui.columns(3, |cols| {
+                        text_field(
+                            &mut cols[0],
+                            TextFieldCfg {
+                                label: "Имя",
+                                mono: true,
+                                enabled: !editing,
+                                hint: "cron-имя",
+                            },
+                            &mut self.cron_modal.name,
+                        );
+                        field(&mut cols[1], "Проект", |ui, lab| {
+                            let w = ui.available_width();
+                            let projects: Vec<String> = self
+                                .projects
+                                .get()
+                                .map(|rows| rows.iter().map(|pr| pr.name.clone()).collect())
+                                .unwrap_or_default();
+                            text_combo(
+                                ui,
+                                ComboCfg {
+                                    id: "cron_project",
+                                    width: w,
+                                    label_id: Some(lab),
+                                },
+                                &mut self.cron_modal.project,
+                                projects,
+                            );
+                        });
+                        field(&mut cols[2], "Агент", |ui, lab| {
+                            let w = ui.available_width();
+                            text_combo(
+                                ui,
+                                ComboCfg {
+                                    id: "cron_agent",
+                                    width: w,
+                                    label_id: Some(lab),
+                                },
+                                &mut self.cron_modal.agent,
+                                uwuwu_domain::Agent::ALL
+                                    .iter()
+                                    .map(|a| a.name().to_string())
+                                    .collect(),
+                            );
+                        });
+                    });
+                }
             },
             |ui, out| {
                 widgets::modal_footer(
@@ -469,75 +591,6 @@ impl App {
             },
         );
         self.submit_cron(delete_clicked, outcome.primary);
-    }
-
-    /// Пара полей крона «Название + Имя»: имя при редактировании
-    /// неизменяемо (ключ записи) — поле задизейблено, как в эталоне.
-    fn cron_title_name(ui: &mut egui::Ui, title: &mut String, name: &mut String, editing: bool) {
-        ui.columns(2, |cols| {
-            text_field(
-                &mut cols[0],
-                TextFieldCfg {
-                    label: "Название",
-                    mono: false,
-                    enabled: true,
-                    hint: "Название задачи",
-                },
-                title,
-            );
-            text_field(
-                &mut cols[1],
-                TextFieldCfg {
-                    label: "Имя",
-                    mono: true,
-                    enabled: !editing,
-                    hint: "cron-имя",
-                },
-                name,
-            );
-        });
-    }
-
-    /// Пара комбобоксов крона «Проект + Агент» (E3 #2425): проект — из
-    /// API-списка, агент — доменный `Agent::ALL`/`Agent::name` без копии
-    /// литералов в UI; значение вне списка text_combo подмешает первым.
-    fn cron_project_agent(
-        ui: &mut egui::Ui,
-        project: &mut String,
-        agent: &mut String,
-        projects: &[crate::api::ProjectRow],
-    ) {
-        ui.columns(2, |cols| {
-            field(&mut cols[0], "Проект", |ui, lab| {
-                let w = ui.available_width();
-                text_combo(
-                    ui,
-                    ComboCfg {
-                        id: "cron_project",
-                        width: w,
-                        label_id: Some(lab),
-                    },
-                    project,
-                    projects.iter().map(|p| p.name.clone()).collect(),
-                );
-            });
-            field(&mut cols[1], "Агент", |ui, lab| {
-                let w = ui.available_width();
-                text_combo(
-                    ui,
-                    ComboCfg {
-                        id: "cron_agent",
-                        width: w,
-                        label_id: Some(lab),
-                    },
-                    agent,
-                    uwuwu_domain::Agent::ALL
-                        .iter()
-                        .map(|a| a.name().to_string())
-                        .collect(),
-                );
-            });
-        });
     }
 
     /// Исход модалки крона: удаление записи или сохранение (PATCH/POST).

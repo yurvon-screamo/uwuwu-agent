@@ -6,8 +6,7 @@
 use crate::button::{Btn, Icon};
 use crate::theme::{self, Pill};
 use egui::{
-    Align2, Area, Color32, CornerRadius, Id, Label, Layout, Margin, Pos2, Rect, RichText, Sense,
-    Stroke,
+    Align2, Area, Color32, CornerRadius, Id, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke,
 };
 
 /// Мягкие точки разрыва для длинных токенов (#2397-overflow, скрин
@@ -891,10 +890,76 @@ pub fn count_chip(ui: &mut egui::Ui, text: &str, fg: Color32) {
         });
 }
 
+/// Шапка аккордеона модалки эталона (#2654 S5, общий хелпер
+/// модалок новой задачи и расписания): плашка во всю ширину,
+/// заголовок+сводка слева, шеврон-шеврон справа. Анимации нет
+/// (CollapsingHeader не успевал за кадрами харнесса) — открытость
+/// в памяти Ui по соли, возврат каллбэком ниже не нужен: вызывающий
+/// рисует тело при возвращённом `true` тем же кадром клика.
+/// Сброс при закрытии модалки — [`accordion_reset`].
+pub fn accordion_header(ui: &mut egui::Ui, salt: &str, job: egui::text::LayoutJob) -> bool {
+    let id = egui::Id::unique(("accordion", salt));
+    let mut open = ui
+        .ctx()
+        .data_mut(|d| *d.get_temp_mut_or_default::<bool>(id));
+    let mut atoms = egui::Atoms::new(());
+    atoms.push_right(job);
+    atoms.push_right(egui::Atom::paint(
+        egui::vec2(13.0, 13.0),
+        move |ui, args| {
+            let c = args.rect.center();
+            let w = 4.0;
+            let h = 2.6;
+            let stroke = Stroke::new(1.2, args.fallback_text_color);
+            let dir = if open { 1.0 } else { -1.0 };
+            ui.painter().line_segment(
+                [
+                    egui::pos2(c.x - w, c.y + dir * h),
+                    egui::pos2(c.x, c.y - dir * h),
+                ],
+                stroke,
+            );
+            ui.painter().line_segment(
+                [
+                    egui::pos2(c.x, c.y - dir * h),
+                    egui::pos2(c.x + w, c.y + dir * h),
+                ],
+                stroke,
+            );
+        },
+    ));
+    let btn = egui::Button::new(atoms)
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::NONE);
+    let clicked = crate::page::card_frame(theme::SURFACE_LOW)
+        .inner_margin(theme::inset(theme::SPACE_14, theme::SPACE_10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(btn).clicked()
+        })
+        .inner;
+    if clicked {
+        open = !open;
+        ui.ctx().data_mut(|d| d.insert_temp(id, open));
+    }
+    open
+}
+
+/// Сброс аккордеона (`salt` вызывающего) в свёрнутое состояние —
+/// модалка при следующем открытии начинается закрытой, как
+/// пересозданный `details` эталона.
+pub fn accordion_reset(ctx: &egui::Context, salt: &str) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::unique(("accordion", salt)), false);
+    });
+}
+
 /// Вертикальный 1px-разделитель между иконками действий макета
-/// (#2531 S2): часть единого хелпера порядка кнопок.
+/// (#2531 S2): часть единого хелпера порядка кнопок. Высота —
+/// строка ряда целиком (#2654 S5: короткая 14px палка у целей
+/// расходилась с border-l кнопки удаления эталона).
 pub fn icon_separator(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 20.0), egui::Sense::hover());
     ui.painter().line_segment(
         [
             egui::pos2(rect.center().x, rect.top()),
@@ -912,18 +977,28 @@ pub fn icon_separator(ui: &mut egui::Ui) {
 /// порядок визуален в любом родительском потоке, включая RTL
 /// (прижатие к правому краю — забота вызывающего).
 /// Возвращает (edit_clicked, delete_clicked).
-pub fn icon_actions(ui: &mut egui::Ui, edit_name: &str, del_name: &str) -> (bool, bool) {
+pub fn icon_actions(
+    ui: &mut egui::Ui,
+    edit_name: &str,
+    del_name: &str,
+    separator: bool,
+) -> (bool, bool) {
     let mut edit = false;
     let mut delete = false;
+    let row_w = if separator { 57.0 } else { 52.0 };
     ui.allocate_ui_with_layout(
-        egui::vec2(57.0, 20.0),
+        egui::vec2(row_w, 20.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = theme::SPACE_4;
             if crate::icons::icon_button(ui, false, edit_name) {
                 edit = true;
             }
-            icon_separator(ui);
+            // Разделитель — по экрану эталона (#2654 S5): у целей
+            // border-l кнопки удаления, у расписания его нет.
+            if separator {
+                icon_separator(ui);
+            }
             if crate::icons::icon_button(ui, true, del_name) {
                 delete = true;
             }
@@ -1097,42 +1172,29 @@ pub fn text_button_named(ui: &mut egui::Ui, text: RichText, name: &str) -> bool 
 
 /// Моноширинная eyebrow-строка макета: глиф-акцент + текст + глиф.
 pub fn eyebrow(ui: &mut egui::Ui, glyph: &str, text: &str) {
-    let mut job = egui::text::LayoutJob::default();
-    use egui::text::LayoutSection;
-    job.sections.push(LayoutSection {
-        leading_space: 0.0,
-        byte_range: egui::text::ByteIndex(0)..egui::text::ByteIndex(glyph.len() + 1),
-        format: egui::TextFormat {
-            font_id: egui::FontId::monospace(theme::TEXT_12),
-            color: theme::MINT,
-            ..Default::default()
-        },
+    // Ромбы eyebrow — пейтерные контурные с точкой (#2654 S5):
+    // текстовый глиф ◈ фолбэком шрифта рисовался залитым (правый
+    // на schedule/goals — сплошным синим), эталон — контурные ◈/⟐.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::SPACE_6;
+        if glyph == "◈" {
+            crate::icons::diamond_icon(ui, 10.0, theme::MINT);
+        } else {
+            ui.label(
+                RichText::new(glyph)
+                    .monospace()
+                    .size(theme::TEXT_11)
+                    .color(theme::MINT),
+            );
+        }
+        ui.label(
+            RichText::new(text)
+                .monospace()
+                .size(theme::TEXT_11)
+                .color(theme::TEXT_DIM),
+        );
+        crate::icons::diamond_icon(ui, 10.0, theme::SKY);
     });
-    job.text = format!("{glyph} ");
-    let start = job.text.len();
-    job.text.push_str(text);
-    job.sections.push(LayoutSection {
-        leading_space: 0.0,
-        byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(start + text.len()),
-        format: egui::TextFormat {
-            font_id: egui::FontId::monospace(theme::TEXT_12),
-            color: theme::TEXT_DIM,
-            ..Default::default()
-        },
-    });
-    let tail = " ◈";
-    let tstart = job.text.len();
-    job.text.push_str(tail);
-    job.sections.push(LayoutSection {
-        leading_space: 0.0,
-        byte_range: egui::text::ByteIndex(tstart)..egui::text::ByteIndex(tstart + tail.len()),
-        format: egui::TextFormat {
-            font_id: egui::FontId::monospace(theme::TEXT_12),
-            color: theme::SKY,
-            ..Default::default()
-        },
-    });
-    ui.add(Label::new(job));
 }
 
 /// Подпись поля модалки: верхний регистр малым приглушённым

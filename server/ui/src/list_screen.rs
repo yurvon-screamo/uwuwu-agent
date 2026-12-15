@@ -44,6 +44,7 @@ pub(crate) fn list_screen<T>(
             action,
             eyebrow: None,
             separator: true,
+            inline_action_mobile: false,
         },
     );
     crate::widgets::load_body(ui, load, |ui, rows: &Vec<T>| body(ui, rows));

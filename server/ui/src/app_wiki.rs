@@ -101,6 +101,7 @@ impl App {
                             action: None,
                             eyebrow: None,
                             separator: true,
+                            inline_action_mobile: false,
                         },
                     );
                     let w = ui.available_width();

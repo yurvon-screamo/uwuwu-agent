@@ -16,7 +16,7 @@ impl App {
         // Единый хелпер порядка (#2531 S2/S7): ✎ слева, |, 🗑 справа
         // на всех ширинах (мобильная инверсия аудита снята).
         let (edit, delete) =
-            widgets::icon_actions(ui, "Редактировать документ", "Удалить документ");
+            widgets::icon_actions(ui, "Редактировать документ", "Удалить документ", true);
         if delete {
             self.wiki_state_mut(ctx).confirm_delete = true;
         }

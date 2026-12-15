@@ -66,6 +66,10 @@ pub struct PageHead<'a> {
     /// Разделитель под шапкой; у заголовка задачи эталон линии
     /// не имеет (#2654 S4).
     pub separator: bool,
+    /// Действие шапки в одну строку с заголовком и на мобильной
+    /// ширине (goals_mobile эталона: кнопка справа от «Цели»);
+    /// прочие экраны на мобильной держат действие под заголовком.
+    pub inline_action_mobile: bool,
 }
 
 /// Рисует [`PageHead`]; возвращает клик по действию. На планшете и
@@ -131,7 +135,7 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
         }
     };
     let clicked = match head.action {
-        Some((text, name)) if !mobile => {
+        Some((text, name)) if !mobile || head.inline_action_mobile => {
             egui::Sides::new()
                 .height(ROW_H)
                 .spacing(ACTION_GAP)

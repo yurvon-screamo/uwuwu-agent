@@ -301,6 +301,7 @@ impl App {
             ui,
             &format!("Редактировать устройство: {}", d.name),
             &format!("Отключить устройство: {}", d.name),
+            true,
         );
         if edit {
             *action = DeviceAction::Edit;
