@@ -193,6 +193,38 @@ fn type_sizes_come_from_the_scale() {
     );
 }
 
+/// Ручная сборка карточки (заливка SURFACE_LOW + радиус контейнера) вне
+/// `page_frame::card_frame` — рамки и поля расходятся; карточка — одна
+/// точка (аудит P0-3: три одинаковых хелпера и 20 ручных фреймов).
+#[test]
+fn cards_go_through_card_frame() {
+    let mut found = Vec::new();
+    for path in rs_files(&src_dir()) {
+        if path.ends_with("page_frame.rs") {
+            continue;
+        }
+        let code = code_only(&std::fs::read_to_string(&path).expect("исходник читается"));
+        let text: String = code.iter().collect();
+        let mut from = 0;
+        while let Some(rel) = text[from..].find("Frame::new()") {
+            let at = from + rel;
+            let end = text[at..].find(".show(").map_or(text.len(), |e| at + e);
+            let chain = &text[at..end];
+            let container =
+                chain.contains("RADIUS_CONTAINER") || chain.contains("CornerRadius::same(4)");
+            if chain.contains("SURFACE_LOW") && container {
+                found.push(format!(
+                    "{}:{}: карточка собрана вручную",
+                    path.display(),
+                    line_of(&code, at)
+                ));
+            }
+            from = at + "Frame::new()".len();
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 /// Имя ступени обещает её точки: `SPACE_8` — ровно 8.0. Дрейф значения
 /// или имени ловится здесь, а не глазами на снимках.
 #[test]

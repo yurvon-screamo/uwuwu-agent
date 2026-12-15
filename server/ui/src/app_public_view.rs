@@ -63,15 +63,6 @@ impl App {
         );
     }
 
-    fn public_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-        egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-            .inner_margin(theme::inset_all(theme::SPACE_16))
-            .show(ui, add);
-    }
-
     /// Широкая раскладка макета: список 280px слева, чтение справа,
     /// на всю высоту тела под шапкой страницы.
     fn public_columns(&mut self, ui: &mut egui::Ui, w: f32, body_h: f32) {
@@ -83,13 +74,19 @@ impl App {
                 ui.allocate_ui_with_layout(
                     egui::vec2(280.0, body_h),
                     egui::Layout::top_down(egui::Align::Min),
-                    |ui| Self::public_card(ui, |ui| self.public_list_pane(ui)),
+                    |ui| {
+                        crate::page::card_frame(theme::SURFACE_LOW)
+                            .show(ui, |ui| self.public_list_pane(ui))
+                    },
                 );
                 ui.add_space(theme::SPACE_16);
                 ui.allocate_ui_with_layout(
                     egui::vec2((w - 296.0).max(160.0), body_h),
                     egui::Layout::top_down(egui::Align::Min),
-                    |ui| Self::public_card(ui, |ui| self.public_reader(ui)),
+                    |ui| {
+                        crate::page::card_frame(theme::SURFACE_LOW)
+                            .show(ui, |ui| self.public_reader(ui))
+                    },
                 );
             },
         );
@@ -101,14 +98,16 @@ impl App {
         ui.allocate_ui_with_layout(
             egui::vec2(w, list_h),
             egui::Layout::top_down(egui::Align::Min),
-            |ui| Self::public_card(ui, |ui| self.public_list_pane(ui)),
+            |ui| {
+                crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| self.public_list_pane(ui))
+            },
         );
         ui.add_space(theme::SPACE_12);
         let main_h = (avail_h - list_h - 12.0).max(120.0);
         ui.allocate_ui_with_layout(
             egui::vec2(w, main_h),
             egui::Layout::top_down(egui::Align::Min),
-            |ui| Self::public_card(ui, |ui| self.public_reader(ui)),
+            |ui| crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| self.public_reader(ui)),
         );
     }
 

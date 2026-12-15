@@ -814,10 +814,7 @@ impl App {
     /// реестр проектов — объём #2424. Высокая карточка эталона
     /// projects_empty (#2551 S5): поля по вертикали центрируют блок.
     fn projects_empty(&self, ui: &mut egui::Ui) {
-        egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        crate::page::card_frame(theme::SURFACE_LOW)
             .inner_margin(theme::inset(theme::SPACE_24, theme::SPACE_24 * 3.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());

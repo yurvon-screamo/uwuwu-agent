@@ -52,10 +52,7 @@ impl App {
                 if self.secrets.is_empty() {
                     // Пустое состояние эталона (#2551 S6): одна
                     // компактная плашка с приглушённой строкой.
-                    egui::Frame::new()
-                        .fill(theme::SURFACE_LOW)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    crate::page::card_frame(theme::SURFACE_LOW)
                         .inner_margin(theme::inset(theme::SPACE_16, theme::SPACE_18))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());

@@ -685,10 +685,7 @@ impl App {
             // Лейбла «УДАЛЯЕМАЯ ЗАДАЧА» нет (#2531 S6): плашка на
             // всю ширину модалки (w-full эталона).
             // «#N» и название в рамке read-only (S7 #2508).
-            egui::Frame::new()
-                .fill(crate::theme::SURFACE_LOW)
-                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            crate::page::card_frame(crate::theme::SURFACE_LOW)
                 .inner_margin(theme::inset_all(theme::SPACE_10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -799,10 +796,8 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         let stroke_c = if selected { theme::MINT } else { theme::BORDER };
         let _ = subtitle;
         ui.set_width(ui.available_width());
-        let frame = egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
+        let frame = crate::page::card_frame(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, stroke_c))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
             .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_10))
             .show(ui, |ui| {
                 // Ширина фрейма — ширина ячейки грида (Low 2 ревью):

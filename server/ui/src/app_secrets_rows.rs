@@ -33,10 +33,7 @@ impl App {
             egui::vec2(w, 0.0),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                egui::Frame::new()
-                    .fill(theme::SURFACE_LOW)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                crate::page::card_frame(theme::SURFACE_LOW)
                     .inner_margin(theme::inset_all(theme::SPACE_14))
                     .show(ui, |ui| {
                         // Карточка во всю ширину (#2551 S6): без явной

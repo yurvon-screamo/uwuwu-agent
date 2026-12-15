@@ -409,90 +409,85 @@ impl App {
         card: &crate::api::TaskCard,
         stretch_h: f32,
     ) -> egui::Rect {
-        let resp = egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-            .inner_margin(theme::inset_all(theme::SPACE_16))
-            .show(ui, |ui| {
-                // Правая панель тянется по высоте левой колонки
-                // (items-stretch эталона, #2531 S4): min_height минус
-                // поля фрейма (16×2).
-                ui.set_min_height((stretch_h - 32.0).max(0.0));
-                // Шаг строк макета ~26px (D1 #2425): вертикальный
-                // интервал дефолтного стека egui съедал ~17px на строку.
-                ui.spacing_mut().item_spacing.y = theme::SPACE_1;
-                Self::params_header(ui, card.number);
-                ui.separator();
-                ui.add_space(theme::SPACE_6);
-                Self::param_row(ui, "Статус", |ui, lab| {
-                    self.params_status(ui, card, lab)
-                });
-                Self::param_row(ui, "Тип", |ui, lab| {
-                    self.params_enum(
-                        ui,
-                        card,
-                        EnumParamCfg {
-                            label_id: lab,
-                            id: "param_kind",
-                            field: "kind",
-                            opts: &KIND_OPTIONS,
-                        },
-                        card.kind.clone().unwrap_or_else(|| "feature".into()),
-                    )
-                });
-                let depth = param_or(&card.depth, "full");
-                // Порядок строк — эталон task_status_* (#2425, S7 #2508):
-                // Статус, Тип, Глубина, Приоритет, Сложность, Прямая,
-                // Автомерж, Ветка, PR. Строки «Факт-трек» в эталоне нет.
-                Self::param_row(ui, "Глубина", |ui, lab| {
-                    self.params_enum(
-                        ui,
-                        card,
-                        EnumParamCfg {
-                            label_id: lab,
-                            id: "param_depth",
-                            field: "depth",
-                            opts: &DEPTH_OPTIONS,
-                        },
-                        depth.clone(),
-                    )
-                });
-                let prio = param_or(&card.priority, "medium");
-                Self::param_row(ui, "Приоритет", |ui, lab| {
-                    self.params_enum(
-                        ui,
-                        card,
-                        EnumParamCfg {
-                            label_id: lab,
-                            id: "param_priority",
-                            field: "priority",
-                            opts: &PRIORITY_OPTIONS,
-                        },
-                        prio,
-                    )
-                });
-                let cx = param_or(&card.complexity, "regular");
-                Self::param_row(ui, "Сложность", |ui, lab| {
-                    self.params_enum(
-                        ui,
-                        card,
-                        EnumParamCfg {
-                            label_id: lab,
-                            id: "param_complexity",
-                            field: "complexity",
-                            opts: &COMPLEXITY_OPTIONS,
-                        },
-                        cx,
-                    )
-                });
-                Self::param_yes_no(ui, "Прямая", card.direct);
-                Self::param_row(ui, "Автомерж", |ui, lab| {
-                    self.params_automerge(ui, card, lab)
-                });
-                Self::params_branch(ui, card);
-                Self::params_pr(ui, card);
+        let resp = crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
+            // Правая панель тянется по высоте левой колонки
+            // (items-stretch эталона, #2531 S4): min_height минус
+            // поля фрейма (16×2).
+            ui.set_min_height((stretch_h - 32.0).max(0.0));
+            // Шаг строк макета ~26px (D1 #2425): вертикальный
+            // интервал дефолтного стека egui съедал ~17px на строку.
+            ui.spacing_mut().item_spacing.y = theme::SPACE_1;
+            Self::params_header(ui, card.number);
+            ui.separator();
+            ui.add_space(theme::SPACE_6);
+            Self::param_row(ui, "Статус", |ui, lab| {
+                self.params_status(ui, card, lab)
             });
+            Self::param_row(ui, "Тип", |ui, lab| {
+                self.params_enum(
+                    ui,
+                    card,
+                    EnumParamCfg {
+                        label_id: lab,
+                        id: "param_kind",
+                        field: "kind",
+                        opts: &KIND_OPTIONS,
+                    },
+                    card.kind.clone().unwrap_or_else(|| "feature".into()),
+                )
+            });
+            let depth = param_or(&card.depth, "full");
+            // Порядок строк — эталон task_status_* (#2425, S7 #2508):
+            // Статус, Тип, Глубина, Приоритет, Сложность, Прямая,
+            // Автомерж, Ветка, PR. Строки «Факт-трек» в эталоне нет.
+            Self::param_row(ui, "Глубина", |ui, lab| {
+                self.params_enum(
+                    ui,
+                    card,
+                    EnumParamCfg {
+                        label_id: lab,
+                        id: "param_depth",
+                        field: "depth",
+                        opts: &DEPTH_OPTIONS,
+                    },
+                    depth.clone(),
+                )
+            });
+            let prio = param_or(&card.priority, "medium");
+            Self::param_row(ui, "Приоритет", |ui, lab| {
+                self.params_enum(
+                    ui,
+                    card,
+                    EnumParamCfg {
+                        label_id: lab,
+                        id: "param_priority",
+                        field: "priority",
+                        opts: &PRIORITY_OPTIONS,
+                    },
+                    prio,
+                )
+            });
+            let cx = param_or(&card.complexity, "regular");
+            Self::param_row(ui, "Сложность", |ui, lab| {
+                self.params_enum(
+                    ui,
+                    card,
+                    EnumParamCfg {
+                        label_id: lab,
+                        id: "param_complexity",
+                        field: "complexity",
+                        opts: &COMPLEXITY_OPTIONS,
+                    },
+                    cx,
+                )
+            });
+            Self::param_yes_no(ui, "Прямая", card.direct);
+            Self::param_row(ui, "Автомерж", |ui, lab| {
+                self.params_automerge(ui, card, lab)
+            });
+            Self::params_branch(ui, card);
+            Self::params_pr(ui, card);
+        });
         resp.response.rect
     }
 
@@ -507,84 +502,76 @@ impl App {
         title: &str,
         md: &str,
     ) -> egui::Rect {
-        let resp = egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-            .inner_margin(theme::inset_all(theme::SPACE_16))
-            .show(ui, |ui| {
-                if !title.is_empty() {
-                    // Заголовок секции эталона (#2531 S4): капс без
-                    // ромбиков, кнопка «Вложение» в шапке справа.
-                    // Клик заявляет целью поле комментария: у живого
-                    // контура нет поля-якоря секции, файл уходит в
-                    // форму комментария и виден в её чипах.
-                    let color = if title.eq_ignore_ascii_case("Итог") {
-                        theme::MINT
-                    } else if title.eq_ignore_ascii_case("Постановка") {
-                        theme::SKY
-                    } else {
-                        theme::TEXT_DIM
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(title.to_uppercase())
-                                .monospace()
-                                .size(theme::TEXT_12)
-                                .color(color),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // Скрепка у «Вложение» эталона (#2551 S4):
-                            // иконка рисуется поверх кнопки слева от текста.
-                            let btn = egui::Button::new(
-                                RichText::new("   Вложение")
-                                    .size(theme::TEXT_12)
-                                    .color(theme::TEXT_DIM),
-                            )
-                            .fill(egui::Color32::TRANSPARENT)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
-                            let btn_resp = ui.add(btn).accessible_name("Вложение");
-                            crate::icons::clip_icon_at(
-                                ui.painter(),
-                                egui::Rect::from_min_size(
-                                    btn_resp.rect.min,
-                                    egui::vec2(14.0, 14.0),
-                                )
-                                .translate(egui::vec2(5.0, 5.0)),
-                                14.0,
-                                theme::TEXT_DIM,
-                            );
-                            if btn_resp.clicked() {
-                                self.attach_focus = Some(crate::attach::AttachTarget::Comment);
-                                #[cfg(target_arch = "wasm32")]
-                                crate::web_transport::open_file_picker(self.tx());
-                            }
-                        });
-                    });
-                    ui.separator();
-                }
-                crate::widgets::markdown(ui, &mut self.commonmark, md);
-                // Дубли между блоками исключены: вложение, уже
-                // показанное в «Итоге», в «Постановке» не повторяется.
-                let other_md: &str = if title.eq_ignore_ascii_case("Постановка") {
-                    &card.result
+        let resp = crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
+            if !title.is_empty() {
+                // Заголовок секции эталона (#2531 S4): капс без
+                // ромбиков, кнопка «Вложение» в шапке справа.
+                // Клик заявляет целью поле комментария: у живого
+                // контура нет поля-якоря секции, файл уходит в
+                // форму комментария и виден в её чипах.
+                let color = if title.eq_ignore_ascii_case("Итог") {
+                    theme::MINT
+                } else if title.eq_ignore_ascii_case("Постановка") {
+                    theme::SKY
                 } else {
-                    ""
+                    theme::TEXT_DIM
                 };
-                let linked: Vec<&crate::api::AttachmentRow> =
-                    crate::attach::attachments_linked_to(&card.attachments, md)
-                        .into_iter()
-                        .filter(|a| !other_md.contains(&format!("/attachments/{}", a.id)))
-                        .collect();
-                if !linked.is_empty() {
-                    ui.add_space(theme::SPACE_10);
-                    ui.separator();
-                    for att in linked {
-                        crate::attach::attachment_card(ui, att);
-                    }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(title.to_uppercase())
+                            .monospace()
+                            .size(theme::TEXT_12)
+                            .color(color),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Скрепка у «Вложение» эталона (#2551 S4):
+                        // иконка рисуется поверх кнопки слева от текста.
+                        let btn = egui::Button::new(
+                            RichText::new("   Вложение")
+                                .size(theme::TEXT_12)
+                                .color(theme::TEXT_DIM),
+                        )
+                        .fill(egui::Color32::TRANSPARENT)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
+                        let btn_resp = ui.add(btn).accessible_name("Вложение");
+                        crate::icons::clip_icon_at(
+                            ui.painter(),
+                            egui::Rect::from_min_size(btn_resp.rect.min, egui::vec2(14.0, 14.0))
+                                .translate(egui::vec2(5.0, 5.0)),
+                            14.0,
+                            theme::TEXT_DIM,
+                        );
+                        if btn_resp.clicked() {
+                            self.attach_focus = Some(crate::attach::AttachTarget::Comment);
+                            #[cfg(target_arch = "wasm32")]
+                            crate::web_transport::open_file_picker(self.tx());
+                        }
+                    });
+                });
+                ui.separator();
+            }
+            crate::widgets::markdown(ui, &mut self.commonmark, md);
+            // Дубли между блоками исключены: вложение, уже
+            // показанное в «Итоге», в «Постановке» не повторяется.
+            let other_md: &str = if title.eq_ignore_ascii_case("Постановка") {
+                &card.result
+            } else {
+                ""
+            };
+            let linked: Vec<&crate::api::AttachmentRow> =
+                crate::attach::attachments_linked_to(&card.attachments, md)
+                    .into_iter()
+                    .filter(|a| !other_md.contains(&format!("/attachments/{}", a.id)))
+                    .collect();
+            if !linked.is_empty() {
+                ui.add_space(theme::SPACE_10);
+                ui.separator();
+                for att in linked {
+                    crate::attach::attachment_card(ui, att);
                 }
-            });
+            }
+        });
         let rect = resp.response.rect;
         ui.add_space(theme::SPACE_12);
         rect

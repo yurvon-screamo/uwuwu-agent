@@ -129,6 +129,18 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
     clicked
 }
 
+/// Карточка-оболочка экрана: поверхность, волосная рамка и радиус
+/// контейнера — в одной точке (прежние panel_frame, wiki_card и
+/// public_card были побайтно одинаковы). Поля по умолчанию — 16;
+/// карточке с другим ритмом их задаёт сам экран поверх.
+pub fn card_frame(fill: egui::Color32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        .inner_margin(theme::inset_all(theme::SPACE_16))
+}
+
 /// Шапка приложения (h-12): непрозрачная поверхность, поле [`gutter`],
 /// линия низа — штатный разделитель панели на её краю (свои линии
 /// экранов давали вторую линию над краем). В одну строку — ряд

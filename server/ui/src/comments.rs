@@ -10,37 +10,32 @@ impl App {
     /// комментария ВНИЗУ контейнера (прежняя форма над лентой и
     /// без контейнера — расхождение аудита).
     pub(crate) fn card_comments(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-            .inner_margin(theme::inset_all(theme::SPACE_16))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(theme::heading(
-                        "Ответы владельцу",
-                        theme::TEXT_18,
-                        theme::TEXT,
-                    ));
-                    crate::widgets::count_chip(ui, &card.comments.len().to_string(), theme::TEXT);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(theme::SPACE_6);
-                        ui.label(
-                            RichText::new("по времени")
-                                .monospace()
-                                .size(theme::TEXT_12)
-                                .color(theme::TEXT_DIM),
-                        );
-                    });
+        crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(theme::heading(
+                    "Ответы владельцу",
+                    theme::TEXT_18,
+                    theme::TEXT,
+                ));
+                crate::widgets::count_chip(ui, &card.comments.len().to_string(), theme::TEXT);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(theme::SPACE_6);
+                    ui.label(
+                        RichText::new("по времени")
+                            .monospace()
+                            .size(theme::TEXT_12)
+                            .color(theme::TEXT_DIM),
+                    );
                 });
-                ui.add_space(theme::SPACE_6);
-                self.comments_tabs(ui, card);
-                ui.separator();
-                self.comments_list(ui, card);
-                ui.separator();
-                self.comment_form(ui, card);
             });
+            ui.add_space(theme::SPACE_6);
+            self.comments_tabs(ui, card);
+            ui.separator();
+            self.comments_list(ui, card);
+            ui.separator();
+            self.comment_form(ui, card);
+        });
     }
 
     /// Вкладки ленты по каналам (#2399; режима «все» нет с #2530):
@@ -257,64 +252,56 @@ impl App {
     ) {
         let tint = actor_tint(&c.actor_kind);
         let mut reply = false;
-        egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-            .inner_margin(theme::inset_all(theme::SPACE_16))
-            .show(ui, |ui| {
-                // Аватар слева, текст — колонкой у него (макет): тело
-                // комментария выровнено по имени актора, не под аватар.
-                ui.horizontal_top(|ui| {
-                    // Квадратная аватарка 4px макета: линейная иконка
-                    // актора по роли внутри бокса (#2531 S4 — вместо
-                    // шрифтовых глифов и примитивов).
-                    egui::Frame::new()
-                        .fill(theme::alpha(tint, 24))
-                        .stroke(egui::Stroke::new(1.0, theme::alpha(tint, 160)))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                        .inner_margin(theme::inset_all(theme::SPACE_8))
-                        .show(ui, |ui| {
-                            crate::icons::actor_icon(ui, &c.actor_kind, 22.0, tint);
-                        });
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(actor_label(&c.actor_kind))
-                                    .monospace()
-                                    .size(theme::TEXT_13)
-                                    .color(theme::TEXT),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new(crate::widgets::fmt_dt(c.created_ms))
-                                            .monospace()
-                                            .size(theme::TEXT_12)
-                                            .color(theme::TEXT_DIM),
-                                    );
-                                },
-                            );
-                        });
-                        crate::widgets::markdown(ui, &mut self.commonmark, &c.body);
-                        for att in card
-                            .attachments
-                            .iter()
-                            .filter(|a| a.comment_id == Some(c.id))
-                        {
-                            ui.add_space(theme::SPACE_6);
-                            crate::attach::attachment_card(ui, att);
-                        }
-                        if crate::widgets::text_button(
-                            ui,
-                            RichText::new("Ответить").small().color(theme::TEXT_DIM),
-                        ) {
-                            reply = true;
-                        }
+        crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
+            // Аватар слева, текст — колонкой у него (макет): тело
+            // комментария выровнено по имени актора, не под аватар.
+            ui.horizontal_top(|ui| {
+                // Квадратная аватарка 4px макета: линейная иконка
+                // актора по роли внутри бокса (#2531 S4 — вместо
+                // шрифтовых глифов и примитивов).
+                egui::Frame::new()
+                    .fill(theme::alpha(tint, 24))
+                    .stroke(egui::Stroke::new(1.0, theme::alpha(tint, 160)))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset_all(theme::SPACE_8))
+                    .show(ui, |ui| {
+                        crate::icons::actor_icon(ui, &c.actor_kind, 22.0, tint);
                     });
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(actor_label(&c.actor_kind))
+                                .monospace()
+                                .size(theme::TEXT_13)
+                                .color(theme::TEXT),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(crate::widgets::fmt_dt(c.created_ms))
+                                    .monospace()
+                                    .size(theme::TEXT_12)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        });
+                    });
+                    crate::widgets::markdown(ui, &mut self.commonmark, &c.body);
+                    for att in card
+                        .attachments
+                        .iter()
+                        .filter(|a| a.comment_id == Some(c.id))
+                    {
+                        ui.add_space(theme::SPACE_6);
+                        crate::attach::attachment_card(ui, att);
+                    }
+                    if crate::widgets::text_button(
+                        ui,
+                        RichText::new("Ответить").small().color(theme::TEXT_DIM),
+                    ) {
+                        reply = true;
+                    }
                 });
             });
+        });
         if reply {
             self.reply_to = Some(c.id);
         }

@@ -585,10 +585,7 @@ fn framed_image(ui: &mut egui::Ui, alt: &str, url: &str) {
         alt.to_string()
     };
     let caption = percent_decode_display(&caption);
-    egui::Frame::new()
-        .fill(theme::SURFACE_LOW)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
+    crate::page::card_frame(theme::SURFACE_LOW)
         .inner_margin(theme::inset_all(theme::SPACE_8))
         .show(ui, |ui| {
             ui.vertical(|ui| {
@@ -1078,10 +1075,7 @@ fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
 /// Пустое состояние макета (S2 #2508): карточка с рамкой, иконка
 /// в квадратном боксе, заголовок и подпись приглушённым текстом.
 pub fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, subtitle: &str) {
-    egui::Frame::new()
-        .fill(theme::SURFACE_LOW)
-        .stroke(Stroke::new(1.0, theme::BORDER))
-        .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
+    crate::page::card_frame(theme::SURFACE_LOW)
         .inner_margin(theme::inset_all(theme::SPACE_24))
         .show(ui, |ui| {
             ui.vertical_centered(|ui| {

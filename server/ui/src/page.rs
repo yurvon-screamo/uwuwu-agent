@@ -36,8 +36,8 @@ pub const TITLE_SIZE: f32 = 24.0;
 pub const BLOCK_GAP: f32 = 12.0;
 
 pub use crate::page_frame::{
-    page_header, page_title, top_bar, top_bar_row, PageHead, ROW_H, TOP_BAR_H, TOP_BAR_NAV_PAD,
-    TOP_BAR_ROW_PAD,
+    card_frame, page_header, page_title, top_bar, top_bar_row, PageHead, ROW_H, TOP_BAR_H,
+    TOP_BAR_NAV_PAD, TOP_BAR_ROW_PAD,
 };
 
 pub fn is_mobile(avail: f32) -> bool {

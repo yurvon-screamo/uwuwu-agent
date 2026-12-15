@@ -109,10 +109,7 @@ impl App {
     fn devices_empty(&mut self, ui: &mut egui::Ui) {
         // Пустое состояние эталона (#2531 S8): внешняя карточка с
         // рамкой, иконка стойки в квадратной рамке, «+ Подключить».
-        egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        crate::page::card_frame(theme::SURFACE_LOW)
             .inner_margin(theme::inset_all(theme::SPACE_24))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -204,22 +201,17 @@ impl App {
             egui::vec2(w, 0.0),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                let frame = egui::Frame::new()
-                    .fill(theme::SURFACE_LOW)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                    .inner_margin(theme::inset_all(theme::SPACE_16))
-                    .show(ui, |ui| {
-                        // Узкая ширина — мобильная раскладка макета: имя и
-                        // пилюля переносятся внутри карточки, время и иконки
-                        // — своей строкой; длинные значения не вылезают за
-                        // экран (#2415 приёмка, состояние devices-mobile-long).
-                        if ui.available_width() < 620.0 {
-                            self.device_row_narrow(ui, d, now_ms, &mut action);
-                        } else {
-                            self.device_row_wide(ui, d, now_ms, &mut action);
-                        }
-                    });
+                let frame = crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
+                    // Узкая ширина — мобильная раскладка макета: имя и
+                    // пилюля переносятся внутри карточки, время и иконки
+                    // — своей строкой; длинные значения не вылезают за
+                    // экран (#2415 приёмка, состояние devices-mobile-long).
+                    if ui.available_width() < 620.0 {
+                        self.device_row_narrow(ui, d, now_ms, &mut action);
+                    } else {
+                        self.device_row_wide(ui, d, now_ms, &mut action);
+                    }
+                });
                 widgets::cyber_hover(
                     ui,
                     frame.response.rect,

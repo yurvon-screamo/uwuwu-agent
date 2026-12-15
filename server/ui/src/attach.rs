@@ -636,26 +636,21 @@ impl App {
             return;
         }
         ui.add_space(theme::SPACE_4);
-        egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-            .inner_margin(theme::inset_all(theme::SPACE_16))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("ВЛОЖЕНИЯ")
-                            .monospace()
-                            .size(theme::TEXT_12)
-                            .color(theme::TEXT_DIM),
-                    );
-                    crate::widgets::count_chip(ui, &rest.len().to_string(), theme::TEXT);
-                });
-                ui.separator();
-                for att in &rest {
-                    attachment_card(ui, att);
-                }
+        crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("ВЛОЖЕНИЯ")
+                        .monospace()
+                        .size(theme::TEXT_12)
+                        .color(theme::TEXT_DIM),
+                );
+                crate::widgets::count_chip(ui, &rest.len().to_string(), theme::TEXT);
             });
+            ui.separator();
+            for att in &rest {
+                attachment_card(ui, att);
+            }
+        });
         ui.add_space(theme::SPACE_12);
     }
 }

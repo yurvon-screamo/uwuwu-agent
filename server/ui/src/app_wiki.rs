@@ -75,17 +75,6 @@ impl App {
         self.wiki_browser(ui, WikiCtx::Experience);
     }
 
-    /// Карточка-оболочка вики-панели (S9 #2508): полупрозрачная
-    /// поверхность с рамкой поверх орб, не глухая полноэкранная сетка.
-    fn wiki_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-        egui::Frame::new()
-            .fill(crate::theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_CONTAINER))
-            .inner_margin(crate::theme::inset_all(crate::theme::SPACE_16))
-            .show(ui, add);
-    }
-
     /// Общий браузер контекста (S9 #2508): каркас страницы из `page`
     /// (колонка по центру, шапка страницы), ниже — дерево и документ
     /// карточками на всю оставшуюся высоту (скроллы — у панелей, своего
@@ -135,7 +124,8 @@ impl App {
                     egui::vec2(220.0, body_h),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
+                        crate::page::card_frame(crate::theme::SURFACE_LOW)
+                            .show(ui, |ui| self.wiki_tree_pane(ui, ctx));
                     },
                 );
                 ui.add_space(crate::theme::SPACE_16);
@@ -143,7 +133,8 @@ impl App {
                     egui::vec2((w - 236.0).max(160.0), body_h),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        Self::wiki_card(ui, |ui| self.wiki_main_pane(ui, ctx));
+                        crate::page::card_frame(crate::theme::SURFACE_LOW)
+                            .show(ui, |ui| self.wiki_main_pane(ui, ctx));
                     },
                 );
             },
@@ -157,7 +148,8 @@ impl App {
             egui::vec2(w, tree_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
+                crate::page::card_frame(crate::theme::SURFACE_LOW)
+                    .show(ui, |ui| self.wiki_tree_pane(ui, ctx));
             },
         );
         ui.add_space(crate::theme::SPACE_12);
@@ -166,7 +158,8 @@ impl App {
             egui::vec2(w, main_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                Self::wiki_card(ui, |ui| self.wiki_main_pane(ui, ctx));
+                crate::page::card_frame(crate::theme::SURFACE_LOW)
+                    .show(ui, |ui| self.wiki_main_pane(ui, ctx));
             },
         );
     }

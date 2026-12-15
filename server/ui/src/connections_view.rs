@@ -21,10 +21,7 @@ const CLIENT_ID_SIZE: f32 = 10.5;
 fn secret_field(ui: &mut egui::Ui, label: &str, value: &str, value_color: egui::Color32) {
     widgets::field_label(ui, label);
     ui.add_space(theme::SPACE_4);
-    egui::Frame::new()
-        .fill(crate::theme::SURFACE_LOW)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+    crate::page::card_frame(crate::theme::SURFACE_LOW)
         .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -250,10 +247,7 @@ impl App {
     /// Пустое состояние эталона (#2531 S8): ключ в компактном
     /// квадрате и «+ Новый клиент» внутри карточки.
     fn connections_empty(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        crate::page::card_frame(theme::SURFACE_LOW)
             .inner_margin(theme::inset_all(theme::SPACE_24))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -301,10 +295,7 @@ impl App {
     /// scope голубым. Callback в карточку не выводится.
     fn connection_row(&mut self, ui: &mut egui::Ui, c: &ConnectionRow) -> ConnAction {
         let mut action = ConnAction::None;
-        let frame = egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        let frame = crate::page::card_frame(theme::SURFACE_LOW)
             .inner_margin(theme::inset(theme::SPACE_16, theme::SPACE_10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -660,10 +651,7 @@ impl App {
                 }
                 // Плашка клиента на всю ширину одной строкой (#2531 S8):
                 // имя слева, client_id справа моноширинно.
-                egui::Frame::new()
-                    .fill(crate::theme::SURFACE_LOW)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                crate::page::card_frame(crate::theme::SURFACE_LOW)
                     .inner_margin(theme::inset(theme::SPACE_12, theme::SPACE_10))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
