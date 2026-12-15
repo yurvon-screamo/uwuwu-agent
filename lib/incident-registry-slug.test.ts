@@ -2,7 +2,7 @@
 // методичке дримера (uwuwu#1622). Голый слаг `platform/…` на write-путях MCP
 // уходит в файл вне структуры вики (семья #1219/#1575, гард #1613), а на
 // read-пути просто не открывается: живой реестр лежит по
-// `Experience/platform/…`. Тест статический: файл читается локально, сети
+// `Projects/uwuwu/…` (миграция uwuwu#2576). Тест статический: файл читается локально, сети
 // нет (конвенция agents-md-user-facing.test.ts).
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
@@ -20,8 +20,9 @@ function flat(s: string): string {
 }
 
 const body = flat(dreamer)
-const FULL_SLUG = "Experience/platform/Инцидент-реестр конвейера"
-const BARE_SLUG = /(?<!Experience\/)platform\/Инцидент-реестр конвейера/
+const FULL_SLUG = "Projects/uwuwu/Инцидент-реестр конвейера"
+const BARE_SLUG = /(?<!Projects\/uwuwu\/)platform\/Инцидент-реестр конвейера/
+const BARE_CANON = /(?<!Projects\/uwuwu\/)platform\/ops-mechanics/
 
 describe("dreamer.md — полный слаг реестра инцидентов (#1622)", () => {
   test("read-указатель несёт полный слаг", () => {
@@ -34,5 +35,15 @@ describe("dreamer.md — полный слаг реестра инциденто
 
   test("голого слага реестра в методичке нет", () => {
     expect(dreamer).not.toMatch(BARE_SLUG)
+  })
+})
+
+describe("dreamer.md — полный слаг канона ops-mechanics (uwuwu#2576)", () => {
+  test("канон-указатель несёт полный слаг", () => {
+    expect(body).toContain("The canon — `Projects/uwuwu/ops-mechanics` (Design Spec)")
+  })
+
+  test("голого слага канона в методичке нет", () => {
+    expect(dreamer).not.toMatch(BARE_CANON)
   })
 })
