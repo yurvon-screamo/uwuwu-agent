@@ -58,25 +58,34 @@ impl App {
                 );
                 let show = &mut self.secret_modal.show_value;
                 field_plain(ui, "Значение", |ui, lab| {
-                    // Глаз внутри поля эталона (#2551 S6) вместо
-                    // чекбокса «Показать значение» под полем.
-                    ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 30.0).max(80.0);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.secret_modal.value)
-                                .password(!*show)
-                                .hint_text(
-                                    egui::RichText::new(value_hint.to_string())
-                                        .color(theme::TEXT_DIM),
+                    // Глаз внутри рамки поля у правого края эталона
+                    // (#2551-ревью Common): единая рамка поля, глаз
+                    // внутри неё — как поле пароля экрана входа.
+                    egui::Frame::new()
+                        .fill(theme::FIELD_BG)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(3))
+                        .inner_margin(egui::Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            let w = ui.available_width();
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.secret_modal.value)
+                                        .frame(egui::Frame::NONE)
+                                        .password(!*show)
+                                        .hint_text(
+                                            egui::RichText::new(value_hint.to_string())
+                                                .color(theme::TEXT_DIM),
+                                        )
+                                        .desired_width((w - 34.0).max(60.0)),
                                 )
-                                .desired_width(w),
-                        )
-                        .labelled_by(lab);
-                        if crate::icons::eye_button_named(ui, *show, "Показать значение")
-                        {
-                            *show = !*show;
-                        }
-                    });
+                                .labelled_by(lab);
+                                if crate::icons::eye_button_named(ui, *show, "Показать значение")
+                                {
+                                    *show = !*show;
+                                }
+                            });
+                        });
                 });
                 if let Some(err) = &error {
                     ui.label(RichText::new(err).color(theme::ERROR));

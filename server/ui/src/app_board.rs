@@ -180,6 +180,10 @@ impl App {
                 // Frame по умолчанию top_down_justified: Label наследует
                 // justify=true и растягивает строки на всю ширину (#2368).
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    // Вертикальный ритм карточки эталона: интервал стека
+                    // egui (~8) раздувал строки меты; отступы ниже —
+                    // явными add_space по местам (#2551-ревью High).
+                    ui.style_mut().spacing.item_spacing.y = 0.0;
                     ui.set_width(max_w);
                     // Явный Wrap (#2368): в вертикальном стеке Frame иначе не
                     // ограничивает ширину лейбла и заголовок уезжает за край.
@@ -227,6 +231,7 @@ impl App {
                                 },
                             );
                         });
+                        ui.add_space(5.0);
                         // wrap_label + soft_breaks (#2397-overflow): длинные токены
                         // заголовка рвутся внутри карточки, не за её край.
                         crate::widgets::wrap_label(
@@ -245,12 +250,9 @@ impl App {
                             .map(stage_label)
                             .or_else(|| stage_slot_of(&t.status).map(stage_label))
                     };
-                    if let Some(stage) = stage {
-                        ui.add_space(2.0);
-                        ui.label(RichText::new(stage).small().color(theme::SKY));
-                        ui.add_space(3.0);
-                    }
-                    // Нижняя таблица свойств (S5 #2508): без пилюль.
+                    // Мета-блок плотным ритмом эталона (#2551-ревью High):
+                    // шаг строк Приоритет/Сложность — высота строки
+                    // ~11px текста без межстрочного интервала стека.
                     let prio_raw = if t.priority.is_empty() {
                         "medium"
                     } else {
@@ -263,30 +265,44 @@ impl App {
                         &t.complexity
                     };
                     let (clabel, _) = theme::complexity_pill(cx_raw);
-                    // justify-between эталона (#2531 S3): метка слева
-                    // серым, точка+значение справа; двоеточий и
-                    // линии-разделителя в макете нет (пин S0).
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Приоритет").small().color(theme::TEXT_DIM));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(lower_first(plabel))
-                                    .small()
-                                    .color(theme::TEXT),
-                            );
-                            ui.label(RichText::new("•").small().color(ppill.fg));
-                        });
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Сложность").small().color(theme::TEXT_DIM));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(lower_first(clabel))
-                                    .small()
-                                    .color(theme::TEXT),
-                            );
-                        });
-                    });
+                    if let Some(stage) = stage {
+                        ui.add_space(3.0);
+                        ui.label(RichText::new(stage).size(11.0).color(theme::SKY));
+                        ui.add_space(3.0);
+                    } else {
+                        ui.add_space(5.0);
+                    }
+                    // Мета-строки аллокациями точной высоты эталона
+                    // (#2551-ревью High): шаг 15px без интервалов стека.
+                    let meta_row = |ui: &mut egui::Ui,
+                                    label: &str,
+                                    value: &str,
+                                    dot: Option<egui::Color32>| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(max_w, 15.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.label(RichText::new(label).size(11.0).color(theme::TEXT_DIM));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(value).size(11.0).color(theme::TEXT),
+                                        );
+                                        if let Some(c) = dot {
+                                            let (dot_rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(10.0, 13.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(dot_rect.center(), 3.0, c);
+                                        }
+                                    },
+                                );
+                            },
+                        );
+                    };
+                    meta_row(ui, "Приоритет", &lower_first(plabel), Some(ppill.fg));
+                    meta_row(ui, "Сложность", &lower_first(clabel), None);
                 });
             })
             .response;
@@ -330,7 +346,16 @@ impl App {
         let mut toggled = false;
         // Ширина ячейки заголовка явная (урок #2443): считается ДО
         // Grid (внутри ячейки Grid уже урезал колонку по слову).
-        let title_w = (col.available_width() - 34.0).max(60.0);
+        // Резерв под счётчик: длинному заголовку опасности оставляем
+        // больше ширины (пин одной строки #2531 на 1200px), прочие
+        // колонки не расширяем — иначе детальный скролл уводил
+        // карточки из кликабельной зоны (#2551-ревью).
+        let reserve = if name == "Требует внимания" {
+            20.0
+        } else {
+            34.0
+        };
+        let title_w = (col.available_width() - reserve).max(60.0);
         egui::Grid::new(("column_header", name))
             .num_columns(2)
             .spacing([8.0, 0.0])
@@ -345,14 +370,14 @@ impl App {
                                 .circle_filled(rect.center(), 3.0, theme::ERROR);
                         }
                         let title_color = if danger { theme::ERROR } else { theme::TEXT };
-                        let wrap = if danger {
-                            egui::TextWrapMode::Truncate
-                        } else {
-                            egui::TextWrapMode::Wrap
-                        };
+                        // «Требует внимания» не режется многоточием на
+                        // узкой колонке (#2551-ревью High): заголовок
+                        // опасности — чуть мельче и переносится, не
+                        // обрезается.
+                        let title_size = if danger { 11.0 } else { 14.0 };
                         col.add(
-                            egui::Label::new(theme::heading(name, 14.0, title_color))
-                                .wrap_mode(wrap),
+                            egui::Label::new(theme::heading(name, title_size, title_color))
+                                .wrap_mode(egui::TextWrapMode::Wrap),
                         );
                         if work_toggle {
                             let (label, accessible) = if detail {

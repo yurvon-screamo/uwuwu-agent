@@ -322,16 +322,16 @@ impl App {
                     ui.end_row();
                 });
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            // Вторая строка эталона (#2551-ревью High): бейдж cron,
+            // подпись, статус и Прошлый/Следующий одним рядом
+            // (на узкой ширине ряд переносится, структура та же).
+            ui.horizontal_wrapped(|ui| {
                 egui::Frame::new()
                     .fill(theme::alpha(theme::SURFACE_HIGHEST, 140))
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(3))
                     .inner_margin(egui::Margin::symmetric(8, 1))
                     .show(ui, |ui| {
-                        // Чип — сырое cron-выражение эталона низким
-                        // бейджем вровень со строкой (#2551 S5);
-                        // русская подпись сервера — соседним текстом.
                         ui.label(
                             RichText::new(&c.schedule)
                                 .monospace()
@@ -346,16 +346,12 @@ impl App {
                             .color(theme::TEXT_DIM),
                     );
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if c.active {
-                        ui.label(RichText::new("активно").color(theme::MINT));
-                    } else {
-                        ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
+                if c.active {
+                    ui.label(RichText::new("активно").color(theme::MINT));
+                } else {
+                    ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
+                }
+                ui.add_space(6.0);
                 ui.label(RichText::new("Прошлый:").color(theme::TEXT_DIM));
                 ui.label(
                     RichText::new(widgets::fmt_dt_short(c.last_fire_ms))

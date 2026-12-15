@@ -113,14 +113,20 @@ impl App {
                 self.revealed.remove(&row.key);
             }
             SecretAction::Copy => {
-                // Копия у скрытого секрета в эталоне есть (#2551 S6):
-                // значение сначала запрашиваем показом, затем копируем
-                // уже из показанного состояния.
+                // Копия у скрытого секрета одним нажатием (#2551-ревью):
+                // значение запрашивается reveal, а в буфер уходит
+                // сразу по приходу (on_secret_revealed), не вторым кликом.
                 if let Some(v) = self.revealed.get(&row.key).cloned() {
                     ui.ctx().copy_text(v);
-                } else if self.revealing.insert(row.key.clone()) {
-                    self.api
-                        .spawn_secret_reveal(self.tx(), self.project.clone(), row.key.clone());
+                } else {
+                    self.copy_after_reveal.insert(row.key.clone());
+                    if self.revealing.insert(row.key.clone()) {
+                        self.api.spawn_secret_reveal(
+                            self.tx(),
+                            self.project.clone(),
+                            row.key.clone(),
+                        );
+                    }
                 }
             }
             SecretAction::Edit => self.open_edit_secret(&row),
@@ -206,6 +212,7 @@ impl App {
     /// до скрытия/сброса (решение 2 плана).
     pub(crate) fn on_secret_revealed(
         &mut self,
+        ctx: &egui::Context,
         project: &str,
         key: &str,
         result: Result<String, String>,
@@ -214,13 +221,20 @@ impl App {
         // Ответ проекта, ушедшего со сменой переключателя, не класть
         // в карту нового проекта под тем же ключом (ревью #2507).
         if project != self.project {
+            self.copy_after_reveal.remove(key);
             return;
         }
         match result {
             Ok(value) => {
+                // Клик «Копировать» до reveal: в буфер одним нажатием
+                // по приходу значения (#2551-ревью).
+                if self.copy_after_reveal.remove(key) {
+                    ctx.copy_text(value.clone());
+                }
                 self.revealed.insert(key.to_string(), value);
             }
             Err(e) => {
+                self.copy_after_reveal.remove(key);
                 if e.starts_with("HTTP 401") && self.screen != Screen::Login {
                     self.enter_login_on_401();
                 } else {

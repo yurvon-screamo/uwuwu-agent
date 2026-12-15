@@ -352,6 +352,9 @@ pub struct App {
     /// Reveal-запросы в полёте по ключу (#2507 ревью): двойной клик
     /// «Показать» не плодит второй GET и второе событие в лог.
     pub(crate) revealing: std::collections::HashSet<String>,
+    /// Ключи, для которых клик «Копировать» сделан до reveal:
+    /// значение копируется в буфер сразу по приходу ответа (#2551-ревью).
+    pub(crate) copy_after_reveal: std::collections::HashSet<String>,
     pub(crate) secret_modal: SecretModal,
     /// Подтверждение удаления секрета: ключ + ошибка внутри окна.
     pub(crate) secret_delete: Option<String>,
@@ -497,6 +500,7 @@ impl App {
             secrets_in_flight: false,
             revealed: std::collections::HashMap::new(),
             revealing: std::collections::HashSet::new(),
+            copy_after_reveal: std::collections::HashSet::new(),
             secret_modal: SecretModal {
                 open: false,
                 editing: false,
@@ -769,7 +773,7 @@ impl App {
         }
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             // Контур подключений (#2375) вынесен в connections_view.
             let Some(msg) = self.take_connection_msg(msg) else {
@@ -814,7 +818,7 @@ impl App {
                     project,
                     key,
                     value,
-                } => self.on_secret_revealed(&project, &key, value),
+                } => self.on_secret_revealed(ctx, &project, &key, value),
                 // Варианты подключений разобраны take_connection_msg выше.
                 Msg::Connections(_) | Msg::ConnectionsFailed(_) | Msg::Registered { .. } => {}
                 Msg::AttachFile { name, bytes } => {
@@ -924,6 +928,9 @@ pub(crate) fn enum_combo_w(
             }
         })
         .response;
+    // Тонкий шеврон пейтером вместо залитого треугольника egui
+    // во всех модальных селектах (#2551-ревью Common).
+    crate::widgets::combo_chevron(ui, resp.rect);
     match label_id {
         Some(id) => {
             resp.labelled_by(id);
@@ -965,7 +972,7 @@ pub(crate) fn actor_label(kind: &str) -> &str {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.poll();
+        self.poll(ui.ctx());
         let now = ui.ctx().input(|i| i.time);
         self.tick_poll(now);
         // Экраны (#2416): Login без top_bar и модалок, Projects со

@@ -799,7 +799,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
             .fill(theme::alpha(theme::SURFACE_LOW, 190))
             .stroke(egui::Stroke::new(1.0, stroke_c))
             .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::symmetric(10, 7))
+            .inner_margin(egui::Margin::symmetric(10, 10))
             .show(ui, |ui| {
                 // Ширина фрейма — ширина ячейки грида (Low 2 ревью):
                 // без set_width фрейм сжимался по контенту и трети
@@ -808,7 +808,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                 // Равная высота ряда эталона: min_height фрейма по
                 // общей высоте ряда, замеренной по факту переноса
                 // подписей (galley с wrap, см. mode_cards ниже).
-                ui.set_min_height((row_h - 14.0).max(0.0));
+                ui.set_min_height((row_h - 20.0).max(0.0));
                 ui.horizontal(|ui| {
                     // Радио пейтером (#2551 S4): кольцо с внутренней
                     // точкой у выбранного, как у радио эталона.
@@ -859,32 +859,28 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         // высоты 0 по высоте ряда — карточки вставали лесенкой
         // (баг тестера раунда 1). Общая высота ряда — по факту
         // переноса подписей: galley с wrap по доступной ширине
-        // (ячейка минус поля фрейма, точка со spacing и горизонтальные
-        // паддинги кнопки подписи), детерминированно в любом харнессе.
+        // одна строка с truncate в рендере), детерминированно в любом харнессе.
         ui.horizontal_top(|ui| {
             let cell = (ui.available_width() - 16.0) / 3.0;
-            let pad = ui.spacing().button_padding;
-            let inner_w = (cell - 38.0 - 2.0 * pad.x).max(40.0);
             // Высота по ФАКТУ переноса (Common ревью раунда 3): galley
             // подписи с wrap по той же доступной ширине — число строк
             // целочисленным делением ширины не моделируется egui-wrap.
+            // Замер — Одна строка, как рендер с truncate (#2551-ревью Low):
+            // прежний wrap-замер раздувал ряд под две строки подписи.
             let text_h = |t: &str| {
                 ui.ctx().fonts_mut(|f| {
-                    let mut job = egui::text::LayoutJob::single_section(
+                    f.layout_no_wrap(
                         t.to_string(),
-                        egui::TextFormat {
-                            font_id: egui::FontId::proportional(12.0),
-                            ..Default::default()
-                        },
-                    );
-                    job.wrap.max_width = inner_w;
-                    f.layout_job(job).size().y
+                        egui::FontId::proportional(12.0),
+                        egui::Color32::WHITE,
+                    )
+                    .size()
+                    .y
                 })
             };
             let max_text_h = cards.iter().map(|c| text_h(c.1)).fold(0.0f32, f32::max);
-            // Поля фрейма (14) + вертикальные паддинги кнопки подписи
-            // (2×pad.y) + высота самого высокого текста.
-            let row_h = 14.0 + 2.0 * pad.y + max_text_h;
+            // Поля фрейма (20 = 2×10) + высота строки (радио 16 / текст).
+            let row_h = 20.0 + max_text_h.max(16.0);
             for (value, title, subtitle, accessible) in &cards {
                 ui.allocate_ui_with_layout(
                     egui::vec2(cell, 0.0),

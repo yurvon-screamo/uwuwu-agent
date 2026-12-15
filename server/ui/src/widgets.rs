@@ -1005,6 +1005,36 @@ fn lerp_mint_sky(t: f32) -> Color32 {
 /// полупрозрачных обводок убывающей альфы приближают blur.
 /// Слои свечения по состояниям (#2551 S1): покой — пусто, hover —
 /// три слоя приближения к `0 0 20px rgba(143,209,181,0.28)`.
+/// Тонкий шеврон комбобокса пейтером поверх штатной стрелки
+/// (#2551-ревью Common): подложка строго внутри рамки поля —
+/// квадратный артефакт на скруглённой рамке запрещён.
+pub fn combo_chevron(ui: &egui::Ui, r: egui::Rect) {
+    ui.painter().rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(r.right() - 20.0, r.top() + 1.0),
+            egui::pos2(r.right() - 2.0, r.bottom() - 1.0),
+        ),
+        CornerRadius::same(theme::RADIUS_TAG.saturating_sub(1)),
+        theme::FIELD_BG,
+    );
+    let cy = r.center().y;
+    let stroke = Stroke::new(1.3, theme::TEXT_DIM);
+    ui.painter().line_segment(
+        [
+            egui::pos2(r.right() - 16.0, cy - 2.0),
+            egui::pos2(r.right() - 11.0, cy + 2.5),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(r.right() - 11.0, cy + 2.5),
+            egui::pos2(r.right() - 6.0, cy - 2.0),
+        ],
+        stroke,
+    );
+}
+
 pub fn primary_glow_layers(hovered: bool) -> [(f32, f32, u8); 3] {
     if !hovered {
         return [(0.0, 0.0, 0); 3];
@@ -1298,70 +1328,99 @@ pub fn field_label_plain(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(RichText::new(text).size(12.5).color(theme::TEXT_DIM))
 }
 
+/// Нативный чекбокс egui с пустой подписью: узел дерева несёт
+/// checked-состояние и имя (#2551-ревью Common), квадрат красится
+/// скоупом в мятный с тёмной галочкой эталона. Подпись рисует
+/// вызывающий пейтером (painter_label) — атомный текст с тёмным
+/// override нечитаем на тёмной строке.
+fn native_checkbox(ui: &mut egui::Ui, value: &mut bool, name: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let st = ui.style_mut();
+        st.visuals.override_text_color = Some(theme::ON_MINT);
+        st.visuals.selection.bg_fill = theme::MINT;
+        st.visuals.widgets.inactive.bg_fill = theme::MINT;
+        st.visuals.widgets.inactive.weak_bg_fill = theme::MINT;
+        st.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, theme::MINT);
+        st.visuals.widgets.hovered.bg_fill = theme::MINT;
+        st.visuals.widgets.hovered.weak_bg_fill = theme::MINT;
+        ui.add(egui::Checkbox::new(value, "")).accessible_name(name)
+    })
+    .inner
+}
+
+/// Подпись чекбокса пейтером с обрезкой по доступной ширине:
+/// текстовый узел не плодим (имя и состояние уже у чекбокса).
+fn painter_label(ui: &mut egui::Ui, label: &str, color: Color32) {
+    // Кегль подписи чекбокса — компактный (строка обязана влезать
+    // в колонку эталона); не влезает — эллипсис, не обрезка слова.
+    let font_id = egui::FontId::proportional(13.5);
+    let avail = ui.available_width().max(0.0);
+    let measure = |ui: &egui::Ui, s: &str| {
+        ui.ctx()
+            .fonts_mut(|f| f.layout_no_wrap(s.to_string(), font_id.clone(), Color32::WHITE))
+            .size()
+            .x
+    };
+    let text_owned;
+    let mut text = label;
+    if measure(ui, text) > avail {
+        let mut cut = label.to_string();
+        while !cut.is_empty() && measure(ui, &format!("{cut}…")) > avail {
+            cut.pop();
+        }
+        text_owned = format!("{cut}…");
+        text = &text_owned;
+    }
+    let w = measure(ui, text).min(avail);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::hover());
+    let clipped = ui.painter().with_clip_rect(rect.expand(2.0));
+    clipped.text(
+        rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font_id,
+        color,
+    );
+}
+
+/// Чекбокс с подписью без контурной строки (модалка устройства,
+/// #2551-ревью Common): тот же mint-квадрат, что у checkbox_row.
+pub fn checkbox_inline(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
+    ui.horizontal(|ui| {
+        let resp = native_checkbox(ui, value, label);
+        ui.add_space(4.0);
+        painter_label(ui, label, theme::TEXT);
+        resp
+    })
+    .inner
+}
+
 /// Чекбокс в прямоугольном контейнере на всю ширину (#2551 S4):
-/// тёмная строка эталона в обоих состояниях, активный квадрат —
-/// мятная заливка с тёмной галочкой пейтером (штатный квадратик
-/// eguicheck давал светлую галочку на мятном). Высота 34 — вровень
-/// с селектом-соседом (Автомерж, ack секрета).
+/// тёмная строка эталона высотой 34 вровень с селектом-соседом
+/// (Автомерж, ack секрета); квадрат и доступное состояние —
+/// нативный чекбокс (native_checkbox).
 pub fn checkbox_row(
     ui: &mut egui::Ui,
     value: &mut bool,
     label: &str,
     name: &str,
 ) -> egui::Response {
-    let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
-    let resp = resp.accessible_name(name);
-    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
-    let p = ui.painter();
-    p.rect(
-        rect,
-        CornerRadius::same(theme::RADIUS_TAG),
-        theme::alpha(theme::SURFACE_LOW, 190),
-        Stroke::new(1.0, theme::BORDER),
-        egui::StrokeKind::Inside,
-    );
-    let sq = 16.0;
-    let sq_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 12.0 + sq / 2.0, rect.center().y),
-        egui::vec2(sq, sq),
-    );
-    if *value {
-        p.rect_filled(sq_rect, CornerRadius::same(3), theme::MINT);
-        let st = Stroke::new(1.8, theme::ON_MINT);
-        p.line_segment(
-            [
-                egui::pos2(sq_rect.left() + 3.5, sq_rect.center().y + 0.5),
-                egui::pos2(sq_rect.left() + 6.5, sq_rect.center().y + 3.5),
-            ],
-            st,
-        );
-        p.line_segment(
-            [
-                egui::pos2(sq_rect.left() + 6.5, sq_rect.center().y + 3.5),
-                egui::pos2(sq_rect.right() - 3.0, sq_rect.top() + 4.0),
-            ],
-            st,
-        );
-    } else {
-        p.rect_stroke(
-            sq_rect,
-            CornerRadius::same(3),
-            Stroke::new(1.0, theme::TEXT_DIM),
-            egui::StrokeKind::Inside,
-        );
-    }
-    p.text(
-        egui::pos2(sq_rect.right() + 8.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::TextStyle::Body.resolve(ui.style()),
-        theme::TEXT,
-    );
-    if resp.clicked() {
-        *value = !*value;
-    }
-    resp
+    let shown = egui::Frame::new()
+        .fill(theme::alpha(theme::SURFACE_LOW, 190))
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(CornerRadius::same(theme::RADIUS_TAG))
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let resp = native_checkbox(ui, value, name);
+                ui.add_space(4.0);
+                painter_label(ui, label, theme::TEXT);
+                resp
+            })
+            .inner
+        });
+    shown.inner
 }
 
 /// Русская плюрализация счётчика страницы («2 цели», «8 задач»).

@@ -347,7 +347,11 @@ impl App {
                                 ui,
                                 theme::heading(&widgets::soft_breaks(&name), 15.0, theme::TEXT),
                             );
-                            ui.label(RichText::new("•").size(11.0).color(color));
+                            // Статус-точка кружком пейтером, как на
+                            // доске и в устройствах (#2551-ревью Common).
+                            let (dot_rect, _) = ui
+                                .allocate_exact_size(egui::vec2(10.0, 13.0), egui::Sense::hover());
+                            ui.painter().circle_filled(dot_rect.center(), 2.5, color);
                             ui.label(RichText::new(label).monospace().size(11.0).color(color));
                         });
                         ui.add_space(6.0);

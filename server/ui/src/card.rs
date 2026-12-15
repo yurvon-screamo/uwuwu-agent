@@ -238,37 +238,8 @@ impl App {
                         }
                     })
                     .response;
-                // Шеврон ⌄ пейтером внутри рамки справа: штатную
-                // стрелку комбобокса перекрываем фоном поля строго
-                // внутри границы (прежняя подложка во всю высоту
-                // давала квадратный артефакт на скруглённой рамке,
-                // #2551 S4).
-                let r = resp.rect;
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_max(
-                        egui::pos2(r.right() - 20.0, r.top() + 1.0),
-                        egui::pos2(r.right() - 2.0, r.bottom() - 1.0),
-                    ),
-                    egui::CornerRadius::same(theme::RADIUS_TAG.saturating_sub(1)),
-                    theme::FIELD_BG,
-                );
-                let cy = r.center().y;
-                let painter = ui.painter();
-                let stroke = egui::Stroke::new(1.3, theme::TEXT_DIM);
-                painter.line_segment(
-                    [
-                        egui::pos2(r.right() - 16.0, cy - 2.0),
-                        egui::pos2(r.right() - 11.0, cy + 2.5),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        egui::pos2(r.right() - 11.0, cy + 2.5),
-                        egui::pos2(r.right() - 6.0, cy - 2.0),
-                    ],
-                    stroke,
-                );
+                // Тонкий шеврон пейтером (общий хелпер комбобоксов).
+                crate::widgets::combo_chevron(ui, resp.rect);
                 resp
             })
             .inner;

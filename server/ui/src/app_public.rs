@@ -167,8 +167,11 @@ impl App {
             .fill(theme::alpha(theme::FIELD_BG, 235))
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(3))
-            .inner_margin(egui::Margin::symmetric(8, 2))
+            .inner_margin(egui::Margin::symmetric(8, 5))
             .show(ui, |ui| {
+                // Текст по центру рамки (#2551-ревью Low): высота
+                // инпута не выше строки лупы, ряд центрирует обоих.
+                ui.style_mut().spacing.interact_size.y = 20.0;
                 ui.horizontal(|ui| {
                     crate::icons::search_icon(ui, 15.0, theme::TEXT_DIM);
                     ui.add_space(2.0);

@@ -523,17 +523,29 @@ pub fn error_circle_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
     p.circle_filled(at(12.0, 16.5), 1.1 * unit.max(0.6), color);
 }
 
-/// Искорка статуса цели — 4 луча (#2551 S5): вертикаль и горизонталь
-/// пейтером (диагонали прежней версии давали 8-лучевую звёздочку
-/// против эталона целей).
+/// Искорка статуса цели — заполненная четырёхконечная звезда
+/// эталона (#2551-ревью Low): сужающиеся лучи полигоном, не плюс
+/// и не 8-лучевая звёздочка прежней версии.
 pub fn spark_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
     let c = rect.center();
     let r = size / 2.0;
-    let stroke = Stroke::new(1.3, color);
-    let p = ui.painter();
-    p.line_segment([Pos2::new(c.x, c.y - r), Pos2::new(c.x, c.y + r)], stroke);
-    p.line_segment([Pos2::new(c.x - r, c.y), Pos2::new(c.x + r, c.y)], stroke);
+    let inner = r * 0.38;
+    let pts = vec![
+        Pos2::new(c.x, c.y - r),
+        Pos2::new(c.x + inner, c.y - inner),
+        Pos2::new(c.x + r, c.y),
+        Pos2::new(c.x + inner, c.y + inner),
+        Pos2::new(c.x, c.y + r),
+        Pos2::new(c.x - inner, c.y + inner),
+        Pos2::new(c.x - r, c.y),
+        Pos2::new(c.x - inner, c.y - inner),
+    ];
+    ui.painter().add(egui::Shape::convex_polygon(
+        pts,
+        color,
+        Stroke::new(1.0, color),
+    ));
 }
 
 /// Контурный ромб статуса закрытой цели (#2531 S6): ◈ пейтером.
@@ -782,7 +794,6 @@ pub fn send_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: b
     let at = |x: f32, y: f32| Pos2::new(ox + x * s, oy + y * s);
     let stroke = Stroke::new(1.7 * s.max(0.6), fg);
     p.line_segment([at(22.0, 2.0), at(11.0, 13.0)], stroke);
-    p.line_segment([at(11.0, 13.0), at(22.0, 2.0)], stroke);
     p.line_segment([at(22.0, 2.0), at(15.0, 22.0)], stroke);
     p.line_segment([at(15.0, 22.0), at(11.0, 13.0)], stroke);
     p.line_segment([at(11.0, 13.0), at(3.0, 10.0)], stroke);

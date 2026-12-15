@@ -490,15 +490,20 @@ impl App {
                     .labelled_by(lab);
                 });
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.device_modal.is_default, "Устройство по умолчанию");
-                    ui.checkbox(&mut self.device_modal.enabled, "Включено");
+                    crate::widgets::checkbox_inline(
+                        ui,
+                        &mut self.device_modal.is_default,
+                        "Устройство по умолчанию",
+                    );
+                    ui.add_space(16.0);
+                    crate::widgets::checkbox_inline(ui, &mut self.device_modal.enabled, "Включено");
                 });
                 if self.device_modal.id.is_some() && !project_names.is_empty() {
                     ui.add_space(6.0);
                     ui.label(RichText::new("Проекты на этом устройстве").color(crate::theme::TEXT));
                     for name in &project_names {
                         let mut checked = self.device_modal.projects.contains(name);
-                        if ui.checkbox(&mut checked, name).changed() {
+                        if crate::widgets::checkbox_inline(ui, &mut checked, name).changed() {
                             if checked {
                                 self.device_modal.projects.push(name.clone());
                             } else {
@@ -693,6 +698,7 @@ impl App {
                                 }
                             })
                             .response;
+                        crate::widgets::combo_chevron(ui, resp.rect);
                         resp.accessible_name(format!("Назначение: {agent}"));
                     });
                 }

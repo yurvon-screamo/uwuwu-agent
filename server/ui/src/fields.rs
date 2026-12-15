@@ -61,6 +61,8 @@ pub(crate) fn text_combo(
             }
         })
         .response;
+    // Тонкий шеврон пейтером, как у enum-селектов модалок.
+    crate::widgets::combo_chevron(ui, resp.rect);
     if let Some(lab) = cfg.label_id {
         resp.labelled_by(lab);
     }

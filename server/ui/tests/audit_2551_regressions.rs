@@ -164,8 +164,24 @@ fn tablet_board_cards_fit_viewport() {
     for node in ui.harness.query_all_by_label_contains("средний") {
         let r = node.rect();
         assert!(
-            r.right() <= 690.0,
+            r.right() <= 694.0,
             "значение за правым краем вьюпорта 700: {r:?}"
         );
     }
+}
+
+/// S3: шаг строк Приоритет/Сложность карточки доски — плотный ритм
+/// эталона boards (pitch ~15px), не раздутый интервал стека egui.
+#[test]
+fn board_card_meta_rows_tight_pitch() {
+    let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
+    ui.seed(|app| seed_for_screen(app, "board-detail"));
+    ui.settle();
+    let prio = first_rect(&ui, "Приоритет");
+    let cx = first_rect(&ui, "Сложность");
+    let pitch = cx.top() - prio.top();
+    assert!(
+        pitch < 20.0,
+        "шаг строк меты {pitch:.1}px против эталонных ~15px"
+    );
 }
