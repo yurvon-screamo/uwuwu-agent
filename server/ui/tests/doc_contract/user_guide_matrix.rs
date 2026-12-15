@@ -7,7 +7,7 @@
 //! домена красит доменную половину, правка гайда — текстовую.
 
 use std::path::PathBuf;
-use uwuwu_domain::{Depth, PrimaryAction, Status as S};
+use uwuwu_domain::{Depth, PrimaryAction, SilentCloseProbe, Status as S};
 
 const COMBOS: [(bool, Depth); 5] = [
     (false, Depth::Full),
@@ -23,7 +23,21 @@ fn guide_text() -> String {
 }
 
 fn condition(text: &str, from: &str, to: &str) -> String {
-    for line in text.lines() {
+    // Только табличная секция под заголовком матрицы (как у соседа
+    // в user_guide.rs): дубль строки выше раздела ячейку не подменит.
+    let start = text
+        .find("#### Куда можно перейти из каждого статуса")
+        .expect("раздел матрицы в гайде");
+    let mut in_table = false;
+    for line in text[start..].lines() {
+        let line = line.trim();
+        if !line.starts_with('|') {
+            if in_table {
+                break;
+            }
+            continue;
+        }
+        in_table = true;
         let cells: Vec<&str> = line.split('|').map(|c| c.trim()).collect();
         if cells.len() >= 5 && cells[1] == from && cells[2] == to {
             return cells[4].to_string();
@@ -84,57 +98,87 @@ fn user_guide_matrix_depth_conditions_match_domain() {
         }
     }
 
+    // Дверь NA: источник в дизайн-стадии у прямой и «Быстрый» не
+    // предлагается — залита дверь в «Проверка владельцем»; без
+    // известного источника — пикер ResumePicker.
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, true, Depth::Full, Some(S::Design)),
+        Some(PrimaryAction::GoTo(S::UserReview)),
+        "дверь NA: прямая, источник Дизайн"
+    );
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, false, Depth::Fast, Some(S::ReviewPlan)),
+        Some(PrimaryAction::GoTo(S::UserReview)),
+        "дверь NA: Быстрый, источник Ревью плана"
+    );
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, false, Depth::Full, Some(S::Design)),
+        Some(PrimaryAction::GoTo(S::Design)),
+        "NA: полная глубина, источник Дизайн — без двери"
+    );
+    assert_eq!(
+        S::primary_action(S::NeedsAttention, false, Depth::Full, None),
+        Some(PrimaryAction::ResumePicker),
+        "NA без источника — пикер стадии"
+    );
+
+    // Ячейки условий короткие и канонические: точное равенство,
+    // чтобы аддитивный дрейф («или глубина Упрощённый» хвостом)
+    // тоже красил тест, а не только удаление.
     let text = guide_text();
-    let rows: [(&str, &str, &[&str]); 8] = [
+    let rows: [(&str, &str, &str); 9] = [
         (
             "К выполнению",
             "В работе",
-            &["только глубина «Быстрый»", "прямая задача"],
+            "только глубина «Быстрый» или прямая задача",
         ),
         (
             "К выполнению",
             "Дизайн",
-            &["не для прямой задачи", "не для глубины «Быстрый»"],
+            "не для прямой задачи и не для глубины «Быстрый»",
         ),
         (
             "Дизайн",
             "Ревью плана",
-            &["не для прямой задачи", "не для глубины «Быстрый»"],
+            "не для прямой задачи и не для глубины «Быстрый»",
         ),
         (
             "Ревью плана",
             "Дизайн",
-            &["не для прямой задачи", "не для глубины «Быстрый»"],
+            "не для прямой задачи и не для глубины «Быстрый»",
         ),
         (
             "В работе",
             "Тестирование",
-            &["не для глубины «Упрощённый» и «Быстрый»"],
+            "не для глубины «Упрощённый» и «Быстрый»",
         ),
         (
             "Ревью кода",
             "Тестирование",
-            &["не для глубины «Упрощённый» и «Быстрый»"],
+            "не для глубины «Упрощённый» и «Быстрый»",
         ),
         (
             "В работе",
             "Проверка владельцем",
-            &["прямая задача", "«Упрощённый»/«Быстрый»"],
+            "только прямая задача или глубина «Упрощённый»/«Быстрый»",
         ),
         (
             "Ревью кода",
             "Проверка владельцем",
-            &["«Упрощённый»/«Быстрый»", "прямая задача"],
+            "только глубина «Упрощённый»/«Быстрый» или прямая задача",
+        ),
+        (
+            "Требует внимания",
+            "Стадия-источник",
+            "только с окном причины — причина обязательна; если стадия-источник неизвестна, кнопка «В работу» открывает выбор стадии; источник «Дизайн»/«Ревью плана» у прямой задачи и глубины «Быстрый» не предлагается — вместо него доступна дверь в «Проверка владельцем»",
         ),
     ];
-    for (from, to, needles) in rows {
-        let cell = condition(&text, from, to);
-        for needle in needles {
-            assert!(
-                cell.contains(needle),
-                "условие {from} → {to} без «{needle}»: {cell}"
-            );
-        }
+    for (from, to, want) in rows {
+        assert_eq!(
+            condition(&text, from, to),
+            want,
+            "условие {from} → {to} разошлось с каноном"
+        );
     }
 }
 
@@ -164,6 +208,29 @@ fn user_guide_reason_windows_paragraph_matches_domain() {
     }
     assert!(S::can_reopen(S::Done, true));
     assert!(!S::can_reopen(S::Done, false));
+    // Пятая группа — «Закрыть» для пустой строки: прямая проба
+    // гарда молчаливого закрытия, не опосредованная чужим сьютом.
+    assert!(S::can_close(S::Todo));
+    let empty_row = SilentCloseProbe {
+        not_planned: false,
+        reason_present: false,
+        current: S::Todo,
+        has_pr: false,
+        has_branch: false,
+        result_empty: true,
+    };
+    assert!(
+        S::silent_close_refused(empty_row),
+        "пустая строка без причины не закрывается молча"
+    );
+    let with_reason = SilentCloseProbe {
+        reason_present: true,
+        ..empty_row
+    };
+    assert!(
+        !S::silent_close_refused(with_reason),
+        "пустая строка с причиной закрывается"
+    );
 
     // Assert: абзац гайда называет ровно те же пять групп.
     let windows = paragraph(&guide_text(), "**Окна причины.**");
