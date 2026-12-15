@@ -1220,12 +1220,15 @@ say "фаза 14 ок: observe без мутаций, live снёс двух к�
 # 14c: реальный скрипт сноса на фикстуре — shell-граница под автотестом
 # (мок 14b эмулирует исход shell; гарды и грамматика самого
 # task-env-gc.sh до этого проверялись только ручными смоуками)
-say "фаза 14c: реальный task-env-gc.sh — SWEPT/DIRTY/FOREIGN/NOREPO/ABSENT, идемпотентность"
+say "фаза 14c: реальный task-env-gc.sh — SWEPT/UNTRACKED/DIRTY/FAIL(status)/FOREIGN/NOREPO/ABSENT, идемпотентность"
 GC_FIX="$RUN_DIR/envgc-fixture"
 GC_SCRIPT="$PWD/ops/task-env-gc.sh"
 mkdir -p "$GC_FIX/checkout"
 git -C "$GC_FIX/checkout" init -q
 git -C "$GC_FIX/checkout" -c user.email=e2e@stand -c user.name=e2e commit --allow-empty -q -m init
+echo tracked > "$GC_FIX/checkout/tracked.txt"
+git -C "$GC_FIX/checkout" add tracked.txt
+git -C "$GC_FIX/checkout" -c user.email=e2e@stand -c user.name=e2e commit -qm tracked
 gc_sweep() { ( cd "$GC_FIX/checkout" && UWUWU_ENV_ROOT="$GC_FIX/envs" bash "$GC_SCRIPT" sweep "$1" ); }
 # clean: ворктри зарегистрирован в чекауте-фикстуре, porcelain пуст → SWEPT
 git -C "$GC_FIX/checkout" worktree add -q -b work/task-990001 "$GC_FIX/envs/990001/repo"
@@ -1234,11 +1237,23 @@ V=$(gc_sweep 990001); [ "$V" = "ENV-GC 990001 SWEPT" ] || fail "clean-фикст
 git -C "$GC_FIX/checkout" worktree list --porcelain | grep -q 990001 && fail "worktree чистой фикстуры не снят"
 git -C "$GC_FIX/checkout" branch --list work/task-990001 | grep -q . && fail "ветка чистой фикстуры не удалена"
 V=$(gc_sweep 990001); [ "$V" = "ENV-GC 990001 ABSENT" ] || fail "повторный снос не ABSENT: $V"
-# dirty: незакоммиченная правка → DIRTY, env жив
+# untracked-only (#2359 NFT-3): только «??» → UNTRACKED со сносом
 git -C "$GC_FIX/checkout" worktree add -q -b work/task-990002 "$GC_FIX/envs/990002/repo"
 echo dirt > "$GC_FIX/envs/990002/repo/dirty.txt"
-V=$(gc_sweep 990002); [ "$V" = "ENV-GC 990002 DIRTY" ] || fail "грязная фикстура не DIRTY: $V"
-[ -d "$GC_FIX/envs/990002" ] || fail "грязный env снесён молча"
+V=$(gc_sweep 990002); [ "$V" = "ENV-GC 990002 UNTRACKED" ] || fail "untracked-фикстура не UNTRACKED: $V"
+[ -d "$GC_FIX/envs/990002" ] && fail "untracked-env пережил снос"
+# tracked dirty: модификация закоммиченного файла → DIRTY, env жив
+git -C "$GC_FIX/checkout" worktree add -q -b work/task-990006 "$GC_FIX/envs/990006/repo"
+echo edited >> "$GC_FIX/envs/990006/repo/tracked.txt"
+V=$(gc_sweep 990006); [ "$V" = "ENV-GC 990006 DIRTY" ] || fail "трекнутая фикстура не DIRTY: $V"
+[ -d "$GC_FIX/envs/990006" ] || fail "DIRTY-env снесён молча"
+# mixed (#2359, пин тестера): трекнутая грязь + untracked в одном env →
+# DIRTY, env жив: наличие «??» не перебивает трекнутую классификацию
+git -C "$GC_FIX/checkout" worktree add -q -b work/task-990020 "$GC_FIX/envs/990020/repo"
+echo edited >> "$GC_FIX/envs/990020/repo/tracked.txt"
+echo dirt > "$GC_FIX/envs/990020/repo/dirty.txt"
+V=$(gc_sweep 990020); [ "$V" = "ENV-GC 990020 DIRTY" ] || fail "mixed-фикстура не DIRTY: $V"
+[ -d "$GC_FIX/envs/990020" ] || fail "mixed-env снесён молча"
 # foreign: repo/.git без регистрации в чекауте → FOREIGN, env жив
 mkdir -p "$GC_FIX/envs/990003/repo"; git -C "$GC_FIX/envs/990003/repo" init -q
 V=$(gc_sweep 990003); [ "$V" = "ENV-GC 990003 FOREIGN" ] || fail "чужой env не FOREIGN: $V"
@@ -1258,7 +1273,7 @@ mkdir -p "$GC_FIX/envs/990013/repo"; git -C "$GC_FIX/envs/990013/repo" init -q
 mkdir -p "$GC_FIX/envs/990014/repo"; echo '{"x":1}' > "$GC_FIX/envs/990014/repo/data.json"
 GC_BATCH=$( ( cd "$GC_FIX/checkout" && UWUWU_ENV_ROOT="$GC_FIX/envs" bash "$GC_SCRIPT" sweep 990011 990012 990013 990014 990015 ) )
 EXPECTED_BATCH="ENV-GC 990011 SWEPT
-ENV-GC 990012 DIRTY
+ENV-GC 990012 UNTRACKED
 ENV-GC 990013 FOREIGN
 ENV-GC 990014 NOREPO
 ENV-GC 990015 ABSENT"
@@ -1287,6 +1302,13 @@ git -C "$GC_FIX/checkout" worktree add -q -b work/task-990019 "$GC_FIX/envs/9900
 GC_ABORT=$( ( cd "$GC_FIX/checkout" && UWUWU_ENV_ROOT="$GC_FIX/envs" bash "$GC_ABORT_COPY" sweep 990018 990019 ) )
 echo "$GC_ABORT" | grep -q '^ENV-GC 990018 FAIL' || fail "abort-строка не изолирована FAIL: «$GC_ABORT»"
 echo "$GC_ABORT" | grep -q '^ENV-GC 990019 SWEPT$' || fail "после abort строки цикл потерял остальные: «$GC_ABORT»"
+# битый индекс (#2359): status неуспешен → FAIL(status) без мутаций.
+# Индекс общий у ворктри фикстуры — порча последней фикстурой фазы.
+git -C "$GC_FIX/checkout" worktree add -q -b work/task-990007 "$GC_FIX/envs/990007/repo"
+GC_BAD_IDX=$(git -C "$GC_FIX/envs/990007/repo" rev-parse --git-path index)
+echo garbage > "$GC_BAD_IDX"
+V=$(gc_sweep 990007); [ "$V" = "ENV-GC 990007 FAIL (status)" ] || fail "битый индекс не FAIL(status): $V"
+[ -d "$GC_FIX/envs/990007" ] || fail "env с битым индексом снесён (мутация без знания чистоты)"
 say "14c ок: реальный скрипт вернул все вердикты, батч-вызов полный, FAIL/abort строки изолированы, повтор ABSENT"
 
 say "фаза 16: мастер-сессии тестера/аналитика + компакт-проход (#1607)"

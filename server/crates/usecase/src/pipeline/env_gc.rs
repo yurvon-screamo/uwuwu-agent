@@ -16,9 +16,11 @@ use crate::spawn_models::SpawnModels;
 use uwuwu_domain::{AgentSlot, SessionSighting, Task};
 
 mod gone;
+mod residue;
 mod row;
 
 pub use gone::EnvGcGone;
+pub use residue::{EnvGcResidue, ResidueVerdict};
 use row::{collect_verdicts, preflight_row, revalidate_row};
 
 /// Прямой вызов скрипта сноса в cwd bootstrap-сессии (чекаут проекта).
@@ -62,6 +64,8 @@ pub struct EnvGcOutcome {
     /// после Ok команды; транспортный отказ — все failed, dispatched = 0).
     pub dispatched: usize,
     pub swept: usize,
+    /// Снесено с вердиктом UNTRACKED: только untracked-грязь (#2359).
+    pub untracked: usize,
     pub dirty: usize,
     pub norepo: usize,
     pub foreign: usize,
@@ -73,6 +77,11 @@ pub struct EnvGcOutcome {
     pub revoked: usize,
     /// Уже исчезнувших env, отсеянных до батча.
     pub gone: usize,
+    /// Активных эпизодов остатков (Dirty/NoRepo/Foreign) в процессе
+    /// на момент completed-сводки (#2359 срез 2).
+    pub residue: usize,
+    /// Суммарные repeats по активным эпизодам остатков.
+    pub residue_repeats: u64,
 }
 
 /// Контекст прохода: всё, что нужно одной доске, — не дублируется
@@ -93,6 +102,9 @@ pub struct EnvGcCtx<'a> {
     pub task_dreams: &'a dyn crate::ports::TaskDreamerStore,
     /// Строки с уже исчезнувшим env — не занимают батч.
     pub gone: &'a EnvGcGone,
+    /// Эпизоды остатков (Dirty/NoRepo/Foreign) — warn на первом
+    /// эпизоде ключа и сводка residue в completed (#2359 срез 2).
+    pub residue: &'a EnvGcResidue,
 }
 
 /// Надёжное гашение bootstrap-сессии прохода: до 3 попыток, итог громко
@@ -310,6 +322,8 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
             board_name: ctx.board_name,
             targets: &batch,
             gone: ctx.gone,
+            residue: ctx.residue,
+            now_ms: policy.now_ms,
             out: &mut out,
             deadline_ms: policy.deadline_ms,
             script: &policy.script,
@@ -328,6 +342,11 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
         )
         .await;
     }
+    // Снапшот остатков — после сбора вердиктов: потребитель счётчика
+    // (#2359 срез 2) видит активные эпизоды без чтения warn-строк.
+    let (residue_keys, residue_repeats) = ctx.residue.snapshot(ctx.board_name);
+    out.residue = residue_keys;
+    out.residue_repeats = residue_repeats;
     tracing::info!(
         event = "env.gc.completed",
         board = ctx.board_name,
@@ -340,6 +359,9 @@ pub async fn sweep_envs(ctx: &EnvGcCtx<'_>, policy: EnvGcPolicy) -> UsecaseResul
         bootstrap_created = bootstrap.is_some(),
         dispatched = out.dispatched,
         swept = out.swept,
+        untracked = out.untracked,
+        residue = out.residue,
+        residue_repeats = out.residue_repeats,
         dirty = out.dirty,
         norepo = out.norepo,
         foreign = out.foreign,

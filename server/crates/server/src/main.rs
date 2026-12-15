@@ -1243,6 +1243,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
         task_dreams,
     } = args;
     let gone = uwuwu_usecase::env_gc::EnvGcGone::default();
+    let residue = uwuwu_usecase::env_gc::EnvGcResidue::default();
     loop {
         for b in &boards {
             let tasks = match usecase.board.read_board(&b.board).await {
@@ -1277,6 +1278,7 @@ async fn env_gc_loop(args: EnvGcLoopArgs) {
                 board: usecase.board.as_ref(),
                 task_dreams: task_dreams.as_ref(),
                 gone: &gone,
+                residue: &residue,
             };
             if let Err(e) = uwuwu_usecase::env_gc::sweep_envs(&ctx, policy).await {
                 tracing::warn!(
