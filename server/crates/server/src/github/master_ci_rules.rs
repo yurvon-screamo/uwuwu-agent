@@ -147,3 +147,7 @@ impl GhPrGateway {
 #[cfg(test)]
 #[path = "master_ci_rules_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "master_ci_rules_union_tests.rs"]
+mod union_tests;
