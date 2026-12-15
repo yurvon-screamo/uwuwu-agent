@@ -368,6 +368,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
 fn build_secrets_usecase(
     cfg: &Config,
     config_path: &std::path::Path,
+    upload: Option<(Arc<dyn uwuwu_usecase::BlobStore>, uwuwu_usecase::BlobLimits)>,
 ) -> Arc<uwuwu_usecase::SecretsUseCase> {
     let projects: Vec<String> = cfg
         .project
@@ -400,10 +401,15 @@ fn build_secrets_usecase(
                 projects = projects.len(),
                 "хранилище секретов открыто"
             );
-            Arc::new(uwuwu_usecase::SecretsUseCase::ready(
+            let uc = Arc::new(uwuwu_usecase::SecretsUseCase::ready(
                 Arc::new(store),
                 projects,
-            ))
+            ));
+            // Файловый режим (#2621): стадия загрузки — тот же blob-носитель.
+            if let Some((store, limits)) = upload {
+                uc.attach_blob_store(store, limits);
+            }
+            uc
         }
         Err(reason) => {
             tracing::error!(
@@ -1048,7 +1054,10 @@ async fn run(
         };
 
     // Хранилище секретов (#1892): redb рядом со state.json — см. build_secrets_usecase.
-    let secrets_usecase = build_secrets_usecase(&cfg, &config_path);
+    let upload = blobs_usecase
+        .store_arc()
+        .map(|s| (s, blobs_usecase.limits()));
+    let secrets_usecase = build_secrets_usecase(&cfg, &config_path, upload);
 
     // Писатель один: комментарий вопроса/ответа публикуется тем же
     // write-путём, что и обычный коммент (#2007); собран выше у TickUseCase.
@@ -1664,6 +1673,11 @@ async fn tick_loop(args: TickLoopArgs) {
         uwuwu_usecase::runtime_values::incident_cooldown_ms(),
     );
     let mut loss_commented: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    // Сайдкары по elapsed (#2609): раньше — только на Timeout ожидания,
+    // и занятая фабрика (wakeup каждые секунды) голодала их бесконечно.
+    // Окно неперсистентно: рестарт = первый круг сайдкаров не раньше
+    // первого analys-сигнала или через poll_sec.
+    let mut last_sidecar_run = std::time::Instant::now();
     loop {
         let started = std::time::Instant::now();
         // #2348: проход и пост-обработка outcome — под актором tick:
@@ -1726,8 +1740,16 @@ async fn tick_loop(args: TickLoopArgs) {
         })
         .await;
         let waited = wake.wait(std::time::Duration::from_secs(poll_sec)).await;
-        let sidecars_ran = waited == crate::board::wakeup::TickWait::Timeout;
+        // Сайдкары (#2609): Timeout прежний триггер; analys-след — сразу
+        // следующим проходом по записи в аналитику; elapsed ≥ poll_sec —
+        // гарантия от голодания при любом трафике (только записи в
+        // аналитику считаются для prompt-пути, чужой трафик окно не
+        // сбрасывает, а лишь откладывает до границы elapsed).
+        let sidecars_ran = waited == crate::board::wakeup::TickWait::Timeout
+            || wake.take_analys_pending()
+            || last_sidecar_run.elapsed() >= std::time::Duration::from_secs(poll_sec);
         if sidecars_ran {
+            last_sidecar_run = std::time::Instant::now();
             if let Err(e) = sidecar_ticks(&sidecars).await {
                 tracing::error!(event = "sidecar.failed", error = %e, "Sidecar tick failed");
             }

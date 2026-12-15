@@ -200,7 +200,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let server_log = stand.dir.join("server.log");
     let dump = |ctx: &str| format!("{ctx}\n{}", log_tail(&server_log));
 
-    // --- Каталог на проводе: 34 тула (пин поверхности в tools.rs), docs_edit есть, формы объявлены.
+    // --- Каталог на проводе: 35 тулов (пин поверхности в tools.rs), docs_edit есть, формы объявлены.
     let listed = raw(&http, stand.port, &stand.token, "tools/list", json!({})).await;
     let tools = listed["result"]["tools"]
         .as_array()
@@ -213,7 +213,7 @@ async fn mcp_2270_paths_over_the_wire() {
             .unwrap_or_else(|| panic!("тул {name} в каталоге"))
             .clone()
     };
-    assert_eq!(tools.len(), 34, "контракт поверхности каталога: {listed}");
+    assert_eq!(tools.len(), 35, "контракт поверхности каталога: {listed}");
     let create_desc = by_name("task_create");
     assert!(
         create_desc["description"]
@@ -242,6 +242,11 @@ async fn mcp_2270_paths_over_the_wire() {
     assert!(
         by_name("docs_edit")["inputSchema"]["properties"]["old"].is_object(),
         "docs_edit в каталоге с якорем"
+    );
+    assert!(
+        by_name("docs_insert_row")["inputSchema"]["properties"]["id_class"].is_object()
+            && by_name("docs_insert_row")["inputSchema"]["properties"]["row"].is_object(),
+        "docs_insert_row в каталоге с классом и шаблоном (#2614)"
     );
     assert!(
         by_name("task_body_section")["inputSchema"]["properties"]["content_blob"].is_object(),
@@ -916,6 +921,44 @@ async fn mcp_2270_paths_over_the_wire() {
     )
     .await;
     assert!(err && text.contains("no-op"), "no-op — отказ: {text}");
+
+    // --- docs_insert_row на проводе (#2614, S2b): стенд на драйвере
+    // памяти исполняет живую вставку; квитанция несёт выданный ID.
+    let islug = "Experience/platform/Insert2614стенд";
+    let (err, text) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "docs_write",
+        json!({ "slug": islug, "content": "# Спека\n\n| ID | Рамка |\n|---|---|\n| UC-1 | а |\n| UC-2 | б |\n" }),
+    )
+    .await;
+    assert!(!err, "seed спеки: {text}\n{}", dump("insert seed"));
+    let (err, receipt) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "docs_insert_row",
+        json!({ "slug": islug, "anchor": "| UC-2 |", "id_class": "UC", "row": "| {id} | новая |" }),
+    )
+    .await;
+    assert!(!err, "docs_insert_row: {receipt}");
+    assert!(
+        receipt.contains("inserted UC-3") && receipt.contains("doc_hash"),
+        "квитанция с выданным ID: {receipt}"
+    );
+    let (err, doc) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "docs_read",
+        json!({ "slug": islug }),
+    )
+    .await;
+    assert!(
+        !err && doc.contains("| UC-2 | б |\n| UC-3 | новая |"),
+        "строка вставлена после якоря (стенд-память): {doc}"
+    );
 
     // --- fm CRLF на проводе (#2226): сиды вики стенда с CRLF-шапками.
     // Валидная шапка — Refreshed: блок пересобран с LF, тело после

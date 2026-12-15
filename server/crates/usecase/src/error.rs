@@ -62,6 +62,9 @@ pub enum UsecaseError {
     /// Ожидаемый sha клиента не совпал с живым снимком (#2414): мутация
     /// не начата — ни бэкапа, ни записи.
     DocConflict(String),
+    /// Дословный отказ доменного гарда записи (#2614): сообщение уже
+    /// несёт форму `refused: …` для MCP-квитанции, префикс не добавляется.
+    DocRefused(String),
     /// Удаление дока: ref изменился между чтением и коммитом (#1653).
     RaceRef(String),
     /// Удаление дока (#1697): файла уже нет в дереве коммита, с которым
@@ -117,6 +120,7 @@ impl fmt::Display for UsecaseError {
             Self::DocAbsent(m) => write!(f, "doc absent: {m}"),
             Self::DocReadFailed(m) => write!(f, "doc read failed: {m}"),
             Self::DocConflict(m) => write!(f, "doc conflict: {m}"),
+            Self::DocRefused(m) => write!(f, "{m}"),
             Self::BackupFailed(m) => write!(f, "backup failed: {m}"),
             Self::RaceRef(m) => write!(f, "competing ref: {m}"),
             Self::DocAbsentAtRef(m) => write!(f, "doc absent at ref: {m}"),

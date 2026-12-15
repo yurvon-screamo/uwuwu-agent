@@ -6,8 +6,9 @@
 //! идемпотентный ретрай).
 
 use crate::gitea::{
-    classify_merge, classify_pr, merge_body, merge_request_parts, parse_gitea_pr_url, pr_head_sha,
-    pr_probe_parts, GiteaPrGateway,
+    classify_combined_status, classify_merge, classify_pr, combined_status_path, merge_body,
+    merge_request_parts, parse_gitea_pr_url, pr_head_sha, pr_probe_parts, refine_ci, CombinedCi,
+    GiteaPrGateway,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -66,23 +67,40 @@ fn rejects_non_pr_urls() {
 fn classifies_pr_body() {
     assert_eq!(classify_pr(&json!({ "merged": true })), PrState::Merged);
     assert_eq!(
+        classify_pr(
+            &json!({ "state": "closed", "merged": false, "head": { "ref": "work/task-409", "sha": "x" } })
+        ),
+        PrState::Closed {
+            head_ref: Some("work/task-409".into())
+        },
+        "#2613: Gitea несёт head.ref закрытого PR"
+    );
+    assert_eq!(
         classify_pr(&json!({ "state": "closed", "merged": false })),
-        PrState::Closed
+        PrState::Closed { head_ref: None },
+        "#2613: тела без head.ref — None"
+    );
+    assert_eq!(
+        classify_pr(&json!({ "state": "closed", "merged": false, "head": { "ref": "" } })),
+        PrState::Closed { head_ref: None },
+        "#2613: пустой head.ref — None, не Some(\"\")"
     );
     assert_eq!(
         classify_pr(&json!({ "state": "open", "mergeable": true })),
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: false,
             base_fresh: true
         },
-        "#1848 (решение 3): required-чеки держит форж — фабрика CI не читает, зелёный"
+        "#1848 (решение 3): required-чеки держит форж — фабрика CI не читает; #2619: зелёный не верифицирован, проводной ci_green его не отдаст"
     );
     assert_eq!(
         classify_pr(&json!({ "state": "open", "mergeable": false })),
         PrState::Open {
             mergeable: false,
             ci_green: true,
+            ci_verified: false,
             base_fresh: true
         }
     );
@@ -96,6 +114,187 @@ fn classifies_pr_body() {
         PrState::Pending,
         "mergeable отсутствует — pending, не ложный конфликт"
     );
+}
+
+/// Живая форма элемента statuses[] (ревью #2619): состояние — ключ
+/// `status`; прочий набор полей — как у CommitStatus живого инстанса.
+fn live_status(state: &str) -> serde_json::Value {
+    json!({
+        "id": 42,
+        "status": state,
+        "context": "ci / tests",
+        "description": "ci",
+        "target_url": "https://git.example.invalid/run/1",
+        "created_at": "2026-12-15T00:00:00Z",
+        "updated_at": "2026-12-15T00:00:00Z"
+    })
+}
+
+/// #2619: combined status головы — единственный источник верифицированного
+/// CI-вердикта Gitea-плеча; форма — как у живого PR #180/#182 foilcap
+/// (все проверки pending «Waiting to run», ни одной successful).
+#[test]
+fn classifies_combined_status_matrix() {
+    let statuses = |states: &[&str]| {
+        json!({
+            "state": "ignored-агрегат",
+            "total_count": states.len(),
+            "statuses": states.iter().map(|s| live_status(s)).collect::<Vec<_>>()
+        })
+    };
+    // живой pending-кейс PR #180/#182: ни одного successful
+    assert_eq!(
+        classify_combined_status(&statuses(&["pending", "pending"])),
+        CombinedCi::PendingChecks
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["success", "pending"])),
+        CombinedCi::PendingChecks
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["success", "success"])),
+        CombinedCi::Green
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["success", "warning"])),
+        CombinedCi::Green
+    );
+    // skipped — живая форма (codeberg.org, сверено тестером #2619):
+    // элемент statuses[] со status="skipped" — не pending; neutral — туда же.
+    assert_eq!(
+        classify_combined_status(&statuses(&["skipped", "neutral", "success"])),
+        CombinedCi::Green
+    );
+    // регистр вокбуляра не важен и для исходов, не только pending
+    assert_eq!(
+        classify_combined_status(&statuses(&["SUCCESS"])),
+        CombinedCi::Green
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["FAILURE"])),
+        CombinedCi::Red
+    );
+    // all-statuses (#2619): failure/error доминирует над pending в любом
+    // порядке — красный фиксируется сразу, а не ждёт остальные проверки.
+    assert_eq!(
+        classify_combined_status(&statuses(&["failure", "pending"])),
+        CombinedCi::Red
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["pending", "failure"])),
+        CombinedCi::Red
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["success", "failure"])),
+        CombinedCi::Red
+    );
+    assert_eq!(
+        classify_combined_status(&statuses(&["error"])),
+        CombinedCi::Red
+    );
+    // неизвестный вокбуляр состояния — fail-closed в pending, не зелёный
+    assert_eq!(
+        classify_combined_status(&statuses(&["weird_future_state"])),
+        CombinedCi::PendingChecks
+    );
+    // регистр не важен
+    assert_eq!(
+        classify_combined_status(&statuses(&["Pending"])),
+        CombinedCi::PendingChecks
+    );
+    // статусов нет / поле отсутствует — Unknown (конвенция ADR-112)
+    assert_eq!(
+        classify_combined_status(&statuses(&[])),
+        CombinedCi::Unknown
+    );
+    assert_eq!(
+        classify_combined_status(&json!({ "state": "success" })),
+        CombinedCi::Unknown
+    );
+    assert_eq!(classify_combined_status(&json!({})), CombinedCi::Unknown);
+    // Регрессия ревью #2619: чтение элемента по ключу `state` (агрегат
+    // верхнего уровня) вместо живого `status` — элемент только с
+    // `state` обязан НЕ читаться как зелёный.
+    assert_eq!(
+        classify_combined_status(&json!({
+            "state": "success",
+            "statuses": [{ "state": "success", "context": "ci" }]
+        })),
+        CombinedCi::PendingChecks,
+        "элемент без ключа status — fail-closed pending, не Green"
+    );
+    // Агрегат верхнего уровня не перекрывает элементы.
+    assert_eq!(
+        classify_combined_status(&json!({
+            "state": "success",
+            "statuses": [live_status("pending")]
+        })),
+        CombinedCi::PendingChecks
+    );
+}
+
+#[test]
+fn combined_status_path_shape() {
+    assert_eq!(
+        combined_status_path("team", "generator-repo", "abc123"),
+        "/repos/team/generator-repo/commits/abc123/status"
+    );
+}
+
+#[test]
+fn refine_ci_matrix() {
+    let forge_held = PrState::Open {
+        mergeable: true,
+        ci_green: true,
+        ci_verified: false,
+        base_fresh: true,
+    };
+    // pending-чеки — Pending, не Open с ложным зелёным и не bounce-красный
+    assert_eq!(
+        refine_ci(forge_held.clone(), CombinedCi::PendingChecks),
+        PrState::Pending
+    );
+    assert_eq!(
+        refine_ci(forge_held.clone(), CombinedCi::Green),
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: true,
+            base_fresh: true,
+        }
+    );
+    assert_eq!(
+        refine_ci(forge_held.clone(), CombinedCi::Red),
+        PrState::Open {
+            mergeable: true,
+            ci_green: false,
+            ci_verified: true,
+            base_fresh: true,
+        }
+    );
+    // Unknown сохраняет конвенцию ADR-112 как есть
+    assert_eq!(
+        refine_ci(forge_held.clone(), CombinedCi::Unknown),
+        forge_held
+    );
+    // конфликт приоритетнее: mergeable=false refine не трогает
+    let conflict = PrState::Open {
+        mergeable: false,
+        ci_green: true,
+        ci_verified: false,
+        base_fresh: true,
+    };
+    assert_eq!(
+        refine_ci(conflict.clone(), CombinedCi::PendingChecks),
+        conflict
+    );
+    assert_eq!(refine_ci(conflict.clone(), CombinedCi::Red), conflict);
+    // не-Open вердикты проходят как есть
+    assert_eq!(
+        refine_ci(PrState::Pending, CombinedCi::Green),
+        PrState::Pending
+    );
+    assert_eq!(refine_ci(PrState::Merged, CombinedCi::Red), PrState::Merged);
 }
 
 #[test]
@@ -239,6 +438,204 @@ async fn probe_transport_failure_is_err() {
     assert!(err.to_string().contains("transport"), "{err}");
 }
 
+// ——— проводка probe → combined status (мок-транспорт, #2619 ревью Common) ———
+
+#[derive(Clone)]
+enum StatusStub {
+    Json(u16, serde_json::Value),
+    /// Сырое тело не-JSON (200 с plain-text — класс отказа Unknown).
+    Raw(u16, String),
+    /// Принять соединение второго GET и закрыть без ответа.
+    Drop,
+}
+
+/// Локальная HTTP-подложка Gitea: тело PR — всегда 200 json, путь
+/// /commits/{sha}/status — по стабу. Возвращает адрес подложки.
+async fn stub_gitea(pr_body: serde_json::Value, stub: StatusStub) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("stub bind");
+    let addr = listener.local_addr().expect("stub addr");
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let pr_body = pr_body.clone();
+            let stub = stub.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16384];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let (code, text) = if req.contains("/status") {
+                    match stub {
+                        StatusStub::Json(code, body) => (code, body.to_string()),
+                        StatusStub::Raw(code, text) => (code, text),
+                        StatusStub::Drop => return,
+                    }
+                } else {
+                    (200, pr_body.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    addr.to_string()
+}
+
+async fn probe_with_stub(stub: StatusStub) -> PrState {
+    let pr_body = json!({ "state": "open", "mergeable": true, "head": { "sha": "headsha" } });
+    probe_with_stub_body(pr_body, stub).await
+}
+
+async fn probe_with_stub_body(pr_body: serde_json::Value, stub: StatusStub) -> PrState {
+    let addr = stub_gitea(pr_body, stub).await;
+    let gw = GiteaPrGateway::with_api_base(
+        HashMap::from([(addr.clone(), "tok".to_string())]),
+        format!("http://{addr}"),
+    );
+    gw.probe("hub/o/r", Some(&format!("http://{addr}/o/r/pulls/7")), None)
+        .await
+        .expect("probe подложки")
+        .state
+}
+
+fn combined_body(states: &[&str]) -> serde_json::Value {
+    json!({
+        "state": "pending",
+        "total_count": states.len(),
+        "statuses": states.iter().map(|s| live_status(s)).collect::<Vec<_>>()
+    })
+}
+
+#[tokio::test]
+async fn probe_pending_statuses_yield_pending() {
+    // Живой кейс #180/#182 через проводку: pending головы — Pending, не Open.
+    assert_eq!(
+        probe_with_stub(StatusStub::Json(
+            200,
+            combined_body(&["pending", "pending"])
+        ))
+        .await,
+        PrState::Pending
+    );
+}
+
+#[tokio::test]
+async fn probe_success_statuses_yield_verified_green() {
+    assert_eq!(
+        probe_with_stub(StatusStub::Json(
+            200,
+            combined_body(&["success", "success"])
+        ))
+        .await,
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: true,
+            base_fresh: true,
+        }
+    );
+}
+
+#[tokio::test]
+async fn probe_failure_status_yields_verified_red() {
+    assert_eq!(
+        probe_with_stub(StatusStub::Json(
+            200,
+            combined_body(&["success", "failure"])
+        ))
+        .await,
+        PrState::Open {
+            mergeable: true,
+            ci_green: false,
+            ci_verified: true,
+            base_fresh: true,
+        }
+    );
+}
+
+#[tokio::test]
+async fn probe_status_http500_yields_forge_held() {
+    assert_eq!(
+        probe_with_stub(StatusStub::Json(500, json!({ "message": "boom" }))).await,
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: false,
+            base_fresh: true,
+        },
+        "не-2xx второго GET — конвенция ADR-112, тело PR не теряется"
+    );
+}
+
+#[tokio::test]
+async fn probe_status_transport_drop_yields_forge_held() {
+    // Ревью Low #2619: обрыв соединения именно на combined status —
+    // тот же Unknown, а не Err всей пробы.
+    assert_eq!(
+        probe_with_stub(StatusStub::Drop).await,
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: false,
+            base_fresh: true,
+        }
+    );
+}
+
+#[tokio::test]
+async fn probe_status_non_json_yields_forge_held() {
+    // 2xx с не-JSON телом второго GET — тот же Unknown, что 500/drop:
+    // тело PR уже прочитано, проба его не теряет.
+    assert_eq!(
+        probe_with_stub(StatusStub::Raw(200, "not json".into())).await,
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: false,
+            base_fresh: true,
+        }
+    );
+}
+
+#[tokio::test]
+async fn probe_conflicting_pr_ignores_pending_statuses() {
+    // mergeable=false: refine не трогает — bounce конфликта приоритетнее
+    // ожидания чеков; проводка пробы pending-статусы в Pending не уводит.
+    let pr_body = json!({ "state": "open", "mergeable": false, "head": { "sha": "headsha" } });
+    assert_eq!(
+        probe_with_stub_body(pr_body, StatusStub::Json(200, combined_body(&["pending"]))).await,
+        PrState::Open {
+            mergeable: false,
+            ci_green: true,
+            ci_verified: false,
+            base_fresh: true,
+        }
+    );
+}
+
+#[tokio::test]
+async fn probe_missing_head_sha_stays_forge_held() {
+    // Без head.sha combined status читать не по чему: конвенция ADR-112,
+    // а не вызов /commits//status и не Pending.
+    let pr_body = json!({ "state": "open", "mergeable": true });
+    assert_eq!(
+        probe_with_stub_body(pr_body, StatusStub::Json(200, combined_body(&["pending"]))).await,
+        PrState::Open {
+            mergeable: true,
+            ci_green: true,
+            ci_verified: false,
+            base_fresh: true,
+        }
+    );
+}
+
 // ——— живой e2e: реальный Gitea-инстанс (гвард UWUWU_E2E=1) ———
 // Без UWUWU_E2E=1 сразу зелёный (гвард по культуре репо, образец —
 // lib/qlty-review.test.ts). Живой прогон требует GITEA_TOKENS
@@ -264,11 +661,11 @@ async fn live_probe_real_gitea_pr_is_not_missing() {
     // тиком); не-транспортные исходы — факты, не ретраятся.
     let url = std::env::var("UWUWU_GITEA_PR_URL")
         .expect("UWUWU_E2E=1: нужен UWUWU_GITEA_PR_URL с живым URL PR Gitea");
-    let mut state = None;
+    let mut found = None;
     for attempt in 1..=3 {
         match gw.probe("unused/repo", Some(url.as_str()), None).await {
             Ok(s) => {
-                state = Some(s.state);
+                found = Some(s);
                 break;
             }
             Err(e) if e.to_string().contains("transport") => {
@@ -277,16 +674,99 @@ async fn live_probe_real_gitea_pr_is_not_missing() {
             Err(e) => panic!("живая проба Gitea PR, не-транспортная ошибка: {e}"),
         }
     }
-    let state = state.expect("живая проба Gitea PR: транспорт не ответил за 3 попытки");
+    let probe = found.expect("живая проба Gitea PR: транспорт не ответил за 3 попытки");
+    let state = &probe.state;
     assert!(
         !matches!(state, PrState::Missing | PrState::Foreign),
         "живой PR не Missing/Foreign, факт: {state:?}"
     );
     println!("live probe PR #74 вердикт: {state:?}");
-    if let PrState::Open { ci_green, .. } = &state {
-        assert!(
-            ci_green,
-            "#1848 (решение 3): форж гейтит сам, фабрика CI не читает"
-        );
+    // #2619 ревью Low: живой пин сверяет ФОРМУ combined status, а не
+    // внутреннюю согласованность — именно неверный ключ `state`
+    // вместо живого `status` такой assert и пропустил.
+    assert_live_combined_form(&gw, &url, &probe).await;
+}
+
+/// Живая форма combined status ↔ вердикт пробы: плоский поток,
+/// каждый отсутствующий кусок — тихий выход (гейт уже проверил базу).
+async fn assert_live_combined_form(gw: &GiteaPrGateway, url: &str, probe: &uwuwu_usecase::PrProbe) {
+    let Some((host, owner, repo, _)) = parse_gitea_pr_url(url) else {
+        return;
+    };
+    let Some(sha) = probe.head_sha.as_deref() else {
+        return;
+    };
+    let Some(token) = gw.token_for(&host) else {
+        return;
+    };
+    let Some(body) = gw
+        .fetch_combined_body(&host, token, &owner, &repo, sha)
+        .await
+    else {
+        return;
+    };
+    let Some(statuses) = body["statuses"].as_array().filter(|a| !a.is_empty()) else {
+        return;
+    };
+    for el in statuses {
+        assert_live_status_vocab(el);
+    }
+    // Классификатор по живой форме обязан сойтись с вердиктом пробы.
+    assert_verdict_matches(&probe.state, classify_combined_status(&body));
+}
+
+/// Живой элемент statuses[] обязан нести ключ `status` известного вокбуляра.
+fn assert_live_status_vocab(el: &serde_json::Value) {
+    let s = el["status"]
+        .as_str()
+        .expect("живой элемент statuses[] обязан нести ключ status");
+    assert!(
+        matches!(
+            s.to_ascii_lowercase().as_str(),
+            "pending" | "success" | "error" | "failure" | "warning" | "skipped" | "neutral"
+        ),
+        "живое состояние статуса вне известного вокбуляра: {s}"
+    );
+}
+
+/// Классификатор живой формы ↔ вердикт пробы (пинь формы #2619).
+fn assert_verdict_matches(state: &PrState, verdict: CombinedCi) {
+    match verdict {
+        CombinedCi::Green => assert!(
+            matches!(
+                state,
+                PrState::Open {
+                    ci_verified: true,
+                    ci_green: true,
+                    ..
+                }
+            ),
+            "живой Green без verified Open: {state:?}"
+        ),
+        CombinedCi::Red => assert!(
+            matches!(
+                state,
+                PrState::Open {
+                    ci_verified: true,
+                    ci_green: false,
+                    ..
+                }
+            ),
+            "живой Red без verified red Open: {state:?}"
+        ),
+        CombinedCi::PendingChecks => assert!(
+            matches!(state, PrState::Pending),
+            "живой pending без Pending пробы: {state:?}"
+        ),
+        CombinedCi::Unknown => assert!(
+            matches!(
+                state,
+                PrState::Open {
+                    ci_verified: false,
+                    ..
+                }
+            ),
+            "живой Unknown без forge-held Open: {state:?}"
+        ),
     }
 }

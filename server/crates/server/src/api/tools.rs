@@ -10,9 +10,9 @@ use uwuwu_usecase::docs_delete::{
 };
 use uwuwu_usecase::{
     cron_journal, fm_guard, jst_stamp, sanitize_slug, slug_guard, BlobPlace, BlobUseCase, Clock,
-    DocsGrepUseCase, DocsView, DocsWriteError, DocsWriteUseCase, ExpectedSha, GrepRequest,
-    PersonView, PostCheck, SectionWrite, TaskView, TaskWriteUseCase, TaskWriter, UsecaseError,
-    WriteRequest,
+    DocsGrepUseCase, DocsView, DocsWriteError, DocsWriteUseCase, DuplicateWorsening, ExpectedSha,
+    GrepRequest, IdClass, PersonView, PostCheck, SectionWrite, TaskView, TaskWriteUseCase,
+    TaskWriter, UsecaseError, WriteRequest,
 };
 
 pub struct ToolHub {
@@ -71,10 +71,12 @@ const MUTATION_TOOLS: &[&str] = &[
     "attachment_put",
     "attachment_confirm",
     "secret_put",
+    "secret_confirm",
     "secret_delete",
     "docs_write",
     "docs_append",
     "docs_edit",
+    "docs_insert_row",
     "docs_delete",
 ];
 
@@ -421,7 +423,7 @@ pub fn tool_descriptors() -> Value {
                                      escaping)"),
                 "reply_to": string("quote anchor for thread reply (optional): a numeric database_id from a comment receipt or task_get card resolves server-side to that comment's quote; a non-numeric value is quoted literally; an unknown numeric id is refused"),
                 "channel": string(&format!("comment channel (#2399): {}; verdicts go to your stage pair channel, owner questions to user; default — reply target's channel, else your session slot's pair channel, else user; system is refused", uwuwu_usecase::channel_enum_list())),
-                "session": string("your session id (ses_…): resolves the default channel from your slot role on this task")
+                "session": string("your session id (ses_…): resolves the default channel from your slot role on this task and stamps your role as the comment author (slot, wave master role or dreamer, #2605)")
             }))
         ),
         tool(
@@ -533,6 +535,34 @@ pub fn tool_descriptors() -> Value {
                 "new": string("replacement fragment; required argument, empty string deletes the fragment deliberately"),
                 "replace_all": json!({"type":"boolean","description":"true — replace every occurrence; default false (a multiple anchor without it is refused with line numbers)"}),
                 "message": string("revision message; default edit")
+            }))
+        ),
+        tool(
+            "docs_insert_row",
+            "Returns a string: receipt with the issued global ID, anchor line, \
+             bytes and lines before→after and doc_hash before→after; not the doc. \
+             Atomic insert of a table row into an EXISTING wiki doc with a \
+             server-issued global ID (#2614): in one transaction under the doc \
+             row lock the server reads the fresh doc, takes max over the first \
+             cells of the given class (US|UC|NFT) and inserts your row template \
+             right after the anchor line — parallel transfers get different IDs \
+             with no renumbering. The template carries exactly one {id} \
+             placeholder inside the first cell; a literal number is refused \
+             (id-placeholder) — the caller never picks the number. Anchor must \
+             occur exactly once (anchor-not-found carries the current doc_hash, \
+             anchor-multi the line numbers). The staff path: anchor = the \
+             actual last row of the class, re-read right before the call, so \
+             rows stay in order; two concurrent calls after the same anchor \
+             get sequential IDs, physical order may invert. Generic writes \
+             (docs_write/docs_edit/docs_append) refuse a write that worsens a \
+             duplicated global ID (duplicate-id). Slug is sanitized like \
+             docs_read",
+            object(json!({
+                "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
+                "anchor": string("literal fragment occurring exactly once; the row is inserted after the line containing its end"),
+                "id_class": string("US | UC | NFT — class of the global ID to issue next"),
+                "row": string("single-line table-row template with exactly one {id} placeholder in the first cell, e.g. | {id} | text | source |"),
+                "message": string("revision message; default insert-row: <slug>")
             }))
         ),
         tool(
@@ -762,18 +792,21 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "secret_put",
-            "Returns a string: receipt with the secret reference \
-             (secret:<project>:<key>) for the wiki doc; the receipt says \
-             whether the key was created or overwritten and never contains \
-             the value. Store a secret value in the project's bucket \
-             (redb, #1892): project is required and has no default — an \
-             omitted project is refused, never silently routed to a \
-             default bucket. Key: 1-128 chars, no / : space ` | #",
+            "Returns a string: receipt with the secret reference (secret:<project>:<key>); created/overwritten, never the value. Project bucket (redb, #1892): project required, no default — omitted refused, never routed to a default bucket. Key: 1-128 chars, no / : space ` | #. File mode (#2621): omit value to reserve — receipt carries reservation id and a presigned PUT URL (short TTL); PUT the file bytes with curl from the shell (value never enters the model context), then secret_confirm with id, project and key",
             object(json!({
                 "project": string("project name (required, no default)"),
                 "key": string("secret key (1-128 chars, no / : space ` | #)"),
-                "value": string("secret value; non-empty, otherwise no length limit"),
+                "value": string("secret value; non-empty, no length limit; omit for reserve (file) mode — empty string refused"),
                 "description": string("optional description shown in the UI secrets list (#2593); omitted = keep existing")
+            }))
+        ),
+        tool(
+            "secret_confirm",
+            "Returns a string: receipt with secret reference and stored size in bytes, never the value. Confirms a reserved secret upload (#2621) after PUT to the presigned URL: server checks reservation (id/project/key/TTL, one-time) and object (present, non-empty, within [blob] max_bytes, UTF-8), stores it and deletes the staged object. Project required, no default",
+            object(json!({
+                "id": string("reservation id from the secret_put reserve receipt"),
+                "project": string("project name (required, no default); must match the reservation"),
+                "key": string("secret key; must match the reservation")
             }))
         ),
         tool(
@@ -816,12 +849,15 @@ pub fn tool_descriptors() -> Value {
              (pending|open|merged|closed|missing|foreign|deferred), \
              vendor (github|gitea|foreign|none), cached, probed_at \
              (epoch secs), wait_exhausted; open adds mergeable, \
-             ci_green, base_fresh; deferred adds reset_epoch, \
+             ci_green (verified green only, #2619), ci_verified, \
+             base_fresh; deferred adds reset_epoch, \
              retry_after_secs, reset_text and is NOT a verdict — the \
              GitHub quota is exhausted, the state is unknown until \
-             reset. vendor=gitea with ci_green=true means the forge \
-             holds the required checks — the factory did not read them \
-             (ADR-112); it is not equal to GitHub-green. wait_secs \
+             reset. ci_verified=false (gitea, ADR-112) means the \
+             forge holds the required checks and the factory did not \
+             read them — ci_green=false then, NOT a green verdict; \
+             pending checks read from the head give state=pending \
+             with no ci_green. wait_secs \
              (integer 0..=300, default 0 = snapshot): re-probe within \
              the budget; deferred with reset beyond the budget returns \
              immediately without wait_exhausted. Probes sit behind a \
@@ -882,6 +918,7 @@ impl ToolHub {
             "docs_append" => self.docs_append(args).await,
             "docs_write" => self.docs_write(args).await,
             "docs_edit" => self.docs_edit(args).await,
+            "docs_insert_row" => self.docs_insert_row(args).await,
             "docs_delete" => self.docs_delete(&project, args).await,
             "cron_list" => self.cron_list(args).await,
             "search" => self.search(args).await,
@@ -902,6 +939,7 @@ impl ToolHub {
             "attachment_confirm" => self.attachment_confirm(args).await,
             "attachment_get" => self.attachment_get(args).await,
             "secret_put" => self.secret_put(args).await,
+            "secret_confirm" => self.secret_confirm(args).await,
             "secret_get" => self.secret_get(args).await,
             "secret_delete" => self.secret_delete(args).await,
             "secret_list" => self.secret_list(args).await,
@@ -971,7 +1009,8 @@ impl ToolHub {
         let (probe, cached, probed_at) = loop {
             let (result, was_cached, at) = prs.probe_meta(&repo, pr_url, branch).await;
             let probe = result.map_err(|e| e.to_string())?;
-            let Some(sleep_for) = deferred_or_pending_wait(probe.state, wait_secs, prs.ttl())
+            let Some(sleep_for) =
+                deferred_or_pending_wait(probe.state.clone(), wait_secs, prs.ttl())
             else {
                 break (probe, was_cached, at);
             };
@@ -1087,7 +1126,12 @@ impl ToolHub {
                     uwuwu_usecase::channel_name(c.channel)
                 ));
                 if !c.actor_kind.is_empty() {
+                    // #2605: снимок автора рядом с kind — та же форма,
+                    // что у поискового дайджеста (kind[/ref]).
                     stamp.push_str(&format!("  actor: {}", c.actor_kind));
+                    if let Some(r) = c.actor_ref.as_deref().filter(|r| !r.is_empty()) {
+                        stamp.push_str(&format!("/{r}"));
+                    }
                 }
                 out.push_str(&format!("---\n{stamp}\n{}\n", c.body));
             }
@@ -1246,6 +1290,15 @@ impl ToolHub {
                 suffix_collision_error(&slug, &candidates)
             }
             DocsWriteError::Conflict { slug } => format!("refused: conflict — «{slug}» changed"),
+            DocsWriteError::DuplicateId {
+                slug,
+                id,
+                before,
+                after,
+            } => uwuwu_usecase::docs_insert::duplicate_message(
+                &slug,
+                &DuplicateWorsening { id, before, after },
+            ),
             DocsWriteError::Wiki(e) => write_refusal_error(&e),
         })?;
         let mut fact = match outcome.verdict {
@@ -1296,6 +1349,11 @@ impl ToolHub {
         } else {
             content.replacen(&old, &new, 1)
         };
+        // Дифф-гард дублей #2614 (S5): после сборки следующего контента,
+        // до checked-записи; предсуществующий дубль без ухудшения проходит.
+        if let Some(d) = uwuwu_usecase::docs_insert::duplicate_worsening(content, &next) {
+            return Err(uwuwu_usecase::docs_insert::duplicate_message(&slug, &d));
+        }
         let expected_sha = (!snapshot.blob_sha.is_empty()).then_some(snapshot.blob_sha.as_str());
         self.wiki
             .write_doc_checked(&slug, &next, &message, expected_sha)
@@ -1313,6 +1371,58 @@ impl ToolHub {
             hash_before,
             hash_after
         ))
+    }
+
+    /// Атомарная вставка строки с серверной выдачей ID (#2614): тонкий
+    /// хендлер — санитизация, строгий класс и журнальный гард до чтения;
+    /// чтение+max+вставка в одной транзакции адаптера порта.
+    async fn docs_insert_row(&self, args: &Value) -> Result<Value, String> {
+        require_args(args, &["slug", "anchor", "id_class", "row"])?;
+        let slug = sanitize_slug(&arg_str(args, "slug"));
+        if slug.is_empty() {
+            return Err(empty_slug_error());
+        }
+        let class_raw = arg_str(args, "id_class");
+        let class = IdClass::parse(&class_raw).ok_or_else(|| {
+            format!(
+                "refused: id-class — «{class_raw}» is not one of US|UC|NFT; nothing was written"
+            )
+        })?;
+        cron_journal::refuse(&slug)?;
+        let message = message_or(args, format!("insert-row: {slug}"));
+        let now = jst_stamp(crate::clock::SystemClock.now_ms());
+        let out = self
+            .wiki
+            .insert_numbered_row(
+                &slug,
+                &arg_str(args, "anchor"),
+                class,
+                &arg_str(args, "row"),
+                &message,
+                &now,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut fact = format!(
+            "inserted {} into «{slug}» after line {}; bytes {}→{}; lines {}→{}; \
+             doc_hash {}→{}",
+            out.issued_id,
+            out.anchor_line,
+            out.bytes_before,
+            out.bytes_after,
+            out.lines_before,
+            out.lines_after,
+            out.hash_before,
+            out.hash_after
+        );
+        match out.fm {
+            fm_guard::AppendFm::Refreshed => fact.push_str("; lastmod refreshed"),
+            fm_guard::AppendFm::NoHeader => fact.push_str("; no fm header — lastmod not refreshed"),
+            fm_guard::AppendFm::Unreadable => {
+                fact.push_str("; lastmod not refreshed — fm block unreadable")
+            }
+        }
+        ok_text(fact)
     }
 
     /// Валидация и снимок docs_edit: гарды, no-op, отсутствующий док.
@@ -2186,35 +2296,64 @@ impl ToolHub {
         Ok((project, key))
     }
 
+    /// Описание секрета из аргументов (#2593): отсутствует — None,
+    /// строка — Some, прочее — громкий отказ до любой записи/резерва.
+    fn secret_description(args: &Value) -> Result<Option<String>, String> {
+        match args.get("description") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(desc)) => Ok(Some(desc.clone())),
+            Some(other) => Err(format!(
+                "secret_put: description expecting a string, got {other}"
+            )),
+        }
+    }
+
     async fn secret_put(&self, args: &Value) -> Result<Value, String> {
         let (project, key) = self.secret_target(args)?;
-        let raw_value = args
-            .get("value")
-            .and_then(|v| v.as_str())
-            .ok_or("secret_put: value is required (string)")?;
+        // #2621: нет value — файловый режим: резерв + presigned PUT,
+        // байты уйдут curl'ом из shell мимо контекста модели.
+        let raw_value = match args.get("value") {
+            None | Some(Value::Null) => {
+                let description = Self::secret_description(args)?;
+                let receipt = self
+                    .secrets
+                    .reserve_upload(&project, &key, description)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                return ok_text(format!(
+                    "id: {}\nPUT URL (TTL {} s; send Content-Type: {}): {}\n\
+                     upload the bytes with curl from the shell, then call \
+                     secret_confirm with this id, project and key; the \
+                     reservation is one-time and expires with the URL TTL",
+                    receipt.id, receipt.put_ttl_secs, receipt.content_type, receipt.put_url
+                ));
+            }
+            Some(Value::String(raw)) => raw.as_str(),
+            Some(_) => {
+                return Err(
+                    "secret_put: value must be a string, or omitted for the reserve mode".into(),
+                )
+            }
+        };
         if raw_value.is_empty() {
-            return Err("secret_put: value is required (non-empty)".into());
+            return Err("secret_put: value is empty (omit value for the reserve mode)".into());
         }
         let value = uwuwu_domain::SecretValue::new(raw_value.to_string());
-        // #2593: описание — опциональный аргумент MCP; без него прежний
-        // put (описание не трогаем), с ним — put_entry с метой.
-        let overwritten = match args.get("description") {
-            None | Some(Value::Null) => self
+        // #2593: без описания прежний put (описание не трогаем),
+        // с ним — put_entry с метой.
+        let description = Self::secret_description(args)?;
+        let overwritten = match &description {
+            None => self
                 .secrets
                 .put(&project, &key, &value)
                 .await
                 .map_err(|e| e.to_string())?,
-            Some(Value::String(desc)) => {
+            Some(desc) => {
                 self.secrets
                     .put_entry(&project, &key, Some(&value), Some(desc))
                     .await
                     .map_err(|e| e.to_string())?
                     .0
-            }
-            Some(other) => {
-                return Err(format!(
-                    "secret_put: description expecting a string, got {other}"
-                ))
             }
         };
         let reference = uwuwu_domain::secret_ref(&project, &key);
@@ -2222,6 +2361,36 @@ impl ToolHub {
             ok_text(format!("secret overwritten: {reference}"))
         } else {
             ok_text(format!("secret created: {reference}"))
+        }
+    }
+
+    /// Файловый режим, шаг 2 (#2621): project обязателен как везде в
+    /// секретах; id и ключ обязаны совпасть с резервом (проверка —
+    /// в юзкейсе). В квитанции — ссылка и размер, не значение.
+    async fn secret_confirm(&self, args: &Value) -> Result<Value, String> {
+        let (project, key) = self.secret_target(args)?;
+        let id = arg_str(args, "id").trim().to_string();
+        if id.is_empty() {
+            return Err("secret_confirm: id is required (reservation id from \
+                        the secret_put reserve receipt)"
+                .into());
+        }
+        let receipt = self
+            .secrets
+            .confirm_upload(&project, &key, &id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let reference = uwuwu_domain::secret_ref(&project, &key);
+        if receipt.overwritten {
+            ok_text(format!(
+                "secret overwritten: {reference} ({} bytes)",
+                receipt.size
+            ))
+        } else {
+            ok_text(format!(
+                "secret created: {reference} ({} bytes)",
+                receipt.size
+            ))
         }
     }
 
@@ -2717,14 +2886,14 @@ fn render_pr_status(
         wait_exhausted,
     } = meta;
     use uwuwu_usecase::PrState;
-    let state_name = match probe.state {
+    let state_name = match &probe.state {
         PrState::Missing => "missing",
         PrState::Foreign => "foreign",
         PrState::Pending => "pending",
         PrState::Deferred { .. } => "deferred",
         PrState::Open { .. } => "open",
         PrState::Merged => "merged",
-        PrState::Closed => "closed",
+        PrState::Closed { .. } => "closed",
     };
     let mut out = json!({
         "number": number,
@@ -2737,14 +2906,19 @@ fn render_pr_status(
         "wait_exhausted": wait_exhausted,
     });
     let obj = out.as_object_mut().expect("object");
-    match probe.state {
+    match &probe.state {
         PrState::Open {
             mergeable,
             ci_green,
+            ci_verified,
             base_fresh,
         } => {
             obj.insert("mergeable".into(), json!(mergeable));
-            obj.insert("ci_green".into(), json!(ci_green));
+            // #2619: проводной ci_green — только верифицированный
+            // зелёный; forge-held (ci_verified=false, Gitea/ADR-112)
+            // зелёным не отдаётся, иначе pending-кеш читался как успех.
+            obj.insert("ci_green".into(), json!(*ci_green && *ci_verified));
+            obj.insert("ci_verified".into(), json!(ci_verified));
             obj.insert("base_fresh".into(), json!(base_fresh));
         }
         PrState::Deferred {
@@ -2753,7 +2927,7 @@ fn render_pr_status(
         } => {
             obj.insert("reset_epoch".into(), json!(reset_epoch));
             obj.insert("retry_after_secs".into(), json!(retry_after_secs));
-            let text = match (reset_epoch, retry_after_secs) {
+            let text = match (*reset_epoch, *retry_after_secs) {
                 (Some(epoch), _) => crate::gherr::format_reset(epoch, chrono::Utc::now()),
                 (None, Some(secs)) => format!(
                     "retry after {secs}s ({})",
@@ -3160,7 +3334,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 34, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 36, "контракт поверхности: {names:?}");
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -3266,7 +3440,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 34, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 36, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);
@@ -3296,7 +3470,8 @@ mod tests {
         // #2439: Deferred с reset — epoch в поле и абсолют в тексте;
         // Deferred с retry — секунды и humanize-форма; пустой вариант
         // деградирует в текст, а не падает. Open на Gitea-URL несёт
-        // vendor=gitea рядом с ci_green=true (ADR-112, не GitHub-зелёный).
+        // vendor=gitea; forge-held без ci_verified проводной ci_green
+        // зелёным не отдаёт (#2619, ADR-112).
         use uwuwu_usecase::{PrProbe, PrState};
         let reset = PrProbe {
             state: PrState::Deferred {
@@ -3352,6 +3527,7 @@ mod tests {
             state: PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                ci_verified: false,
                 base_fresh: true,
             },
             url: Some("https://git.example.invalid/o/r/pulls/7".into()),
@@ -3362,8 +3538,44 @@ mod tests {
         let text = render_pr_status(7, "p", &gitea, vendor, meta(false, false));
         let v: Value = serde_json::from_str(&text).expect("компактный JSON");
         assert_eq!(v["vendor"], "gitea");
-        assert_eq!(v["ci_green"], json!(true));
+        // #2619: forge-held (ADR-112) — проводной ci_green НЕ зелёный
+        assert_eq!(v["ci_green"], json!(false), "{text}");
+        assert_eq!(v["ci_verified"], json!(false), "{text}");
         assert_eq!(v["mergeable"], json!(true));
+
+        // Верифицированный зелёный (прочитан combined status) — единственная
+        // форма, в которой проводной ci_green=true вообще бывает.
+        let verified = PrProbe {
+            state: PrState::Open {
+                mergeable: true,
+                ci_green: true,
+                ci_verified: true,
+                base_fresh: true,
+            },
+            url: Some("https://git.example.invalid/o/r/pulls/7".into()),
+            head_sha: None,
+        };
+        let text = render_pr_status(7, "p", &verified, vendor, meta(false, false));
+        let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+        assert_eq!(v["ci_green"], json!(true), "{text}");
+        assert_eq!(v["ci_verified"], json!(true), "{text}");
+
+        // Верифицированный красный — ci_green=false при ci_verified=true:
+        // различим с forge-held именно полем ci_verified.
+        let red = PrProbe {
+            state: PrState::Open {
+                mergeable: true,
+                ci_green: false,
+                ci_verified: true,
+                base_fresh: true,
+            },
+            url: verified.url.clone(),
+            head_sha: None,
+        };
+        let text = render_pr_status(7, "p", &red, vendor, meta(false, false));
+        let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+        assert_eq!(v["ci_green"], json!(false), "{text}");
+        assert_eq!(v["ci_verified"], json!(true), "{text}");
     }
 
     #[test]

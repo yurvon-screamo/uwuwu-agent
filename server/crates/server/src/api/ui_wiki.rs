@@ -167,6 +167,22 @@ pub(crate) fn write_error(e: &DocsWriteError) -> axum::response::Response {
                 candidates.join(", ")
             ),
         ),
+        DocsWriteError::DuplicateId {
+            slug,
+            id,
+            before,
+            after,
+        } => super::ui::err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &uwuwu_usecase::docs_insert::duplicate_message(
+                slug,
+                &uwuwu_usecase::DuplicateWorsening {
+                    id: id.clone(),
+                    before: *before,
+                    after: *after,
+                },
+            ),
+        ),
         DocsWriteError::Wiki(e) => match e {
             uwuwu_usecase::UsecaseError::RaceRef(r) => super::ui::err(
                 StatusCode::CONFLICT,

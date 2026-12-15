@@ -136,7 +136,7 @@ mod tests {
                 .unwrap()
                 .push(format!("probe url={pr_url:?} branch={branch:?}"));
             Ok(PrProbe {
-                state: self.state,
+                state: self.state.clone(),
                 url: None,
                 head_sha: None,
             })
@@ -165,6 +165,7 @@ mod tests {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                ci_verified: true,
                 base_fresh: true,
             },
             PrState::Foreign,

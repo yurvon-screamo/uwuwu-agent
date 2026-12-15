@@ -844,6 +844,18 @@ impl TaskBoardRepo for MemoryHub {
         channel: uwuwu_usecase::CommentChannel,
         actor: Option<&str>,
     ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
+        let author = actor.map(uwuwu_usecase::CommentAuthor::role);
+        self.post_comment_authored(number, body, channel, author.as_ref())
+            .await
+    }
+
+    async fn post_comment_authored(
+        &self,
+        number: u64,
+        body: &str,
+        channel: uwuwu_usecase::CommentChannel,
+        author: Option<&uwuwu_usecase::CommentAuthor>,
+    ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
         // Fault-режим phantom-записей (#1331): «успех» со стандартным id,
         // состояние носителя не меняется — контрольное чтение юзкейса
         // обязано отказывать громко. Не пустой id: пустой — отдельная
@@ -864,7 +876,8 @@ impl TaskBoardRepo for MemoryHub {
                 .unwrap_or_default()
                 .as_millis() as u64;
             state.comments.entry(number).or_default().push(CommentRef {
-                actor_kind: actor.unwrap_or("agent").to_string(),
+                actor_kind: author.map(|a| a.kind.clone()).unwrap_or("agent".into()),
+                actor_ref: author.and_then(|a| a.actor_ref.clone()),
                 channel,
 
                 id: id.clone(),
@@ -1181,18 +1194,35 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
     }
 
     /// Снимок стенда для точного поиска: sha фиктивен, содержимое живое.
-    async fn read_docs(&self) -> UsecaseResult<(String, Vec<uwuwu_usecase::BulkDoc>)> {
+    /// Фильтр иглы и префикса — тем же контрактом, что у PG-адаптера:
+    /// тела только доков с иглой под префиксом, счётчики отдельно.
+    async fn grep_docs(
+        &self,
+        pattern: &str,
+        prefix: &str,
+    ) -> UsecaseResult<uwuwu_usecase::GrepSnapshot> {
         self.with_state(|state| {
-            let mut docs: Vec<_> = state
-                .docs
-                .iter()
-                .map(|(slug, content)| uwuwu_usecase::BulkDoc {
-                    slug: slug.clone(),
-                    content: content.clone(),
-                })
-                .collect();
+            let mut docs_seen = 0usize;
+            let mut docs: Vec<_> = Vec::new();
+            for (slug, content) in &state.docs {
+                if !uwuwu_usecase::prefix_matches(slug, prefix) {
+                    continue;
+                }
+                docs_seen += 1;
+                if content.contains(pattern) {
+                    docs.push(uwuwu_usecase::BulkDoc {
+                        slug: slug.clone(),
+                        content: content.clone(),
+                    });
+                }
+            }
             docs.sort_by(|a, b| a.slug.cmp(&b.slug));
-            Ok(("0000000000000000000000000000000000000000".into(), docs))
+            Ok(uwuwu_usecase::GrepSnapshot {
+                sha: "0000000000000000000000000000000000000000".into(),
+                total_docs: state.docs.len(),
+                docs_seen,
+                docs,
+            })
         })
     }
 
@@ -1262,10 +1292,43 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
                     "doc does not exist: {slug}"
                 )));
             };
-            let (next, fm) = crate::wiki::append_to(std::mem::take(entry), line, now);
+            let (next, fm) = crate::wiki::append_to(entry.clone(), line, now);
+            // Дифф-гард дублей #2614 (S5): до мутации состояния стенда.
+            if let Some(d) = uwuwu_usecase::docs_insert::duplicate_worsening(entry, &next) {
+                return Err(UsecaseError::DocRefused(
+                    uwuwu_usecase::docs_insert::duplicate_message(slug, &d),
+                ));
+            }
             let lines = next.lines().count();
             *entry = next;
             Ok(uwuwu_usecase::AppendOutcome { lines, fm })
+        })
+    }
+
+    /// Атомарная выдача ID стенда (#2614, S2b): та же чистая функция под
+    /// мьютексом состояния — проводной пин видит живую вставку.
+    async fn insert_numbered_row(
+        &self,
+        slug: &str,
+        anchor: &str,
+        class: uwuwu_usecase::IdClass,
+        row_template: &str,
+        _message: &str,
+        now: &str,
+    ) -> UsecaseResult<uwuwu_usecase::InsertOutcome> {
+        self.with_state(|state| {
+            let Some(entry) = state.docs.get_mut(slug) else {
+                return Err(UsecaseError::DocRefused(format!(
+                    "refused: insert-nonexistent — doc «{slug}» does not exist; \
+                     create it via docs_write; nothing was written"
+                )));
+            };
+            let (next, plan, fm) =
+                uwuwu_usecase::docs_insert::apply_insert(entry, anchor, class, row_template, now)
+                    .map_err(|r| UsecaseError::DocRefused(r.message(slug, entry)))?;
+            let outcome = uwuwu_usecase::docs_insert::outcome_of(entry, &next, &plan, fm);
+            *entry = next;
+            Ok(outcome)
         })
     }
 }

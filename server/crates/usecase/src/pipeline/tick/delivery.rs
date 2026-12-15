@@ -58,7 +58,53 @@ impl TickUseCase {
         message: &str,
     ) {
         let body = Self::automerge_probe_failure_comment(message);
-        let key = Self::automerge_probe_episode_key(&body);
+        self.publish_automerge_episode(board, out, task, &body)
+            .await;
+    }
+
+    /// Тело коммента закрытого целевого PR (#2613): называет URL ячейки,
+    /// голову PR и ветку строки — причина терминальности видна владельцу.
+    pub(crate) fn automerge_closed_comment(
+        url: &str,
+        head_ref: Option<&str>,
+        branch: Option<&str>,
+    ) -> String {
+        format!(
+            "автомерж: PR в ячейке закрыт без мержа — {url}, голова PR: {}, ветка строки: {}, строка остаётся в Review до решения владельца",
+            head_ref.filter(|h| !h.is_empty()).unwrap_or("неизвестна"),
+            branch.filter(|b| !b.is_empty()).unwrap_or("не задана")
+        )
+    }
+
+    /// Эпизодная публикация закрытого целевого PR (#2613): тот же маркер
+    /// и дедуп, что у probe-failure (#2382); тело своё — проба отказала
+    /// успешно, текст отказа пробы здесь лгал бы.
+    pub(crate) async fn report_automerge_closed_terminal(
+        &self,
+        board: &str,
+        out: &mut TickOutcome,
+        task: &Task,
+        url: Option<&str>,
+        head_ref: Option<&str>,
+    ) {
+        let body = Self::automerge_closed_comment(
+            url.unwrap_or("не указан"),
+            head_ref,
+            task.branch().map(|b| b.as_str()),
+        );
+        self.publish_automerge_episode(board, out, task, &body)
+            .await;
+    }
+
+    /// Общая эпизодная публикация (#2382): ровно один след на ключ тела.
+    pub(crate) async fn publish_automerge_episode(
+        &self,
+        board: &str,
+        out: &mut TickOutcome,
+        task: &Task,
+        body: &str,
+    ) {
+        let key = Self::automerge_probe_episode_key(body);
         match self.state.automerge_probe_episode(board, task.number()) {
             Some(marker) if marker == key => {
                 tracing::debug!(
@@ -88,7 +134,7 @@ impl TickUseCase {
                 ),
             },
         }
-        if let Err(e) = self.board.post_comment(task.number(), &body).await {
+        if let Err(e) = self.board.post_comment(task.number(), body).await {
             out.actions_failed += 1;
             self.log_action_failed(out, task, e);
             return;
@@ -113,8 +159,8 @@ impl TickUseCase {
             );
             return Ok(());
         }
-        let merged = match self.automerge(view.board, task, effects.out).await {
-            Ok(merged) => merged,
+        let outcome = match self.automerge(view.board, task, effects.out).await {
+            Ok(outcome) => outcome,
             Err(e) => {
                 // #2466: transient-отказ пробы — эпизодная публикация и
                 // возврат Ok БЕЗ сброса маркера. Возврат Err запрещён
@@ -137,6 +183,20 @@ impl TickUseCase {
                 return Err(self.log_action_failed(effects.out, task, e));
             }
         };
+        // #2613: закрытый целевой PR — эпизодная публикация у вызывающего;
+        // маркер НЕ очищается в Some("") (его ставит публикация), иначе
+        // коммент переопубликовывался бы каждый тик.
+        if let AutomergeOutcome::ClosedTerminal { url, head_ref } = &outcome {
+            self.report_automerge_closed_terminal(
+                &view.board.board,
+                effects.out,
+                task,
+                url.as_deref(),
+                head_ref.as_deref(),
+            )
+            .await;
+            return Ok(());
+        }
         // #2382: успешная проба (Ok шлюза любого исхода) закрывает эпизод —
         // следующий отказ с тем же ключом опубликуется снова.
         self.state.set_automerge_probe_episode(
@@ -144,7 +204,7 @@ impl TickUseCase {
             task.number(),
             Some(String::new()),
         );
-        if merged {
+        if outcome == AutomergeOutcome::Merged {
             effects.out.automerge_accepted += 1;
         }
         Ok(())

@@ -581,7 +581,8 @@ pub fn actor_icon(ui: &mut egui::Ui, kind: &str, size: f32, tint: Color32) {
                 );
             }
         }
-        "system" => {
+        // #2605: tick — та же системная подпись, что и system.
+        "system" | "tick" => {
             p.line_segment([at(12.0, 5.0), at(12.0, 14.0)], stroke);
             p.line_segment([at(12.0, 17.5), at(12.0, 19.0)], stroke);
         }

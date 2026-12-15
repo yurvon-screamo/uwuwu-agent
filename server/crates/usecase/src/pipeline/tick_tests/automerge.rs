@@ -180,7 +180,7 @@ fn switchable_probe_usecase(
     (u, board, probe)
 }
 
-fn comment_posts(board: &FakeBoard, number: u64) -> usize {
+pub(super) fn comment_posts(board: &FakeBoard, number: u64) -> usize {
     board
         .log
         .lock()
@@ -197,6 +197,7 @@ fn seeded_comment(number: u64, error: &str) -> CommentRef {
         database_id: None,
         body: TickUseCase::automerge_probe_failure_comment(error),
         actor_kind: "system".to_string(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
     }
 }
@@ -302,6 +303,7 @@ async fn automerge_green_open_without_url_bounces_defensively() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -324,13 +326,117 @@ async fn automerge_closed_bounces_with_counter() {
     // #1519, ревью Low: bounce любого типа — счётчик; Closed — семантический
     let mut t = task(83, Status::UserReview);
     carrier(&mut t, 83, true);
-    let (u, board, _, _) = usecase(vec![t], PrState::Closed);
+    let (u, board, _, _) = usecase(
+        vec![t],
+        PrState::Closed {
+            head_ref: Some("work/task-83".into()),
+        },
+    );
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.automerge_bounced, 1);
     let log = board.log.lock().unwrap();
     assert!(
         log.iter().any(|l| l.contains("status#83=InProgress")),
         "{log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_closed_foreign_head_terminal_one_episode_comment() {
+    // #2613 вариант В (инстанс origa#2565): PR-ячейка — закрытый целевой
+    // PR с головой не ветки строки: строка остаётся в Review, bounce нет,
+    // ровно один эпизодный комментарий, второй тик молчит.
+    let mut t = task(112, Status::UserReview);
+    carrier(&mut t, 112, true);
+    let (u, board, _, _) = usecase(
+        vec![t],
+        PrState::Closed {
+            head_ref: Some("work/task-409".into()),
+        },
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 0,
+        "чужой head.ref — не bounce (#2613)"
+    );
+    assert_eq!(comment_posts(&board, 112), 1, "один след на эпизод");
+    {
+        let log = board.log.lock().unwrap();
+        assert!(
+            !log.iter().any(|l| l.contains("status#112")),
+            "строка остаётся в Review: {log:?}"
+        );
+        assert!(
+            log.iter().any(|l| l.starts_with("comment#112=")
+                && l.contains("https://github.com/a/c/pull/112")
+                && l.contains("work/task-409")
+                && l.contains("work/task-112")),
+            "комментарий называет URL ячейки, голову PR и ветку строки: {log:?}"
+        );
+    }
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_bounced, 0);
+    assert_eq!(
+        comment_posts(&board, 112),
+        1,
+        "второй тик коммента не добавляет"
+    );
+}
+
+#[tokio::test]
+async fn automerge_closed_unknown_head_terminal() {
+    // #2613, пин границы владельца: head_ref неизвестен (None) при заданной
+    // ветке строки — терминально, не возврат к старому bounce.
+    let mut t = task(113, Status::UserReview);
+    carrier(&mut t, 113, true);
+    let (u, board, _, _) = usecase(vec![t], PrState::Closed { head_ref: None });
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 0,
+        "None head.ref — не bounce (#2613)"
+    );
+    assert_eq!(comment_posts(&board, 113), 1);
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("status#113")),
+        "строка остаётся в Review: {log:?}"
+    );
+    assert!(
+        log.iter().any(|l| l.starts_with("comment#113=")
+            && l.contains("неизвестна")
+            && l.contains("work/task-113")),
+        "комментарий честно называет неизвестную голову: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_closed_without_branch_terminal() {
+    // #2613, пин границы владельца: заданный head.ref при пустой ветке
+    // строки — терминально. Пустая ветка недостижима через кандидата
+    // демона (automerge_ready), поэтому пин — прямым вызовом automerge().
+    let mut t = task(114, Status::UserReview);
+    let mut f = TaskFields::default();
+    // Безветочная форма PR-ячейки по домену — Artifact (PR без ветки
+    // домен не строит): branch() пуст, pr() задан.
+    f.set_artifact(PrUrl::parse("https://github.com/a/c/pull/114").unwrap());
+    t.apply_fields(f);
+    t.set_automerge(true);
+    let (u, board, _, _) = usecase(
+        vec![t.clone()],
+        PrState::Closed {
+            head_ref: Some("work/task-409".into()),
+        },
+    );
+    let mut out = TickOutcome::default();
+    u.automerge(&board_plan(), &t, &mut out).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 0,
+        "пустая ветка строки — не bounce (#2613)"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("status#114")),
+        "строка остаётся в Review: {log:?}"
     );
 }
 
@@ -344,6 +450,7 @@ async fn automerge_merge_failure_bounces_with_counter() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -382,10 +489,11 @@ impl PrGateway for RaceProbe {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                ci_verified: true,
                 base_fresh: true,
             }
         } else {
-            self.second
+            self.second.clone()
         };
         Ok(PrProbe {
             state,
@@ -444,9 +552,74 @@ async fn automerge_merge_race_already_merged_no_bounce() {
     );
 }
 
+#[tokio::test]
+async fn automerge_merge_race_reprobe_own_closed_bounces() {
+    // #2613 + UC-86 как сегодня: перепроба после отказа мержа — Closed
+    // с головой ветки строки: bounce с исходной причиной отказа мержа.
+    let (u, board) = usecase_with_prs(
+        115,
+        Arc::new(RaceProbe {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            second: PrState::Closed {
+                head_ref: Some("work/task-115".into()),
+            },
+        }),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 1,
+        "своя голова в перепробе — bounce (UC-86)"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.contains("status#115=InProgress")),
+        "строка отбита в работу: {log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("comment#115=") && l.contains("merge failed")),
+        "исходная причина отказа мержа в bounce-комментарии: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_merge_race_reprobe_foreign_closed_terminal() {
+    // #2613 (явное сужение UC-86): перепроба — Closed с чужой головой:
+    // терминально без bounce, один эпизодный комментарий.
+    let (u, board) = usecase_with_prs(
+        116,
+        Arc::new(RaceProbe {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            second: PrState::Closed {
+                head_ref: Some("work/task-409".into()),
+            },
+        }),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 0,
+        "чужая голова в перепробе — не bounce (#2613)"
+    );
+    assert_eq!(comment_posts(&board, 116), 1, "один след на эпизод");
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("status#116")),
+        "строка остаётся в Review: {log:?}"
+    );
+    assert!(
+        log.iter().any(|l| l.starts_with("comment#116=")
+            && l.contains("work/task-409")
+            && l.contains("work/task-116")),
+        "комментарий называет голову PR и ветку строки: {log:?}"
+    );
+}
+
 /// Тик Review-строки с произвольной пробой (пины #2439: Deferred и
 /// перепроба гонки через кэш).
-fn usecase_with_prs(number: u64, prs: Arc<dyn PrGateway>) -> (TickUseCase, Arc<FakeBoard>) {
+pub(super) fn usecase_with_prs(
+    number: u64,
+    prs: Arc<dyn PrGateway>,
+) -> (TickUseCase, Arc<FakeBoard>) {
     let mut t = task(number, Status::UserReview);
     carrier(&mut t, number, true);
     let board = Arc::new(FakeBoard {
@@ -561,6 +734,7 @@ async fn automerge_red_ci_bounces_to_in_progress() {
         PrState::Open {
             mergeable: true,
             ci_green: false,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -592,6 +766,7 @@ async fn automerge_green_merges_row_stays_review() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -625,6 +800,7 @@ async fn automerge_stale_base_bounces_without_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: false,
         },
     );
@@ -666,6 +842,7 @@ async fn automerge_fills_empty_pr_cell_from_probe_before_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -701,6 +878,7 @@ async fn automerge_repairs_stale_pr_cell_from_probe() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -734,6 +912,7 @@ async fn automerge_cell_fill_failure_bounces_without_merge() {
         PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -764,6 +943,7 @@ async fn automerge_conflict_bounces_to_in_progress() {
         PrState::Open {
             mergeable: false,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
     );
@@ -881,7 +1061,12 @@ async fn automerge_bounce_write_failure_does_not_post_probe_comment() {
     // «проба PR отказала» там лгал бы (проба прошла, статус уже переводится)
     let mut t = task(93, Status::UserReview);
     carrier(&mut t, 93, true);
-    let (u, board, _, _) = usecase(vec![t], PrState::Closed);
+    let (u, board, _, _) = usecase(
+        vec![t],
+        PrState::Closed {
+            head_ref: Some("work/task-93".into()),
+        },
+    );
     board
         .status_fails
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -914,7 +1099,9 @@ impl PrGateway for TransientThenClosedProbe {
             ));
         }
         Ok(PrProbe {
-            state: PrState::Closed,
+            state: PrState::Closed {
+                head_ref: Some("work/task-111".into()),
+            },
             url: pr.map(str::to_string),
             head_sha: None,
         })
@@ -1181,6 +1368,7 @@ async fn automerge_probe_episode_legacy_intervening_comment_adopts_marker() {
         database_id: None,
         body: "посторонний комментарий".to_string(),
         actor_kind: "user".to_string(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::User,
     };
     let (u, board, probe) =

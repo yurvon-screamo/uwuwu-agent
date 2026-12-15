@@ -2,11 +2,58 @@ use super::*;
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{Agent, AgentSlot, ModelRef, SpawnModel};
 
+/// Ответ стаба на соединение (#2562): статус «DROP» — транспортный
+/// обрыв без HTTP-ответа; иначе обычный canned-ответ.
+fn stub_respond(stream: &mut impl std::io::Write, status: &str, body: &str) {
+    if status == "DROP" {
+        return;
+    }
+    let resp = format!(
+        "{status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(resp.as_bytes());
+}
+
+/// Чтение одного запроса стаба: тело дочитывается по content-length.
+fn stub_read_request(stream: &mut impl std::io::Read) -> String {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 2048];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => data.extend_from_slice(&buf[..n]),
+        }
+        if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+            let cl: usize = data[..pos]
+                .split(|b| *b == b'\n')
+                .find_map(|line| {
+                    String::from_utf8_lossy(line)
+                        .to_lowercase()
+                        .strip_prefix("content-length:")
+                        .and_then(|v| v.trim().parse().ok())
+                })
+                .unwrap_or(0);
+            if data.len() >= pos + 4 + cl {
+                break;
+            }
+        }
+    }
+    let request_line =
+        String::from_utf8_lossy(data.split(|b| *b == b'\n').next().unwrap_or(&[])).to_string();
+    // версия HTTP отрезается: ассерты матчают METHOD path (строгий
+    // pathname — класс двойного /api-префикса)
+    request_line
+        .trim_end()
+        .strip_suffix(" HTTP/1.1")
+        .unwrap_or_else(|| request_line.trim_end())
+        .to_string()
+}
+
 /// Мульти-запросный стаб (#1221): canned-ответы по одному на
 /// соединение, каждый (METHOD path) записывается — строгий pathname-
 /// матч стережёт класс двойного /api-префикса (ADR-082, a67a8505).
 fn stub_multi(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
-    use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let hits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -23,42 +70,11 @@ fn stub_multi(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<
         let Ok((mut stream, _)) = listener.accept() else {
             return;
         };
-        let mut data = Vec::new();
-        let mut buf = [0u8; 2048];
-        loop {
-            match stream.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => data.extend_from_slice(&buf[..n]),
-            }
-            if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
-                let cl: usize = data[..pos]
-                    .split(|b| *b == b'\n')
-                    .find_map(|line| {
-                        String::from_utf8_lossy(line)
-                            .to_lowercase()
-                            .strip_prefix("content-length:")
-                            .and_then(|v| v.trim().parse().ok())
-                    })
-                    .unwrap_or(0);
-                if data.len() >= pos + 4 + cl {
-                    break;
-                }
-            }
-        }
-        let request_line =
-            String::from_utf8_lossy(data.split(|b| *b == b'\n').next().unwrap_or(&[])).to_string();
-        // версия HTTP отрезается: ассерты матчают METHOD path (строгий
-        // pathname — класс двойного /api-префикса)
-        let recorded = request_line
-            .trim_end()
-            .strip_suffix(" HTTP/1.1")
-            .unwrap_or_else(|| request_line.trim_end());
-        hits2.lock().expect("hits lock").push(recorded.to_string());
-        let resp = format!(
-            "{status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = stream.write_all(resp.as_bytes());
+        hits2
+            .lock()
+            .expect("hits lock")
+            .push(stub_read_request(&mut stream));
+        stub_respond(&mut stream, status, &body);
     });
     (format!("http://127.0.0.1:{port}"), hits)
 }
@@ -249,6 +265,441 @@ async fn export_classifies_404_and_400_as_session_not_found() {
     assert!(
         matches!(err, UsecaseError::Session(_)),
         "expected Session, got {err:?}"
+    );
+}
+
+/// Страница листинга сборки (#2562): `count` плоских элементов
+/// msg_{start}.. и cursor.next (Some — строкой, None — без курсора).
+fn export_page(start: usize, count: usize, next: Option<&str>) -> String {
+    let items: Vec<Value> = (start..start + count)
+        .map(|i| {
+            let ty = match i % 4 {
+                0 => "system",
+                1 => "shell",
+                2 => "idle",
+                _ => "assistant",
+            };
+            serde_json::json!({ "id": format!("msg_{i}"), "type": ty, "time": { "created": i } })
+        })
+        .collect();
+    match next {
+        Some(next) => serde_json::json!({ "data": items, "cursor": { "next": next } }).to_string(),
+        None => serde_json::json!({ "data": items }).to_string(),
+    }
+}
+
+const EXPORT_OK: &str = "HTTP/1.1 200 OK";
+const INFO_SES_X: &str = r#"{"data":{"id":"ses_x","title":"probe"}}"#;
+
+/// #2562 пин (з): целый экспорт умирает транспортом — сборка из
+/// GET /session и двух страниц листинга (полная + короткая) даёт
+/// {info, messages} дословно: служебный system/shell/idle проходят.
+#[tokio::test]
+async fn export_fallback_assembles_verbatim_from_pages_after_transport() {
+    let (base, hits) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (EXPORT_OK, export_page(0, 50, Some("a+b/c=%"))),
+        (EXPORT_OK, export_page(50, 2, Some("cur3"))),
+    ]);
+    let client = OpencodeClient::new(base, "pw".into(), None);
+    let text = client
+        .export_session("ses_x")
+        .await
+        .expect("fallback собирает дамп");
+    let value: Value = serde_json::from_str(&text).expect("дамп — JSON");
+    assert_eq!(
+        value["info"],
+        serde_json::json!({ "id": "ses_x", "title": "probe" })
+    );
+    let messages = value["messages"].as_array().expect("messages — массив");
+    assert_eq!(messages.len(), 52);
+    assert_eq!(messages[0]["type"], "system");
+    assert_eq!(messages[1]["type"], "shell");
+    assert_eq!(messages[51]["id"], "msg_51");
+    assert_eq!(
+        hits.lock().unwrap().as_slice(),
+        [
+            "GET /api/experimental/session/ses_x/export",
+            "GET /api/session/ses_x",
+            "GET /api/session/ses_x/message?limit=50&order=asc",
+            "GET /api/session/ses_x/message?limit=50&cursor=a%2Bb%2Fc%3D%25",
+        ],
+        "целый экспорт, info, листинг asc, продолжение по курсору без order; \
+         живой курсор — base64 со знаками +/= — percent-encode запинен (Low ревью #2562)"
+    );
+}
+
+/// #2562 пин (и): Null-тело целого экспорта при живом листинге —
+/// гард Null ведёт в ту же сборку, а не в строку «null».
+#[tokio::test]
+async fn export_fallback_assembles_after_null_body() {
+    let (base, _hits) = stub_multi(vec![
+        (EXPORT_OK, "null".into()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (
+            EXPORT_OK,
+            r#"{"data":[{"id":"msg_1","type":"user","text":"hi"}]}"#.into(),
+        ),
+    ]);
+    let client = OpencodeClient::new(base, "pw".into(), None);
+    let text = client
+        .export_session("ses_x")
+        .await
+        .expect("Null целого — сборка");
+    let value: Value = serde_json::from_str(&text).expect("дамп — JSON");
+    assert_eq!(value["messages"][0]["text"], "hi");
+}
+
+/// #2562 пин (й): 404 целого экспорта — SessionNotFound прежним
+/// контрактом (#2496), листинг не дёргается ни разу.
+#[tokio::test]
+async fn export_404_never_touches_listing() {
+    let (base, hits) = stub_multi(vec![("HTTP/1.1 404 Not Found", "{}".into())]);
+    let client = OpencodeClient::new(base, "pw".into(), None);
+    let err = client
+        .export_session("ses_x")
+        .await
+        .expect_err("404 целого — отказ");
+    assert!(
+        matches!(err, UsecaseError::SessionNotFound(_)),
+        "expected SessionNotFound, got {err:?}"
+    );
+    assert_eq!(
+        hits.lock().unwrap().as_slice(),
+        ["GET /api/experimental/session/ses_x/export"],
+        "сборка при 404 не запускается"
+    );
+}
+
+/// #2562 пин (к): дубль id и внутри страницы, и между страницами —
+/// громкий Session без частичного дампа.
+#[tokio::test]
+async fn export_fallback_rejects_duplicate_ids_anywhere() {
+    // Внутри одной страницы.
+    let page = r#"{"data":[{"id":"msg_1","type":"user"},{"id":"msg_1","type":"user"}]}"#;
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (EXPORT_OK, page.into()),
+    ]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("дубль внутри страницы — громкий отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+    // Между страницами.
+    let dup = r#"{"data":[{"id":"msg_0","type":"user"}]}"#;
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (EXPORT_OK, export_page(0, 50, Some("cur2"))),
+        (EXPORT_OK, dup.into()),
+    ]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("дубль между страницами — громкий отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+}
+
+/// #2562 пин (к): повтор cursor.next между страницами — громкий
+/// Session, зацикленная сборка не уходит вызывающему.
+#[tokio::test]
+async fn export_fallback_rejects_repeated_cursor() {
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (EXPORT_OK, export_page(0, 50, Some("curX"))),
+        (EXPORT_OK, export_page(50, 50, Some("curX"))),
+    ]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("повтор курсора — громкий отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+}
+
+/// #2562 пин (л): транспорт второй страницы пробрасывается как
+/// ExecutorTransport — в общий бюджет ретрая веера (#2562).
+#[tokio::test]
+async fn export_fallback_page_transport_stays_transport() {
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (EXPORT_OK, export_page(0, 50, Some("cur2"))),
+        ("DROP", String::new()),
+    ]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("транспорт страницы — отказ");
+    assert!(
+        matches!(err, UsecaseError::ExecutorTransport(_)),
+        "expected ExecutorTransport, got {err:?}"
+    );
+}
+
+/// #2562 пин (м): короткая первая страница завершает сборку, даже
+/// когда носитель несёт на ней cursor.next (живая форма от проба среза 0):
+/// терминация — по длине страницы, курсор не используется.
+#[tokio::test]
+async fn export_fallback_short_page_terminates_despite_cursor() {
+    let page = r#"{"data":[{"id":"msg_1","type":"user"}],"cursor":{"next":"curIgnored"}}"#;
+    let (base, hits) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (EXPORT_OK, page.into()),
+    ]);
+    let client = OpencodeClient::new(base, "pw".into(), None);
+    let text = client
+        .export_session("ses_x")
+        .await
+        .expect("короткая страница — конец списка");
+    let value: Value = serde_json::from_str(&text).expect("дамп — JSON");
+    assert_eq!(value["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(hits.lock().unwrap().len(), 3, "второй страницы нет");
+}
+
+/// #2562 пин (н): полная страница без cursor.next — громкий Session:
+/// трактовка «конец списка» молча режет хвост на границе, кратной limit.
+#[tokio::test]
+async fn export_fallback_full_page_without_cursor_is_loud_session() {
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (EXPORT_OK, export_page(0, 50, None)),
+    ]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("полная страница без курсора — громкий отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+}
+
+/// #2562 пин (о): битые формы сборки — громкие классы по контракту:
+/// конверт страницы и info (не-объект/чужой id) — Session; Null
+/// страницы/info — ExecutorTransport; элемент без id и не-объект
+/// элемент — Session.
+#[tokio::test]
+async fn export_fallback_rejects_broken_shapes_by_class() {
+    async fn run(responses: Vec<(&'static str, String)>) -> uwuwu_usecase::UsecaseResult<String> {
+        let (base, _h) = stub_multi(responses);
+        OpencodeClient::new(base, "pw".into(), None)
+            .export_session("ses_x")
+            .await
+    }
+    let drop = || ("DROP", String::new());
+    let info = || (EXPORT_OK, INFO_SES_X.to_string());
+    // Битый конверт страницы.
+    let err = run(vec![drop(), info(), (EXPORT_OK, r#"{"nope":[]}"#.into())])
+        .await
+        .expect_err("битый конверт — отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+    // Info не-объект.
+    let err = run(vec![drop(), (EXPORT_OK, r#"{"data":[1]}"#.into())])
+        .await
+        .expect_err("info не-объект — отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+    // Info с чужим id.
+    let err = run(vec![
+        drop(),
+        (EXPORT_OK, r#"{"data":{"id":"ses_other"}}"#.into()),
+    ])
+    .await
+    .expect_err("чужой id info — отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+    // Null info — транспортный класс (гард Null).
+    let err = run(vec![drop(), (EXPORT_OK, "null".into())])
+        .await
+        .expect_err("Null info — отказ");
+    assert!(matches!(err, UsecaseError::ExecutorTransport(_)), "{err:?}");
+    // Null страницы — транспортный класс.
+    let err = run(vec![drop(), info(), (EXPORT_OK, "null".into())])
+        .await
+        .expect_err("Null страницы — отказ");
+    assert!(matches!(err, UsecaseError::ExecutorTransport(_)), "{err:?}");
+    // Элемент без id.
+    let err = run(vec![
+        drop(),
+        info(),
+        (EXPORT_OK, r#"{"data":[{"type":"user"}]}"#.into()),
+    ])
+    .await
+    .expect_err("элемент без id — отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+    // Не-объект элемент.
+    let err = run(vec![
+        drop(),
+        info(),
+        (EXPORT_OK, r#"{"data":["x"]}"#.into()),
+    ])
+    .await
+    .expect_err("не-объект элемент — отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+}
+
+/// #2562 Low ревью: классификация страницы листинга по живой пробе
+/// флота 2.5.1 — отсутствующая сессия отвечает 404
+/// (SessionNotFoundError, typed), параметрический отказ (потолок
+/// limit, order с курсором) — HTTP 400 (InvalidRequestError/
+/// InvalidCursorError): 400 страницы обязан быть громким Session,
+/// иначе веер «400 держателя + 404 остальных» соберёт ложный typed
+/// session_gone для живой сессии.
+#[tokio::test]
+async fn export_fallback_page_classifies_404_typed_400_loud() {
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (
+            "HTTP/1.1 404 Not Found",
+            r#"{"_tag":"SessionNotFoundError"}"#.into(),
+        ),
+    ]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("404 страницы — typed отказ");
+    assert!(
+        matches!(err, UsecaseError::SessionNotFound(_)),
+        "expected SessionNotFound, got {err:?}"
+    );
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (
+            "HTTP/1.1 400 Bad Request",
+            r#"{"_tag":"InvalidRequestError","message":"Expected a value less than or equal to 200"}"#.into(),
+        ),
+    ]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("400 страницы — громкий отказ");
+    assert!(
+        matches!(err, UsecaseError::Session(_)),
+        "400 параметрического класса — громкий Session, не typed; got {err:?}"
+    );
+}
+
+/// #2562 Low ревью: голый массив как конверт страницы и пустая первая
+/// страница — честный успешный конец сборки.
+#[tokio::test]
+async fn export_fallback_bare_array_and_empty_pages_finish() {
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (
+            EXPORT_OK,
+            r#"[{"id":"msg_1","type":"user"},{"id":"msg_2","type":"idle"}]"#.into(),
+        ),
+    ]);
+    let text = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect("голый массив страницы — сборка");
+    let value: Value = serde_json::from_str(&text).expect("дамп — JSON");
+    assert_eq!(value["messages"].as_array().unwrap().len(), 2);
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (EXPORT_OK, r#"{"data":[]}"#.into()),
+    ]);
+    let text = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect("пустая первая страница — пустая лента, не отказ");
+    let value: Value = serde_json::from_str(&text).expect("дамп — JSON");
+    assert_eq!(value["messages"].as_array().unwrap().len(), 0);
+}
+
+/// #2562 Low ревью: кап страниц сборки — громкий Session после
+/// EXPORT_MAX_PAGES полных страниц, бесконечной сборке нет пути.
+#[tokio::test]
+async fn export_fallback_page_cap_is_loud_session() {
+    let mut responses: Vec<(&'static str, String)> =
+        vec![("DROP", String::new()), (EXPORT_OK, INFO_SES_X.into())];
+    for i in 0..1000usize {
+        let next = format!("n{i}");
+        responses.push((EXPORT_OK, export_page(i * 50, 50, Some(&next))));
+    }
+    let (base, _h) = stub_multi(responses);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("кап страниц — громкий отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+    assert!(err.to_string().contains("кап"), "{err}");
+}
+
+/// #2562 (тестер): Session-класс целого экспорта (HTTP 500) сборку
+/// НЕ запускает — fallback триггерится только ExecutorTransport и
+/// Null-телом (контракт сборки); листинг не дёргается ни разу.
+#[tokio::test]
+async fn export_session_class_500_never_touches_listing() {
+    let (base, hits) = stub_multi(vec![("HTTP/1.1 500 Internal Server Error", "{}".into())]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("500 целого — громкий отказ");
+    assert!(
+        matches!(err, UsecaseError::Session(_)),
+        "expected Session, got {err:?}"
+    );
+    assert_eq!(
+        hits.lock().unwrap().as_slice(),
+        ["GET /api/experimental/session/ses_x/export"],
+        "сборка при Session-классе целого экспорта не запускается"
+    );
+}
+
+/// #2562 (тестер): композиция веер×адаптер сквозняком — транспортный
+/// обрыв страницы сборки на первой попытке держателя пробрасывается
+/// в бюджет веера, повтор к тому же держателю пересобирает экспорт
+/// с целого и успешен; второй исполнитель при этом не нужен.
+/// Отдельные слои запинены (л) в адаптере и (а)/(е) в роутере, но
+/// состав «страница упала → веер повторил операцию целиком» — нет.
+#[tokio::test]
+async fn export_fan_retries_assemble_after_page_transport() {
+    let (base, hits) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        ("DROP", String::new()),
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (
+            EXPORT_OK,
+            r#"{"data":[{"id":"msg_1","type":"user","text":"hi"}]}"#.into(),
+        ),
+    ]);
+    let holder = OpencodeClient::new(base, "pw".into(), None);
+    let (miss_base, miss_hits) = stub_multi(vec![("HTTP/1.1 404 Not Found", "{}".into())]);
+    let miss = OpencodeClient::new(miss_base, "pw".into(), None);
+    let router = uwuwu_usecase::SessionRouter::new(
+        "node-a",
+        Arc::new(holder),
+        vec![("node-b".to_string(), Arc::new(miss))],
+        std::collections::HashMap::new(),
+    );
+    let text = router
+        .export_session_any("ses_x")
+        .await
+        .expect("повтор веера пересобирает экспорт после обрыва страницы");
+    let value: Value = serde_json::from_str(&text).expect("дамп — JSON");
+    assert_eq!(value["info"]["id"], "ses_x");
+    assert_eq!(value["messages"][0]["text"], "hi");
+    let holder_hits = hits.lock().unwrap();
+    assert_eq!(
+        holder_hits
+            .iter()
+            .filter(|h| h.contains("/experimental/session/ses_x/export"))
+            .count(),
+        2,
+        "веер повторил операцию целиком с запроса целого экспорта: {holder_hits:?}"
+    );
+    assert!(
+        miss_hits.lock().unwrap().is_empty(),
+        "второй исполнитель не дёргается при успехе держателя со второй попытки"
     );
 }
 

@@ -39,9 +39,11 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    such as CodeQL goes into the report, not into a `fail`. `pending` — re-ask (probes are cached 60s
    behind the shared quota defer gate); between long waits — a background sleep command with a wakeup,
    quota is not spent sleeping. `deferred` is NOT a verdict: the state is unknown until `reset_text` —
-   wait for reset, then re-ask; never pass on unverified CI. `vendor=gitea` with `ci_green=true` means
-   the forge holds the required checks — the factory did not read them (ADR-112); it is not equal to
-   GitHub-green — state that caveat verbatim in the report. `gh`/`gt` `--required --watch` watchers are
+   wait for reset, then re-ask; never pass on unverified CI. `vendor=gitea` answers `ci_green=true`
+   only with `ci_verified=true` (the server read the head's combined status, #2619);
+   `ci_verified=false` means the forge holds the required checks and the factory did not read them
+   (ADR-112) — `ci_green=false` then, not equal to GitHub-green — state that caveat verbatim in
+   the report. `gh`/`gt` `--required --watch` watchers are
    the fallback only where the surface cannot answer (foreign vendor form, Gitea without token, project
    without repo in the server config), with the reason in the report. The report in the body matches the checklist
    canon (`~/uwuwu-agent/TASK-TEMPLATE.md` — the agent's master-checkout file, not in the wiki);

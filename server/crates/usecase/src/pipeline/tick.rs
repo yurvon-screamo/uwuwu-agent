@@ -1,7 +1,7 @@
 //! Тик конвейера: чтение досок → домен решает → гейты → исполнение
 //! через порты. Оркестрация знает слова (логи/промпты) — домен нет.
 
-use super::actions::{LostAct, WakeAct};
+use super::actions::{AutomergeOutcome, LostAct, WakeAct};
 use super::stall_gates::StallAct;
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;

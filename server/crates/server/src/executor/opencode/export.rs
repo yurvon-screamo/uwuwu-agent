@@ -1,20 +1,136 @@
 use super::*;
 
+/// Размер страницы fallback-сборки экспорта (#2562): в допуске
+/// носителя флота (потолок limit — 200 по живой пробе среза 0).
+const EXPORT_PAGE_LIMIT: usize = 50;
+/// Кап страниц сборки (#2562): превышение — громкий Session, сборке
+/// из зацикленного курсора нет бесконечного пути.
+const EXPORT_MAX_PAGES: usize = 1000;
+
+/// Percent-encode значения курсора в query (#2562): курсор флота —
+/// base64 JSON со знаками +/=, голый в URL их не переживёт.
+fn percent_encode_cursor(cursor: &str) -> String {
+    let mut out = String::with_capacity(cursor.len());
+    for b in cursor.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 impl OpencodeClient {
     pub(super) async fn export_session_op(&self, session: &str) -> UsecaseResult<String> {
-        let (status, resp) = self
+        let whole = self
             .call(
                 None,
                 &format!("/experimental/session/{session}/export"),
                 reqwest::Method::GET,
                 None,
             )
+            .await;
+        match whole {
+            Ok((status, resp)) => {
+                // Классификация сессии (#2496, канон #1288): 404/400
+                // экспорта — SessionNotFound, прочие статусы — прежний
+                // Session; сборку запускает только транспортный класс.
+                Self::check_session(status, &format!("export {session}"))?;
+                // Гард Null (#2562): тихий Null тела целого экспорта
+                // обязан стать сборкой, а не дампом «null».
+                if resp.is_null() {
+                    return self
+                        .assemble_export(session, "Null-тело целого экспорта")
+                        .await;
+                }
+                Ok(unwrap_export(&resp))
+            }
+            Err(e) if e.is_executor_transport() => {
+                let reason = e.to_string();
+                self.assemble_export(session, &reason).await
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Fallback-сборка экспорта из GET /session и постраничного
+    /// листинга сообщений (#2562, дословная по пробе среза 0):
+    /// элементы страниц равны элементам целого экспорта, служебные
+    /// типы проходят как есть. Громкие ветки вместо частичного дампа:
+    /// битый конверт, чужой id info, не-объект/без-id элемент, дубль
+    /// id (внутри страницы и между страницами), повтор курсора,
+    /// полная страница без cursor.next, кап страниц.
+    async fn assemble_export(&self, session: &str, reason: &str) -> UsecaseResult<String> {
+        tracing::warn!(
+            event = "executor.export_fallback",
+            session,
+            reason,
+            "целый экспорт недоступен — сборка из листинга сообщений"
+        );
+        let (status, resp) = self
+            .call(
+                None,
+                &format!("/session/{session}"),
+                reqwest::Method::GET,
+                None,
+            )
             .await?;
-        // Классификация сессии (#2496, канон #1288): 404/400 экспорта —
-        // SessionNotFound, чтобы роутер мог отличить «сессии нет нигде»
-        // от транспортного отказа и API-слой построил вердикт session_gone.
-        Self::check_session(status, &format!("export {session}"))?;
-        Ok(unwrap_export(&resp))
+        Self::check_session(status, &format!("session info {session}"))?;
+        let info = export_info(&resp, session, &format!("session info {session}"))?;
+        let mut messages: Vec<Value> = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut seen_cursors = std::collections::HashSet::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0usize;
+        loop {
+            if pages >= EXPORT_MAX_PAGES {
+                return Err(UsecaseError::Session(format!(
+                    "export assemble {session}: кап страниц сборки превышен"
+                )));
+            }
+            pages += 1;
+            // Один литерал пути на вызов (канарейка маршрутов #1329):
+            // суффикс страницы — данные, не маршрут.
+            let suffix = match &cursor {
+                None => "&order=asc".to_string(),
+                Some(c) => format!("&cursor={}", percent_encode_cursor(c)),
+            };
+            let path = format!("/session/{session}/message?limit={EXPORT_PAGE_LIMIT}{suffix}");
+            let (status, resp) = self.call(None, &path, reqwest::Method::GET, None).await?;
+            Self::check_page(status, &format!("export page {session}"))?;
+            let (items, next) = export_page(&resp, &format!("export page {session}"))?;
+            let count = items.len();
+            push_export_items(
+                items,
+                &format!("export assemble {session}"),
+                &mut seen_ids,
+                &mut messages,
+            )?;
+            if count < EXPORT_PAGE_LIMIT {
+                break;
+            }
+            let Some(next) = next else {
+                return Err(UsecaseError::Session(format!(
+                    "export assemble {session}: полная страница без cursor.next"
+                )));
+            };
+            if !seen_cursors.insert(next.clone()) {
+                return Err(UsecaseError::Session(format!(
+                    "export assemble {session}: повтор cursor.next"
+                )));
+            }
+            cursor = Some(next);
+        }
+        tracing::info!(
+            event = "executor.export_assembled",
+            session,
+            pages,
+            messages = messages.len(),
+            "fallback-экспорт собран из листинга"
+        );
+        Ok(serde_json::json!({ "info": info, "messages": messages }).to_string())
     }
 
     pub(super) async fn last_activity_ms_op(&self, session: &str) -> UsecaseResult<Option<u64>> {

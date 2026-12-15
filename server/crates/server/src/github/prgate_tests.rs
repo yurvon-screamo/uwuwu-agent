@@ -238,10 +238,35 @@ fn pull_early_classification_carries_head_on_every_early_return() {
         classify_pull_early(&merged),
         Some((PrState::Merged, Some("merged-head".into())))
     );
-    let closed = json!({ "state": "closed", "merged": false, "head": { "sha": "closed-head" } });
+    let closed = json!({ "state": "closed", "merged": false, "head": { "sha": "closed-head", "ref": "work/task-409" } });
     assert_eq!(
         classify_pull_early(&closed),
-        Some((PrState::Closed, Some("closed-head".into())))
+        Some((
+            PrState::Closed {
+                head_ref: Some("work/task-409".into())
+            },
+            Some("closed-head".into())
+        ))
+    );
+    // #2613: закрытое тело без head.ref — None (диспозиция демона решает)
+    let closed_no_ref =
+        json!({ "state": "closed", "merged": false, "head": { "sha": "closed-head" } });
+    assert_eq!(
+        classify_pull_early(&closed_no_ref),
+        Some((
+            PrState::Closed { head_ref: None },
+            Some("closed-head".into())
+        ))
+    );
+    // #2613: пустой head.ref — None, не Some("")
+    let closed_empty_ref =
+        json!({ "state": "closed", "merged": false, "head": { "sha": "closed-head", "ref": "" } });
+    assert_eq!(
+        classify_pull_early(&closed_empty_ref),
+        Some((
+            PrState::Closed { head_ref: None },
+            Some("closed-head".into())
+        ))
     );
     // открытый PR с заданным mergeable — полный путь, не ранний возврат
     let open =
@@ -450,17 +475,32 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
     let open = |mergeable, ci_green| PrState::Open {
         mergeable,
         ci_green,
+        ci_verified: true,
         base_fresh: true,
     };
     let stale = PrState::Open {
         mergeable: true,
         ci_green: true,
+        ci_verified: true,
         base_fresh: false,
     };
     // (mergeable, state, verdict, base_fresh, analysis_failed, expected)
     let cases = [
         (false, "dirty", Some(true), true, false, open(false, true)),
-        (false, "dirty", None, true, false, open(false, false)),
+        // mergeable=false без вердикта: зелёный не проверялся (#2619)
+        (
+            false,
+            "dirty",
+            None,
+            true,
+            false,
+            PrState::Open {
+                mergeable: false,
+                ci_green: false,
+                ci_verified: false,
+                base_fresh: true,
+            },
+        ),
         (false, "dirty", Some(false), true, false, open(false, false)),
         (true, "clean", Some(true), true, false, open(true, true)),
         // инстанс origa#2354: GitHub подтвердил текстовый мерж против
@@ -480,7 +520,7 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (true, "blocked", None, true, true, PrState::Pending),
         (true, "blocked", Some(false), true, false, open(true, false)),
         // strict-база ушла: потребитель скажет «обнови ветку»
-        (true, "behind", Some(true), true, false, stale),
+        (true, "behind", Some(true), true, false, stale.clone()),
         (true, "unknown", Some(true), true, false, PrState::Pending),
         // behind без вердикта required — ещё ожидание, не bounce вслепую
         (true, "behind", None, true, false, PrState::Pending),
@@ -503,6 +543,7 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
             PrState::Open {
                 mergeable: true,
                 ci_green: false,
+                ci_verified: true,
                 base_fresh: false,
             },
         ),
@@ -521,6 +562,7 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
             PrState::Open {
                 mergeable: false,
                 ci_green: true,
+                ci_verified: true,
                 base_fresh: false,
             },
         ),
@@ -727,6 +769,7 @@ async fn live_probe_reads_open_pr_through_the_adapter() {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                ci_verified: true,
                 ..
             }
         ),
@@ -753,6 +796,7 @@ async fn live_probe_reads_open_pr_through_the_adapter() {
         PrState::Open {
             mergeable: true,
             ci_green: false,
+            ci_verified: true,
             base_fresh: true,
         },
         "URL: {red_url}"

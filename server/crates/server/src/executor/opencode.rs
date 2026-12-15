@@ -45,8 +45,8 @@ pub(crate) use liveness::{html_gate_response, transport_error_kind, transport_er
 #[cfg(test)]
 pub(crate) use parse::session_busy;
 pub(crate) use parse::{
-    latest_meaningful_is_assistant, message_activity_ms, message_array, newest_assistant_tokens,
-    parse_session_page, shell_output, unwrap_export,
+    export_info, export_page, latest_meaningful_is_assistant, message_activity_ms, message_array,
+    newest_assistant_tokens, parse_session_page, push_export_items, shell_output, unwrap_export,
 };
 #[cfg(test)]
 pub(crate) use sessions::create_session_body;
@@ -166,6 +166,24 @@ impl OpencodeClient {
         }
         let detail = format!("{what}: HTTP {status}");
         if status.as_u16() == 404 || status.as_u16() == 400 {
+            Err(UsecaseError::SessionNotFound(detail))
+        } else {
+            Err(UsecaseError::Session(detail))
+        }
+    }
+
+    /// Классификация страницы листинга сборки (#2562, живая проба
+    /// флота 2.5.1): отсутствующая сессия — HTTP 404
+    /// (SessionNotFoundError, typed), а параметрический отказ
+    /// листинга (потолок limit, order с курсором) — HTTP 400
+    /// (InvalidRequestError/InvalidCursorError): громкий Session.
+    /// 400 страницы в typed дал бы вееру ложный session_gone.
+    fn check_page(status: reqwest::StatusCode, what: &str) -> UsecaseResult<()> {
+        if status.is_success() {
+            return Ok(());
+        }
+        let detail = format!("{what}: HTTP {status}");
+        if status.as_u16() == 404 {
             Err(UsecaseError::SessionNotFound(detail))
         } else {
             Err(UsecaseError::Session(detail))

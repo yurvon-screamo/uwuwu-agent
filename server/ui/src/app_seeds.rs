@@ -80,6 +80,12 @@ impl App {
         self.card = Some(card);
     }
 
+    /// Сид активной вкладки каналов комментариев (#2605): снапшоты
+    /// ленты по каналам без клика харнесса.
+    pub fn debug_set_comment_filter(&mut self, channel: &str) {
+        self.comment_filter = channel.to_string();
+    }
+
     /// Сид вкладки «Цели» (#2371).
     pub fn debug_seed_goals(&mut self, rows: Vec<GoalRow>) {
         self.debug_workspace_seed();
