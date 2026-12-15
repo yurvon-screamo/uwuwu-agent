@@ -6,8 +6,8 @@
 
 use super::app::{App, ConnectionModal, ConnectionsLoad, SaveKind};
 use crate::api::ConnectionRow;
-use crate::app_views::page_scroll;
 use crate::fields::{field, text_field, TextFieldCfg};
+use crate::page::{self, page_scroll, PageHead};
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -142,48 +142,28 @@ impl App {
             });
     }
 
+    /// Рамка страницы (заголовок, действие, разделитель) не зависит от
+    /// состояния чтения — тело меняется под ней: загрузка, пусто,
+    /// список; ошибка чтения — баннер под шапкой приложения. Счётчик и
+    /// действие показываются по данным: у пустого списка кнопка живёт
+    /// в карточке пустого состояния (#2551 S6). Заголовок экрана —
+    /// «OAuth клиенты» (S11 #2508), без eyebrow.
     fn connections_header(&mut self, ui: &mut egui::Ui) {
-        // Заголовок экрана — «OAuth клиенты» (S11 #2508, переименование
-        // раздела «Подключения»): счётчик plain-текстом, без eyebrow.
-        let mut clicked = false;
-        // Верхний воздух заголовка (#2551 S2); пустое состояние без
-        // кнопки в шапке — дубль с кнопкой пустой карточки (#2551 S6).
-        ui.add_space(16.0);
-        let count_text = widgets::plural(self.connections.len(), "клиент", "клиента", "клиентов");
-        // Узкий экран: кнопка своей строкой — впритык к правому краю
-        // на ширине 540 снимок расходится между адаптерами по краю.
-        if ui.available_width() < 620.0 {
-            ui.horizontal(|ui| {
-                widgets::glitch_title(ui, "OAuth клиенты", 26.0, theme::TEXT);
-                if self.connections.is_empty() {
-                    widgets::count_chip(ui, &count_text, theme::TEXT_DIM);
-                } else {
-                    ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
-                }
-            });
-            if !self.connections.is_empty() {
-                ui.add_space(8.0);
-                clicked = widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
-            }
-        } else {
-            ui.horizontal(|ui| {
-                widgets::glitch_title(ui, "OAuth клиенты", 26.0, theme::TEXT);
-                if self.connections.is_empty() {
-                    widgets::count_chip(ui, &count_text, theme::TEXT_DIM);
-                } else {
-                    ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
-                }
-                if !self.connections.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        clicked =
-                            widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
-                    });
-                }
-            });
-        }
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(4.0);
+        let loaded = matches!(self.connections_load, ConnectionsLoad::Loaded);
+        let count = loaded
+            .then(|| widgets::plural(self.connections.len(), "клиент", "клиента", "клиентов"));
+        let action = (loaded && !self.connections.is_empty())
+            .then_some(("+  Новый клиент", "＋ OAuth клиент"));
+        let clicked = page::page_header(
+            ui,
+            PageHead {
+                title: "OAuth клиенты",
+                glitch: true,
+                count_text: count,
+                action,
+                eyebrow: None,
+            },
+        );
         if clicked {
             self.connection_modal = ConnectionModal {
                 open: true,
@@ -201,14 +181,11 @@ impl App {
     fn connections_body(&mut self, ui: &mut egui::Ui) {
         match &self.connections_load {
             ConnectionsLoad::Loading => {
-                ui.add_space(48.0);
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            // Load-ошибка — баннер под топбаром (C3 #2508), не инлайн-текст.
             ConnectionsLoad::Failed(_) => {}
             ConnectionsLoad::Loaded => {
                 if self.connections.is_empty() {
-                    ui.add_space(24.0);
                     self.connections_empty(ui);
                 } else {
                     self.connections_list(ui);
@@ -439,7 +416,6 @@ impl App {
             frame.response.id,
             frame.response.hovered(),
         );
-        ui.add_space(10.0);
         action
     }
     pub(crate) fn connection_register_modal(&mut self, ctx: &egui::Context) {

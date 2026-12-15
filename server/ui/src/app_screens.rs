@@ -4,9 +4,10 @@
 //! «активен» не рендерятся — таких данных у сервера нет (план #2416).
 
 use super::app::{App, ProjectsLoad, Screen};
+use crate::page::{self, PageHead};
 use crate::theme;
 use crate::widgets;
-use egui::{RichText, ScrollArea};
+use egui::RichText;
 
 impl App {
     /// Экран входа (#2416, split-screen эталона S3 #2508): левая
@@ -478,77 +479,53 @@ impl App {
 
     /// Шапка глобальных экранов (#2416, #2415, #2414, #2476): ◈ uwuwu,
     /// пункты «Проекты»/«Устройства»/«Опыт»/«OAuth клиенты» с активным
-    /// по текущему экрану, «Выйти» справа. Геометрия эталона (#2598):
-    /// h-12 (48), поля px-4/sm:px-6, пункты обречены на узкой ширине
-    /// в две строки (#2414) — там высота плавает, не 48.
+    /// по текущему экрану, «Выйти» справа. Каркас — общий [`page::top_bar`]
+    /// (h-12 эталона, поля px-4/sm:px-6, линия низа на краю панели, на
+    /// телефоне две строки — 88).
     pub(crate) fn projects_top_bar(&mut self, ui: &mut egui::Ui, current: Screen) {
-        let narrow = ui.available_width() < 620.0;
-        egui::Panel::top("projects_top")
-            .frame(
-                egui::Frame::new()
-                    // Непрозрачная заливка (#2598, слово владельца):
-                    // альфа 217 поверх того же тёмного фона читалась
-                    // как прозрачная шапка; backdrop-blur эталона в
-                    // egui нет — непрозрачный токен ближайший аналог.
-                    .fill(theme::SURFACE_LOW)
-                    .inner_margin(egui::Margin::symmetric(
-                        if narrow { 16 } else { 24 },
-                        if narrow { 10 } else { 11 },
-                    )),
-            )
-            .show(ui, |ui| {
-                // Линия низа — на ГРАНИЦЕ панели (border-b эталона,
-                // #2598): max_rect окна контента заканчивается на
-                // нижнем поле фрейма, прежняя линия висела на 10px
-                // выше края панели полосой того же фона.
-                let margin_y: f32 = if narrow { 10.0 } else { 11.0 };
-                let bottom = ui.max_rect().bottom() + margin_y - 0.5;
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(ui.max_rect().left(), bottom),
-                        egui::pos2(ui.max_rect().right(), bottom),
-                    ],
-                    egui::Stroke::new(1.0, theme::BORDER),
-                );
-                // Узкая ширина (#2414, пин wiki_header_overflow): четыре
-                // пункта навигации не влезают в один ряд с логотипом и
-                // «Выйти» — шапка уходит в две строки, пункты оборачиваются.
-                if ui.available_width() < 620.0 {
-                    // Мобильная шапка (S2 #2508): первая строка — логотип
-                    // и компактный выход иконкой справа, навигация —
-                    // целиком второй строкой.
-                    ui.horizontal(|ui| {
-                        self.top_bar_logo(ui);
-                        self.top_bar_status(ui);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            self.top_bar_exit(ui, true);
-                        });
+        let stacked = page::is_mobile(ui.available_width());
+        page::top_bar(ui, "projects_top", stacked, |ui| {
+            self.global_top_bar_rows(ui, current)
+        });
+    }
+
+    /// Ряды глобальной шапки.
+    fn global_top_bar_rows(&mut self, ui: &mut egui::Ui, current: Screen) {
+        // Узкая ширина (#2414, пин wiki_header_overflow): четыре
+        // пункта навигации не влезают в один ряд с логотипом и
+        // «Выйти» — шапка уходит в две строки, пункты оборачиваются.
+        if page::is_mobile(ui.available_width()) {
+            // Мобильная шапка (S2 #2508): первая строка — логотип
+            // и компактный выход иконкой справа, навигация —
+            // целиком второй строкой.
+            page::top_bar_row(ui, page::TOP_BAR_ROW_PAD, |ui| {
+                ui.horizontal(|ui| {
+                    self.top_bar_logo(ui);
+                    self.top_bar_status(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.top_bar_exit(ui, true);
                     });
-                    ui.horizontal_wrapped(|ui| {
-                        self.top_bar_nav(ui, current);
-                    });
-                    return;
-                }
-                // Десктопная строка фиксированной высоты 26 (48 − поля
-                // 11×2 эталона, #2598): аллокация высотой 0 ставила
-                // логотип, пункты и «Выйти» лесенкой (урок tabs_row_spread).
-                let row_w = ui.available_width();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(row_w, 26.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        self.top_bar_logo(ui);
-                        // Зазор логотип→навигация эталона: 24 = add_space
-                        // 16 + штатный item_spacing 8.
-                        ui.add_space(16.0);
-                        self.top_bar_nav(ui, current);
-                        self.top_bar_status(ui);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            self.top_bar_exit(ui, false);
-                        });
-                    },
-                );
+                });
             });
+            page::top_bar_row(ui, page::TOP_BAR_NAV_PAD, |ui| {
+                ui.horizontal_wrapped(|ui| self.top_bar_nav(ui, current));
+            });
+            return;
+        }
+        // Десктопная строка — ряд h-12 общей шапки: логотип, пункты и
+        // «Выйти» по центру ряда (аллокация высотой 0 ставила их
+        // лесенкой, урок tabs_row_spread).
+        ui.horizontal(|ui| {
+            self.top_bar_logo(ui);
+            // Зазор логотип→навигация эталона: 24 = add_space
+            // 16 + штатный item_spacing 8.
+            ui.add_space(16.0);
+            self.top_bar_nav(ui, current);
+            self.top_bar_status(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.top_bar_exit(ui, false);
+            });
+        });
     }
 
     fn top_bar_logo(&self, ui: &mut egui::Ui) {
@@ -725,7 +702,11 @@ impl App {
                     // всю ширину читались прозрачной полосой.
                     .fill(theme::alpha(theme::ERROR, 64))
                     .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 190)))
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
+                    // Текст баннера — на направляющей колонки страницы.
+                    .inner_margin(egui::Margin::symmetric(
+                        page::gutter(ui.available_width()) as i8,
+                        8,
+                    )),
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -781,90 +762,42 @@ impl App {
         }
     }
 
-    /// Общий список проектов (#2416): заголовок со счётчиком, сетка
-    /// карточек в ScrollArea; состояния Loading/Failed/пусто — по C3.
+    /// Общий список проектов (#2416): общий каркас страницы — колонка,
+    /// скролл у края окна и шапка из `page`; состояния Loading/Failed/
+    /// пусто — по C3 (ошибка чтения — баннер под шапкой приложения).
     pub(crate) fn projects_view(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
-                ScrollArea::vertical()
-                    .id_salt("projects_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        // Контейнер max-w-5xl эталона; мобильные поля
-                        // px-4 (#2531 S2) — заголовок не липнет к краю.
-                        let avail = ui.available_width();
-                        let w = if avail < 620.0 {
-                            (avail - 32.0).max(160.0)
-                        } else {
-                            avail.min(1024.0)
-                        };
-                        let side = ((ui.available_width() - w) / 2.0).max(0.0);
-                        ui.horizontal_top(|ui| {
-                            ui.add_space(side);
-                            ui.vertical(|ui| {
-                                ui.set_width(w);
-                                self.projects_body(ui);
-                            });
-                        });
-                    });
+                page::page_scroll(ui, "projects_scroll", |ui| self.projects_body(ui));
             });
     }
 
+    /// Рамка страницы (заголовок, разделитель) не зависит от состояния
+    /// чтения; счётчик — по данным, чтобы загрузка не показывала «0
+    /// проектов».
     fn projects_body(&mut self, ui: &mut egui::Ui) {
-        // Привязка к верху (S4 #2508): вертикального центрирования нет.
-        ui.add_space(20.0);
+        let loaded = matches!(self.projects_load, ProjectsLoad::Loaded);
+        let count =
+            loaded.then(|| widgets::plural(self.projects.len(), "проект", "проекта", "проектов"));
+        page::page_header(
+            ui,
+            PageHead {
+                title: "Проекты",
+                glitch: true,
+                count_text: count,
+                action: None,
+                eyebrow: None,
+            },
+        );
         match &self.projects_load {
             ProjectsLoad::Loading => {
                 ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
             }
-            // Load-ошибка — баннер под топбаром (C3 #2508), не инлайн-текст.
             ProjectsLoad::Failed(_) => {}
             ProjectsLoad::Loaded => {
-                let n = self.projects.len();
-                // Заголовок макета: название + серый счётчик plain-текстом.
-                // (#2598) Строка фиксированной высоты заголовка: счётчик
-                // центрируется по высоте «Проекты», а не липнет к верху
-                // строки (визуальный центр глитч-подписи и счётчика
-                // расходился на глаз владельца).
-                let title_h = ui.ctx().fonts_mut(|f| {
-                    f.layout_no_wrap(
-                        "Проекты".to_string(),
-                        egui::FontId::new(
-                            22.0,
-                            egui::FontFamily::Name(theme::HEADING_FAMILY.into()),
-                        ),
-                        egui::Color32::WHITE,
-                    )
-                    .size()
-                    .y
-                });
-                let row_w = ui.available_width();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(row_w, title_h),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        widgets::glitch_title(ui, "Проекты", 22.0, theme::TEXT);
-                        // Счётчик пустого состояния — тег в рамке (#2531 S3).
-                        if n == 0 {
-                            widgets::count_chip(
-                                ui,
-                                &widgets::plural(n, "проект", "проекта", "проектов"),
-                                theme::TEXT_DIM,
-                            );
-                        } else {
-                            ui.label(
-                                RichText::new(widgets::plural(n, "проект", "проекта", "проектов"))
-                                    .color(theme::TEXT_DIM),
-                            );
-                        }
-                    },
-                );
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(14.0);
-                if n == 0 {
+                if self.projects.is_empty() {
                     self.projects_empty(ui);
                 } else {
                     self.projects_list(ui);
@@ -877,7 +810,6 @@ impl App {
     /// реестр проектов — объём #2424. Высокая карточка эталона
     /// projects_empty (#2551 S5): поля по вертикали центрируют блок.
     fn projects_empty(&self, ui: &mut egui::Ui) {
-        ui.add_space(24.0);
         egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
@@ -933,7 +865,6 @@ impl App {
             if project_card(ui, p) {
                 opened = Some(p.name.clone());
             }
-            ui.add_space(12.0);
         }
         if let Some(name) = opened {
             self.open_project(name);
