@@ -59,6 +59,10 @@ struct ColumnCfg<'a> {
     /// Шапка несёт переключатель этапов (S5 #2508): группа «В работе»
     /// в обычном виде, первая подколонка — в детальном.
     work_toggle: bool,
+    /// Ширина колонки ДО рамки колонки, замеренная вызывающим
+    /// (#2551-ревью раунд 3): карточка обязана влезать в колонку
+    /// целиком, замер внутри скролла врал на второй колонке стека.
+    card_col_w: f32,
 }
 
 /// Позиция колонки с переключателем этапов в данных доски.
@@ -440,6 +444,7 @@ impl App {
             detail,
             fill_height,
             work_toggle,
+            card_col_w,
         } = cfg;
         let danger = name == "Требует внимания";
         let mut clicked: Option<i64> = None;
@@ -469,7 +474,7 @@ impl App {
                     ),
                 );
                 ui.add_space(8.0);
-                clicked = Self::column_cards(ui, salt, rows, fill_height, detail);
+                clicked = Self::column_cards(ui, salt, rows, fill_height, detail, card_col_w);
             });
         (clicked, toggled)
     }
@@ -482,10 +487,12 @@ impl App {
         rows: &[TaskRow],
         fill_height: bool,
         in_detail: bool,
+        card_col_w: f32,
     ) -> Option<i64> {
         let mut clicked: Option<i64> = None;
-        // Ширина колонки — ДО скролла (причина в board_card, #2551 S3).
-        let col_w = ui.available_width();
+        // Ширина от вызывающего (причина в board_card, #2551 S3):
+        // внутри скролла available_width второй колонки стека врёт.
+        let col_w = (card_col_w - 20.0).max(60.0);
         // Вертикальные скроллы колонок — тем же тонким тёмным стилем
         // макета (foreground_color=false, см. board_detail_scroll).
         ui.scope(|ui| {
@@ -581,6 +588,7 @@ impl App {
                                                 salt: format!("board-col-{ci}"),
                                                 detail,
                                                 fill_height: true,
+                                                card_col_w: col_w,
                                                 work_toggle: work_toggle_at(
                                                     columns_data,
                                                     ci,
@@ -614,6 +622,7 @@ impl App {
         name: &str,
         rows: &[TaskRow],
         detail: bool,
+        card_col_w: f32,
     ) -> (Option<i64>, bool) {
         let (c, t) = Self::column_frame(
             ui,
@@ -622,6 +631,7 @@ impl App {
                 salt: format!("board-stack-{ci}"),
                 detail,
                 fill_height: false,
+                card_col_w,
                 work_toggle: (name == "В работе" && !detail)
                     || (detail && name == stage_label("design")),
             },
@@ -674,15 +684,27 @@ impl App {
             .id_salt("board-stack")
             .show(ui, |ui| {
                 if two_col {
+                    // Явная ширина ячейки: columns() делит доступную
+                    // ширину пополам минус межколоночный интервал —
+                    // карточка обязана влезать в ячейку целиком.
+                    let cell_w = ((ui.available_width() - 8.0) / 2.0).max(120.0);
                     ui.columns(2, |cols| {
                         for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                            let res = self.stack_column(&mut cols[ci % 2], ci, name, rows, detail);
+                            let res = self.stack_column(
+                                &mut cols[ci % 2],
+                                ci,
+                                name,
+                                rows,
+                                detail,
+                                cell_w,
+                            );
                             Self::absorb(&mut clicked, &mut toggle_detail, res);
                         }
                     });
                 } else {
                     for (ci, (name, rows)) in columns_data.iter().enumerate() {
-                        let res = self.stack_column(ui, ci, name, rows, detail);
+                        let w = ui.available_width();
+                        let res = self.stack_column(ui, ci, name, rows, detail, w);
                         Self::absorb(&mut clicked, &mut toggle_detail, res);
                     }
                 }
@@ -700,6 +722,7 @@ impl App {
         let mut toggle_detail = false;
         ui.columns(columns_data.len(), |cols| {
             for (ci, (name, rows)) in columns_data.iter().enumerate() {
+                let col_w = cols[ci].available_width();
                 let res = Self::column_frame(
                     &mut cols[ci],
                     ColumnCfg {
@@ -707,6 +730,7 @@ impl App {
                         salt: format!("board-col-{ci}"),
                         detail,
                         fill_height: true,
+                        card_col_w: col_w,
                         work_toggle: work_toggle_at(columns_data, ci, detail),
                     },
                     rows,
