@@ -47,14 +47,14 @@ pub(super) fn routes_message(ctx: &RouteCtx) -> Router {
             get({
                 let store = store.clone();
                 let mode = mode.clone();
-                move |Path(id): Path<String>| {
+                move |Path(id): Path<String>, Query(q): Query<MessageQuery>| {
                     let store = store.clone();
                     let mode = mode.clone();
                     async move {
                         if mode == "gate" {
                             return gate_stub();
                         }
-                        message_tail(store, id).await.into_response()
+                        message_tail_q(store, id, q).await.into_response()
                     }
                 }
             }),
