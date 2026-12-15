@@ -30,14 +30,14 @@ setup_repo() {
   git init --bare -q -b "$main" "$dir/origin.git"
   git clone -q "$dir/origin.git" "$dir/seed" 2>/dev/null
   (
-    cd "$dir/seed"
+    cd "$dir/seed" || exit 1
     git config user.email t@t && git config user.name t
     echo base > f.txt && git add f.txt && git commit -qm base
     git push -q origin "$main"
   )
   git clone -q "$dir/origin.git" "$dir/work" 2>/dev/null
   (
-    cd "$dir/work"
+    cd "$dir/work" || exit 1
     git config user.email t@t && git config user.name t
   )
 }
@@ -53,7 +53,7 @@ trap 'rm -rf "$TMP"' EXIT
 # --- master-доска: формы и максимум -------------------------------------
 setup_repo "$TMP/m" master
 (
-  cd "$TMP/m/work"
+  cd "$TMP/m/work" || exit 1
   git checkout -q -b work/task-1
   commit_to . c1
   git push -q origin work/task-1
@@ -68,7 +68,7 @@ check "local ahead=2 wins over remote ahead=1 (max)" \
   "$(probe "$TMP/m/work" work/task-1)"
 
 (
-  cd "$TMP/m/work"
+  cd "$TMP/m/work" || exit 1
   git checkout -q -b work/done-1 origin/master
   git push -q origin work/done-1
 )
@@ -95,7 +95,7 @@ git -C "$TMP/m/work" remote set-url origin "$TMP/m/origin.git"
 
 # local-only branch (не запушена): remote-tracking отсутствует.
 (
-  cd "$TMP/m/work"
+  cd "$TMP/m/work" || exit 1
   git checkout -q -b work/local-only
   commit_to . c9
 )
@@ -106,7 +106,7 @@ check "local-only branch ahead=1 form=local" \
 # --- main-доска: третий путь резолва --------------------------------------
 setup_repo "$TMP/n" main
 (
-  cd "$TMP/n/work"
+  cd "$TMP/n/work" || exit 1
   git checkout -q -b feat
   commit_to . c1
   git push -q origin feat
