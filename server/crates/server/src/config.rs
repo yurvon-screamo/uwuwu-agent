@@ -1552,6 +1552,36 @@ env_root = "/tmp/env"
         );
     }
 
+    /// uwuwu#2558: пин активации watcher красного master в проде —
+    /// механика #2492 без флага молча инертна (дефолт false), и именно
+    /// так она жила до этой задачи. Снятие флага — осознанный откат:
+    /// правьте этот пин тем же PR. В примере у uwuwu прежний дефолт.
+    #[test]
+    fn committed_config_carries_master_ci_watch_2558() {
+        let prod = parse_test_config(&committed_config()).expect("прод-конфиг валиден");
+        let p = prod
+            .project
+            .iter()
+            .find(|p| p.name == "uwuwu")
+            .expect("проект uwuwu в прод-конфиге");
+        assert!(
+            p.master_ci_watch,
+            "watcher красного master активирован в проде (#2558): \
+             без флага механика #2492 молча инертна; снять флаг — \
+             осознанный откат правкой этого пина тем же PR"
+        );
+        let ex = parse_test_config(&example()).expect("пример валиден");
+        let p = ex
+            .project
+            .iter()
+            .find(|p| p.name == "uwuwu")
+            .expect("проект uwuwu в примере");
+        assert!(
+            !p.master_ci_watch,
+            "в примере прежний дефолт false — включён только прод (#2558)"
+        );
+    }
+
     /// Живой прод-конфиг (server/config.toml коммитится в репо) — контракт
     /// носителей #1333: у не-GitHub проектов `repo` остаётся GitHub-каркасом
     /// (единственный потребитель — PR-слой автомержа prs.probe/merge, код в
