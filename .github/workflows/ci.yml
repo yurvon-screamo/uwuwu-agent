@@ -220,6 +220,8 @@ jobs:
         run: bash scripts/skills-frontmatter.test.sh
       - name: wiki-backup retention tests
         run: bash server/ops/wiki-backup/retention.test.sh
+      - name: wiki-backup script contract tests
+        run: bash server/ops/wiki-backup/backup.test.sh
       - name: uwu-text-scan tests
         run: bash scripts/uwu-text-scan.test.sh
 
