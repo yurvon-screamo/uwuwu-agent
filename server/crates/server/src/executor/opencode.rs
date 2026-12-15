@@ -171,6 +171,24 @@ impl OpencodeClient {
             Err(UsecaseError::Session(detail))
         }
     }
+
+    /// Классификация страницы листинга сборки (#2562, живая проба
+    /// флота 2.5.1): отсутствующая сессия — HTTP 404
+    /// (SessionNotFoundError, typed), а параметрический отказ
+    /// листинга (потолок limit, order с курсором) — HTTP 400
+    /// (InvalidRequestError/InvalidCursorError): громкий Session.
+    /// 400 страницы в typed дал бы вееру ложный session_gone.
+    fn check_page(status: reqwest::StatusCode, what: &str) -> UsecaseResult<()> {
+        if status.is_success() {
+            return Ok(());
+        }
+        let detail = format!("{what}: HTTP {status}");
+        if status.as_u16() == 404 {
+            Err(UsecaseError::SessionNotFound(detail))
+        } else {
+            Err(UsecaseError::Session(detail))
+        }
+    }
 }
 
 #[cfg(test)]

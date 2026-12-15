@@ -299,7 +299,7 @@ async fn export_fallback_assembles_verbatim_from_pages_after_transport() {
     let (base, hits) = stub_multi(vec![
         ("DROP", String::new()),
         (EXPORT_OK, INFO_SES_X.into()),
-        (EXPORT_OK, export_page(0, 50, Some("cur2"))),
+        (EXPORT_OK, export_page(0, 50, Some("a+b/c=%"))),
         (EXPORT_OK, export_page(50, 2, Some("cur3"))),
     ]);
     let client = OpencodeClient::new(base, "pw".into(), None);
@@ -323,9 +323,10 @@ async fn export_fallback_assembles_verbatim_from_pages_after_transport() {
             "GET /api/experimental/session/ses_x/export",
             "GET /api/session/ses_x",
             "GET /api/session/ses_x/message?limit=50&order=asc",
-            "GET /api/session/ses_x/message?limit=50&cursor=cur2",
+            "GET /api/session/ses_x/message?limit=50&cursor=a%2Bb%2Fc%3D%25",
         ],
-        "целый экспорт, info, листинг asc, продолжение по курсору без order"
+        "целый экспорт, info, листинг asc, продолжение по курсору без order; \
+         живой курсор — base64 со знаками +/= — percent-encode запинен (Low ревью #2562)"
     );
 }
 
@@ -536,6 +537,99 @@ async fn export_fallback_rejects_broken_shapes_by_class() {
     .await
     .expect_err("не-объект элемент — отказ");
     assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+}
+
+/// #2562 Low ревью: классификация страницы листинга по живой пробе
+/// флота 2.5.1 — отсутствующая сессия отвечает 404
+/// (SessionNotFoundError, typed), параметрический отказ (потолок
+/// limit, order с курсором) — HTTP 400 (InvalidRequestError/
+/// InvalidCursorError): 400 страницы обязан быть громким Session,
+/// иначе веер «400 держателя + 404 остальных» соберёт ложный typed
+/// session_gone для живой сессии.
+#[tokio::test]
+async fn export_fallback_page_classifies_404_typed_400_loud() {
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (
+            "HTTP/1.1 404 Not Found",
+            r#"{"_tag":"SessionNotFoundError"}"#.into(),
+        ),
+    ]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("404 страницы — typed отказ");
+    assert!(
+        matches!(err, UsecaseError::SessionNotFound(_)),
+        "expected SessionNotFound, got {err:?}"
+    );
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (
+            "HTTP/1.1 400 Bad Request",
+            r#"{"_tag":"InvalidRequestError","message":"Expected a value less than or equal to 200"}"#.into(),
+        ),
+    ]);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("400 страницы — громкий отказ");
+    assert!(
+        matches!(err, UsecaseError::Session(_)),
+        "400 параметрического класса — громкий Session, не typed; got {err:?}"
+    );
+}
+
+/// #2562 Low ревью: голый массив как конверт страницы и пустая первая
+/// страница — честный успешный конец сборки.
+#[tokio::test]
+async fn export_fallback_bare_array_and_empty_pages_finish() {
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (
+            EXPORT_OK,
+            r#"[{"id":"msg_1","type":"user"},{"id":"msg_2","type":"idle"}]"#.into(),
+        ),
+    ]);
+    let text = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect("голый массив страницы — сборка");
+    let value: Value = serde_json::from_str(&text).expect("дамп — JSON");
+    assert_eq!(value["messages"].as_array().unwrap().len(), 2);
+    let (base, _h) = stub_multi(vec![
+        ("DROP", String::new()),
+        (EXPORT_OK, INFO_SES_X.into()),
+        (EXPORT_OK, r#"{"data":[]}"#.into()),
+    ]);
+    let text = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect("пустая первая страница — пустая лента, не отказ");
+    let value: Value = serde_json::from_str(&text).expect("дамп — JSON");
+    assert_eq!(value["messages"].as_array().unwrap().len(), 0);
+}
+
+/// #2562 Low ревью: кап страниц сборки — громкий Session после
+/// EXPORT_MAX_PAGES полных страниц, бесконечной сборке нет пути.
+#[tokio::test]
+async fn export_fallback_page_cap_is_loud_session() {
+    let mut responses: Vec<(&'static str, String)> =
+        vec![("DROP", String::new()), (EXPORT_OK, INFO_SES_X.into())];
+    for i in 0..1000usize {
+        let next = format!("n{i}");
+        responses.push((EXPORT_OK, export_page(i * 50, 50, Some(&next))));
+    }
+    let (base, _h) = stub_multi(responses);
+    let err = OpencodeClient::new(base, "pw".into(), None)
+        .export_session("ses_x")
+        .await
+        .expect_err("кап страниц — громкий отказ");
+    assert!(matches!(err, UsecaseError::Session(_)), "{err:?}");
+    assert!(err.to_string().contains("кап"), "{err}");
 }
 
 #[test]

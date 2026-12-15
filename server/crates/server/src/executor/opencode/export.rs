@@ -99,7 +99,7 @@ impl OpencodeClient {
             };
             let path = format!("/session/{session}/message?limit={EXPORT_PAGE_LIMIT}{suffix}");
             let (status, resp) = self.call(None, &path, reqwest::Method::GET, None).await?;
-            Self::check_session(status, &format!("export page {session}"))?;
+            Self::check_page(status, &format!("export page {session}"))?;
             let (items, next) = export_page(&resp, &format!("export page {session}"))?;
             let count = items.len();
             push_export_items(
