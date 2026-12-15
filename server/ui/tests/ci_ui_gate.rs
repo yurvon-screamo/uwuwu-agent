@@ -399,19 +399,28 @@ fn wasm_clock_gate_scope_is_exact() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let config = std::fs::read_to_string(manifest.join("clippy-wasm/clippy.toml"))
         .expect("конфиг гейта читается из clippy-wasm");
-    let entries: Vec<&str> = config
+    // Подсчёт по нормализованному тексту (без пробелов и строк-комментариев):
+    // дословная подстрока path = " не видела однокавычную и безпробельную
+    // формы записи (Low тест-ревьюера #2516) — обе формы легальны в TOML.
+    let code: String = config
         .lines()
-        .filter(|l| !l.trim_start().starts_with('#') && l.contains("path = \""))
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .chars()
+        .filter(|c| !c.is_whitespace())
         .collect();
+    let path_count = code.matches("path=").count();
     assert_eq!(
-        entries.len(),
-        5,
-        "скоуп гейта уехал от пяти записей контракта: {entries:?}"
+        path_count, 5,
+        "скоуп гейта уехал от пяти записей контракта: path= встречается {path_count} раз"
     );
-    assert!(
-        !entries.iter().any(|l| l.contains("\"std::time::Duration")),
-        "Duration попал под запрет — он законен на обоих таргетах: {entries:?}"
-    );
+    for banned in ["\"std::time::Duration", "'std::time::Duration"] {
+        assert!(
+            !code.contains(banned),
+            "Duration попал под запрет — он законен на обоих таргетах"
+        );
+    }
     assert!(
         !manifest.join("clippy.toml").exists(),
         "clippy.toml в корне пакета применится к нативному шагу и тестам"
