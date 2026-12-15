@@ -227,6 +227,9 @@ type Scan = (
 fn scan_tree(server_dir: &Path) -> Scan {
     let mut found = Vec::new();
     collect_rs(&server_dir.join("crates"), "server/crates", &mut found);
+    // UI-крейт (#2362) — вне workspace сервера, но под тем же каноном
+    // 200/100: прежде гейт его не видел (аудит лэйаута, P1-6).
+    collect_rs(&server_dir.join("ui/src"), "server/ui/src", &mut found);
     let mut files: BTreeMap<String, usize> = BTreeMap::new();
     let mut fns: BTreeMap<(String, String, usize), usize> = BTreeMap::new();
     for (rel, path) in &found {
@@ -566,6 +569,24 @@ mod unit {
         assert!(errors
             .iter()
             .any(|e| e.contains("vanished") && e.contains("без функции")));
+    }
+
+    /// Контур канона покрывает и UI-крейт (аудит лэйаута, P1-6): файлы и
+    /// прод-функции server/ui/src измеряются тем же проходом, что и крейты.
+    #[test]
+    fn scan_reaches_the_ui_crate() {
+        let server_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (files, fns) = scan_tree(&server_dir);
+        assert!(
+            files.contains_key("server/ui/src/lib.rs"),
+            "UI-крейт вне замера"
+        );
+        assert!(files.contains_key("server/ui/src/theme/scale.rs"));
+        assert!(
+            fns.keys()
+                .any(|(file, _, _)| file == "server/ui/src/page.rs"),
+            "прод-функции UI не измеряются"
+        );
     }
 
     #[test]
