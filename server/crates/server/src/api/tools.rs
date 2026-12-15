@@ -359,7 +359,7 @@ pub fn tool_descriptors() -> Value {
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
                 "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
                 "depth": string("full|lite|fast (Полный|Упрощённый|Быстрый): pipeline depth (#2163). full — Design + dev + testing; lite — Design + dev, no testing; fast — dev only (In Progress → Result review → Review, no Design). Empty — the Depth cell is left untouched (reads as full). A non-full depth is mutually exclusive with direct and draft"),
-                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and a non-full depth; default false"})
+                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys on task_edit (or parks it in Wait). Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and a non-full depth; default false"})
             }))
         ),
         tool(
@@ -371,7 +371,7 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
-                "status": string("canon status: Draft/Analys/Review Analys/Todo/Design/Plan review/In Progress/Result review/Testing/Testing review/Review/Needs attention/Wait"),
+                "status": string("transition matrix #2608 — canon status: Draft/Analys/Review Analys/Todo/Design/Plan review/In Progress/Result review/Testing/Testing review/Review/Needs attention/Wait"),
                 "branch": string("branch name"),
                 "pr": string("PR URL"),
                 "priority": string("high|medium|low"),
@@ -1806,7 +1806,7 @@ impl ToolHub {
             .map(str::to_string);
         let status = str_arg(args, "status");
         if owner_answer.is_some() && status.is_none() {
-            return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
+            return Err("owner_answer requires a status transition (reason window: Needs attention → source stage, Review → In Progress, or Deleted)".into());
         }
         // глубина на существующей строке (#2163, было fact_track #1989):
         // значение меняется правкой, без пересоздания (строгость разбора —
@@ -2465,7 +2465,7 @@ fn edit_receipt_text(number: u64, receipt: &uwuwu_usecase::EditReceipt) -> Strin
         }
     };
     if receipt.owner_answer_ignored {
-        text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Draft → pipeline stage)");
+        text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Review → In Progress, not Deleted)");
     }
     text
 }

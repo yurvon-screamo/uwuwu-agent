@@ -28,9 +28,10 @@ pub struct NewTask {
     /// draft. На существующей строке глубина правится task_edit
     /// (depth в TaskPatch) — пересоздание строки не нужно.
     pub depth: Option<Depth>,
-    /// draft-класс (#1922): черновик агента; строка рождается в Draft —
-    /// вне пайплайна, подъём в Analys/Todo/In Progress только со словом
-    /// владельца (owner_answer на task_edit). Create-only, immutable.
+    /// draft-класс (#1922, матрица #2608): черновик агента; строка
+    /// рождается в Draft — вне пайплайна. Подъём только в Analys (база,
+    /// кнопка владельца без owner_answer) или в Wait; Todo/In Progress
+    /// из Draft закрыты при любом ответе. Create-only, immutable.
     /// Взаимоисключающ с direct и не-Полной глубиной.
     pub draft: bool,
 }

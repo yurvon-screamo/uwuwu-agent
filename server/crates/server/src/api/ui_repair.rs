@@ -58,7 +58,7 @@ fn repair_response(n: i64, r: Repair, ok_status: &str) -> axum::response::Respon
         Repair::NotDeleted => err(StatusCode::BAD_REQUEST, &format!("task #{n} не удалена")),
         Repair::WrongStatus => err(
             StatusCode::BAD_REQUEST,
-            &format!("task #{n} не в Done/Deleted — возвращать нечего"),
+            &format!("task #{n} не в Done — возвращать нечего"),
         ),
     }
 }
@@ -141,6 +141,14 @@ pub(crate) async fn reopen_task(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
+    // #2608: окно причины обязательно — пустая причина отказывается
+    // до мутации (судья can_reopen — домен, причина уже проверена).
+    if b.reason.as_deref().is_none_or(|r| r.trim().is_empty()) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "возврат в работу из Done требует причину (#2608): укажите причину в окне",
+        );
+    }
     let (ids, project) = match authorize_reason_ids(&ui, n, &b.attachment_ids).await {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -195,6 +203,14 @@ pub(crate) async fn delete_task(
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    // #2608: удаление только с причиной — отказ до мутации.
+    let reason_text = body.as_ref().and_then(|b| b.0.reason.clone());
+    if reason_text.as_deref().is_none_or(|r| r.trim().is_empty()) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "удаление требует причину (#2608): укажите причину в окне «Удалить»",
+        );
+    }
     match ui.pg.soft_delete(n as u64, "owner").await {
         Ok(Repair::Done) => {
             let reason = body.and_then(|b| b.0.reason);
@@ -230,10 +246,7 @@ pub(crate) async fn restore_task(
     match ui.pg.restore_row_repair(n as u64, "owner").await {
         Ok(r) => repair_response(n, r, "restored"),
         // Отказ предохранителя Review (#2482) — рецепт владельцу, не 500.
-        Err(e)
-            if e.to_string()
-                .contains(crate::board::review_guard::REVIEW_REFUSAL_MARK) =>
-        {
+        Err(e) if e.to_string().contains(uwuwu_domain::REVIEW_REFUSAL_MARK) => {
             err(StatusCode::BAD_REQUEST, &e.to_string())
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),

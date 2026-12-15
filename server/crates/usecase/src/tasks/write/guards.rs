@@ -38,12 +38,13 @@ pub(crate) fn verifiable_current(
 /// Триггер свежего чтения носителя в ветке Cached канон-гарда (#2325,
 /// вариант А): ответ владельца передан (непуст после trim) ИЛИ цель
 /// owner-word-способна — возврат из Needs attention в стадию-источник
-/// (`can_resume_after_answer`) или подъём драфта в Todo. Чистый предикат
+/// (`can_resume_after_answer`; подъём драфта в Todo отменён #2608,
+/// Draft→Analys — база). Чистый предикат
 /// вынесен из `guard_canon`, чтобы не наращивать ветвления в самой
 /// нагруженной функции файла (qlty function-complexity, ревью #2325).
 pub(super) fn owner_word_fresh_trigger(to: Status, owner_answer: Option<&str>) -> bool {
     let answered = owner_answer.is_some_and(|answer| !answer.trim().is_empty());
-    answered || uwuwu_domain::Status::can_resume_after_answer(to) || to == Status::Todo
+    answered || uwuwu_domain::Status::can_resume_after_answer(to)
 }
 
 /// Событие отставания кеш-вида гарда (#1615/#2325): только при реальном
@@ -154,16 +155,10 @@ impl TaskWriteUseCase {
 }
 
 /// Вердикт канона по верифицированному current: Some(answer_used) —
-/// переход легален (answer_used — ответ владельца понадобился для
-/// ребра), None — запрещён.
-///
-/// Needs attention (#2373): выход форсится в стадию-источник (`prev`) —
-/// базовые рёбра NA→In Progress/Analys без ответа писателем не
-/// пропускаются вовсе, с ответом цель обязана совпасть с prev; prev
-/// неизвестен (легаси-строки до трекинга) — прежний resume-набор.
-/// Prev вне resume-множества (Done/Deleted — строка заходила в NA из
-/// терминального статуса) тоже читается как неизвестный (#2410):
-/// иначе такой строке некуда выйти вообще, а не только в источник.
+/// переход легален (answer_used — ответ владельца понадобился и
+/// использован для ребра), None — запрещён. Судья один — домен
+/// (`can_transition_with_answer` с prev, #2608); usecase только
+/// считает факт использования ответа для квитанции (#1619).
 pub(super) fn canon_verdict(
     current: Status,
     to: Status,
@@ -172,35 +167,27 @@ pub(super) fn canon_verdict(
     owner_answer: Option<&str>,
     prev: Option<Status>,
 ) -> Option<bool> {
-    if current == Status::NeedsAttention {
-        let answered = owner_answer.is_some_and(|a| !a.trim().is_empty());
-        if !answered {
-            return None;
-        }
-        return match prev.filter(|p| Status::can_resume_after_answer(*p)) {
-            Some(source) => (to == source).then_some(true),
-            None => Status::can_resume_after_answer(to).then_some(true),
-        };
-    }
-    if uwuwu_domain::Status::can_transition_with(current, to, direct, depth) {
-        Some(false)
-    } else if uwuwu_domain::Status::can_transition_with_answer(
+    if !uwuwu_domain::Status::can_transition_with_answer(
         current,
         to,
         direct,
         depth,
         owner_answer,
+        prev,
     ) {
-        Some(true)
-    } else {
-        None
+        return None;
     }
+    let answered = owner_answer.is_some_and(|a| !a.trim().is_empty());
+    let used = answered
+        && (uwuwu_domain::Status::reason_required(current, to, prev)
+            || (to == Status::Deleted && uwuwu_domain::Status::can_delete(current, true)));
+    Some(used)
 }
 
 /// Маркер отказа гарда закрытия (#2497) в тексте ошибки: REST-хендлеры
 /// адаптера по нему маппят отказ в 400 (рецепт), не в 500 (транспорт) —
 /// зеркало `REVIEW_REFUSAL_MARK` адаптера (#2482).
-pub(crate) const CLOSE_REFUSAL_MARK: &str = "#2497";
+pub(crate) const CLOSE_REFUSAL_MARK: &str = uwuwu_domain::CLOSE_REFUSAL_MARK;
 
 /// Чистый предикат гарда молчаливого закрытия (#2497, UC-1): строка
 /// без PR-ячейки, без Branch и с пустым результатом (секция «Итог»)
@@ -208,19 +195,12 @@ pub(crate) const CLOSE_REFUSAL_MARK: &str = "#2497";
 /// PR-ячейка или результат, явное отклонение (`not_planned`) либо
 /// непустая причина закрытия (UI-модалка владельца). Повторное
 /// закрытие уже Done строки не судится (идемпотентность close).
-pub(super) struct SilentCloseProbe {
-    pub(super) not_planned: bool,
-    pub(super) reason_present: bool,
-    pub(super) current: Status,
-    pub(super) has_pr: bool,
-    pub(super) has_branch: bool,
-    pub(super) result_empty: bool,
-}
+/// Проба и предикат гарда молчаливого закрытия живут в домене
+/// (#2608): адаптер и usecase судят один `silent_close_refused`.
+pub(super) use uwuwu_domain::SilentCloseProbe;
 
 pub(super) fn silent_close_refused(probe: SilentCloseProbe) -> bool {
-    let explained = probe.not_planned || probe.reason_present;
-    let empty_row = !probe.has_pr && !probe.has_branch && probe.result_empty;
-    !explained && probe.current != Status::Done && empty_row
+    uwuwu_domain::Status::silent_close_refused(probe)
 }
 
 /// Текст отказа гарда закрытия (#2497) с рецептом трёх легальных путей.
@@ -322,7 +302,31 @@ mod tests {
         assert_eq!(
             canon_verdict(S::NeedsAttention, S::InProgress, false, full, None, None),
             None,
-            "базовое ребро NA→InProgress без ответа больше не пропускается"
+            "без ответа resume-набор закрыт (#2608): NA→InProgress требует причину"
+        );
+        // #2608: дверь NA→UserReview — без окна и без ответа, при любом prev
+        assert_eq!(
+            canon_verdict(
+                S::NeedsAttention,
+                S::UserReview,
+                false,
+                full,
+                None,
+                Some(S::Testing)
+            ),
+            Some(false),
+            "NA→Review — агентская дверь без причины"
+        );
+        // #2608: UserReview→InProgress только с причиной (owner_answer)
+        assert_eq!(
+            canon_verdict(S::UserReview, S::InProgress, false, full, None, None),
+            None,
+            "без причины возврат в работу запрещён"
+        );
+        assert_eq!(
+            canon_verdict(S::UserReview, S::InProgress, false, full, answer, None),
+            Some(true),
+            "с причиной — разрешён, ответ использован"
         );
         assert_eq!(
             canon_verdict(S::NeedsAttention, S::Testing, false, full, answer, None),

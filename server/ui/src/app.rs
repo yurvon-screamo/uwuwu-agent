@@ -18,23 +18,16 @@ fn poll_due(last: f64, now: f64) -> bool {
     now - last >= POLL_INTERVAL_SECS
 }
 
-pub const STATUSES: [&str; 15] = [
-    "Draft",
-    "Analys",
-    "Review Analys",
-    "Todo",
-    "Design",
-    "Plan review",
-    "In Progress",
-    "Result review",
-    "Testing",
-    "Testing review",
-    "Review",
-    "Done",
-    "Needs attention",
-    "Wait",
-    "Deleted",
-];
+/// Канонические имена статусов — из домена (#2608, единый источник).
+pub const STATUSES: [&str; 15] = {
+    let mut out = [""; 15];
+    let mut i = 0;
+    while i < 15 {
+        out[i] = uwuwu_domain::Status::ALL[i].name();
+        i += 1;
+    }
+    out
+};
 
 pub const GROUPS: [(&str, &[&str]); 7] = [
     // Draft — самостоятельный столбец вне аналитики (#2373, слово владельца).

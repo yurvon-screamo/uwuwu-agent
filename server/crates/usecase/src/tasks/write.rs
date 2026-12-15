@@ -164,6 +164,22 @@ impl TaskWriteUseCase {
         // не тянет GraphQL-снапшот при исчерпанном GraphQL-бакете.
         for (_, board) in &self.boards {
             if self.board.row_exists(board, number).await? {
+                // #2608: закрытие без результата — только из статусов
+                // списка кнопки «Закрыть» (доменный can_close, один
+                // судья для MCP и REST, включая Empty — исходящих рёбер
+                // у Empty нет). Идемпотентное Done не судится; None
+                // (нечитаемый носитель) — прежняя ветка гарда.
+                if let Some(current) = self.board.row_status(board, number).await? {
+                    if current != Status::Done && !Status::can_close(current) {
+                        return Err(UsecaseError::Board(format!(
+                            "close #{number} refused (#2608): status {} is not closable — \
+                             «Закрыть» opens only from Todo/Wait/Needs attention/Review; \
+                             move the row to a closable status first, or delete it \
+                             with a reason (task_edit status Deleted + owner_answer)",
+                            naming::status_name(current)
+                        )));
+                    }
+                }
                 self.guard_silent_close(board, number, not_planned, reason)
                     .await?;
                 self.board.set_status(board, number, Status::Done).await?;

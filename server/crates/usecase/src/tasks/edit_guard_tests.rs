@@ -1285,28 +1285,72 @@ async fn owner_word_edge_reverse_stale_to_done_with_answer_rejected() {
     assert_eq!(board.fresh_reads(), 1);
 }
 
+/// #2608 ревью Common 2: проводка carrier_classes на входе в Design —
+/// носитель с глубиной Fast (легаси-флаг) или direct получает отказ
+/// канона на status-only правке в Design; полная строка проходит.
+/// Мутация design_entry=false красит этот пин (классы не читаются).
+#[tokio::test]
+async fn design_entry_refused_for_fast_and_direct_carriers_on_write_path() {
+    for fields in [
+        Arc::new(FactTrackFields) as Arc<dyn IssueFieldStore>,
+        Arc::new(DirectFields) as Arc<dyn IssueFieldStore>,
+    ] {
+        let board = board(Status::Todo, Status::Todo, Some(Status::Todo), false);
+        let err = writer_with(board.clone(), fields)
+            .edit(
+                "uwuwu",
+                11,
+                TaskPatch {
+                    status: Some(Status::Design),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect_err("вход в Design классу строки запрещён");
+        assert!(
+            err.to_string().contains("outside the pipeline canon"),
+            "отказ канона: {err}"
+        );
+        assert!(
+            board.writes().is_empty(),
+            "мутации нет: {:?}",
+            board.writes()
+        );
+    }
+    let board = board(Status::Todo, Status::Todo, Some(Status::Todo), false);
+    writer_with(board.clone(), Arc::new(FilledFields))
+        .edit(
+            "uwuwu",
+            11,
+            TaskPatch {
+                status: Some(Status::Design),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("полная строка в Design проходит");
+    assert_eq!(board.writes(), vec![(11, Status::Design)]);
+}
+
 #[tokio::test]
 async fn draft_promotion_edge_stale_cache_requires_answer() {
-    // #2325 пин 5 (драфт-сторона): кеш показывает Review Analys, носитель
-    // в Draft — подъём Draft → Todo требует слова владельца. Без ответа
-    // отказ до мутации; с ответом подъём проходит, ignored=false.
+    // #2608: подъём драфта в Todo/InProgress отменён — Draft→Todo
+    // запрещён всегда (с ответом и без), Draft→Analys — база без
+    // слова владельца. Кеш показывает Review Analys, носитель Draft:
+    // вердикт по свежему носителю, мутации при отказе нет.
     let rejected = board(
         Status::ReviewAnalys,
         Status::Draft,
         Some(Status::ReviewAnalys),
         false,
     );
-    let err = edit_status_answer(&rejected, Status::Todo, None)
+    let err = edit_status_answer(&rejected, Status::Todo, Some("владелец: в пайп"))
         .await
-        .expect_err("Draft → Todo без owner_answer запрещён");
+        .expect_err("Draft → Todo запрещён при любом ответе (#2608)");
     let text = err.to_string();
     assert!(
         text.contains("Draft"),
         "отказ назван по свежему носителю: {text}"
-    );
-    assert!(
-        text.contains("requires owner_answer"),
-        "отказ несёт рецепт слова владельца: {text}"
     );
     assert!(rejected.writes().is_empty());
     assert_eq!(rejected.fresh_reads(), 1);
@@ -1317,14 +1361,10 @@ async fn draft_promotion_edge_stale_cache_requires_answer() {
         Some(Status::ReviewAnalys),
         false,
     );
-    let receipt = edit_status_answer(&accepted, Status::Todo, Some("владелец: в пайп"))
+    edit_status_answer(&accepted, Status::Analys, None)
         .await
-        .expect("подъём драфта с ответом владельца легален");
-    assert!(
-        !receipt.owner_answer_ignored,
-        "ответ использован подъёмом драфта"
-    );
-    assert_eq!(accepted.writes(), vec![(11, Status::Todo)]);
+        .expect("Draft → Analys — база без слова владельца (#2608)");
+    assert_eq!(accepted.writes(), vec![(11, Status::Analys)]);
     assert_eq!(accepted.fresh_reads(), 1);
 }
 
@@ -1638,7 +1678,7 @@ async fn fast_path_survives_on_needs_attention_target() {
 }
 
 #[tokio::test]
-async fn owner_word_trigger_covers_every_resume_target_and_todo() {
+async fn owner_word_trigger_covers_every_resume_target() {
     // #2325 пин тестера (полнота триггера): каждая цель множества
     // `can_resume_after_answer` плюс подъём в Todo платит ровно один
     // свежий рид на расходящемся кеше без ответа, даже когда кеш-вид
@@ -1647,7 +1687,7 @@ async fn owner_word_trigger_covers_every_resume_target_and_todo() {
     // без ответа закрыты все выходы, включая прежние базовые рёбра
     // в Analys/InProgress. Мутант «триггер только по Design» красит
     // таблицу счётчиком ридов (0 вместо 1) и записью по кешу.
-    let cases: [(Status, Status, bool); 10] = [
+    let cases: [(Status, Status, bool); 9] = [
         (Status::Todo, Status::Analys, false),
         (Status::Analys, Status::ReviewAnalys, false),
         (Status::Todo, Status::Design, false),
@@ -1656,8 +1696,7 @@ async fn owner_word_trigger_covers_every_resume_target_and_todo() {
         (Status::InProgress, Status::ReviewResult, false),
         (Status::InProgress, Status::Testing, false),
         (Status::Testing, Status::ReviewTesting, false),
-        (Status::Testing, Status::UserReview, false),
-        (Status::ReviewAnalys, Status::Todo, false),
+        (Status::Testing, Status::UserReview, true),
     ];
     for (cached, target, accepted) in cases {
         let board = board(cached, Status::NeedsAttention, Some(cached), false);
@@ -1709,26 +1748,23 @@ async fn whitespace_answer_does_not_trigger_fresh_read_on_plain_target() {
 
 #[tokio::test]
 async fn fast_path_survives_on_wait_and_deleted_targets() {
-    // #2325 пин тестера (выжившие быстрого пути): тело задачи обещает
-    // ноль ридов не только для Needs attention, но и для Wait/Deleted
-    // без ответа на сошедшемся кеш-виде. Мутант «расширить триггер
-    // на Wait/Deleted» красит счётчик (1 вместо 0).
-    assert_cache_edge_fresh_reads(
-        Arc::new(FilledFields),
-        Status::InProgress,
-        Status::Wait,
-        None,
-        0,
-    )
-    .await;
-    assert_cache_edge_fresh_reads(
-        Arc::new(FilledFields),
-        Status::Todo,
-        Status::Deleted,
-        None,
-        0,
-    )
-    .await;
+    // #2325 пин тестера (выжившие быстрого пути): цель Wait слова
+    // владельца не требует — сошедшийся кеш-вид решает без свежего рида.
+    // #2608: вход в Wait теперь только из Todo/Draft, а удаление без
+    // причины запрещено — отказная ветка платит одну свежую сверку,
+    // мутации нет.
+    assert_cache_edge_fresh_reads(Arc::new(FilledFields), Status::Todo, Status::Wait, None, 0)
+        .await;
+    let board = board(Status::Todo, Status::Todo, Some(Status::Todo), false);
+    let err = edit_status_answer(&board, Status::Deleted, None)
+        .await
+        .expect_err("удаление без причины запрещено (#2608)");
+    assert!(
+        err.to_string().contains("outside the pipeline canon"),
+        "{err}"
+    );
+    assert!(board.writes().is_empty());
+    assert_eq!(board.fresh_reads(), 1);
 }
 
 /// Фикстура вердикт-тестов (#1837): строка в Result review, state с

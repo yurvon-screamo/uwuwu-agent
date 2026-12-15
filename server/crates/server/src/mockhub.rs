@@ -613,7 +613,7 @@ impl TaskBoardRepo for MemoryHub {
                     .or_default()
                     .set_prev_status(None);
             }
-            task.override_status(status);
+            task.set_status_from_carrier(status);
             // closed_at зеркалит прод (#2410): Done ставит дату, уход
             // из Done её чистит — инвариант носителя, не только колонка.
             if status == Status::Done {
@@ -1006,7 +1006,7 @@ impl TaskBoardRepo for MemoryHub {
             // Прод-зеркало w_close_issue_ext (#2495): Done ставится в
             // колонку прямым UPDATE мимо transition-канона (ребро в Done
             // домену запрещено — закрытие идёт только через close).
-            task.override_status(Status::Done);
+            task.set_status_from_carrier(Status::Done);
             if task.closed_at().is_none() {
                 let now_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

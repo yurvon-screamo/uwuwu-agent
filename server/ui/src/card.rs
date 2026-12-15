@@ -17,8 +17,15 @@ struct EnumParamCfg<'a> {
 }
 
 impl App {
-    fn close_button(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        if crate::widgets::danger_button(ui, "◎  Закрыть", Some("Закрыть")) {
+    fn close_button(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard, filled: bool) {
+        // #2608: залитое «Закрыть» — только когда домен называет его
+        // primary (UserReview); иначе прежняя контурная кнопка.
+        let clicked = if filled {
+            crate::widgets::primary_button(ui, "◎  Закрыть")
+        } else {
+            crate::widgets::danger_button(ui, "◎  Закрыть", Some("Закрыть"))
+        };
+        if clicked {
             // #2587: пустая pre-dev строка (нет Branch, нет PR-ячейки,
             // пуст результат) молча в Done не закроется — гард #2497
             // отказывает с рецептом «Close with a reason», а путь без
@@ -95,17 +102,34 @@ impl App {
     /// «Закрыть» виден для этих статусов (список владельца #2373):
     /// чистый предикат — рендер порядка L2R в card_context_bar.
     fn show_close(card: &crate::api::TaskCard) -> bool {
-        matches!(
-            card.status.as_str(),
-            "Todo" | "Wait" | "Needs attention" | "Review"
-        )
+        status_of(&card.status).is_some_and(uwuwu_domain::Status::can_close)
+    }
+
+    /// Залито ли «Закрыть» по доменному акценту (#2608).
+    fn close_filled(card: &crate::api::TaskCard) -> bool {
+        let Some(from) = status_of(&card.status) else {
+            return false;
+        };
+        let depth = Self::depth_of(card);
+        uwuwu_domain::Status::primary_action(from, card.direct, depth, prev_of(card))
+            == Some(uwuwu_domain::PrimaryAction::Close)
+    }
+
+    fn depth_of(card: &crate::api::TaskCard) -> uwuwu_domain::Depth {
+        uwuwu_domain::Depth::from_name(&card.depth).unwrap_or(uwuwu_domain::Depth::Full)
     }
 
     fn status_primary(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        // NA без prev (#2409): одна кнопка — выбор стадии внутри модалки
-        // причины (resume-набор остаётся доступен, ряда из девяти
-        // статусов в шапке больше нет).
-        if card.status == "Needs attention" && prev_of(card).is_none() {
+        use uwuwu_domain::{PrimaryAction, Status};
+        let Some(from) = status_of(&card.status) else {
+            return;
+        };
+        let depth = Self::depth_of(card);
+        let prev = prev_of(card);
+        let primary = Status::primary_action(from, card.direct, depth, prev);
+        // NA без prev (#2409): одна залитая кнопка — пикер стадии
+        // внутри модалки причины (ResumePicker, #2608).
+        if from == Status::NeedsAttention && prev.is_none() {
             if crate::widgets::primary_button(ui, "В работу") {
                 self.reason_modal = ReasonModal {
                     attach: Default::default(),
@@ -118,18 +142,19 @@ impl App {
             }
             return;
         }
-        let mut first = true;
         for to in transition_targets(card) {
-            let name = status_name(to);
+            let name = uwuwu_domain::Status::name(to);
             let label = status_label(name);
-            let clicked = if first {
+            let filled = primary == Some(PrimaryAction::GoTo(to));
+            let clicked = if filled {
                 crate::widgets::primary_button(ui, label)
             } else {
                 crate::widgets::ghost_button(ui, label)
             };
-            first = false;
             if clicked {
-                if card.status == "Needs attention" {
+                // Окно причины обязательно там, где домен его требует
+                // (NA→источник, UserReview→InProgress, #2608).
+                if Status::reason_required(from, to, prev) {
                     self.reason_modal = ReasonModal {
                         attach: Default::default(),
                         open: true,
@@ -143,7 +168,8 @@ impl App {
                 }
             }
         }
-        if card.status == "Done" && crate::widgets::primary_button(ui, "▷  Вернуть в работу")
+        // Done: возврат в работу — обычная кнопка, не залитая (#2608).
+        if from == Status::Done && crate::widgets::ghost_button(ui, "▷  Вернуть в работу")
         {
             self.reopen_modal(card);
         }
@@ -639,7 +665,7 @@ impl App {
                     self.header_delete(ui, card);
                     if Self::show_close(card) {
                         ui.add_space(6.0);
-                        self.close_button(ui, card);
+                        self.close_button(ui, card, Self::close_filled(card));
                     }
                     ui.add_space(6.0);
                     // Переходы — LTR-группой: первичная первой слева
@@ -660,7 +686,7 @@ impl App {
                         self.header_delete(ui, card);
                         if Self::show_close(card) {
                             ui.add_space(6.0);
-                            self.close_button(ui, card);
+                            self.close_button(ui, card, Self::close_filled(card));
                         }
                     });
                 });
@@ -740,26 +766,6 @@ impl App {
     }
 }
 
-/// Канонические имена статусов ↔ домен (#2373): кнопки карточки строятся
-/// по `can_transition_with` домена, имена — локальная таблица UI.
-const STATUS_PAIRS: [(uwuwu_domain::Status, &str); 15] = [
-    (uwuwu_domain::Status::Draft, "Draft"),
-    (uwuwu_domain::Status::Analys, "Analys"),
-    (uwuwu_domain::Status::ReviewAnalys, "Review Analys"),
-    (uwuwu_domain::Status::Todo, "Todo"),
-    (uwuwu_domain::Status::Design, "Design"),
-    (uwuwu_domain::Status::ReviewPlan, "Plan review"),
-    (uwuwu_domain::Status::InProgress, "In Progress"),
-    (uwuwu_domain::Status::ReviewResult, "Result review"),
-    (uwuwu_domain::Status::Testing, "Testing"),
-    (uwuwu_domain::Status::ReviewTesting, "Testing review"),
-    (uwuwu_domain::Status::UserReview, "Review"),
-    (uwuwu_domain::Status::Done, "Done"),
-    (uwuwu_domain::Status::NeedsAttention, "Needs attention"),
-    (uwuwu_domain::Status::Wait, "Wait"),
-    (uwuwu_domain::Status::Deleted, "Deleted"),
-];
-
 /// Подпись ссылки PR эталона (#2531 S4): «uwuwu-agent#567» из URL
 /// вида host/owner/repo/pull(s)/N; что не разобралось — URL
 /// целиком (разрыв по мягким точкам — у вызывающего). Прежний
@@ -803,28 +809,38 @@ fn param_or(value: &str, default: &str) -> String {
 }
 
 fn status_of(raw: &str) -> Option<uwuwu_domain::Status> {
-    STATUS_PAIRS
-        .iter()
-        .find(|(_, name)| *name == raw)
-        .map(|(s, _)| *s)
+    uwuwu_domain::Status::parse_strict(raw)
 }
 
 pub(crate) fn status_name(s: uwuwu_domain::Status) -> &'static str {
-    STATUS_PAIRS
-        .iter()
-        .find(|(st, _)| *st == s)
-        .map(|(_, name)| *name)
-        .unwrap_or("—")
+    match s {
+        uwuwu_domain::Status::Empty => "—",
+        other => other.name(),
+    }
 }
 
 /// Все resume-стадии из Needs attention (#2409): список выбора в
-/// модалке причины для легаси-строк без prev_status.
-pub(crate) fn resume_targets() -> Vec<uwuwu_domain::Status> {
+/// модалке причины для легаси-строк без prev_status. Фильтр —
+/// доменный судья перехода с ответом по классам карточки (#2608):
+/// Design/ReviewPlan прямой/быстрой строке пикер не предлагает.
+/// Варианты пикера по классам строки (direct, глубина строкой) —
+/// точка входа модалки, где полной карточки под рукой нет.
+pub(crate) fn resume_targets_for(direct: bool, depth_name: &str) -> Vec<uwuwu_domain::Status> {
     use uwuwu_domain::Status as S;
-    STATUS_PAIRS
-        .iter()
-        .map(|(s, _)| *s)
-        .filter(|s| S::can_resume_after_answer(*s))
+    let depth = uwuwu_domain::Depth::from_name(depth_name).unwrap_or(uwuwu_domain::Depth::Full);
+    S::ALL
+        .into_iter()
+        .filter(|s| {
+            S::can_resume_after_answer(*s)
+                && S::can_transition_with_answer(
+                    S::NeedsAttention,
+                    *s,
+                    direct,
+                    depth,
+                    Some("ответ"),
+                    None,
+                )
+        })
         .collect()
 }
 
@@ -839,47 +855,275 @@ pub(crate) fn prev_of(card: &crate::api::TaskCard) -> Option<uwuwu_domain::Statu
         .filter(|p| uwuwu_domain::Status::can_resume_after_answer(*p))
 }
 
-/// Легальные цели перехода из текущего статуса (#2373): канон домена
-/// (`can_transition_with` с direct/depth строки), минус вход в Needs
-/// attention (агентский вопрос, не кнопка владельца) и минус Deleted
-/// (её ведёт «Удалить» с подтверждением). Из Needs attention — только
-/// стадия-источник (сервер форсит то же); без prev кнопок в шапке нет —
-/// выбор стадии живёт в модалке причины (#2409, жалоба «миллиард
-/// статусов»): одна кнопка «В работу» открывает пикер.
+/// Легальные цели перехода из текущего статуса (#2608): доменный
+/// вердикт `can_transition_with` (direct/глубина/prev — параметры
+/// строки), минус рендерные исключения UI-контракта: цель Needs
+/// attention ставит агент вопросом, цель Deleted ведёт «Удалить».
+/// Из NA — стадия-источник и всегда «Проверка владельцем» (дверь
+/// без окна); без prev кнопок в шапке нет — пикер в модалке (#2409).
 fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> {
     use uwuwu_domain::Status as S;
     let Some(current) = status_of(&card.status) else {
         return Vec::new();
     };
     if current == S::NeedsAttention {
-        return prev_of(card).into_iter().collect();
+        // Дверь в UserReview всегда есть, но не дублем источника
+        // (prev = Review — та же кнопка, #2608 ревью). Источник в
+        // дизайн-стадии при Direct/Fast сервер отклоняет — кнопка
+        // не предлагается и не заливается (акцент — дверь UserReview).
+        let depth = App::depth_of(card);
+        let banned_source = prev_of(card).is_some_and(|p| {
+            matches!(p, S::Design | S::ReviewPlan)
+                && (card.direct || depth == uwuwu_domain::Depth::Fast)
+        });
+        let mut targets = if banned_source {
+            Vec::new()
+        } else {
+            prev_of(card).into_iter().collect::<Vec<_>>()
+        };
+        if !targets.contains(&S::UserReview) {
+            targets.push(S::UserReview);
+        }
+        return targets;
     }
-    let depth = match card.depth.as_str() {
-        "lite" => uwuwu_domain::Depth::Lite,
-        "fast" => uwuwu_domain::Depth::Fast,
-        _ => uwuwu_domain::Depth::Full,
-    };
-    // Direct/fast строки не ходят в дизайн-стадии (#2373): канон их не
-    // запрещает, но маршрута у таких строк там нет — кнопки не показываем.
-    let no_design = card.direct || depth == uwuwu_domain::Depth::Fast;
-    STATUS_PAIRS
-        .iter()
-        .map(|(s, _)| *s)
+    let depth = App::depth_of(card);
+    S::ALL
+        .into_iter()
         .filter(|to| {
-            if *to == current || *to == S::NeedsAttention || *to == S::Deleted {
-                return false;
-            }
-            if no_design && matches!(*to, S::Design | S::ReviewPlan) {
-                return false;
-            }
-            S::can_transition_with(current, *to, card.direct, depth)
+            *to != current
+                && *to != S::NeedsAttention
+                && *to != S::Deleted
+                && S::can_transition_with(current, *to, card.direct, depth)
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::pr_link_label;
+    use super::{pr_link_label, prev_of, resume_targets_for, transition_targets};
+    use uwuwu_domain::{Depth, PrimaryAction, Status};
+
+    fn card(
+        status: Status,
+        direct: bool,
+        depth: &str,
+        prev_status: Option<&str>,
+    ) -> crate::api::TaskCard {
+        crate::api::TaskCard {
+            number: 1,
+            project: "uwuwu".into(),
+            title: "t".into(),
+            status: status.name().to_string(),
+            kind: None,
+            priority: "medium".into(),
+            complexity: "regular".into(),
+            depth: depth.into(),
+            automerge: false,
+            direct,
+            branch: None,
+            pr: None,
+            prev_status: prev_status.map(str::to_string),
+            statement: String::new(),
+            result: String::new(),
+            comments: Vec::new(),
+            sessions: Vec::new(),
+            attachments: Vec::new(),
+        }
+    }
+
+    /// Полнота кнопок (#2608, tester): каждая доменно-разрешённая
+    /// цель — кнопка (пропавшая кнопка Draft→Analys прежним пином не
+    /// ловилась: проверялось только «нет лишних»). Залитое действие
+    /// обязано существовать как кнопка: GoTo-цель в списке целей,
+    /// Close — только при доменном can_close.
+    fn assert_buttons_match_domain(
+        card: &crate::api::TaskCard,
+        from: Status,
+        targets: &[Status],
+        primary: Option<PrimaryAction>,
+    ) {
+        let direct = card.direct;
+        let depth = Depth::from_name(&card.depth).unwrap_or(Depth::Full);
+        let depth_name = card.depth.as_str();
+        let prev = card.prev_status.as_deref();
+        let prev_status = prev_of(card);
+        if from == Status::NeedsAttention && prev_status.is_none() {
+            // Полнота пикера (#2608, тест-ревью): точное множество
+            // вариантов выводится доменным судьёй по resume-набору —
+            // пропавший вариант пикера непустотой не ловится.
+            let expected: Vec<Status> = Status::ALL
+                .into_iter()
+                .filter(|to| {
+                    Status::can_resume_after_answer(*to)
+                        && Status::can_transition_with_answer(
+                            from,
+                            *to,
+                            direct,
+                            depth,
+                            Some("ответ"),
+                            None,
+                        )
+                })
+                .collect();
+            assert_eq!(
+                resume_targets_for(card.direct, &card.depth),
+                expected,
+                "пикер неполон: direct={direct} depth={depth_name}"
+            );
+        } else if from == Status::NeedsAttention {
+            // NA с источником: кандидаты — источник и дверь
+            // UserReview; оставляет их тот же доменный судья
+            // (запрещённый источник Design/ReviewPlan отсекается).
+            let mut expected: Vec<Status> = Vec::new();
+            for to in [prev_status, Some(Status::UserReview)]
+                .into_iter()
+                .flatten()
+            {
+                let allowed = !expected.contains(&to)
+                    && Status::can_transition_with_answer(
+                        from,
+                        to,
+                        direct,
+                        depth,
+                        Some("ответ"),
+                        prev_status,
+                    );
+                if allowed {
+                    expected.push(to);
+                }
+            }
+            assert_eq!(
+                targets,
+                expected.as_slice(),
+                "NA-кнопки неполны: direct={direct} depth={depth_name} prev={prev:?}"
+            );
+        } else {
+            let expected: Vec<Status> = Status::ALL
+                .into_iter()
+                .filter(|to| {
+                    *to != from
+                        && *to != Status::NeedsAttention
+                        && *to != Status::Deleted
+                        && Status::can_transition_with(from, *to, direct, depth)
+                })
+                .collect();
+            assert_eq!(
+                targets,
+                expected.as_slice(),
+                "кнопок меньше доменного вердикта: from={from:?} direct={direct} depth={depth_name}"
+            );
+        }
+        if let Some(PrimaryAction::GoTo(to)) = primary {
+            assert!(
+                targets.contains(&to),
+                "залитая цель без кнопки: from={from:?} to={to:?} direct={direct} depth={depth_name} prev={prev:?}"
+            );
+        }
+        if primary == Some(PrimaryAction::Close) {
+            assert!(
+                Status::can_close(from),
+                "залитое «Закрыть» вне can_close: from={from:?}"
+            );
+        }
+    }
+
+    /// Пин перебором (#2608, срез 6): для каждого статуса × direct ×
+    /// глубины × prev цели кнопки уникальны, залитых действий не
+    /// больше одного (GoTo по целям + Close), в ReviewResult — ни
+    /// одного. NA-ветка без prev рендерит только пикер (как
+    /// status_primary), поэтому перебору целей не подлежит.
+    /// Одна комбинация перебора пина нише: карточка строится
+    /// вызывающим тестом, здесь — только вердикты и счётчики.
+    fn assert_combo(
+        card: &crate::api::TaskCard,
+        from: Status,
+        direct: bool,
+        depth_name: &str,
+        prev: Option<&str>,
+    ) {
+        let depth = Depth::from_name(depth_name).unwrap_or(Depth::Full);
+        let prev_status = prev_of(card);
+        let primary = Status::primary_action(from, direct, depth, prev_status);
+        let targets: Vec<Status> = if from == Status::NeedsAttention && prev_status.is_none() {
+            // Пикер модалки: каждый вариант обязан пропускаться
+            // доменным судьёй с ответом (#2608 ревью, четвёртый путь).
+            for to in resume_targets_for(card.direct, &card.depth) {
+                assert!(
+                    Status::can_transition_with_answer(
+                        from,
+                        to,
+                        direct,
+                        depth,
+                        Some("ответ"),
+                        prev_status
+                    ),
+                    "пикер предлагает запрещённую стадию: to={to:?} direct={direct} depth={depth_name}"
+                );
+            }
+            Vec::new()
+        } else {
+            transition_targets(card)
+        };
+        for (i, to) in targets.iter().enumerate() {
+            assert!(
+                !targets[..i].contains(to),
+                "дубль целей: from={from:?} direct={direct} depth={depth_name} prev={prev:?} targets={targets:?}"
+            );
+            // Каждая предложенная кнопка обязана пропускаться доменным
+            // судьёй с ответом (NA-источник — с причиной) — кнопки в
+            // запрещённую сервером стадию не существует.
+            assert!(
+                Status::can_transition_with_answer(from, *to, direct, depth, Some("ответ"), prev_status),
+                "кнопка в запрещённую стадию: from={from:?} to={to:?} direct={direct} depth={depth_name} prev={prev:?}"
+            );
+        }
+        assert_buttons_match_domain(card, from, &targets, primary);
+        let filled_go = targets
+            .iter()
+            .filter(|to| primary == Some(PrimaryAction::GoTo(**to)))
+            .count();
+        let filled_close = usize::from(primary == Some(PrimaryAction::Close));
+        assert!(
+            filled_go + filled_close <= 1,
+            "больше одной залитой: from={from:?} direct={direct} depth={depth_name} prev={prev:?}"
+        );
+        if from == Status::ReviewResult {
+            assert_eq!(
+                filled_go + filled_close,
+                0,
+                "ReviewResult без залитых: direct={direct} depth={depth_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn transition_targets_unique_and_at_most_one_filled() {
+        let prevs = [
+            None,
+            Some("Review"),
+            Some("In Progress"),
+            Some("Done"),
+            Some("Design"),
+            Some("Plan review"),
+            // prev вне resume-множества: пикер, а не кнопка источника.
+            Some("Todo"),
+        ];
+        for from in Status::ALL {
+            for direct in [false, true] {
+                for depth_name in ["full", "lite", "fast"] {
+                    for prev in prevs {
+                        assert_combo(
+                            &card(from, direct, depth_name, prev),
+                            from,
+                            direct,
+                            depth_name,
+                            prev,
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn pr_link_label_shortens_pull_url() {
