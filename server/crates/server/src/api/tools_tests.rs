@@ -146,7 +146,7 @@ async fn section_edit_rejects_stale_base_hash_without_write() {
     call(
         &tools,
         "task_body",
-        json!({ "number": number, "body": "## Постановка\n\nТело подменили.\n" }),
+        json!({ "number": number, "body": "## Постановка\n\nТело подменили.\n", "confirm": true }),
     )
     .await
     .expect("full replace");
@@ -4794,6 +4794,58 @@ async fn task_body_with_explicit_empty_string_clears_carrier() {
         .expect("read")
         .body;
     assert!(stored.trim().is_empty(), "носитель очищен явно: {stored:?}");
+}
+
+/// Полный путь до запинки (#2624, профиль #2522): task_body телом
+/// в разы меньше текущего носителя без confirm — отказ с цифрами
+/// было→стало, носитель цел; с confirm: true проходит и помечен.
+#[tokio::test]
+async fn task_body_radical_shrink_refuses_without_confirm_and_passes_with_it() {
+    let (tools, memory) = hub();
+    let (number, _) = create_task(&tools, "t: full-shrink", &big_body()).await;
+    let was = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body
+        .len();
+    let cut = "## Постановка\n\nсрезанный обрубок\n";
+    let err = call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body": cut }),
+    )
+    .await
+    .expect_err("радикальный срез полной записью отказывает");
+    assert!(err.contains("radical shrink"), "природа отказа: {err}");
+    assert!(
+        err.contains(&format!("{was} → {} bytes", cut.len())),
+        "длины было→стало: {err}"
+    );
+    assert!(err.contains("confirm: true"), "рецепт: {err}");
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+    assert_eq!(stored.len(), was, "носитель цел после отказа");
+    let receipt = call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body": cut, "confirm": true }),
+    )
+    .await
+    .expect("осознанное сокращение с confirm проходит");
+    assert!(
+        receipt.contains("shrink passed with confirm: true"),
+        "квитанция помечает confirm: {receipt}"
+    );
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+    assert_eq!(stored, cut, "осознанное сокращение приземлилось");
 }
 
 /// Сценарий 2 (#1572, инстансы 23–24.11 дословно): task_body_section с

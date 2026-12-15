@@ -950,7 +950,7 @@ impl crate::tasks::write::TaskWriter for FakeWriter {
         &self,
         _p: &str,
         _n: u64,
-        _b: Option<&str>,
+        _w: crate::tasks::write::BodyWrite<'_>,
     ) -> UsecaseResult<crate::tasks::write::BodyWriteReceipt> {
         Err(UsecaseError::Board(
             "set_body недоступен (мок watcher)".into(),

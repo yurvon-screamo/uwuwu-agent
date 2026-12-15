@@ -43,6 +43,54 @@ pub(crate) fn shrink_guard(section: &str, number: u64, m: ShrinkMeasures) -> Use
     )))
 }
 
+/// Гард радикального сжатия полного пути (#2624, класс #2288/#2532/#2522):
+/// телесное плечо мерами полного тела — `body_was` длина текущего
+/// носителя, `body_now` длина эффективного контента после стрипа.
+/// Текст называет полную запись, а не секцию; секционный отказ выше
+/// байт-в-байт неизменен (один судья на путь). Ok(true) — осознанное
+/// сокращение проведено через confirm; явная очистка сюда не доходит.
+pub(crate) fn body_shrink_guard(
+    number: u64,
+    body_was: usize,
+    body_now: usize,
+    confirm: bool,
+) -> UsecaseResult<bool> {
+    if !radical_shrink(body_was, body_now) {
+        return Ok(false);
+    }
+    if confirm {
+        return Ok(true);
+    }
+    Err(UsecaseError::Board(format!(
+        "full body write of #{number} refused: radical shrink (the body lost a third \
+         of its size) — body {body_was} → {body_now} bytes; check the content, \
+         deliberate shrink — repeat with confirm: true"
+    )))
+}
+
+impl TaskWriteUseCase {
+    /// Мера «было» полного пути (#2624): одно чтение носителя; явная
+    /// очистка меру не платит. Носитель не читается — гард слеп, судит
+    /// доставка: её Blind-ветка отдаст непроверенную квитанцию
+    /// (ADR-093), громкий отказ на чтении меры убил бы этот контракт.
+    pub(super) async fn full_body_shrink_confirmed(
+        &self,
+        board: &str,
+        number: u64,
+        clean: &str,
+        explicit_clear: bool,
+        confirm: bool,
+    ) -> UsecaseResult<bool> {
+        if explicit_clear {
+            return Ok(false);
+        }
+        match self.board.read_issue(board, number).await {
+            Ok(current) => body_shrink_guard(number, current.body.len(), clean.len(), confirm),
+            Err(_) => Ok(false),
+        }
+    }
+}
+
 /// Порог радикального сжатия (#1409, развилка А): новое < 70% старого —
 /// разовая секционная дельта не должна срезать треть носителя (инстанс
 /// #1277: −40%); целочисленная арифметика вместо плавающей.

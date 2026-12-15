@@ -7,8 +7,28 @@ impl TaskWriteUseCase {
         number: u64,
         body_md: Option<&str>,
     ) -> UsecaseResult<BodyWriteReceipt> {
-        let (board, clean) = self.set_body_prepare(project, number, body_md).await?;
-        self.deliver_body(&board, number, &clean).await
+        // общий хвост секционного пути: свой гард уже судил собранное
+        // тело в `section_build` — второй суд здесь запрещён (#2624)
+        let (board, clean, _) = self.set_body_prepare(project, number, body_md).await?;
+        self.deliver_body(&board, number, &clean, false).await
+    }
+
+    /// Полный путь `task_body` (#2624): после стрипа обёрток и гарда
+    /// вложений (`set_body_prepare`) — телесное плечо shrink-гарда
+    /// мерами полного тела, затем доставка. Явная очистка — осознанный
+    /// акт без чтения носителя и без гарда (паритет с секцией).
+    pub(super) async fn set_body_full_impl(
+        &self,
+        project: &str,
+        number: u64,
+        write: BodyWrite<'_>,
+    ) -> UsecaseResult<BodyWriteReceipt> {
+        let (board, clean, explicit_clear) =
+            self.set_body_prepare(project, number, write.body).await?;
+        let confirmed = self
+            .full_body_shrink_confirmed(&board, number, &clean, explicit_clear, write.confirm)
+            .await?;
+        self.deliver_body(&board, number, &clean, confirmed).await
     }
 
     async fn set_body_prepare(
@@ -16,7 +36,7 @@ impl TaskWriteUseCase {
         project: &str,
         number: u64,
         body_md: Option<&str>,
-    ) -> UsecaseResult<(String, String)> {
+    ) -> UsecaseResult<(String, String, bool)> {
         let board = self.board_of(project);
         // project вне конфига — громкий отказ (паритет task_body_section):
         // мусорный project не пишет «мимо доски» молча (ревью #1331 Low)
@@ -82,7 +102,7 @@ impl TaskWriteUseCase {
         // set_body_section собирает тело и зовёт set_body). Пустое тело
         // заявления вложения не несёт — явная очистка проходит.
         crate::attachment_guard::guard(&clean)?;
-        Ok((board, clean))
+        Ok((board, clean, explicit_clear))
     }
 
     async fn deliver_body(
@@ -90,6 +110,7 @@ impl TaskWriteUseCase {
         board: &str,
         number: u64,
         clean: &str,
+        confirmed: bool,
     ) -> UsecaseResult<BodyWriteReceipt> {
         self.board.replace_body(number, clean).await?;
         // контрольное чтение носителя: квитанция = факт доставки (#1331)
@@ -113,6 +134,7 @@ impl TaskWriteUseCase {
                 body_hash: md_section::body_hash(&view.body),
                 body_size: view.body.len(),
                 verified: true,
+                confirmed,
             }),
             Delivery::Stale => {
                 tracing::error!(
@@ -137,6 +159,7 @@ impl TaskWriteUseCase {
                     body_hash: md_section::body_hash(clean),
                     body_size: clean.len(),
                     verified: false,
+                    confirmed,
                 })
             }
         }

@@ -35,13 +35,13 @@ pub(crate) use body::render_create_body;
 pub(crate) use expectations::EditExpectations;
 pub(crate) use guards::{verifiable_current, GuardView};
 pub(crate) use header::strip_task_get_header;
+pub(crate) use shrink::{shrink_guard, ShrinkMeasures};
 #[cfg(test)]
 pub(crate) use shrink::{radical_shrink, section_guard_floor};
-pub(crate) use shrink::{shrink_guard, ShrinkMeasures};
 pub(crate) use tail::{comments_tail_starts_at, strip_comments_tail};
 pub use types::{
-    BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport,
-    SectionWrite, TaskPatch,
+    BodyWrite, BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction,
+    SectionEditReport, SectionWrite, TaskPatch,
 };
 pub(crate) use verify::{verify_carrier, Delivery};
 
@@ -105,12 +105,14 @@ pub trait TaskWriter: Send + Sync {
     /// записи (#1331) — hash/size от прочитанного, либо verified=false.
     /// None — параметр body отсутствует: громкий отказ с длиной текущего
     /// тела и рецептом хода (гард пустой записи #1572); явная пустая
-    /// строка — осознанная очистка носителя.
+    /// строка — осознанная очистка носителя. Радикальное сжатие полной
+    /// записью (новое тело < 70% текущего) — отказ до записи; осознанное
+    /// сокращение — `confirm: true` в payload (#2624, плечо #1409).
     async fn set_body(
         &self,
         project: &str,
         number: u64,
-        body_md: Option<&str>,
+        write: BodyWrite<'_>,
     ) -> UsecaseResult<BodyWriteReceipt>;
     /// Секционная правка тела (#1152): агент передаёт дельту секции, сервер
     /// собирает тело сам — большое тело не гоняется через контекст агента.
@@ -292,9 +294,9 @@ impl TaskWriter for TaskWriteUseCase {
         &self,
         project: &str,
         number: u64,
-        body_md: Option<&str>,
+        write: BodyWrite<'_>,
     ) -> UsecaseResult<BodyWriteReceipt> {
-        self.set_body_impl(project, number, body_md).await
+        self.set_body_full_impl(project, number, write).await
     }
 
     async fn set_body_section(

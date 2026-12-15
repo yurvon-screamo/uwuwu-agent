@@ -121,7 +121,7 @@ pub use tasks::views::{
     COMMENTS_WINDOW_CAP,
 };
 pub use tasks::write::{
-    BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport,
-    SectionWrite, TaskPatch, TaskWriteUseCase, TaskWriter,
+    BodyWrite, BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction,
+    SectionEditReport, SectionWrite, TaskPatch, TaskWriteUseCase, TaskWriter,
 };
 pub use tasks::{atx_heading_level, body_hash};

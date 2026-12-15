@@ -1491,7 +1491,14 @@ fn task_get_header_partial_or_foreign_is_kept() {
 async fn phantom_body_write_is_loud() {
     let u = writecase_carrier(Arc::new(FakeFields::default()), true, false);
     let err = u
-        .set_body("uwuwu", 1, Some("## Новое тело\n"))
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some("## Новое тело\n"),
+                confirm: false,
+            },
+        )
         .await
         .expect_err("фантомная запись тела — громкий отказ");
     assert!(
@@ -1567,7 +1574,17 @@ async fn phantom_rename_is_loud() {
 #[tokio::test]
 async fn blind_body_warns_and_reports_sent_body() {
     let u = writecase_carrier(Arc::new(FakeFields::default()), false, true);
-    let r = u.set_body("uwuwu", 1, Some("## Тело\n")).await.unwrap();
+    let r = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some("## Тело\n"),
+                confirm: false,
+            },
+        )
+        .await
+        .unwrap();
     assert!(!r.verified, "непроверенная квитанция");
     assert_eq!(r.body_hash, md_section::body_hash("## Тело\n"));
     assert_eq!(r.body_size, "## Тело\n".len());
@@ -1577,7 +1594,17 @@ async fn blind_body_warns_and_reports_sent_body() {
 #[tokio::test]
 async fn honest_body_receipt_carries_carrier_body() {
     let u = writecase_carrier(Arc::new(FakeFields::default()), false, false);
-    let r = u.set_body("uwuwu", 1, Some("## Тело\n")).await.unwrap();
+    let r = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some("## Тело\n"),
+                confirm: false,
+            },
+        )
+        .await
+        .unwrap();
     assert!(r.verified, "квитанция с контрольным чтением");
     assert_eq!(r.body_hash, md_section::body_hash("## Тело\n"));
 }
@@ -1626,15 +1653,211 @@ fn shrink_threshold_boundary_is_pinned() {
     assert!(!radical_shrink(1024, 717), "секция: 717/1024 в норме");
 }
 
+/// Красный тест #2624 (профиль #2522: ~21 КБ → ~2105 байт своим
+/// парсингом): полная запись радикально меньшего тела без confirm
+/// обязана отказать до записи (UC-1). До фикса гарда на полном пути
+/// нет — запись приземляется, тест краснеет.
+#[tokio::test]
+async fn full_body_radical_shrink_refuses_before_write_2624() {
+    let (u, board) = writecase(Arc::new(FakeFields::default()));
+    let fat = format!(
+        "## Постановка\n{}\n\n## Сценарий\n{}\n\n## Решение\n{}\n",
+        "p".repeat(7000),
+        "s".repeat(7000),
+        "r".repeat(7000)
+    );
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&fat),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
+    let was = board
+        .read_issue("Задачи uwuwu", 1)
+        .await
+        .unwrap()
+        .body
+        .len();
+    let cut = "x".repeat(2105);
+    let err = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(&cut),
+                confirm: false,
+            },
+        )
+        .await
+        .expect_err("радикальный срез полной записью — отказ до записи");
+    let text = err.to_string();
+    assert!(text.contains("radical shrink"), "природа отказа: {text}");
+    assert!(
+        text.contains(&format!("{was} → {} bytes", cut.len())),
+        "длины было→стало от фактической меры носителя: {text}"
+    );
+    assert!(text.contains("confirm: true"), "рецепт: {text}");
+    assert!(
+        text.contains("full body write"),
+        "отказ называет полную запись, не секцию: {text}"
+    );
+    let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+    assert_eq!(stored.len(), was, "носитель неизменен после отказа");
+    // осознанное сокращение — повтор с confirm проходит и помечен
+    let receipt = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(&cut),
+                confirm: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(receipt.confirmed, "квитанция помечает confirm");
+    assert_eq!(receipt.body_size, cut.len());
+    let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+    assert_eq!(
+        stored.len(),
+        cut.len(),
+        "осознанное сокращение приземлилось"
+    );
+}
+
+/// Граница плеча полного пути (#2624): ровно 70% проходит без confirm,
+/// байт ниже порога — отказ. Меряемые длины — фактическая длина
+/// носителя/`clean`, не литералы наполнителя.
+#[tokio::test]
+async fn full_body_shrink_boundary_passes_at_seventy_percent_2624() {
+    let (u, board) = writecase(Arc::new(FakeFields::default()));
+    let seed = "x".repeat(1000);
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&seed),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
+    let was = board
+        .read_issue("Задачи uwuwu", 1)
+        .await
+        .unwrap()
+        .body
+        .len();
+    assert_eq!(was, 1000, "фикстура: носитель ровно 1000 байт");
+    let at_floor = "y".repeat(was * 7 / 10);
+    let receipt = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(&at_floor),
+                confirm: false,
+            },
+        )
+        .await
+        .expect("ровно 70% — не сжатие, проходит без confirm");
+    assert!(
+        !receipt.confirmed,
+        "плечо не сработало — confirm не помечен"
+    );
+    // вернуться к полному носителю (рост — без гарда), затем байт ниже
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&seed),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
+    let below = "z".repeat(was * 7 / 10 - 1);
+    let err = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(&below),
+                confirm: false,
+            },
+        )
+        .await
+        .expect_err("байт ниже 70% — отказ");
+    assert!(
+        err.to_string().contains("radical shrink"),
+        "природа отказа: {err}"
+    );
+    let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+    assert_eq!(stored.len(), was, "носитель неизменен после отказа");
+}
+
+/// Явная очистка полного пути — осознанный акт мимо гарда (#2624,
+/// паритет с секционной очисткой): без confirm, квитанция без пометки.
+#[tokio::test]
+async fn full_body_explicit_clear_bypasses_shrink_guard_2624() {
+    let (u, board) = writecase(Arc::new(FakeFields::default()));
+    let fat = "x".repeat(5000);
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&fat),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
+    let receipt = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(""),
+                confirm: false,
+            },
+        )
+        .await
+        .expect("явная очистка без confirm");
+    assert!(!receipt.confirmed, "гард очистку не судил");
+    assert_eq!(receipt.body_size, 0);
+    let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+    assert!(stored.is_empty(), "носитель очищен: {stored:?}");
+}
+
 /// Гард пустой записи (сценарий 1): set_body(None) — отказ с длиной
 /// текущего тела и рецептом; носитель не тронут.
 #[tokio::test]
 async fn set_body_without_content_refuses_with_carrier_len() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = "## А\nтело носителя\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let err = u
-        .set_body("uwuwu", 1, None)
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: None,
+                confirm: false,
+            },
+        )
         .await
         .expect_err("запись без body отказывает");
     let text = err.to_string();
@@ -1653,7 +1876,16 @@ async fn set_body_without_content_refuses_with_carrier_len() {
 #[tokio::test]
 async fn set_body_whitespace_only_clears_deliberately() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
-    u.set_body("uwuwu", 1, Some("  \n\t ")).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some("  \n\t "),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
     assert!(stored.trim().is_empty(), "носитель очищен: {stored:?}");
 }
@@ -1664,7 +1896,16 @@ async fn set_body_whitespace_only_clears_deliberately() {
 async fn set_body_section_without_content_refuses_with_section_len() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = "## А\n1234567\n\n## Б\nвторое\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let err = u
         .set_body_section(
@@ -1718,13 +1959,29 @@ fn pasted_card() -> &'static str {
 async fn set_body_refuses_card_pasted_into_middle() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let original = "## Постановка\n\nСвоё тело.\n\n## План\n\nСвой план.\n";
-    u.set_body("uwuwu", 1, Some(original)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(original),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let pasted = format!(
         "## Постановка\n\nСвоё тело.\n\n{}\n## План\n\nСвой план.\n",
         pasted_card()
     );
     let err = u
-        .set_body("uwuwu", 1, Some(&pasted))
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(&pasted),
+                confirm: false,
+            },
+        )
         .await
         .expect_err("вставка карточки в середину — громкий отказ");
     let text = err.to_string();
@@ -1748,7 +2005,14 @@ async fn set_body_line_number_counts_leading_card_offset() {
         pasted_card()
     );
     let err = u
-        .set_body("uwuwu", 1, Some(&input))
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(&input),
+                confirm: false,
+            },
+        )
         .await
         .expect_err("вторая карточка отклоняется");
     let text = err.to_string();
@@ -1767,9 +2031,16 @@ async fn set_body_writes_card_quoted_in_fence() {
         "## Постановка\n\n```markdown\n{}```\n\n## План\n\nСвой план.\n",
         pasted_card()
     );
-    u.set_body("uwuwu", 1, Some(&body))
-        .await
-        .expect("цитата в фенсе проходит");
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&body),
+            confirm: false,
+        },
+    )
+    .await
+    .expect("цитата в фенсе проходит");
     let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
     assert_eq!(stored, body, "тело записано байт-в-байт");
 }
@@ -1783,9 +2054,16 @@ async fn set_body_strips_current_render_card() {
         "{}## Постановка\n\nСвоё тело.\n",
         card_copy_current("#2163 t — In Progress")
     );
-    u.set_body("uwuwu", 1, Some(&input))
-        .await
-        .expect("актуальная карточка срезается");
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&input),
+            confirm: false,
+        },
+    )
+    .await
+    .expect("актуальная карточка срезается");
     let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
     assert!(stored.contains("## Постановка\n\nСвоё тело."), "{stored}");
     assert!(!stored.contains("--- fm ---"), "шапка ушла: {stored}");
@@ -1802,10 +2080,26 @@ async fn set_body_strips_current_render_card() {
 async fn set_body_refuses_comments_marker_in_middle() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let original = "## Постановка\n\nСвоё тело.\n";
-    u.set_body("uwuwu", 1, Some(original)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(original),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let pasted = "## Постановка\n\nСвоё тело.\n\n--- comments (latest 1 of 1) ---\n\nцитата\n";
     let err = u
-        .set_body("uwuwu", 1, Some(pasted))
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(pasted),
+                confirm: false,
+            },
+        )
         .await
         .expect_err("маркер ленты в середине — громкий отказ");
     let text = err.to_string();
@@ -1821,7 +2115,16 @@ async fn set_body_refuses_comments_marker_in_middle() {
 async fn set_body_section_writes_card_quoted_in_fence() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = "## План\n\nСвой план.\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let quoted = format!("```markdown\n{}```\n", pasted_card());
     u.set_body_section(
@@ -1853,9 +2156,16 @@ async fn set_body_still_strips_leading_card_and_comments_tail() {
         "{}## Постановка\n\nСвоё тело.\n\n--- comments (latest 1 of 1) ---\n---\n2026-12-08T04:52:37Z\nчужой коммент\n",
         pasted_card()
     );
-    u.set_body("uwuwu", 1, Some(&input))
-        .await
-        .expect("штатный композит срезается");
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&input),
+            confirm: false,
+        },
+    )
+    .await
+    .expect("штатный композит срезается");
     let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
     assert!(stored.contains("## Постановка\n\nСвоё тело."), "{stored}");
     assert!(!stored.contains("--- fm ---"), "шапка ушла: {stored}");
@@ -1872,7 +2182,16 @@ async fn set_body_still_strips_leading_card_and_comments_tail() {
 async fn set_body_section_refuses_card_in_content() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = "## Постановка\n\nСвоё тело.\n\n## План\n\nСвой план.\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let pasted = format!("{}\n## План\n\nСвой план.\n", pasted_card());
     let err = u
@@ -1908,7 +2227,16 @@ async fn set_body_section_refuses_card_in_content() {
 async fn set_body_section_refuses_headingless_card_fragment() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = "## Постановка\n\nСвоё тело.\n\n## План\n\nСвой план.\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let fragment =
         "--- fm ---\nbranch: work/task-1798\npr: —\nbody_hash: 0123456789abcdef\n\nЧужой фрагмент.\n";
@@ -1938,7 +2266,16 @@ async fn set_body_section_refuses_headingless_card_fragment() {
 async fn set_body_section_unpaired_fence_refuses_without_writing() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = "## Критерии приёмки\nстарое\n\n## Риски и откат\nтекст\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let err = u
         .set_body_section(
@@ -1972,7 +2309,16 @@ async fn set_body_section_unpaired_fence_refuses_without_writing() {
 async fn set_body_section_append_into_unclosed_fence_refuses_without_writing() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = "## Родитель\n```gherkin\nкод\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let err = u
         .set_body_section(
@@ -2014,7 +2360,16 @@ async fn section_shrink_floor_boundary_is_pinned() {
     let floor = section_guard_floor();
     let (u, _) = writecase(Arc::new(FakeFields::default()));
     let body = mk(floor);
-    u.set_body("uwuwu", 1, Some(&body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(&body);
     let err = u
         .set_body_section(
@@ -2032,7 +2387,16 @@ async fn section_shrink_floor_boundary_is_pinned() {
     assert!(err.to_string().contains("radical shrink"), "{err}");
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = mk(floor - 1);
-    u.set_body("uwuwu", 1, Some(&body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(&body);
     u.set_body_section(
         "uwuwu",
@@ -2059,7 +2423,16 @@ async fn explicit_clear_of_fat_section_bypasses_shrink_guard() {
         "## Head\nдержатель\n\n## Tail\n{}\n\n## More\nнаполнитель\n",
         "x".repeat(2048)
     );
-    u.set_body("uwuwu", 1, Some(&body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(&body);
     let report = u
         .set_body_section(
@@ -2092,7 +2465,16 @@ async fn body_shoulder_fires_when_section_is_below_floor() {
     // тело ≈2КБ, секция «А» 800 байт (< пола 1024), замена на 10 байт:
     // секционное плечо молчит по полу, телесное — стреляет (>30%)
     let body = format!("## А\n{}\n\n## Б\n{}\n", "a".repeat(800), "b".repeat(1200));
-    u.set_body("uwuwu", 1, Some(&body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(&body);
     let err = u
         .set_body_section(
@@ -2146,7 +2528,16 @@ async fn duplicate_healing_volume_is_counted_in_section_was() {
         "a".repeat(3500),
         "b".repeat(5500)
     );
-    u.set_body("uwuwu", 1, Some(&body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(&body);
     let err = u
         .set_body_section(
@@ -2191,7 +2582,16 @@ async fn duplicate_healing_volume_is_counted_in_section_was() {
 async fn receipt_measures_are_symmetric_on_multiline_section() {
     let (u, _) = writecase(Arc::new(FakeFields::default()));
     let body = "## А\naaa\nbbb\nccc\n\n## Б\nвторое\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let report = u
         .set_body_section(
@@ -2220,7 +2620,16 @@ async fn receipt_measures_are_symmetric_on_multiline_section() {
 async fn receipt_carries_was_new_lengths_on_ordinary_delta() {
     let (u, _) = writecase(Arc::new(FakeFields::default()));
     let body = "## А\n12345\n\n## Б\nвторое\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let report = u
         .set_body_section(
@@ -2249,7 +2658,16 @@ async fn receipt_carries_was_new_lengths_on_ordinary_delta() {
 async fn leading_heading_in_content_is_stripped_and_reported_on_repeated_writes() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let mut body = "## План\n### Срезы\nстарое\n".to_string();
-    u.set_body("uwuwu", 1, Some(&body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     for text in ["первый", "второй", "третий"] {
         let hash = md_section::body_hash(&body);
         let content = format!("### Срезы\n\n{text}\n");
@@ -2285,7 +2703,16 @@ async fn leading_heading_in_content_is_stripped_and_reported_on_repeated_writes(
 async fn foreign_leading_heading_refuses_before_write() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = "## План\n### Срезы\nстарое\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let err = u
         .set_body_section(
@@ -2315,7 +2742,16 @@ async fn foreign_leading_heading_refuses_before_write() {
 async fn heading_only_content_refuses_without_touching_carrier() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let body = "## План\n### Срезы\nстарое\n";
-    u.set_body("uwuwu", 1, Some(body)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let hash = md_section::body_hash(body);
     let err = u
         .set_body_section(
@@ -2635,10 +3071,26 @@ async fn create_refuses_pasted_card_in_body() {
 async fn set_body_refuses_claimed_attachment_without_url() {
     let (u, board) = writecase(Arc::new(FakeFields::default()));
     let clean = "## Постановка\n\nчистое тело\n";
-    u.set_body("uwuwu", 1, Some(clean)).await.unwrap();
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(clean),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
     let bad = "## Постановка\n\nСкриншот: приложен к задаче (`image-b118a965.png`)\n";
     let err = u
-        .set_body("uwuwu", 1, Some(bad))
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(bad),
+                confirm: false,
+            },
+        )
         .await
         .expect_err("заявленное вложение без URL — отказ до записи");
     assert!(
@@ -2658,9 +3110,16 @@ async fn claimed_attachment_with_url_is_written() {
     u.create("uwuwu", spec(body))
         .await
         .expect("тело с URL проходит create");
-    u.set_body("uwuwu", 1, Some(body))
-        .await
-        .expect("тело с URL проходит task_body");
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .expect("тело с URL проходит task_body");
     let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
     assert!(stored.contains("https://"), "URL доехал: {stored}");
 }
@@ -2674,9 +3133,16 @@ async fn image_filename_without_claim_is_written() {
     u.create("uwuwu", spec(body))
         .await
         .expect("имя файла без заявления — не отказ");
-    u.set_body("uwuwu", 1, Some(body))
-        .await
-        .expect("имя файла без заявления — не отказ task_body");
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(body),
+            confirm: false,
+        },
+    )
+    .await
+    .expect("имя файла без заявления — не отказ task_body");
     let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
     assert!(
         stored.contains("assets/screen-final.png"),
