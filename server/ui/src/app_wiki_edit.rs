@@ -95,7 +95,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(rel_path)
-                    .size(12.0)
+                    .size(theme::TEXT_12)
                     .monospace()
                     .color(theme::MINT),
             );
@@ -111,10 +111,10 @@ impl App {
                 }
             });
         });
-        ui.add_space(10.0);
-        ui.label(theme::heading(&title, 24.0, theme::TEXT));
+        ui.add_space(theme::SPACE_10);
+        ui.label(theme::heading(&title, theme::TEXT_24, theme::TEXT));
         ui.separator();
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
         ui.label(
             RichText::new("Пустой документ")
                 .italics()
@@ -178,10 +178,10 @@ impl App {
         }
         self.wiki_edit_attachments(ui, ctx, &mut edit);
         if let Some(err) = &edit.error {
-            ui.add_space(6.0);
+            ui.add_space(theme::SPACE_6);
             ui.label(RichText::new(err).color(theme::ERROR));
         }
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
         let mut cancel = false;
         let mut save = false;
         // Отмена/Сохранить — в правом нижнем углу (S9 #2508).
@@ -195,7 +195,7 @@ impl App {
             ) {
                 save = true;
             }
-            ui.add_space(8.0);
+            ui.add_space(theme::SPACE_8);
             if widgets::ghost_button(ui, "Отмена") {
                 cancel = true;
             }
@@ -209,7 +209,7 @@ impl App {
     }
 
     fn wiki_edit_attachments(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, edit: &mut WikiEdit) {
-        ui.add_space(10.0);
+        ui.add_space(theme::SPACE_10);
         ui.separator();
         // Шапка вложений (#2531 S7): кнопка прикрепления — у правого
         // края строки «ВЛОЖЕНИЯ» (скрепка + текст, как в эталоне).
@@ -217,7 +217,7 @@ impl App {
             ui.label(
                 RichText::new("ВЛОЖЕНИЯ")
                     .monospace()
-                    .size(12.0)
+                    .size(theme::TEXT_12)
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -226,7 +226,7 @@ impl App {
                 )
                 .fill(egui::Color32::TRANSPARENT)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                 .min_size(egui::vec2(0.0, 30.0));
                 let resp = ui.add(btn);
                 crate::icons::clip_icon_at(
@@ -243,7 +243,7 @@ impl App {
                 }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(theme::SPACE_6);
         for (_, name, _) in &edit.attach.uploading {
             ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
         }
@@ -259,15 +259,15 @@ impl App {
             egui::Frame::new()
                 .fill(theme::SURFACE)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
-                .inner_margin(egui::Margin::symmetric(10, 8))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         egui::Frame::new()
                             .fill(theme::SURFACE_HIGH)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(4))
-                            .inner_margin(egui::Margin::same(6))
+                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                            .inner_margin(theme::inset_all(theme::SPACE_6))
                             .show(ui, |ui| {
                                 if att.image {
                                     let url = crate::attach::absolute_url(&att.url);
@@ -292,7 +292,7 @@ impl App {
                         });
                     });
                 });
-            ui.add_space(6.0);
+            ui.add_space(theme::SPACE_6);
         }
         if atts.is_empty() {
             ui.label(RichText::new("Ничего не прикреплено").color(theme::TEXT_DIM));

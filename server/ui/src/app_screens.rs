@@ -28,7 +28,7 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         let panel = egui::Frame::new()
                             .fill(theme::SURFACE_LOW)
-                            .inner_margin(egui::Margin::same(32))
+                            .inner_margin(theme::inset_all(theme::SPACE_32))
                             .show(ui, |ui| {
                                 ui.set_width(left_w - 64.0);
                                 ui.set_min_height((h - 64.0).max(0.0));
@@ -63,7 +63,7 @@ impl App {
                     // панель без чёрной полосы справа), квадрат орб ниже.
                     egui::Frame::new()
                         .fill(theme::SURFACE_LOW)
-                        .inner_margin(egui::Margin::same(24))
+                        .inner_margin(theme::inset_all(theme::SPACE_24))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             self.login_panel(ui, false);
@@ -89,18 +89,18 @@ impl App {
                 // Бренд эталона (#2551 S2): маленький ромб + UWUWU
                 // капсом с разрядкой (пробелы между буквами).
                 crate::icons::diamond_icon(ui, 10.0, theme::MINT);
-                ui.add_space(4.0);
+                ui.add_space(theme::SPACE_4);
                 ui.label(
                     RichText::new("U W U W U")
                         .monospace()
-                        .size(11.0)
+                        .size(theme::TEXT_11)
                         .color(theme::MINT),
                 );
             });
             if wide {
                 ui.add_space(((ui.available_height() - 320.0) / 2.0).clamp(16.0, 260.0));
             } else {
-                ui.add_space(28.0);
+                ui.add_space(theme::SPACE_28);
             }
             let w = 320.0f32.min(ui.available_width());
             // Единая левая направляющая (#2551 S2): форма начинается
@@ -110,20 +110,20 @@ impl App {
                 ui.add_space(side);
                 ui.vertical(|ui| {
                     ui.set_width(w);
-                    widgets::glitch_title(ui, "Вход", 28.0, theme::TEXT);
-                    ui.add_space(16.0);
+                    widgets::glitch_title(ui, "Вход", theme::TEXT_28, theme::TEXT);
+                    ui.add_space(theme::SPACE_16);
                     self.login_form(ui);
                 });
             });
             if wide {
                 ui.add_space((ui.available_height() - 24.0).max(12.0));
             } else {
-                ui.add_space(28.0);
+                ui.add_space(theme::SPACE_28);
             }
             ui.label(
                 RichText::new("UWUWU // КОНТУР УПРАВЛЕНИЯ")
                     .monospace()
-                    .size(11.0)
+                    .size(theme::TEXT_11)
                     .color(theme::TEXT_DIM),
             );
         });
@@ -135,7 +135,11 @@ impl App {
     fn login_form(&mut self, ui: &mut egui::Ui) {
         // Подпись поля входа эталона — капсом («ПАРОЛЬ», login_error),
         // в отличие от обычных подписей модалок (#2551 S2).
-        let lab = ui.label(RichText::new("ПАРОЛЬ").size(11.0).color(theme::TEXT_DIM));
+        let lab = ui.label(
+            RichText::new("ПАРОЛЬ")
+                .size(theme::TEXT_11)
+                .color(theme::TEXT_DIM),
+        );
         let has_error = self.login_error.is_some();
         // Поле с глазом внутри рамки (L2 #2508-ревью): рамка окрашена
         // в красный макета при ошибке всегда, не только в фокусе;
@@ -150,13 +154,13 @@ impl App {
                     theme::BORDER
                 },
             ))
-            .corner_radius(egui::CornerRadius::same(3))
-            .inner_margin(egui::Margin::symmetric(10, 6))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+            .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_6))
             .show(ui, |ui| {
                 let w = ui.available_width();
                 // Контент по центру высоты поля (#2551 S2), не прижат вверх.
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.spacing_mut().item_spacing.x = theme::SPACE_2;
                     let edit = egui::TextEdit::singleline(&mut self.login_password)
                         // #2524: внешний Frame выше — единственная рамка;
                         // собственный фрейм TextEdit давал «парад рамок».
@@ -177,7 +181,7 @@ impl App {
             .inner;
         let enter = resp.lost_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
         if let Some(err) = &self.login_error {
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_12);
             // Алерт-бокс во всю ширину формы (L2 #2508-ревью).
             let alert_w = ui.available_width();
             ui.allocate_ui_with_layout(
@@ -189,12 +193,12 @@ impl App {
                         // читались прозрачным пятном на форме.
                         .fill(theme::alpha(theme::ERROR, 64))
                         .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 190)))
-                        .corner_radius(egui::CornerRadius::same(3))
-                        .inner_margin(egui::Margin::same(10))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                        .inner_margin(theme::inset_all(theme::SPACE_10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.spacing_mut().item_spacing.x = theme::SPACE_8;
                                 crate::icons::error_circle_icon(ui, 16.0, theme::ERROR);
                                 ui.label(RichText::new(err.clone()).color(theme::ERROR));
                             });
@@ -202,7 +206,7 @@ impl App {
                 },
             );
         }
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
         let can = !self.login_password.is_empty() && !self.login_pending;
         let (text, name) = if self.login_pending {
             ("Вход…", "Войти")
@@ -221,7 +225,7 @@ impl App {
             self.submit_login();
         }
         // Публичная документация гостю (#2446): тихая ссылка под формой.
-        ui.add_space(8.0);
+        ui.add_space(theme::SPACE_8);
         if widgets::text_button(ui, RichText::new("Документация").color(theme::MINT)) {
             self.open_public_docs();
         }
@@ -519,7 +523,7 @@ impl App {
             self.top_bar_logo(ui);
             // Зазор логотип→навигация эталона: 24 = add_space
             // 16 + штатный item_spacing 8.
-            ui.add_space(16.0);
+            ui.add_space(theme::SPACE_16);
             self.top_bar_nav(ui, current);
             self.top_bar_status(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -534,11 +538,11 @@ impl App {
         // (#2598): зазор ромб→подпись 8, подпись mono 13 medium;
         // strong() в egui вес не меняет, а только цвет, — убран.
         crate::icons::diamond_icon(ui, 13.0, theme::MINT);
-        ui.add_space(8.0);
+        ui.add_space(theme::SPACE_8);
         ui.label(
             RichText::new("uwuwu")
                 .monospace()
-                .size(13.0)
+                .size(theme::TEXT_13)
                 .color(theme::MINT),
         );
     }
@@ -551,7 +555,7 @@ impl App {
         ui.scope(|ui| {
             let st = ui.style_mut();
             st.spacing.button_padding = egui::vec2(10.0, 4.0);
-            st.spacing.item_spacing.x = 4.0;
+            st.spacing.item_spacing.x = theme::SPACE_4;
             // interact_size.y темы (34) — пол высоты кнопки в egui;
             // без этого порога плашка не ужимается до 26 ни min_size.
             st.spacing.interact_size.y = 26.0;
@@ -577,14 +581,14 @@ impl App {
                     egui::Stroke::NONE,
                 )
             };
-            let btn = egui::Button::new(RichText::new(text).size(12.0).color(fg))
+            let btn = egui::Button::new(RichText::new(text).size(theme::TEXT_12).color(fg))
                 .fill(fill)
                 .stroke(stroke)
                 // Высота плашки эталона 26: без min_size кнопки
                 // упирались в глобальный interact_size.y темы (34)
                 // и шапка была 56 вместо h-12 эталона (#2598).
                 .min_size(egui::vec2(0.0, 26.0))
-                .corner_radius(egui::CornerRadius::same(4));
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER));
             // «Опыт» навигации отличается от заголовка страницы «Опыт»
             // префиксом: дереву доступности нужны разные имена (S9 #2508).
             let resp = ui.add(btn);
@@ -703,9 +707,9 @@ impl App {
                     .fill(theme::alpha(theme::ERROR, 64))
                     .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 190)))
                     // Текст баннера — на направляющей колонки страницы.
-                    .inner_margin(egui::Margin::symmetric(
-                        page::gutter(ui.available_width()) as i8,
-                        8,
+                    .inner_margin(theme::inset(
+                        page::gutter(ui.available_width()),
+                        theme::SPACE_8,
                     )),
             )
             .show(ui, |ui| {
@@ -716,7 +720,7 @@ impl App {
                         if ui.button("×").clicked() {
                             dismiss = true;
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(theme::SPACE_8);
                         if widgets::text_button(ui, RichText::new("Повторить").color(theme::TEXT))
                         {
                             retry = true;
@@ -813,8 +817,8 @@ impl App {
         egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::symmetric(24, 72))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset(theme::SPACE_24, theme::SPACE_24 * 3.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.vertical_centered(|ui| {
@@ -823,12 +827,12 @@ impl App {
                     let painter = ui.painter();
                     painter.rect_filled(
                         rect,
-                        egui::CornerRadius::same(4),
+                        egui::CornerRadius::same(theme::RADIUS_CONTAINER),
                         theme::SURFACE_HIGH,
                     );
                     painter.rect_stroke(
                         rect,
-                        egui::CornerRadius::same(4),
+                        egui::CornerRadius::same(theme::RADIUS_CONTAINER),
                         egui::Stroke::new(1.0, crate::theme::BORDER),
                         egui::StrokeKind::Inside,
                     );
@@ -836,16 +840,16 @@ impl App {
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         "◈",
-                        egui::FontId::monospace(20.0),
+                        egui::FontId::monospace(theme::TEXT_20),
                         crate::theme::MINT,
                     );
-                    ui.add_space(12.0);
+                    ui.add_space(theme::SPACE_12);
                     ui.label(crate::theme::heading(
                         "Нет активных проектов",
-                        16.0,
+                        theme::TEXT_16,
                         crate::theme::TEXT,
                     ));
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SPACE_6);
                     ui.label(
                         egui::RichText::new(
                             "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
@@ -919,7 +923,11 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
     }
     fn metric_labels(ui: &mut egui::Ui, items: &[(String, egui::Color32)]) {
         for (text, color) in items {
-            ui.label(RichText::new(text.as_str()).size(12.0).color(*color));
+            ui.label(
+                RichText::new(text.as_str())
+                    .size(theme::TEXT_12)
+                    .color(*color),
+            );
         }
     }
     // Замер строки метрик кеглем 12: ширины подписей и высота линии.
@@ -930,7 +938,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 .map(|(t, _)| {
                     f.layout_no_wrap(
                         t.clone(),
-                        egui::FontId::proportional(12.0),
+                        egui::FontId::proportional(theme::TEXT_12),
                         egui::Color32::WHITE,
                     )
                     .size()
@@ -966,7 +974,10 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
         let name_h = f
             .layout_no_wrap(
                 p.name.clone(),
-                egui::FontId::new(16.0, egui::FontFamily::Name(theme::HEADING_FAMILY.into())),
+                egui::FontId::new(
+                    theme::TEXT_16,
+                    egui::FontFamily::Name(theme::HEADING_FAMILY.into()),
+                ),
                 egui::Color32::WHITE,
             )
             .size()
@@ -998,25 +1009,29 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
         }
     };
     let arrow = |ui: &mut egui::Ui| {
-        ui.label(RichText::new("→").size(12.0).color(theme::TEXT_DIM));
+        ui.label(
+            RichText::new("→")
+                .size(theme::TEXT_12)
+                .color(theme::TEXT_DIM),
+        );
     };
     let narrow = ui.available_width() < 620.0;
     let inner = egui::Frame::new()
         .fill(theme::SURFACE)
         .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .inner_margin(egui::Margin::same(16))
-        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(theme::inset_all(theme::SPACE_16))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let header = |ui: &mut egui::Ui| {
                 ui.label(RichText::new("◈").monospace().color(theme::MINT));
-                ui.label(theme::heading(&p.name, 16.0, theme::TEXT));
+                ui.label(theme::heading(&p.name, theme::TEXT_16, theme::TEXT));
                 if let Some(device) = &p.device {
                     crate::icons::monitor_icon(ui, 16.0);
                     ui.label(
                         RichText::new(device.clone())
                             .monospace()
-                            .size(12.0)
+                            .size(theme::TEXT_12)
                             .color(theme::SKY),
                     );
                 }
@@ -1040,18 +1055,18 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 let total_w = ui.available_width();
                 header_row(ui, total_w);
                 if !p.description.is_empty() {
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SPACE_4);
                     ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
                 }
-                ui.add_space(8.0);
+                ui.add_space(theme::SPACE_8);
                 ui.separator();
-                ui.add_space(8.0);
+                ui.add_space(theme::SPACE_8);
                 let items = metric_items(p, true);
                 let (sizes, line_h) = measure(ui, &items);
                 let arrow_w = ui.ctx().fonts_mut(|f| {
                     f.layout_no_wrap(
                         "→".to_string(),
-                        egui::FontId::proportional(12.0),
+                        egui::FontId::proportional(theme::TEXT_12),
                         egui::Color32::WHITE,
                     )
                     .size()
@@ -1092,7 +1107,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 let arrow_w = ui.ctx().fonts_mut(|f| {
                     f.layout_no_wrap(
                         "→".to_string(),
-                        egui::FontId::proportional(12.0),
+                        egui::FontId::proportional(theme::TEXT_12),
                         egui::Color32::WHITE,
                     )
                     .size()
@@ -1122,7 +1137,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                             ui.vertical(|ui| {
                                 header_row(ui, left_w);
                                 if !p.description.is_empty() {
-                                    ui.add_space(2.0);
+                                    ui.add_space(theme::SPACE_2);
                                     ui.label(RichText::new(&p.description).color(theme::TEXT_DIM));
                                 }
                             });
@@ -1134,7 +1149,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                                 ui.add_space((row_h - line_h) / 2.0);
                                 ui.horizontal(|ui| {
                                     ui.scope(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 12.0;
+                                        ui.spacing_mut().item_spacing.x = theme::SPACE_12;
                                         metric_labels(ui, &items);
                                     });
                                     arrow(ui);

@@ -10,7 +10,7 @@ use egui::RichText;
 fn project_label(name: &str) -> egui::text::LayoutJob {
     use egui::text::{ByteIndex, LayoutSection};
     let fmt = |color| egui::TextFormat {
-        font_id: egui::FontId::monospace(13.0),
+        font_id: egui::FontId::monospace(theme::TEXT_13),
         color,
         ..Default::default()
     };
@@ -89,8 +89,8 @@ impl App {
                 egui::Frame::new()
                     .fill(theme::SURFACE_HIGH)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .inner_margin(egui::Margin::same(6))
-                    .corner_radius(egui::CornerRadius::same(4))
+                    .inner_margin(theme::inset_all(theme::SPACE_6))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                     // Тень попапа эталона (#2551 S2).
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 8],
@@ -152,7 +152,7 @@ impl App {
                 egui::Color32::TRANSPARENT
             })
             .stroke(egui::Stroke::NONE)
-            .corner_radius(egui::CornerRadius::same(4));
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER));
         if ui.add(btn).clicked() {
             self.tab = tab;
             match tab {
@@ -188,7 +188,7 @@ impl App {
             let btn = egui::Button::new(RichText::new("←").color(theme::TEXT))
                 .fill(theme::FIELD_BG)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                 .min_size(egui::vec2(34.0, 34.0));
             if ui.add(btn).accessible_name("Проекты").clicked() {
                 self.screen = Screen::Projects;
@@ -201,7 +201,7 @@ impl App {
         let btn = egui::Button::new(RichText::new("← Проекты").color(theme::TEXT))
             .fill(theme::FIELD_BG)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4));
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER));
         // Доступное имя — прежнее «Проекты»: шаги кликают по нему.
         if ui.add(btn).accessible_name("Проекты").clicked() {
             self.screen = Screen::Projects;
@@ -276,7 +276,7 @@ impl App {
         let btn = egui::Button::new(RichText::new("+").strong().color(theme::ON_MINT))
             .fill(theme::MINT)
             .stroke(egui::Stroke::NONE)
-            .corner_radius(egui::CornerRadius::same(4))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
             .min_size(egui::vec2(34.0, 34.0));
         let resp = ui.add(btn).accessible_name("Новая задача");
         if resp.clicked() {
@@ -308,8 +308,10 @@ impl App {
                 st.spacing.button_padding = egui::vec2(3.0, 6.0);
                 // Шрифт кнопок 13pt на узкой ширине: на 300pt
                 // иначе вкладка «Расписание» не влезала целиком.
-                st.text_styles
-                    .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+                st.text_styles.insert(
+                    egui::TextStyle::Button,
+                    egui::FontId::proportional(theme::TEXT_13),
+                );
                 // Первая строка (S2 #2508) — ряд h-12 общей шапки:
                 // возврат, переключатель проекта и квадратная [+] справа.
                 page::top_bar_row(ui, page::TOP_BAR_ROW_PAD, |ui| {
@@ -336,8 +338,10 @@ impl App {
             if compact {
                 let st = ui.style_mut();
                 st.spacing.button_padding = egui::vec2(6.0, 5.0);
-                st.text_styles
-                    .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+                st.text_styles.insert(
+                    egui::TextStyle::Button,
+                    egui::FontId::proportional(theme::TEXT_13),
+                );
             }
             if compact && self.tab == Tab::Board {
                 // Планшет (#2551 S2/S3): зона «+ Новая задача»
@@ -347,7 +351,7 @@ impl App {
                 let btn_w = ui.ctx().fonts_mut(|f| {
                     f.layout_no_wrap(
                         "+  Новая задача".to_string(),
-                        egui::FontId::proportional(13.0),
+                        egui::FontId::proportional(theme::TEXT_13),
                         egui::Color32::WHITE,
                     )
                     .size()
@@ -401,8 +405,8 @@ fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<Str
         let mut label_clicked = false;
         let frame = egui::Frame::new()
             .fill(fill)
-            .corner_radius(egui::CornerRadius::same(3))
-            .inner_margin(egui::Margin::symmetric(8, 5))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+            .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_5))
             .show(ui, |ui| {
                 ui.set_width(204.0);
                 ui.horizontal(|ui| {
@@ -426,7 +430,7 @@ fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<Str
         if label_clicked || frame_clicked {
             chosen = Some(p.clone());
         }
-        ui.add_space(2.0);
+        ui.add_space(theme::SPACE_2);
     }
     chosen
 }

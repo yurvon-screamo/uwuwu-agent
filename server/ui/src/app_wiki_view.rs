@@ -78,7 +78,7 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(rel_path)
-                                    .size(12.0)
+                                    .size(theme::TEXT_12)
                                     .monospace()
                                     .color(theme::MINT),
                             )
@@ -87,7 +87,7 @@ impl App {
                         if !updated.is_empty() {
                             ui.label(
                                 RichText::new(format!("· обновлён {updated}"))
-                                    .size(12.0)
+                                    .size(theme::TEXT_12)
                                     .monospace()
                                     .color(theme::TEXT_DIM),
                             );
@@ -99,10 +99,10 @@ impl App {
                 });
                 ui.end_row();
             });
-        ui.add_space(10.0);
-        ui.label(theme::heading(&doc.title, 24.0, theme::TEXT));
+        ui.add_space(theme::SPACE_10);
+        ui.label(theme::heading(&doc.title, theme::TEXT_24, theme::TEXT));
         ui.separator();
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
         if doc.body.trim().is_empty() {
             // Пустой документ — карточка пустого состояния (S9 #2508).
             widgets::empty_state(
@@ -122,15 +122,15 @@ impl App {
         if atts.is_empty() {
             return;
         }
-        ui.add_space(16.0);
+        ui.add_space(theme::SPACE_16);
         ui.separator();
         ui.label(
             RichText::new("ВЛОЖЕНИЯ")
                 .monospace()
-                .size(12.0)
+                .size(theme::TEXT_12)
                 .color(theme::TEXT_DIM),
         );
-        ui.add_space(8.0);
+        ui.add_space(theme::SPACE_8);
         for att in &atts {
             // Карточка вложения эталона (#2531 S7): рамка, цветная
             // иконка типа, имя и «↓ Скачать» справа (размера у
@@ -138,16 +138,16 @@ impl App {
             egui::Frame::new()
                 .fill(theme::SURFACE)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
-                .inner_margin(egui::Margin::symmetric(10, 8))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         egui::Frame::new()
                             .fill(theme::SURFACE_HIGH)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(4))
-                            .inner_margin(egui::Margin::same(6))
+                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                            .inner_margin(theme::inset_all(theme::SPACE_6))
                             .show(ui, |ui| {
                                 if att.image {
                                     crate::icons::image_icon(ui, 16.0, theme::MINT);
@@ -165,11 +165,13 @@ impl App {
                             // «Скачать» в рамке-кнопке эталона (#2551 S7),
                             // как у карточек вложений задачи.
                             let btn = egui::Button::new(
-                                RichText::new("↓ Скачать").size(12.0).color(theme::TEXT_DIM),
+                                RichText::new("↓ Скачать")
+                                    .size(theme::TEXT_12)
+                                    .color(theme::TEXT_DIM),
                             )
                             .fill(egui::Color32::TRANSPARENT)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(3));
+                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
                             if ui
                                 .add(btn)
                                 .accessible_name(format!("Скачать вложение {}", att.name))
@@ -180,7 +182,7 @@ impl App {
                         });
                     });
                 });
-            ui.add_space(8.0);
+            ui.add_space(theme::SPACE_8);
         }
     }
     pub(crate) fn wiki_tree_loaded(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, prefix: &str) {

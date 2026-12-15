@@ -392,12 +392,12 @@ fn attach_header_row(
 ) {
     // Заголовок блока вложений эталона (#2531 S6): подпись слева,
     // кнопка прикрепления со скрепкой справа — между полем и чипами.
-    ui.add_space(8.0);
+    ui.add_space(theme::SPACE_8);
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(head)
                 .monospace()
-                .size(11.0)
+                .size(theme::TEXT_11)
                 .color(theme::TEXT_DIM),
         );
         if attach_button {
@@ -407,7 +407,7 @@ fn attach_header_row(
                 )
                 .fill(egui::Color32::TRANSPARENT)
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                 .min_size(egui::vec2(0.0, 30.0));
                 let resp = ui.add(btn);
                 crate::icons::clip_icon_at(
@@ -451,7 +451,7 @@ pub(crate) fn attach_field_widget(
         .desired_rows(rows)
         .desired_width(f32::INFINITY);
     if mono {
-        edit = edit.font(egui::FontId::monospace(13.0));
+        edit = edit.font(egui::FontId::monospace(theme::TEXT_13));
     }
     let resp = match height {
         Some(h) => ui.add_sized([ui.available_width(), h], edit),
@@ -485,7 +485,7 @@ pub(crate) fn attach_field_widget(
         || !state.ready.is_empty()
         || !state.failed.is_empty();
     if chips_row {
-        ui.add_space(4.0);
+        ui.add_space(theme::SPACE_4);
         ui.horizontal_wrapped(|ui| {
             if attach_button
                 && header.is_none()
@@ -571,12 +571,12 @@ pub(crate) fn attachment_card(ui: &mut egui::Ui, att: &crate::api::AttachmentRow
     egui::Frame::new()
         .fill(theme::SURFACE)
         .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(10, 8))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 crate::icons::file_icon_colored(ui, 18.0, theme::SKY);
-                ui.add_space(4.0);
+                ui.add_space(theme::SPACE_4);
                 let name = crate::widgets::soft_breaks(&att.filename);
                 ui.label(RichText::new(name).color(theme::TEXT));
                 let mut meta = String::new();
@@ -593,25 +593,27 @@ pub(crate) fn attachment_card(ui: &mut egui::Ui, att: &crate::api::AttachmentRow
                     ui.label(
                         RichText::new(meta)
                             .monospace()
-                            .size(12.0)
+                            .size(theme::TEXT_12)
                             .color(theme::TEXT_DIM),
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let url = absolute_url(&format!("/attachments/{}", att.id));
                     let btn = egui::Button::new(
-                        RichText::new("↓ Скачать").size(12.0).color(theme::TEXT_DIM),
+                        RichText::new("↓ Скачать")
+                            .size(theme::TEXT_12)
+                            .color(theme::TEXT_DIM),
                     )
                     .fill(egui::Color32::TRANSPARENT)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(3));
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
                     if ui.add(btn).clicked() {
                         ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
                     }
                 });
             });
         });
-    ui.add_space(8.0);
+    ui.add_space(theme::SPACE_8);
 }
 
 impl App {
@@ -633,18 +635,18 @@ impl App {
         if rest.is_empty() {
             return;
         }
-        ui.add_space(4.0);
+        ui.add_space(theme::SPACE_4);
         egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset_all(theme::SPACE_16))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("ВЛОЖЕНИЯ")
                             .monospace()
-                            .size(12.0)
+                            .size(theme::TEXT_12)
                             .color(theme::TEXT_DIM),
                     );
                     crate::widgets::count_chip(ui, &rest.len().to_string(), theme::TEXT);
@@ -654,7 +656,7 @@ impl App {
                     attachment_card(ui, att);
                 }
             });
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
     }
 }
 

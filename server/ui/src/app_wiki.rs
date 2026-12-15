@@ -81,8 +81,8 @@ impl App {
         egui::Frame::new()
             .fill(crate::theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
+            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_CONTAINER))
+            .inner_margin(crate::theme::inset_all(crate::theme::SPACE_16))
             .show(ui, add);
     }
 
@@ -138,7 +138,7 @@ impl App {
                         Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
                     },
                 );
-                ui.add_space(16.0);
+                ui.add_space(crate::theme::SPACE_16);
                 ui.allocate_ui_with_layout(
                     egui::vec2((w - 236.0).max(160.0), body_h),
                     egui::Layout::top_down(egui::Align::Min),
@@ -160,7 +160,7 @@ impl App {
                 Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
             },
         );
-        ui.add_space(12.0);
+        ui.add_space(crate::theme::SPACE_12);
         let main_h = (h - tree_h - 12.0).max(120.0);
         ui.allocate_ui_with_layout(
             egui::vec2(w, main_h),

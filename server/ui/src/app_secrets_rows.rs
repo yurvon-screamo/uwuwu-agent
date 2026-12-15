@@ -10,6 +10,12 @@ use crate::theme;
 use crate::widgets;
 use egui::RichText;
 
+/// Кегли строк секрета (#2551 S6) — дробные, подогнаны под строку
+/// эталона; вне шкалы кеглей.
+const KEY_SIZE: f32 = 13.5;
+const KEY_SIZE_NARROW: f32 = 12.5;
+const SECRET_META_SIZE: f32 = 11.5;
+
 pub(crate) enum SecretAction {
     None,
     Reveal,
@@ -30,8 +36,8 @@ impl App {
                 egui::Frame::new()
                     .fill(theme::SURFACE_LOW)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::same(14))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset_all(theme::SPACE_14))
                     .show(ui, |ui| {
                         // Карточка во всю ширину (#2551 S6): без явной
                         // ширины Frame сжимался по контенту (~60% на
@@ -49,7 +55,7 @@ impl App {
         self.secret_first_row(ui, row, action, narrow);
         if let Some(desc) = &row.description {
             if !desc.is_empty() {
-                ui.add_space(4.0);
+                ui.add_space(theme::SPACE_4);
                 if narrow {
                     ui.add(
                         egui::Label::new(
@@ -80,12 +86,12 @@ impl App {
             if narrow {
                 // Узкая строка (#2551 S6): имя обрезается, иначе
                 // ряд действий переполнял пилюлю значения.
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = theme::SPACE_4;
                 ui.add(
                     egui::Label::new(
                         RichText::new(widgets::soft_breaks(&row.key))
                             .monospace()
-                            .size(12.5)
+                            .size(KEY_SIZE_NARROW)
                             .strong()
                             .color(theme::TEXT),
                     )
@@ -95,7 +101,7 @@ impl App {
                 ui.label(
                     RichText::new(widgets::soft_breaks(&row.key))
                         .monospace()
-                        .size(13.5)
+                        .size(KEY_SIZE)
                         .strong()
                         .color(theme::TEXT),
                 );
@@ -128,14 +134,14 @@ impl App {
         egui::Frame::new()
             .fill(theme::FIELD_BG)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(3))
-            .inner_margin(egui::Margin::symmetric(8, 2))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+            .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_2))
             .show(ui, |ui| {
                 ui.add(
                     egui::Label::new(
                         RichText::new(text)
                             .monospace()
-                            .size(11.5)
+                            .size(SECRET_META_SIZE)
                             .color(theme::TEXT_DIM),
                     )
                     .truncate(),
@@ -165,7 +171,7 @@ impl App {
             ],
             egui::Stroke::new(1.0, theme::BORDER),
         );
-        ui.add_space(4.0);
+        ui.add_space(theme::SPACE_4);
         // Копировать и Показать/Скрыть — единые виджеты «иконка+текст»
         // с одним доступным именем (#2551 S6).
         if crate::icons::copy_text_button(
@@ -197,7 +203,7 @@ impl App {
     /// Действия узкой строки эталона (secrets_mobile): только
     /// иконки — глаз, копия, карандаш, корзина.
     fn secret_actions_icons(&self, ui: &mut egui::Ui, row: &SecretRow, action: &mut SecretAction) {
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().item_spacing.x = theme::SPACE_2;
         let shown = self.revealed.contains_key(&row.key);
         if crate::icons::icon_button(ui, true, &format!("Удалить секрет: {}", row.key))
         {

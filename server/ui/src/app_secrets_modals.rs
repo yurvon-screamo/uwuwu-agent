@@ -55,10 +55,10 @@ impl App {
                         RichText::new(
                             "Название неизменяемо: переименование — новый секрет, этот удалить.",
                         )
-                        .size(12.0)
+                        .size(theme::TEXT_12)
                         .color(theme::TEXT_DIM),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SPACE_4);
                 }
                 text_field_plain(
                     ui,
@@ -82,7 +82,7 @@ impl App {
                             RichText::new(
                                 "Значение не отображается и не изменится — правьте только описание.",
                             )
-                            .size(12.0)
+                            .size(theme::TEXT_12)
                             .color(theme::TEXT_DIM),
                         );
                     } else {
@@ -90,11 +90,11 @@ impl App {
                             RichText::new(
                                 "Текущее значение не показывается. Сохранение перезапишет его новым — старое вернуть нельзя.",
                             )
-                            .size(12.0)
+                            .size(theme::TEXT_12)
                             .color(theme::ERROR),
                         );
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SPACE_6);
                 }
                 let show = &mut self.secret_modal.show_value;
                 if !editing || replace {
@@ -105,8 +105,8 @@ impl App {
                         egui::Frame::new()
                             .fill(theme::FIELD_BG)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(3))
-                            .inner_margin(egui::Margin::symmetric(10, 5))
+                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                            .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_5))
                             .show(ui, |ui| {
                                 let w = ui.available_width();
                                 ui.horizontal(|ui| {
@@ -134,7 +134,7 @@ impl App {
                 }
                 if let Some(err) = &error {
                     ui.label(RichText::new(err).color(theme::ERROR));
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_8);
                 }
             },
             |ui, out| {
@@ -185,7 +185,7 @@ impl App {
                 ui.vertical_centered(|ui| {
                     crate::icons::warning_icon(ui, 36.0);
                 });
-                ui.add_space(10.0);
+                ui.add_space(theme::SPACE_10);
                 // Текст приглушённый, белое — только имя (#2551 S6).
                 {
                     let mut job = egui::text::LayoutJob::default();
@@ -198,9 +198,9 @@ impl App {
                             byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
                             format: egui::TextFormat {
                                 font_id: if mono {
-                                    egui::FontId::monospace(14.0)
+                                    egui::FontId::monospace(theme::TEXT_14)
                                 } else {
-                                    egui::FontId::proportional(14.0)
+                                    egui::FontId::proportional(theme::TEXT_14)
                                 },
                                 color: fg,
                                 ..Default::default()
@@ -217,7 +217,7 @@ impl App {
                     ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap));
                 }
                 if let Some(err) = &error {
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_8);
                     ui.label(RichText::new(err).color(theme::ERROR));
                 }
             },

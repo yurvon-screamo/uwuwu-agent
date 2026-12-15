@@ -12,16 +12,20 @@ use crate::theme;
 use crate::widgets;
 use egui::RichText;
 
+/// Кегль моно-идентификатора клиента — дробный, влезает в колонку
+/// эталона (#2551 S6); вне шкалы кеглей.
+const CLIENT_ID_SIZE: f32 = 10.5;
+
 /// Карточка значения экрана секрета (S11 #2508): подпись, значение
 /// в рамке и кнопка копирования в буфер обмена.
 fn secret_field(ui: &mut egui::Ui, label: &str, value: &str, value_color: egui::Color32) {
     widgets::field_label(ui, label);
-    ui.add_space(4.0);
+    ui.add_space(theme::SPACE_4);
     egui::Frame::new()
         .fill(crate::theme::SURFACE_LOW)
         .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(10, 8))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -45,12 +49,12 @@ fn secret_field(ui: &mut egui::Ui, label: &str, value: &str, value_color: egui::
                     let btn = egui::Button::new(
                         egui::RichText::new("Копировать")
                             .monospace()
-                            .size(11.0)
+                            .size(theme::TEXT_11)
                             .color(crate::theme::TEXT_DIM),
                     )
                     .fill(egui::Color32::TRANSPARENT)
                     .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(3));
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
                     if ui
                         .add(btn)
                         .accessible_name(format!("Копировать {label}"))
@@ -250,7 +254,7 @@ impl App {
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-            .inner_margin(egui::Margin::same(24))
+            .inner_margin(theme::inset_all(theme::SPACE_24))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.vertical_centered(|ui| {
@@ -258,19 +262,23 @@ impl App {
                         .fill(theme::SURFACE_HIGH)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
                         .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                        .inner_margin(egui::Margin::same(8))
+                        .inner_margin(theme::inset_all(theme::SPACE_8))
                         .show(ui, |ui| {
                             ui.set_width(20.0);
                             crate::icons::key_icon(ui, 20.0);
                         });
-                    ui.add_space(12.0);
-                    ui.label(theme::heading("Нет OAuth клиентов", 18.0, theme::TEXT));
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SPACE_12);
+                    ui.label(theme::heading(
+                        "Нет OAuth клиентов",
+                        theme::TEXT_18,
+                        theme::TEXT,
+                    ));
+                    ui.add_space(theme::SPACE_6);
                     ui.label(
                         RichText::new("Зарегистрируйте первого кнопкой ниже.")
                             .color(theme::TEXT_DIM),
                     );
-                    ui.add_space(16.0);
+                    ui.add_space(theme::SPACE_16);
                     if widgets::primary_button_named(ui, "+ Новый клиент", "＋ OAuth клиент")
                     {
                         self.connection_modal = ConnectionModal {
@@ -296,8 +304,8 @@ impl App {
         let frame = egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::symmetric(16, 10))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset(theme::SPACE_16, theme::SPACE_10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let name = display_name(c);
@@ -319,33 +327,42 @@ impl App {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             crate::icons::key_icon_colored(ui, 18.0, key_color);
-                            ui.add_space(2.0);
+                            ui.add_space(theme::SPACE_2);
                             widgets::wrap_label(
                                 ui,
-                                theme::heading(&widgets::soft_breaks(&name), 15.0, theme::TEXT),
+                                theme::heading(
+                                    &widgets::soft_breaks(&name),
+                                    theme::TEXT_15,
+                                    theme::TEXT,
+                                ),
                             );
                             // Статус-точка кружком пейтером, как на
                             // доске и в устройствах (#2551-ревью Common).
                             let (dot_rect, _) = ui
                                 .allocate_exact_size(egui::vec2(10.0, 13.0), egui::Sense::hover());
                             ui.painter().circle_filled(dot_rect.center(), 2.5, color);
-                            ui.label(RichText::new(label).monospace().size(11.0).color(color));
+                            ui.label(
+                                RichText::new(label)
+                                    .monospace()
+                                    .size(theme::TEXT_11)
+                                    .color(color),
+                            );
                         });
-                        ui.add_space(6.0);
+                        ui.add_space(theme::SPACE_6);
                         ui.horizontal_wrapped(|ui| {
                             // Чип client_id с копированием (S8), тонкая
                             // плашка эталона (#2551 S6).
                             egui::Frame::new()
                                 .fill(theme::SURFACE_HIGH)
                                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                                .corner_radius(egui::CornerRadius::same(3))
-                                .inner_margin(egui::Margin::symmetric(8, 1))
+                                .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                                .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_1))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             RichText::new(widgets::soft_breaks(&c.client_id))
                                                 .monospace()
-                                                .size(10.5)
+                                                .size(CLIENT_ID_SIZE)
                                                 .color(theme::TEXT_DIM),
                                         );
                                         if crate::icons::copy_icon_button(
@@ -361,7 +378,7 @@ impl App {
                                 ui.label(
                                     RichText::new(widgets::soft_breaks(&scopes))
                                         .monospace()
-                                        .size(12.0)
+                                        .size(theme::TEXT_12)
                                         .color(theme::SKY),
                                 );
                             }
@@ -372,7 +389,7 @@ impl App {
                             egui::vec2(85.0, 20.0),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.spacing_mut().item_spacing.x = theme::SPACE_4;
                                 // Отключённый клиент показывает запуск
                                 // (play в круге эталона, #2551 S6).
                                 let eff_paused = c.paused || !c.authorized;
@@ -396,14 +413,14 @@ impl App {
                                 }
                             },
                         );
-                        ui.add_space(10.0);
+                        ui.add_space(theme::SPACE_10);
                         if let Some(rel) =
                             crate::api::relative_ru(c.updated_ms as i64, crate::api::now_ms())
                         {
                             ui.label(
                                 RichText::new(rel)
                                     .monospace()
-                                    .size(12.0)
+                                    .size(theme::TEXT_12)
                                     .color(theme::TEXT_DIM),
                             );
                         }
@@ -446,7 +463,7 @@ impl App {
             |ui, _out| {
                 if let Some(err) = &self.connection_error {
                     ui.label(egui::RichText::new(err.clone()).color(crate::theme::ERROR));
-                    ui.add_space(12.0);
+                    ui.add_space(theme::SPACE_12);
                 }
                 text_field(
                     ui,
@@ -465,8 +482,8 @@ impl App {
                     egui::Frame::new()
                         .fill(crate::theme::SURFACE_LOW)
                         .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(3))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                        .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
@@ -566,13 +583,13 @@ impl App {
                         1.0,
                         crate::theme::alpha(crate::theme::AMBER, 190),
                     ))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::same(12))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset_all(theme::SPACE_12))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_top(|ui| {
                             crate::icons::warning_icon_colored(ui, 16.0, crate::theme::AMBER);
-                            ui.add_space(2.0);
+                            ui.add_space(theme::SPACE_2);
                             widgets::wrap_label(
                                 ui,
                                 egui::RichText::new(
@@ -582,11 +599,11 @@ impl App {
                             );
                         });
                     });
-                ui.add_space(12.0);
+                ui.add_space(theme::SPACE_12);
                 secret_field(ui, "CLIENT ID", &client_id, crate::theme::TEXT);
-                ui.add_space(8.0);
+                ui.add_space(theme::SPACE_8);
                 secret_field(ui, "CLIENT SECRET", &client_secret, crate::theme::MINT);
-                ui.add_space(12.0);
+                ui.add_space(theme::SPACE_12);
                 widgets::checkbox_row(
                     ui,
                     &mut self.connection_modal.secret_ack,
@@ -605,7 +622,7 @@ impl App {
                     )
                     .fill(crate::theme::alpha(crate::theme::MINT, alpha))
                     .stroke(egui::Stroke::NONE)
-                    .corner_radius(egui::CornerRadius::same(4))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                     .min_size(egui::vec2(0.0, 34.0));
                     if ui.add(btn).clicked() && acked {
                         done_clicked = true;
@@ -639,21 +656,21 @@ impl App {
             |ui, _out| {
                 if let Some(err) = &self.connection_error {
                     ui.label(egui::RichText::new(err.clone()).color(crate::theme::ERROR));
-                    ui.add_space(12.0);
+                    ui.add_space(theme::SPACE_12);
                 }
                 // Плашка клиента на всю ширину одной строкой (#2531 S8):
                 // имя слева, client_id справа моноширинно.
                 egui::Frame::new()
                     .fill(crate::theme::SURFACE_LOW)
                     .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset(theme::SPACE_12, theme::SPACE_10))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(theme::heading(
                                 &widgets::soft_breaks(&name),
-                                14.0,
+                                theme::TEXT_14,
                                 crate::theme::TEXT,
                             ));
                             ui.with_layout(
@@ -662,14 +679,14 @@ impl App {
                                     ui.label(
                                         egui::RichText::new(widgets::soft_breaks(&client_id))
                                             .monospace()
-                                            .size(12.0)
+                                            .size(theme::TEXT_12)
                                             .color(crate::theme::TEXT_DIM),
                                     );
                                 },
                             );
                         });
                     });
-                ui.add_space(10.0);
+                ui.add_space(theme::SPACE_10);
                 // Предупреждение эталона: scope голубой в тексте (S8).
                 let mut job = egui::text::LayoutJob::default();
                 let mut push = |text: &str, color: egui::Color32| {
@@ -680,7 +697,7 @@ impl App {
                         leading_space: 0.0,
                         byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
                         format: egui::TextFormat {
-                            font_id: egui::FontId::proportional(14.0),
+                            font_id: egui::FontId::proportional(theme::TEXT_14),
                             color,
                             ..Default::default()
                         },

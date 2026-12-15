@@ -13,24 +13,28 @@ impl App {
         egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset_all(theme::SPACE_16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(theme::heading("Ответы владельцу", 18.0, theme::TEXT));
+                    ui.label(theme::heading(
+                        "Ответы владельцу",
+                        theme::TEXT_18,
+                        theme::TEXT,
+                    ));
                     crate::widgets::count_chip(ui, &card.comments.len().to_string(), theme::TEXT);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(6.0);
+                        ui.add_space(theme::SPACE_6);
                         ui.label(
                             RichText::new("по времени")
                                 .monospace()
-                                .size(12.0)
+                                .size(theme::TEXT_12)
                                 .color(theme::TEXT_DIM),
                         );
                     });
                 });
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_6);
                 self.comments_tabs(ui, card);
                 ui.separator();
                 self.comments_list(ui, card);
@@ -48,7 +52,7 @@ impl App {
             self.comment_filter = tabs.first().cloned().unwrap_or_default();
         }
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.spacing_mut().item_spacing.x = theme::SPACE_16;
             for f in tabs {
                 let n = card
                     .comments
@@ -59,7 +63,7 @@ impl App {
                 // Вкладка макета: подпись и счётчик отдельным чипом;
                 // активная — залитый блок, неактивная — прозрачная.
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = theme::SPACE_6;
                     let text = RichText::new(tab_label(&f)).color(if active {
                         theme::TEXT
                     } else {
@@ -72,7 +76,7 @@ impl App {
                             egui::Color32::TRANSPARENT
                         })
                         .stroke(egui::Stroke::NONE)
-                        .corner_radius(egui::CornerRadius::same(4));
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER));
                     if ui.add(btn).clicked() {
                         self.comment_filter = f.clone();
                     }
@@ -94,7 +98,7 @@ impl App {
         }
         if shown == 0 {
             ui.label(RichText::new("Комментариев пока нет").color(theme::TEXT_DIM));
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_12);
         }
     }
 
@@ -136,7 +140,7 @@ impl App {
                     header: None,
                 },
             );
-            ui.add_space(8.0);
+            ui.add_space(theme::SPACE_8);
             // Ряд отправки эталона: скрепка+«Прикрепить файл или
             // картинку» слева, «Отправить» с самолётиком справа
             // mint. Узкая форма (#2551 S4): две строки вместо
@@ -147,7 +151,7 @@ impl App {
             if ui.available_width() < 460.0 {
                 ui.vertical(|ui| {
                     clip_clicked = Self::attach_clip_button(ui);
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SPACE_6);
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             send_clicked = crate::icons::send_primary_button(
@@ -230,7 +234,7 @@ impl App {
         )
         .fill(egui::Color32::TRANSPARENT)
         .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(4))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
         .min_size(egui::vec2(0.0, 34.0));
         let clip_resp = ui.add(clip_btn);
         crate::icons::clip_icon_at(
@@ -256,8 +260,8 @@ impl App {
         egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset_all(theme::SPACE_16))
             .show(ui, |ui| {
                 // Аватар слева, текст — колонкой у него (макет): тело
                 // комментария выровнено по имени актора, не под аватар.
@@ -268,8 +272,8 @@ impl App {
                     egui::Frame::new()
                         .fill(theme::alpha(tint, 24))
                         .stroke(egui::Stroke::new(1.0, theme::alpha(tint, 160)))
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .inner_margin(egui::Margin::same(8))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                        .inner_margin(theme::inset_all(theme::SPACE_8))
                         .show(ui, |ui| {
                             crate::icons::actor_icon(ui, &c.actor_kind, 22.0, tint);
                         });
@@ -278,7 +282,7 @@ impl App {
                             ui.label(
                                 RichText::new(actor_label(&c.actor_kind))
                                     .monospace()
-                                    .size(13.0)
+                                    .size(theme::TEXT_13)
                                     .color(theme::TEXT),
                             );
                             ui.with_layout(
@@ -287,7 +291,7 @@ impl App {
                                     ui.label(
                                         RichText::new(crate::widgets::fmt_dt(c.created_ms))
                                             .monospace()
-                                            .size(12.0)
+                                            .size(theme::TEXT_12)
                                             .color(theme::TEXT_DIM),
                                     );
                                 },
@@ -299,7 +303,7 @@ impl App {
                             .iter()
                             .filter(|a| a.comment_id == Some(c.id))
                         {
-                            ui.add_space(6.0);
+                            ui.add_space(theme::SPACE_6);
                             crate::attach::attachment_card(ui, att);
                         }
                         if crate::widgets::text_button(
@@ -314,7 +318,7 @@ impl App {
         if reply {
             self.reply_to = Some(c.id);
         }
-        ui.add_space(14.0);
+        ui.add_space(theme::SPACE_14);
     }
 }
 

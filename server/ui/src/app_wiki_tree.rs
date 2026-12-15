@@ -25,7 +25,7 @@ impl App {
             ui.label(
                 RichText::new("СТРУКТУРА")
                     .monospace()
-                    .size(12.0)
+                    .size(theme::TEXT_12)
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -130,9 +130,9 @@ impl App {
         };
         let frame = egui::Frame::new()
             .fill(fill)
-            .corner_radius(egui::CornerRadius::same(3))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
             // Высота активной плашки от края до края эталона (#2551 S7).
-            .inner_margin(egui::Margin::symmetric(6, 4))
+            .inner_margin(theme::inset(theme::SPACE_6, theme::SPACE_4))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -162,7 +162,7 @@ impl App {
             let r = frame.response.rect;
             ui.painter().rect_filled(
                 egui::Rect::from_min_size(r.min, egui::vec2(5.0, r.height())),
-                egui::CornerRadius::same(2),
+                egui::CornerRadius::same(theme::RADIUS_MARK),
                 theme::alpha(theme::MINT, 70),
             );
             ui.painter().rect_filled(
@@ -187,7 +187,7 @@ impl App {
                         widgets::wrap_label(
                             ui,
                             RichText::new(att.name.clone())
-                                .size(12.0)
+                                .size(theme::TEXT_12)
                                 .color(theme::TEXT_DIM),
                         );
                     });

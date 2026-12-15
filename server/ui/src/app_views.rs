@@ -8,6 +8,10 @@ use crate::theme;
 use crate::widgets;
 use egui::RichText;
 
+/// Кегль моно-расписания в карточке крона — дробный, по строке эталона
+/// (#2531 S3); вне шкалы кеглей.
+const CRON_SCHEDULE_SIZE: f32 = 11.5;
+
 enum RowAction {
     None,
     Edit,
@@ -36,8 +40,8 @@ fn panel_frame(fill: egui::Color32, stroke: egui::Stroke) -> egui::Frame {
     egui::Frame::new()
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::same(16))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        .inner_margin(theme::inset_all(theme::SPACE_16))
 }
 impl App {
     pub(crate) fn goals_view(&mut self, ui: &mut egui::Ui) {
@@ -142,13 +146,13 @@ impl App {
                         &format!("Удалить цель: {}", g.title),
                     );
                 });
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_6);
                 widgets::wrap_label(
                     ui,
-                    theme::heading(&widgets::soft_breaks(&g.title), 17.0, theme::TEXT),
+                    theme::heading(&widgets::soft_breaks(&g.title), theme::TEXT_17, theme::TEXT),
                 );
                 if !g.body.is_empty() {
-                    ui.add_space(4.0);
+                    ui.add_space(theme::SPACE_4);
                     widgets::wrap_label(
                         ui,
                         RichText::new(widgets::soft_breaks(&g.body)).color(theme::TEXT_DIM),
@@ -189,7 +193,7 @@ impl App {
                                     ui,
                                     theme::heading(
                                         &widgets::soft_breaks(&c.title),
-                                        15.0,
+                                        theme::TEXT_15,
                                         theme::TEXT,
                                     ),
                                 );
@@ -209,7 +213,7 @@ impl App {
                         });
                         ui.end_row();
                     });
-                ui.add_space(8.0);
+                ui.add_space(theme::SPACE_8);
                 // Вторая строка эталона (#2551-ревью High): бейдж cron,
                 // подпись, статус и Прошлый/Следующий одним рядом
                 // (на узкой ширине ряд переносится, структура та же).
@@ -217,20 +221,20 @@ impl App {
                     egui::Frame::new()
                         .fill(theme::SURFACE_HIGHEST)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(3))
-                        .inner_margin(egui::Margin::symmetric(8, 1))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                        .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_1))
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(&c.schedule)
                                     .monospace()
-                                    .size(11.5)
+                                    .size(CRON_SCHEDULE_SIZE)
                                     .color(theme::MINT),
                             );
                         });
                     if !c.schedule_ru.is_empty() {
                         ui.label(
                             RichText::new(format!("({})", c.schedule_ru))
-                                .size(12.0)
+                                .size(theme::TEXT_12)
                                 .color(theme::TEXT_DIM),
                         );
                     }
@@ -239,14 +243,14 @@ impl App {
                     } else {
                         ui.label(RichText::new("неактивно").color(theme::TEXT_DIM));
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SPACE_6);
                     ui.label(RichText::new("Прошлый:").color(theme::TEXT_DIM));
                     ui.label(
                         RichText::new(widgets::fmt_dt_short(c.last_fire_ms))
                             .monospace()
                             .color(theme::TEXT),
                     );
-                    ui.add_space(10.0);
+                    ui.add_space(theme::SPACE_10);
                     ui.label(RichText::new("Следующий:").color(theme::TEXT_DIM));
                     ui.label(
                         RichText::new(widgets::fmt_dt_short(c.next_fire_ms))

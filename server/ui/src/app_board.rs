@@ -5,6 +5,11 @@ use crate::api::TaskRow;
 use crate::theme;
 use egui::{RichText, ScrollArea};
 
+/// Плотный ритм мета-блока карточки эталона (#2551-ревью High) — вне
+/// лестницы отступов: воздух под пилюлью типа и поля строки этапа.
+const CARD_TAG_GAP: f32 = 5.0;
+const CARD_STAGE_PAD: f32 = 3.0;
+
 /// Человеческая подпись статуса (#2373): сырые имена канона — машине.
 pub(crate) fn status_label(s: &str) -> &str {
     match s {
@@ -189,7 +194,7 @@ impl App {
         let resp = egui::Frame::new()
             .fill(fill)
             .stroke(egui::Stroke::new(1.0, stroke_c))
-            .inner_margin(egui::Margin::same(10))
+            .inner_margin(theme::inset_all(theme::SPACE_10))
             .show(ui, |ui| {
                 // Frame по умолчанию top_down_justified: Label наследует
                 // justify=true и растягивает строки на всю ширину (#2368).
@@ -245,7 +250,7 @@ impl App {
                                 },
                             );
                         });
-                        ui.add_space(5.0);
+                        ui.add_space(CARD_TAG_GAP);
                         // wrap_label + soft_breaks (#2397-overflow): длинные токены
                         // заголовка рвутся внутри карточки, не за её край.
                         crate::widgets::wrap_label(
@@ -280,11 +285,11 @@ impl App {
                     };
                     let (clabel, _) = theme::complexity_pill(cx_raw);
                     if let Some(stage) = stage {
-                        ui.add_space(3.0);
-                        ui.label(RichText::new(stage).size(11.0).color(theme::SKY));
-                        ui.add_space(3.0);
+                        ui.add_space(CARD_STAGE_PAD);
+                        ui.label(RichText::new(stage).size(theme::TEXT_11).color(theme::SKY));
+                        ui.add_space(CARD_STAGE_PAD);
                     } else {
-                        ui.add_space(5.0);
+                        ui.add_space(CARD_TAG_GAP);
                     }
                     // Мета-строки аллокациями точной высоты эталона
                     // (#2551-ревью High): шаг 15px без интервалов стека.
@@ -296,12 +301,18 @@ impl App {
                             egui::vec2(max_w, 15.0),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
-                                ui.label(RichText::new(label).size(11.0).color(theme::TEXT_DIM));
+                                ui.label(
+                                    RichText::new(label)
+                                        .size(theme::TEXT_11)
+                                        .color(theme::TEXT_DIM),
+                                );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         ui.label(
-                                            RichText::new(value).size(11.0).color(theme::TEXT),
+                                            RichText::new(value)
+                                                .size(theme::TEXT_11)
+                                                .color(theme::TEXT),
                                         );
                                         if let Some(c) = dot {
                                             let (dot_rect, _) = ui.allocate_exact_size(
@@ -328,7 +339,7 @@ impl App {
         if hover_t > 0.01 {
             ui.painter().rect(
                 resp.rect,
-                egui::CornerRadius::same(4),
+                egui::CornerRadius::same(theme::RADIUS_CONTAINER),
                 egui::Color32::from_rgba_unmultiplied(30, 35, 39, (28.0 * hover_t) as u8),
                 egui::Stroke::NONE,
                 egui::StrokeKind::Inside,
@@ -395,7 +406,7 @@ impl App {
                                 f.layout_no_wrap(
                                     name.to_string(),
                                     egui::FontId::new(
-                                        14.0,
+                                        theme::TEXT_14,
                                         egui::FontFamily::Name(theme::HEADING_FAMILY.into()),
                                     ),
                                     egui::Color32::WHITE,
@@ -422,12 +433,12 @@ impl App {
                             let btn = egui::Button::new(
                                 RichText::new(label)
                                     .monospace()
-                                    .size(11.0)
+                                    .size(theme::TEXT_11)
                                     .color(theme::TEXT_DIM),
                             )
                             .fill(theme::SURFACE_HIGH)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(3));
+                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
                             if col.add(btn).accessible_name(accessible).clicked() {
                                 toggled = true;
                             }
@@ -456,10 +467,10 @@ impl App {
         let mut clicked: Option<i64> = None;
         let mut toggled = false;
         egui::Frame::new()
-            .inner_margin(egui::Margin::same(10))
+            .inner_margin(theme::inset_all(theme::SPACE_10))
             .show(ui, |ui| {
                 toggled = Self::column_header(ui, &cfg, rows.len());
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_6);
                 // Нижняя линия шапки во всю ширину колонки.
                 let (line_rect, _) = ui.allocate_exact_size(
                     egui::vec2((card_col_w - 20.0).max(60.0), 1.0),
@@ -479,7 +490,7 @@ impl App {
                         },
                     ),
                 );
-                ui.add_space(8.0);
+                ui.add_space(theme::SPACE_8);
                 clicked = Self::column_cards(ui, &cfg, rows);
             });
         (clicked, toggled)
@@ -511,7 +522,7 @@ impl App {
                     if rows.is_empty() && fill_height {
                         // Пустая высокая колонка (#2443): приглушённая метка
                         // вверху, чтобы туннель не читался как сломанный рендер.
-                        ui.add_space(10.0);
+                        ui.add_space(theme::SPACE_10);
                         ui.label(
                             RichText::new("пусто")
                                 .small()
@@ -522,13 +533,13 @@ impl App {
                         // Пустая колонка мобильного стека — компактный отступ
                         // вместо лейбла по центру (C3 #2421: эталон пустые
                         // колонки оставляет чистыми).
-                        ui.add_space(16.0);
+                        ui.add_space(theme::SPACE_16);
                     }
                     for t in rows {
                         if Self::board_card(ui, t, in_detail, col_w) {
                             clicked = Some(t.number);
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(theme::SPACE_8);
                     }
                 });
         });
@@ -607,7 +618,7 @@ impl App {
                                 clicked = Some(n);
                             }
                             toggle_detail |= t;
-                            ui.add_space(8.0);
+                            ui.add_space(theme::SPACE_8);
                         }
                     });
                 });
@@ -643,7 +654,7 @@ impl App {
             },
             rows,
         );
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
         (c, t)
     }
 

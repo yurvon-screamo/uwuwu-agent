@@ -103,7 +103,7 @@ impl App {
                     // Автомерж — чекбокс в прямоугольном контейнере
                     // эталона (#2531 S1/S6): рамка на всю ширину
                     // колонки, мятная заливка при выборе.
-                    cols[1].add_space(18.0);
+                    cols[1].add_space(theme::SPACE_18);
                     widgets::checkbox_row(
                         &mut cols[1],
                         &mut self.new_task.automerge,
@@ -113,9 +113,9 @@ impl App {
                 });
                 // Режим постановки — взаимоисключающие радио-карточки (S6 #2508).
                 widgets::field_label(ui, "Режим постановки");
-                ui.add_space(4.0);
+                ui.add_space(theme::SPACE_4);
                 mode_cards(ui, &mut self.new_task.mode);
-                ui.add_space(12.0);
+                ui.add_space(theme::SPACE_12);
                 // Порядок эталона (#2531 S6): ПОСТАНОВКА (моноширинно),
                 // под ней «ВЛОЖЕНИЯ К ПОСТАНОВКЕ» со скрепкой-пикером
                 // справа и чипами вложений — заголовок внутри виджета.
@@ -304,7 +304,7 @@ impl App {
                 field(ui, "Крон", |ui, lab| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.cron_modal.schedule)
-                            .font(egui::FontId::monospace(13.0))
+                            .font(egui::FontId::monospace(theme::TEXT_13))
                             .hint_text(
                                 egui::RichText::new("cron-expr, интервал 30m, daily 09:00")
                                     .color(crate::theme::TEXT_DIM),
@@ -600,7 +600,7 @@ impl App {
                 };
                 p.rect(
                     rect,
-                    egui::CornerRadius::same(3),
+                    egui::CornerRadius::same(theme::RADIUS_TAG),
                     bg,
                     egui::Stroke::new(1.0, crate::theme::BORDER),
                     egui::StrokeKind::Inside,
@@ -609,7 +609,7 @@ impl App {
                     egui::pos2(rect.left() + 12.0, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     selected,
-                    egui::FontId::proportional(14.0),
+                    egui::FontId::proportional(theme::TEXT_14),
                     crate::theme::TEXT,
                 );
                 let stroke = egui::Stroke::new(1.3, crate::theme::TEXT_DIM);
@@ -643,8 +643,8 @@ impl App {
                         egui::Frame::new()
                             .fill(crate::theme::SURFACE_HIGH)
                             .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(4))
-                            .inner_margin(egui::Margin::same(6))
+                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                            .inner_margin(theme::inset_all(theme::SPACE_6))
                             .show(ui, |ui| {
                                 ui.set_width(resp.rect.width() - 12.0);
                                 ui.vertical(|ui| {
@@ -688,8 +688,8 @@ impl App {
             egui::Frame::new()
                 .fill(crate::theme::SURFACE_LOW)
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
-                .inner_margin(egui::Margin::same(10))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                .inner_margin(theme::inset_all(theme::SPACE_10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
@@ -702,7 +702,7 @@ impl App {
                         egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
                     );
                 });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_12);
         }
     }
 
@@ -802,8 +802,8 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
         let frame = egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, stroke_c))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::symmetric(10, 10))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_10))
             .show(ui, |ui| {
                 // Ширина фрейма — ширина ячейки грида (Low 2 ревью):
                 // без set_width фрейм сжимался по контенту и трети
@@ -835,13 +835,15 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                         ui.painter()
                             .circle_filled(dot_rect.center(), 2.6, theme::MINT);
                     }
-                    ui.add_space(2.0);
+                    ui.add_space(theme::SPACE_2);
                     // Подпись в одну строку эталона («Прямая (сразу в
                     // работу)» не переносится, #2551 S4): truncate
                     // вместо wrap; клик берёт весь фрейм ниже.
                     ui.add(
-                        egui::Label::new(RichText::new(title).size(12.0).color(theme::TEXT))
-                            .truncate(),
+                        egui::Label::new(
+                            RichText::new(title).size(theme::TEXT_12).color(theme::TEXT),
+                        )
+                        .truncate(),
                     );
                 });
             });
@@ -857,7 +859,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
     if narrow {
         for (value, title, subtitle, accessible) in &cards {
             render(ui, value, title, subtitle, accessible, 0.0);
-            ui.add_space(6.0);
+            ui.add_space(theme::SPACE_6);
         }
     } else {
         // Ряд с зазорами эталона (#2531 Low 2): ui.columns(3) без
@@ -878,7 +880,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                 ui.ctx().fonts_mut(|f| {
                     f.layout_no_wrap(
                         t.to_string(),
-                        egui::FontId::proportional(12.0),
+                        egui::FontId::proportional(theme::TEXT_12),
                         egui::Color32::WHITE,
                     )
                     .size()
@@ -894,7 +896,7 @@ fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| render(ui, value, title, subtitle, accessible, row_h),
                 );
-                ui.add_space(8.0);
+                ui.add_space(theme::SPACE_8);
             }
         });
     }

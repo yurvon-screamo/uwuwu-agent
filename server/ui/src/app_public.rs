@@ -111,8 +111,8 @@ impl App {
                 egui::Frame::new()
                     .fill(theme::FIELD_BG)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(3))
-                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                    .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_3))
                     .show(ui, |ui| {
                         // Высота плашки — по её строке, а не по interact_size
                         // темы (34): иначе рамка с меткой раздувает ряд шапки
@@ -124,18 +124,18 @@ impl App {
                             // шрифта рисовался залитым и раздувал строку
                             // шапки до 42pt.
                             crate::icons::diamond_icon(ui, 13.0, theme::MINT);
-                            ui.add_space(4.0);
+                            ui.add_space(theme::SPACE_4);
                             ui.label(
                                 RichText::new("UWUWU")
                                     .monospace()
-                                    .size(13.0)
+                                    .size(theme::TEXT_13)
                                     .strong()
                                     .color(theme::MINT),
                             );
                         });
                     });
                 if wide {
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_8);
                     // Голубая подпись «Документация» эталона.
                     ui.label(RichText::new("Документация").color(theme::SKY));
                 }
@@ -144,7 +144,7 @@ impl App {
                         self.screen = Screen::Login;
                     }
                     if wide {
-                        ui.add_space(8.0);
+                        ui.add_space(theme::SPACE_8);
                         self.public_search(ui, 224.0);
                     }
                 });
@@ -159,15 +159,15 @@ impl App {
         egui::Frame::new()
             .fill(theme::FIELD_BG)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(3))
-            .inner_margin(egui::Margin::symmetric(8, 5))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+            .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_5))
             .show(ui, |ui| {
                 // Текст по центру рамки (#2551-ревью Low): высота
                 // инпута не выше строки лупы, ряд центрирует обоих.
                 ui.style_mut().spacing.interact_size.y = 20.0;
                 ui.horizontal(|ui| {
                     crate::icons::search_icon(ui, 15.0, theme::TEXT_DIM);
-                    ui.add_space(2.0);
+                    ui.add_space(theme::SPACE_2);
                     let edit = egui::TextEdit::singleline(&mut self.public.query)
                         .frame(egui::Frame::NONE)
                         .hint_text(

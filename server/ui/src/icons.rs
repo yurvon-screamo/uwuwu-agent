@@ -189,7 +189,7 @@ fn copy_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(rect.left() + x, rect.top() + y);
     p.rect_stroke(
         egui::Rect::from_min_max(at(5.0, 5.0), at(14.0, 14.0)),
-        CornerRadius::same(1),
+        CornerRadius::same(theme::RADIUS_HAIR),
         stroke,
         egui::StrokeKind::Inside,
     );
@@ -204,7 +204,7 @@ fn copy_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
 /// surface-container-high эталона. Компактная форма — только иконка
 /// (мобильная первая строка).
 pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
-    let font = egui::FontId::proportional(12.0);
+    let font = egui::FontId::proportional(theme::TEXT_12);
     // Ширина подписи замеряется шрифтом (паттерн reveal_toggle_button):
     // прежняя константа 44 под кегль 14 давала чужой запас под 12.
     let text_w = if compact {
@@ -224,7 +224,11 @@ pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
     resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(4), theme::SURFACE_HIGH);
+        p.rect_filled(
+            rect,
+            CornerRadius::same(theme::RADIUS_CONTAINER),
+            theme::SURFACE_HIGH,
+        );
     }
     let color = if resp.hovered() {
         theme::TEXT
@@ -314,7 +318,11 @@ pub fn login_primary_button(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
     let resp = resp.accessible_name(name);
     resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(4), theme::MINT);
+    p.rect_filled(
+        rect,
+        CornerRadius::same(theme::RADIUS_CONTAINER),
+        theme::MINT,
+    );
     logout_glyph(
         p,
         egui::Rect::from_min_size(
@@ -333,7 +341,7 @@ pub fn login_primary_button(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
     if resp.hovered() {
         p.rect_stroke(
             rect.expand(2.5),
-            CornerRadius::same(6),
+            CornerRadius::same(theme::RADIUS_CONTAINER + 2),
             Stroke::new(4.0, theme::alpha(theme::MINT, 108)),
             egui::StrokeKind::Inside,
         );
@@ -469,7 +477,7 @@ pub fn monitor_icon(ui: &mut egui::Ui, size: f32) {
     let p = ui.painter();
     p.rect_stroke(
         egui::Rect::from_min_max(at(3.0, 4.0), at(21.0, 16.0)),
-        egui::CornerRadius::same(1),
+        egui::CornerRadius::same(theme::RADIUS_HAIR),
         stroke,
         egui::StrokeKind::Inside,
     );
@@ -498,7 +506,7 @@ pub fn device_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     for top in [4.0, 13.0] {
         p.rect_stroke(
             egui::Rect::from_min_max(at(3.0, top), at(21.0, top + 6.0)),
-            egui::CornerRadius::same(1),
+            egui::CornerRadius::same(theme::RADIUS_HAIR),
             stroke,
             egui::StrokeKind::Inside,
         );
@@ -626,7 +634,7 @@ pub fn actor_icon(ui: &mut egui::Ui, kind: &str, size: f32, tint: Color32) {
         _ => {
             p.rect_stroke(
                 egui::Rect::from_min_max(at(4.0, 6.0), at(20.0, 20.0)),
-                CornerRadius::same(3),
+                CornerRadius::same(theme::RADIUS_TAG),
                 stroke,
                 egui::StrokeKind::Inside,
             );
@@ -696,7 +704,7 @@ pub fn image_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
     let p = ui.painter();
     p.rect_stroke(
         egui::Rect::from_min_max(at(3.0, 4.0), at(21.0, 20.0)),
-        CornerRadius::same(2),
+        CornerRadius::same(theme::RADIUS_MARK),
         stroke,
         egui::StrokeKind::Inside,
     );
@@ -797,7 +805,7 @@ pub fn send_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: b
     let p = ui.painter();
     p.rect(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(theme::RADIUS_CONTAINER),
         fill,
         Stroke::new(1.0, border_c),
         egui::StrokeKind::Inside,
@@ -825,7 +833,7 @@ pub fn send_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: b
         // та же мятная обводка, что у primary-кнопок.
         p.rect_stroke(
             rect.expand(2.5),
-            CornerRadius::same(6),
+            CornerRadius::same(theme::RADIUS_CONTAINER + 2),
             Stroke::new(4.0, theme::alpha(theme::MINT, 108)),
             egui::StrokeKind::Inside,
         );
@@ -867,7 +875,7 @@ pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let p = ui.painter();
     p.rect(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(theme::RADIUS_CONTAINER),
         fill,
         Stroke::new(1.0, border_c),
         egui::StrokeKind::Inside,
@@ -911,7 +919,7 @@ pub fn danger_outline_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     let p = ui.painter();
     p.rect(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(theme::RADIUS_CONTAINER),
         fill,
         Stroke::new(1.0, border_c),
         egui::StrokeKind::Inside,

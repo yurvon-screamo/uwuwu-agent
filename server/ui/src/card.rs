@@ -165,7 +165,7 @@ impl App {
                 .fill(theme::alpha(theme::ERROR, 64))
                 .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 190)))
                 .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
-                .inner_margin(egui::Margin::symmetric(8, 2))
+                .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_2))
                 .show(ui, |ui| {
                     ui.label(RichText::new(status_label(&card.status)).color(accent))
                 })
@@ -300,7 +300,7 @@ impl App {
         ui.label(
             RichText::new("ПАРАМЕТРЫ")
                 .monospace()
-                .size(12.0)
+                .size(theme::TEXT_12)
                 .color(theme::TEXT_DIM),
         );
     }
@@ -412,8 +412,8 @@ impl App {
         let resp = egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset_all(theme::SPACE_16))
             .show(ui, |ui| {
                 // Правая панель тянется по высоте левой колонки
                 // (items-stretch эталона, #2531 S4): min_height минус
@@ -421,10 +421,10 @@ impl App {
                 ui.set_min_height((stretch_h - 32.0).max(0.0));
                 // Шаг строк макета ~26px (D1 #2425): вертикальный
                 // интервал дефолтного стека egui съедал ~17px на строку.
-                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.spacing_mut().item_spacing.y = theme::SPACE_1;
                 Self::params_header(ui, card.number);
                 ui.separator();
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_6);
                 Self::param_row(ui, "Статус", |ui, lab| {
                     self.params_status(ui, card, lab)
                 });
@@ -510,8 +510,8 @@ impl App {
         let resp = egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset_all(theme::SPACE_16))
             .show(ui, |ui| {
                 if !title.is_empty() {
                     // Заголовок секции эталона (#2531 S4): капс без
@@ -530,7 +530,7 @@ impl App {
                         ui.label(
                             RichText::new(title.to_uppercase())
                                 .monospace()
-                                .size(12.0)
+                                .size(theme::TEXT_12)
                                 .color(color),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -538,12 +538,12 @@ impl App {
                             // иконка рисуется поверх кнопки слева от текста.
                             let btn = egui::Button::new(
                                 RichText::new("   Вложение")
-                                    .size(12.0)
+                                    .size(theme::TEXT_12)
                                     .color(theme::TEXT_DIM),
                             )
                             .fill(egui::Color32::TRANSPARENT)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(3));
+                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
                             let btn_resp = ui.add(btn).accessible_name("Вложение");
                             crate::icons::clip_icon_at(
                                 ui.painter(),
@@ -578,7 +578,7 @@ impl App {
                         .filter(|a| !other_md.contains(&format!("/attachments/{}", a.id)))
                         .collect();
                 if !linked.is_empty() {
-                    ui.add_space(10.0);
+                    ui.add_space(theme::SPACE_10);
                     ui.separator();
                     for att in linked {
                         crate::attach::attachment_card(ui, att);
@@ -586,7 +586,7 @@ impl App {
                 }
             });
         let rect = resp.response.rect;
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
         rect
     }
 
@@ -638,10 +638,10 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.header_delete(ui, card);
                     if Self::show_close(card) {
-                        ui.add_space(6.0);
+                        ui.add_space(theme::SPACE_6);
                         self.close_button(ui, card);
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SPACE_6);
                     // Переходы — LTR-группой: первичная первой слева
                     // (в чистом RTL ряд переходов шёл наоборот, S4).
                     ui.horizontal(|ui| {
@@ -659,7 +659,7 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.header_delete(ui, card);
                         if Self::show_close(card) {
-                            ui.add_space(6.0);
+                            ui.add_space(theme::SPACE_6);
                             self.close_button(ui, card);
                         }
                     });
@@ -717,7 +717,7 @@ impl App {
                         },
                     );
                     let left_h = left_resp.response.rect.height();
-                    ui.add_space(16.0);
+                    ui.add_space(theme::SPACE_16);
                     ui.allocate_ui_with_layout(
                         egui::vec2(total * 0.35 - 8.0, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
@@ -728,12 +728,12 @@ impl App {
                 });
             } else {
                 self.card_comments(ui, &card);
-                ui.add_space(12.0);
+                ui.add_space(theme::SPACE_12);
                 self.card_params(ui, &card, 0.0);
             }
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_12);
             self.section_panel(ui, &card, "Итог", &result_md);
-            ui.add_space(4.0);
+            ui.add_space(theme::SPACE_4);
             self.section_panel(ui, &card, "Постановка", &card.statement.clone());
             self.attachments_strip(ui, &card);
         });

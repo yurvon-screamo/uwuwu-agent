@@ -21,7 +21,7 @@ impl App {
                 }
                 PublicLoad::Failed(e) => {
                     ui.label(RichText::new(e).color(theme::ERROR));
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_8);
                     if widgets::ghost_button(ui, "Повторить") {
                         self.ensure_public_loaded(true);
                     }
@@ -67,8 +67,8 @@ impl App {
         egui::Frame::new()
             .fill(theme::SURFACE_LOW)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset_all(theme::SPACE_16))
             .show(ui, add);
     }
 
@@ -85,7 +85,7 @@ impl App {
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| Self::public_card(ui, |ui| self.public_list_pane(ui)),
                 );
-                ui.add_space(16.0);
+                ui.add_space(theme::SPACE_16);
                 ui.allocate_ui_with_layout(
                     egui::vec2((w - 296.0).max(160.0), body_h),
                     egui::Layout::top_down(egui::Align::Min),
@@ -103,7 +103,7 @@ impl App {
             egui::Layout::top_down(egui::Align::Min),
             |ui| Self::public_card(ui, |ui| self.public_list_pane(ui)),
         );
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
         let main_h = (avail_h - list_h - 12.0).max(120.0);
         ui.allocate_ui_with_layout(
             egui::vec2(w, main_h),
@@ -119,7 +119,7 @@ impl App {
             ui.label(
                 RichText::new("РАЗДЕЛЫ")
                     .monospace()
-                    .size(12.0)
+                    .size(theme::TEXT_12)
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -130,7 +130,7 @@ impl App {
                         "статьи",
                         "статей",
                     ))
-                    .size(12.0)
+                    .size(theme::TEXT_12)
                     .color(theme::TEXT_DIM),
                 );
             });
@@ -152,15 +152,15 @@ impl App {
                     shown += 1;
                     if last_group.as_deref() != Some(entry.group.as_str()) {
                         last_group = Some(entry.group.clone());
-                        ui.add_space(10.0);
+                        ui.add_space(theme::SPACE_10);
                         // Группа эталона: серый КАПС с трекингом.
                         ui.label(
                             RichText::new(entry.group.to_uppercase())
                                 .monospace()
-                                .size(11.0)
+                                .size(theme::TEXT_11)
                                 .color(theme::TEXT_DIM),
                         );
-                        ui.add_space(2.0);
+                        ui.add_space(theme::SPACE_2);
                     }
                     let is_active = active.as_deref() == Some(entry.slug.as_str());
                     // Активный пункт эталона (#2551 S7): тёмная плашка
@@ -172,8 +172,8 @@ impl App {
                         } else {
                             egui::Color32::TRANSPARENT
                         })
-                        .corner_radius(egui::CornerRadius::same(3))
-                        .inner_margin(egui::Margin::symmetric(8, 5))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                        .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_5))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
@@ -196,7 +196,7 @@ impl App {
                         let r = frame.response.rect;
                         ui.painter().rect_filled(
                             egui::Rect::from_min_size(r.min, egui::vec2(2.0, r.height())),
-                            egui::CornerRadius::same(1),
+                            egui::CornerRadius::same(theme::RADIUS_HAIR),
                             theme::MINT,
                         );
                     }
@@ -205,7 +205,7 @@ impl App {
                     }
                 }
                 if shown == 0 {
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_8);
                     let text = if query.is_empty() {
                         "Статей пока нет"
                     } else {
@@ -232,7 +232,7 @@ impl App {
                 }
                 if let Some(err) = self.public.doc_error.clone() {
                     ui.label(RichText::new(err).color(theme::ERROR));
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_8);
                     if widgets::ghost_button(ui, "Повторить") {
                         if let Some(slug) = self.public.active.clone() {
                             self.open_public_doc(slug);
@@ -258,29 +258,29 @@ impl App {
                     if !group.is_empty() {
                         ui.label(
                             RichText::new(&group)
-                                .size(12.0)
+                                .size(theme::TEXT_12)
                                 .monospace()
                                 .color(theme::SKY),
                         );
                         ui.label(
                             RichText::new("/")
-                                .size(12.0)
+                                .size(theme::TEXT_12)
                                 .monospace()
                                 .color(theme::TEXT_DIM),
                         );
                     }
                     ui.label(
                         RichText::new(&doc.slug)
-                            .size(12.0)
+                            .size(theme::TEXT_12)
                             .monospace()
                             .color(theme::TEXT_DIM),
                     );
                 });
-                ui.add_space(8.0);
-                ui.label(theme::heading(&doc.title, 22.0, theme::TEXT));
-                ui.add_space(8.0);
+                ui.add_space(theme::SPACE_8);
+                ui.label(theme::heading(&doc.title, theme::TEXT_22, theme::TEXT));
+                ui.add_space(theme::SPACE_8);
                 ui.separator();
-                ui.add_space(12.0);
+                ui.add_space(theme::SPACE_12);
                 widgets::markdown(ui, &mut self.commonmark, &doc.body);
             });
     }

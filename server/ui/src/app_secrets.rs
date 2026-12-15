@@ -55,8 +55,8 @@ impl App {
                     egui::Frame::new()
                         .fill(theme::SURFACE_LOW)
                         .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .inner_margin(egui::Margin::symmetric(16, 18))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                        .inner_margin(theme::inset(theme::SPACE_16, theme::SPACE_18))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.vertical_centered(|ui| {
