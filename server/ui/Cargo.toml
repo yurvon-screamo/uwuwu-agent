@@ -8,6 +8,12 @@ edition = "2021"
 # Десктопный бинарь вырезан (#2363): интерфейс живёт только в браузере.
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# Тестовые сиды и мок-ручки (конвенция test-support крейта usecase):
+# в прод-сборку не попадает — включена только дев-зависимостью на себя.
+test-support = []
+
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = [
     "default_fonts",
@@ -54,6 +60,10 @@ js-sys = "0.3"
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", features = ["eframe", "snapshot", "wgpu"] }
+# Тестовые швы (сиды app_seeds, фиксированное «сейчас») живут под фичей
+# test-support: интеграционные тесты видят тот же крейт с ней, а в
+# wasm-бандл (сборка без dev-таргетов) она не включается.
+uwuwu-ui = { path = ".", features = ["test-support"] }
 # Документационный Gherkin-контур (#2389, образец foilcap): русские
 # сценарии ведут захват PNG и поведенческие пины веб-UI.
 cucumber = "0.23"

@@ -4301,6 +4301,7 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "uwuwu-domain",
+ "uwuwu-ui",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

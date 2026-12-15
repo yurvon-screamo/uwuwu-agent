@@ -301,7 +301,9 @@ pub struct App {
     pub(crate) devices: Vec<DeviceRow>,
     pub(crate) devices_load: DevicesLoad,
     pub(crate) devices_in_flight: bool,
-    /// Детерминированное «сейчас» сидов (#2415): None в проде.
+    /// Детерминированное «сейчас» сидов (#2415): только тестовый контур
+    /// (фича `test-support`), в прод-сборке поля нет.
+    #[cfg(feature = "test-support")]
     pub(crate) devices_now_ms: Option<i64>,
     pub(crate) device_modal: DeviceModal,
     pub(crate) device_disconnect: DeviceDisconnect,
@@ -400,6 +402,7 @@ impl App {
             devices: Vec::new(),
             devices_load: DevicesLoad::Loading,
             devices_in_flight: false,
+            #[cfg(feature = "test-support")]
             devices_now_ms: None,
             device_modal: DeviceModal {
                 open: false,
@@ -674,8 +677,15 @@ impl App {
     /// сид-оверрайд у снапшотов, иначе системное время.
     pub(crate) fn devices_now(&self) -> i64 {
         // #2502/#2520: единый механизм времени UI — api::now_ms()
-        // (JS Date на wasm, SystemTime нативно); сид-оверрайд сильнее.
-        self.devices_now_ms.unwrap_or_else(crate::api::now_ms)
+        // (JS Date на wasm, SystemTime нативно); в тестовом контуре
+        // сид-оверрайд сильнее.
+        #[cfg(feature = "test-support")]
+        {
+            if let Some(seeded) = self.devices_now_ms {
+                return seeded;
+            }
+        }
+        crate::api::now_ms()
     }
     pub(crate) fn refresh_connections(&self) {
         self.api.spawn_connections(self.tx());

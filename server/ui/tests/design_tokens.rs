@@ -7,31 +7,9 @@
 //! сканируются; аргумент читается до парной скобки, а не по строке —
 //! перенос rustfmt пин не ломает.
 
-use std::path::{Path, PathBuf};
-
-fn src_dir() -> PathBuf {
-    // Переопределение — только для доказательства «красный до правки»
-    // на дереве другой ветки; в CI всегда src этого пакета.
-    match std::env::var_os("UWUWU_TOKENS_SRC") {
-        Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"),
-    }
-}
-
-fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .expect("src читается")
-        .map(|e| e.expect("запись src").path())
-        .collect();
-    entries.sort();
-    for p in entries {
-        if p.is_dir() {
-            rs_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
-            out.push(p);
-        }
-    }
-}
+#[path = "common/source.rs"]
+mod source;
+use source::{rs_files, src_dir};
 
 /// Исходник без комментариев и содержимого строковых и символьных
 /// литералов: та же длина и те же переводы строк — номера строк
@@ -129,7 +107,7 @@ fn line_of(code: &[char], at: usize) -> usize {
     code[..at].iter().filter(|c| **c == '\n').count() + 1
 }
 
-fn offenders(path: &Path, needles: &[(&str, usize)]) -> Vec<String> {
+fn offenders(path: &std::path::Path, needles: &[(&str, usize)]) -> Vec<String> {
     let code = code_only(&std::fs::read_to_string(path).expect("исходник читается"));
     let text: String = code.iter().collect();
     let mut found = Vec::new();
@@ -171,8 +149,7 @@ const TYPE: &[(&str, usize)] = &[
 ];
 
 fn raw_spacing_sites() -> Vec<String> {
-    let mut files = Vec::new();
-    rs_files(&src_dir(), &mut files);
+    let files = rs_files(&src_dir());
     let mut found: Vec<String> = files.iter().flat_map(|p| offenders(p, SPACING)).collect();
     // Зазор стека: `item_spacing.x = <число>;` — определений в theme нет.
     for p in &files {
@@ -206,8 +183,7 @@ fn spacing_and_radius_come_from_the_scale() {
 
 #[test]
 fn type_sizes_come_from_the_scale() {
-    let mut files = Vec::new();
-    rs_files(&src_dir(), &mut files);
+    let files = rs_files(&src_dir());
     let mut found: Vec<String> = files.iter().flat_map(|p| offenders(p, TYPE)).collect();
     found.sort();
     assert!(
