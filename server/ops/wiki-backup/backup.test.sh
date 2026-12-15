@@ -45,8 +45,11 @@ if [ -n "$cmd" ]; then
   exit 0
 fi
 input=$(cat)
+# Живой psql :'e' экранирует кавычку удвоением — стаб повторяет буквально,
+# иначе ручная интерполяция '$1' в meta_fail проходила бы зелёно (Common ревью).
+evar_esc=$(printf '%s' "$evar" | sed "s/'/''/g")
 needle=":'e'"
-repl="'$evar'"
+repl="'$evar_esc'"
 input="${input//$needle/$repl}"
 printf 'STDIN %s\n' "$input" >>"$log"
 STUB
@@ -80,16 +83,20 @@ base_case 'http://localhost:9090' 'http://localhost:9090/bkt'
 base_case 'http://127.0.0.1:9000' 'http://127.0.0.1:9000/bkt'
 base_case 'http://[::1]:9000' 'http://[::1]:9000/bkt'
 
-# --- require_env: все заданы — тишина; нет двух — exit 2 с именами.
+# --- require_env: все заданы — тишина; без любой из шести — exit 2 и её имя
+# (Common+Low ревью тестов: каждая переменная отдельно, имя независимо от порядка).
 code=0; out=$( (require_env) 2>&1 ) || code=$?
 check "require_env полный набор" "0" "$code"
-code=0; out=$( (unset DATABASE_URL UWUWU_S3_SECRET; require_env) 2>&1 ) || code=$?
-check "require_env неполный набор exit" "2" "$code"
-case "$out" in
-  *DATABASE_URL*UWUWU_S3_SECRET*) verdict=yes ;;
-  *) verdict=no ;;
-esac
-check "require_env называет пропавшие" "yes" "$verdict"
+for v in DATABASE_URL UWUWU_S3_ENDPOINT UWUWU_S3_REGION UWUWU_S3_BUCKET \
+         UWUWU_S3_ACCESS_KEY UWUWU_S3_SECRET; do
+  code=0; out=$( (unset "$v"; require_env) 2>&1 ) || code=$?
+  check "require_env без $v exit" "2" "$code"
+  case "$out" in
+    *"$v"*) verdict=yes ;;
+    *) verdict=no ;;
+  esac
+  check "require_env без $v называет имя" "yes" "$verdict"
+done
 
 # --- BACKUP_RETENTION_DAYS: не-число и ноль — exit 2 до любого действия.
 for bad in abc 0 -5 1.5; do
@@ -107,6 +114,17 @@ case "$logged" in
   *) verdict=no ;;
 esac
 check "meta_fail пишет last_error при живой БД" "yes" "$verdict"
+
+# --- Кавычка в тексте ошибки (реально приходит из tails pg_dump.err):
+# живой psql :'e' удваивает кавычку; лог стаба обязан показать удвоенную форму.
+# Мутант ручной интерполяции '$1' даёт одинарную кавычку и ломается на живом psql.
+: >"$PSQL_STUB_LOG"
+meta_fail "it's broken: 'quoted' x"
+case "$(cat "$PSQL_STUB_LOG")" in
+  *"'it''s broken: ''quoted'' x'"*) verdict=yes ;;
+  *) verdict=no ;;
+esac
+check "meta_fail удваивает кавычку как psql :'e'" "yes" "$verdict"
 
 # --- fail(): exit 1 и last_error записан.
 : >"$PSQL_STUB_LOG"
