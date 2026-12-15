@@ -37,6 +37,7 @@ pub struct Btn<'a> {
     variant: Variant,
     icon: Option<Icon>,
     min_w: f32,
+    height: f32,
 }
 
 impl<'a> Btn<'a> {
@@ -48,6 +49,7 @@ impl<'a> Btn<'a> {
             variant: Variant::Primary,
             icon: None,
             min_w: 0.0,
+            height: CONTROL_H,
         }
     }
 
@@ -97,6 +99,12 @@ impl<'a> Btn<'a> {
         self
     }
 
+    /// Высота контрола (форма входа эталона py-2.5: CONTROL_H_LG).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
     /// Рисует кнопку; возвращает клик по доступной кнопке.
     pub fn show(self, ui: &mut egui::Ui) -> bool {
         let (fill, stroke, fg) = palette(self.variant, self.enabled);
@@ -113,12 +121,12 @@ impl<'a> Btn<'a> {
             .fill(fill)
             .stroke(stroke)
             .corner_radius(CornerRadius::same(theme::RADIUS_CONTAINER))
-            .min_size(egui::vec2(self.min_w, CONTROL_H));
+            .min_size(egui::vec2(self.min_w, self.height));
         if self.icon.is_some() {
             button = button.gap(SPACE_6);
         }
         let resp = if self.min_w > 0.0 {
-            ui.add_sized([self.min_w, CONTROL_H], button)
+            ui.add_sized([self.min_w, self.height], button)
         } else {
             ui.add(button)
         };

@@ -44,10 +44,11 @@ fn login_has_no_documentation_link() {
 #[test]
 fn login_brand_is_compact() {
     let ui = seeded(egui::vec2(1440.0, 900.0), "login");
-    // До фикса текст разряжен («U W U W U»), после — «UWUWU».
+    // До фикса текст разряжен капсом («U W U W U»), после —
+    // «uwuwu» эталона (HTML входа: label-lg mono, не капс).
     let mut rects: Vec<egui::Rect> = ui
         .harness
-        .query_all_by_label_contains("UWUWU")
+        .query_all_by_label_contains("uwuwu")
         .map(|n| n.rect())
         .collect();
     rects.extend(

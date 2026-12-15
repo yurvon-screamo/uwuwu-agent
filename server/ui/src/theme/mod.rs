@@ -17,11 +17,11 @@ pub mod scale;
 pub use glitch::{glitch_phase, GlitchCopy, GlitchPhase};
 pub use pill::{complexity_pill, kind_pill, pill, pill_dim, priority_pill, status_accent, Pill};
 pub use scale::{
-    inset, inset_all, CONTROL_H, RADIUS_CONTAINER, RADIUS_HAIR, RADIUS_MARK, RADIUS_MODAL,
-    RADIUS_TAG, SCROLL_BAR_WIDTH, SPACE_1, SPACE_10, SPACE_12, SPACE_14, SPACE_16, SPACE_18,
-    SPACE_2, SPACE_24, SPACE_28, SPACE_3, SPACE_32, SPACE_4, SPACE_5, SPACE_6, SPACE_8, TEXT_11,
-    TEXT_12, TEXT_13, TEXT_14, TEXT_15, TEXT_16, TEXT_17, TEXT_18, TEXT_19, TEXT_20, TEXT_22,
-    TEXT_24, TEXT_28,
+    inset, inset_all, CONTROL_H, CONTROL_H_LG, RADIUS_CONTAINER, RADIUS_HAIR, RADIUS_MARK,
+    RADIUS_MODAL, RADIUS_TAG, SCROLL_BAR_WIDTH, SPACE_1, SPACE_10, SPACE_12, SPACE_14, SPACE_16,
+    SPACE_18, SPACE_2, SPACE_24, SPACE_28, SPACE_3, SPACE_32, SPACE_4, SPACE_5, SPACE_6, SPACE_8,
+    TEXT_11, TEXT_12, TEXT_13, TEXT_14, TEXT_15, TEXT_16, TEXT_17, TEXT_18, TEXT_19, TEXT_20,
+    TEXT_22, TEXT_24, TEXT_28,
 };
 
 pub const BG: Color32 = Color32::from_rgb(0x0b, 0x0d, 0x0e);

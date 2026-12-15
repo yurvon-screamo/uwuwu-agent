@@ -69,7 +69,8 @@ impl App {
                     // панель без чёрной полосы справа), квадрат орб ниже.
                     egui::Frame::new()
                         .fill(theme::SURFACE_LOW)
-                        .inner_margin(theme::inset_all(theme::SPACE_24))
+                        // Поля секции эталона px-8 py-8 (#2654 S2).
+                        .inner_margin(theme::inset_all(theme::SPACE_32))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             self.login_panel(ui, false);
@@ -92,14 +93,15 @@ impl App {
     fn login_panel(&mut self, ui: &mut egui::Ui, wide: bool) {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                // Бренд эталона (#2551 S2): маленький ромб + UWUWU
-                // капсом с разрядкой (пробелы между буквами).
+                // Бренд эталона (#2654 S2): ромб label-sm (10pt) +
+                // «uwuwu» label-lg mono medium — без разрядки
+                // пробелами и без капса (HTML входа).
                 crate::icons::diamond_icon(ui, 10.0, theme::MINT);
                 ui.add_space(theme::SPACE_4);
                 ui.label(
-                    RichText::new("U W U W U")
+                    RichText::new("uwuwu")
                         .monospace()
-                        .size(theme::TEXT_11)
+                        .size(theme::TEXT_13)
                         .color(theme::MINT),
                 );
             });
@@ -109,14 +111,15 @@ impl App {
                 ui.add_space(theme::SPACE_28);
             }
             let w = 320.0f32.min(ui.available_width());
-            // Единая левая направляющая (#2551 S2): форма начинается
-            // там же, где бренд, и на мобилке, и на десктопе.
-            let side = 0.0;
+            // Форма эталона — max-w-[320px] mx-auto: центрирована в
+            // панели (#2654 S2; прежняя левая направляющая #2551
+            // давала асимметрию на мобильной ширине).
+            let side = ((ui.available_width() - w) / 2.0).max(0.0);
             ui.horizontal_top(|ui| {
                 ui.add_space(side);
                 ui.vertical(|ui| {
                     ui.set_width(w);
-                    widgets::glitch_title(ui, "Вход", theme::TEXT_28, theme::TEXT);
+                    widgets::glitch_title(ui, "Вход", theme::TEXT_24, theme::TEXT);
                     ui.add_space(theme::SPACE_16);
                     self.login_form(ui);
                 });
@@ -160,17 +163,24 @@ impl App {
                     theme::BORDER
                 },
             ))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
-            .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_6))
+            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+            .inner_margin(theme::inset(theme::SPACE_14, theme::SPACE_10))
             .show(ui, |ui| {
                 let w = ui.available_width();
                 // Контент по центру высоты поля (#2551 S2), не прижат вверх.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::SPACE_2;
+                    // interact_size темы (34) растягивал Edit выше
+                    // кегля, и плейсхолдер прижимался к верху поля;
+                    // высота ряда — по глазу (22), рамку дают поля
+                    // фрейма py-2.5 (#2654 S2, прецедент public).
+                    ui.style_mut().spacing.interact_size.y = 22.0;
                     let edit = egui::TextEdit::singleline(&mut self.login_password)
                         // #2524: внешний Frame выше — единственная рамка;
                         // собственный фрейм TextEdit давал «парад рамок».
                         .frame(egui::Frame::NONE)
+                        // Текст/плейсхолдер эталона — text-body-md (#2654 S2).
+                        .font(egui::FontId::proportional(theme::TEXT_14))
                         .password(!self.login_show_password)
                         // Приглушённая подсказка (#2443), иначе hint совпадает с
                         // введённым текстом по цвету и читается как значение.
@@ -195,18 +205,23 @@ impl App {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     egui::Frame::new()
-                        // Заливка плотнее (#2598): прежние 20/110
-                        // читались прозрачным пятном на форме.
-                        .fill(theme::alpha(theme::ERROR, 64))
-                        .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 190)))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
-                        .inner_margin(theme::inset_all(theme::SPACE_10))
+                        // Контракт эталона входа (#2654 S2): bg-error/10 +
+                        // border-error/40, px-3 py-2.5 — прежние плотные
+                        // 64/190 (#2598) расходились с HTML.
+                        .fill(theme::alpha(theme::ERROR, 26))
+                        .stroke(egui::Stroke::new(1.0, theme::alpha(theme::ERROR, 102)))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                        .inner_margin(theme::inset(theme::SPACE_12, theme::SPACE_10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = theme::SPACE_8;
                                 crate::icons::error_circle_icon(ui, 16.0, theme::ERROR);
-                                ui.label(RichText::new(err.clone()).color(theme::ERROR));
+                                ui.label(
+                                    RichText::new(err.clone())
+                                        .size(theme::TEXT_12)
+                                        .color(theme::ERROR),
+                                );
                             });
                         });
                 },
@@ -225,15 +240,18 @@ impl App {
         // кликают по «Войти». Кнопка всегда мятная эталона (#2531 S3):
         // пустоту пароля гейтит клик, не серая заливка.
         let form_w = ui.available_width();
-        let clicked = Btn::new(text).name(name).wide(form_w).show(ui);
+        // Высота эталона py-2.5 (#2654 S2): прежде CONTROL_H 34 —
+        // кнопка входа тоньше формы на снимках.
+        let clicked = Btn::new(text)
+            .name(name)
+            .wide(form_w)
+            .height(theme::CONTROL_H_LG)
+            .show(ui);
         if (clicked && can) || (enter && can) {
             self.submit_login();
         }
-        // Публичная документация гостю (#2446): тихая ссылка под формой.
-        ui.add_space(theme::SPACE_8);
-        if widgets::text_button(ui, RichText::new("Документация").color(theme::MINT)) {
-            self.open_public_docs();
-        }
+        // Ссылки «Документация» под формой в эталоне входа нет
+        // (#2654 S2; прежняя ссылка #2446 удалена по HTML).
     }
 
     fn submit_login(&mut self) {
