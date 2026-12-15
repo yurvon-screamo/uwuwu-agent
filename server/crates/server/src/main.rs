@@ -312,7 +312,7 @@ fn memory_spawn_models(peak_provider: &str) -> Result<uwuwu_usecase::SpawnModels
     uwuwu_usecase::SpawnModels::from_config(&aliases, &assignments, peak_provider)
 }
 
-/// Blob-канал (#1292): приватный бакет Tigris через env UWUWU_S3_*.
+/// Blob-канал (#1292): приватный Railway Bucket через env UWUWU_S3_*.
 /// Частично заданы — тулы дают громкий отказ с перечнем недостающих
 /// (ADR-010); кривые значения — громкая ошибка старта через Result
 /// (конвенция бута main → BootError, без panic в бут-пути).

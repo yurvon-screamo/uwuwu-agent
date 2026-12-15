@@ -418,7 +418,7 @@ pub struct GithubCfg {
     pub docs_grep_text_cap_bytes: usize,
 }
 
-/// Blob-канал (Tigris/S3).
+/// Blob-канал (Railway Buckets S3).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlobCfg {

@@ -1,4 +1,4 @@
-//! S3-носители blob-канала (#1292): прод — Tigris (rusty-s3 SigV4,
+//! S3-носители blob-канала (#1292): прод — Railway Bucket `uwuwu-server-data` (S3; rusty-s3 SigV4,
 //! query-presign; reqwest — транспорт), e2e/пробы — память. Контракты
 //! уровня носителя; тул-поверхность тестируется в api/tools_tests.
 
@@ -54,7 +54,7 @@ pub struct TigrisConfig {
     pub attachment_gc_ttl_secs: u64,
 }
 
-/// Прод-носитель: приватный бакет Tigris (ACL private). Анонимные
+/// Прод-носитель: приватный Railway Bucket `uwuwu-server-data` (ACL private). Анонимные
 /// GET/HEAD/List = 403; доступ только по presigned-подписи.
 #[derive(Debug)]
 pub struct TigrisBlobStore {

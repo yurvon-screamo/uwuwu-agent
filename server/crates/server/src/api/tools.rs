@@ -666,7 +666,7 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: receipt with key and URL; data mode adds \
              content-type and size, reserve mode has no size until upload; \
              not an object. Attach a file to a task/doc in the private bucket \
-             (Tigris). Give \
+             (Railway Bucket). Give \
              data_base64 for a small file. Omit data_base64 for a presigned PUT \
              URL: upload the bytes with curl from the shell, then use the key \
              and the GET URL from the same receipt",
