@@ -100,6 +100,9 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
 came back. Verify the fix against your past report in the threads — do not re-review everything
 from scratch (code review of the fix was already done by the reviewer). The manual run — only the path
 touched by the fix; new coverage for the fix — per `rules-test-rule` and the pin rule in Phase 2.
+A mechanical gate (#2526) holds a repeat Testing entry on an unchanged branch HEAD after a
+fail — no tester round is spawned until a new commit lands; fix commits and owner-sanctioned
+tester sync commits both count as the new delta.
 
 **The bug-loop deadlock**: a third `fail` round in a row on the same bug (fixes do not converge) —
 surface the deadlock to the user: a question-comment describing the divergence, the `Needs attention` status.

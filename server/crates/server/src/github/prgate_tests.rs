@@ -207,6 +207,21 @@ fn pick_branch_pr_prefers_open_over_closed() {
 }
 
 #[test]
+fn pr_head_sha_extracts_head_from_pull_body() {
+    // #2526: HEAD гейта повторного тестирования — head.sha тела PR;
+    // извлекается до ранних возвратов Merged/Closed/Pending
+    // (probe_pull зовёт функцию сразу после Proceed).
+    let pending = json!({ "mergeable": null, "head": { "sha": "new-head" } });
+    assert_eq!(pr_head_sha(&pending), Some("new-head".into()));
+    let merged = json!({ "merged": true, "head": { "sha": "merged-head" } });
+    assert_eq!(pr_head_sha(&merged), Some("merged-head".into()));
+    let closed = json!({ "state": "closed", "head": { "sha": "closed-head" } });
+    assert_eq!(pr_head_sha(&closed), Some("closed-head".into()));
+    assert_eq!(pr_head_sha(&json!({ "head": { "sha": "" } })), None);
+    assert_eq!(pr_head_sha(&json!({})), None);
+}
+
+#[test]
 fn parses_pr_urls() {
     assert_eq!(
         parse_pr_url("https://github.com/yurvon-screamo/uwuwu-agent/pull/293"),

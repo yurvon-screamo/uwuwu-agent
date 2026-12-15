@@ -47,6 +47,7 @@ mod run;
 mod spawn;
 mod stall;
 mod stall_jobs;
+mod tester_gate;
 mod wake;
 
 use self::fixtures::*;

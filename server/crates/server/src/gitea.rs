@@ -38,6 +38,15 @@ pub(crate) fn parse_gitea_pr_url(url: &str) -> Option<(String, String, String, u
 /// плюс нативный авто-мерж; фабрика CI не читает и не ждёт (поллинг
 /// запрещён). merged → Merged; closed → Closed; mergeable отсутствует
 /// или null (инстанс ещё считает) → Pending — симметрия GitHub #1232.
+/// SHA головы PR-ветки из тела ответа (#2526): чистый классификатор
+/// рядом с `classify_pr`; пустой/отсутствующий sha — None.
+pub(crate) fn pr_head_sha(body: &Value) -> Option<String> {
+    body["head"]["sha"]
+        .as_str()
+        .filter(|sha| !sha.is_empty())
+        .map(str::to_string)
+}
+
 pub(crate) fn classify_pr(body: &Value) -> PrState {
     if body["merged"].as_bool() == Some(true) {
         return PrState::Merged;
@@ -175,6 +184,7 @@ impl PrGateway for GiteaPrGateway {
             return Ok(PrProbe {
                 state: PrState::Missing,
                 url: None,
+                head_sha: None,
             });
         };
         let Some(token) = self.tokens.get(&host) else {
@@ -187,6 +197,7 @@ impl PrGateway for GiteaPrGateway {
             return Ok(PrProbe {
                 state: PrState::Foreign,
                 url,
+                head_sha: None,
             });
         };
         let (status, body) = self
@@ -201,6 +212,7 @@ impl PrGateway for GiteaPrGateway {
                 Some(body) => Ok(PrProbe {
                     state: classify_pr(&body),
                     url,
+                    head_sha: pr_head_sha(&body),
                 }),
                 None => {
                     tracing::warn!(
@@ -212,6 +224,7 @@ impl PrGateway for GiteaPrGateway {
                     Ok(PrProbe {
                         state: PrState::Foreign,
                         url,
+                        head_sha: None,
                     })
                 }
             },
@@ -232,6 +245,7 @@ impl PrGateway for GiteaPrGateway {
                     PrState::Foreign
                 },
                 url: if body.is_some() { None } else { url },
+                head_sha: None,
             }),
             401 | 403 => {
                 tracing::warn!(
@@ -244,6 +258,7 @@ impl PrGateway for GiteaPrGateway {
                 Ok(PrProbe {
                     state: PrState::Foreign,
                     url,
+                    head_sha: None,
                 })
             }
             500..=599 => {
@@ -257,6 +272,7 @@ impl PrGateway for GiteaPrGateway {
                 Ok(PrProbe {
                     state: PrState::Foreign,
                     url,
+                    head_sha: None,
                 })
             }
             _ => {
@@ -270,6 +286,7 @@ impl PrGateway for GiteaPrGateway {
                 Ok(PrProbe {
                     state: PrState::Foreign,
                     url,
+                    head_sha: None,
                 })
             }
         }

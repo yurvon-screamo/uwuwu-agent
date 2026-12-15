@@ -128,10 +128,12 @@ impl PrGateway for SwitchableProbe {
             ProbeMode::Pending => Ok(PrProbe {
                 state: PrState::Pending,
                 url: None,
+                head_sha: None,
             }),
             ProbeMode::Merged => Ok(PrProbe {
                 state: PrState::Merged,
                 url: None,
+                head_sha: None,
             }),
         }
     }
@@ -388,6 +390,7 @@ impl PrGateway for RaceProbe {
         Ok(PrProbe {
             state,
             url: Some("https://github.com/a/c/pull/84".into()),
+            head_sha: None,
         })
     }
 
@@ -913,6 +916,7 @@ impl PrGateway for TransientThenClosedProbe {
         Ok(PrProbe {
             state: PrState::Closed,
             url: pr.map(str::to_string),
+            head_sha: None,
         })
     }
 

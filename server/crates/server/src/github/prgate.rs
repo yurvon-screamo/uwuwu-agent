@@ -107,6 +107,16 @@ fn base_fresh_is_transient(status: reqwest::StatusCode) -> bool {
 
 /// GraphQL node id PR лежит в `node_id`, а не в числовом `id`
 /// (проверено на живом `GET /pulls/{n}`: `id` — число, `node_id` — строка).
+/// SHA головы PR-ветки из тела ответа PR (#2526): гейт повторного
+/// тестирования сверяет его с HEAD на момент fail. Чистая функция
+/// без HTTP (ADR-110); пустой/отсутствующий sha — None (гейт инертен).
+fn pr_head_sha(pr: &Value) -> Option<String> {
+    pr["head"]["sha"]
+        .as_str()
+        .filter(|sha| !sha.is_empty())
+        .map(str::to_string)
+}
+
 fn pr_node_id(pr: &Value) -> UsecaseResult<&str> {
     pr["node_id"]
         .as_str()
@@ -396,7 +406,7 @@ impl GhPrGateway {
         owner: &str,
         repo: &str,
         number: u64,
-    ) -> UsecaseResult<Option<PrState>> {
+    ) -> UsecaseResult<Option<(PrState, Option<String>)>> {
         let (status, pr) = self
             .get(&format!("/repos/{owner}/{repo}/pulls/{number}"))
             .await?;
@@ -405,16 +415,20 @@ impl GhPrGateway {
             ProbeOutcome::Failed(e) => return Err(e),
             ProbeOutcome::Proceed => {}
         }
+        // HEAD извлекается до ранних возвратов Merged/Closed/Pending
+        // (#2526): иначе гейт молча разоружается ровно в окне сразу
+        // после пуша (mergeable=null пока GitHub считает).
+        let head_sha = pr_head_sha(&pr);
         if pr["merged"].as_bool() == Some(true) {
-            return Ok(Some(PrState::Merged));
+            return Ok(Some((PrState::Merged, head_sha)));
         }
         if pr["state"].as_str() == Some("closed") {
-            return Ok(Some(PrState::Closed));
+            return Ok(Some((PrState::Closed, head_sha)));
         }
         // mergeable=null — GitHub ещё считает: pending, не ложный конфликт
         // (#1232: прежний `unwrap_or(false)` давал ложный bounce)
         let Some(mergeable) = pr["mergeable"].as_bool() else {
-            return Ok(Some(PrState::Pending));
+            return Ok(Some((PrState::Pending, head_sha)));
         };
         let pr_node_id = pr_node_id(&pr)?;
         // `mergeable_state` — verdict GitHub; required-чеки адаптера дают
@@ -431,8 +445,9 @@ impl GhPrGateway {
         } else {
             true
         };
-        Ok(Some(compose_pr_state(
-            mergeable, state, verdict, base_fresh, failed,
+        Ok(Some((
+            compose_pr_state(mergeable, state, verdict, base_fresh, failed),
+            head_sha,
         )))
     }
 
@@ -440,7 +455,7 @@ impl GhPrGateway {
         &self,
         repo: &str,
         branch: &str,
-    ) -> UsecaseResult<Option<(u64, PrState)>> {
+    ) -> UsecaseResult<Option<(u64, PrState, Option<String>)>> {
         let (owner, name) = repo
             .split_once('/')
             .ok_or_else(|| UsecaseError::Pr(format!("repo в форме owner/name: {repo}")))?;
@@ -473,7 +488,10 @@ impl GhPrGateway {
             })
             .unwrap_or_default();
         match pick_branch_pr(&items) {
-            Some(n) => Ok(self.probe_pull(owner, name, n).await?.map(|s| (n, s))),
+            Some(n) => Ok(self
+                .probe_pull(owner, name, n)
+                .await?
+                .map(|(s, head_sha)| (n, s, head_sha))),
             None => Ok(None),
         }
     }
@@ -501,25 +519,30 @@ impl GhPrGateway {
     ) -> UsecaseResult<PrProbe> {
         if let Some(url) = pr_url.filter(|u| !u.is_empty()) {
             if let Some((owner, repo, number)) = parse_pr_url(url) {
-                if let Some(state) = self.probe_pull(&owner, &repo, number).await? {
+                if let Some((state, head_sha)) = self.probe_pull(&owner, &repo, number).await? {
                     return Ok(PrProbe {
                         state,
                         url: Some(url.to_string()),
+                        head_sha,
                     });
                 }
             }
         }
         if let Some(branch) = branch.filter(|b| !b.is_empty()) {
-            if let Some((number, state)) = self.probe_by_branch(project_repo, branch).await? {
+            if let Some((number, state, head_sha)) =
+                self.probe_by_branch(project_repo, branch).await?
+            {
                 return Ok(PrProbe {
                     state,
                     url: Some(format!("https://github.com/{project_repo}/pull/{number}")),
+                    head_sha,
                 });
             }
         }
         Ok(PrProbe {
             state: PrState::Missing,
             url: None,
+            head_sha: None,
         })
     }
 
@@ -575,6 +598,7 @@ impl PrGateway for GhPrGateway {
             return Ok(PrProbe {
                 state,
                 url: cell_url,
+                head_sha: None,
             });
         }
         match self.probe_inner(project_repo, pr_url, branch).await {
@@ -583,6 +607,7 @@ impl PrGateway for GhPrGateway {
                 Some(state) => Ok(PrProbe {
                     state,
                     url: cell_url,
+                    head_sha: None,
                 }),
                 None => Err(e),
             },

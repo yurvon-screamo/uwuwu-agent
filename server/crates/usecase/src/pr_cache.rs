@@ -202,6 +202,7 @@ mod tests {
                     Ok(PrProbe {
                         state: open(),
                         url: self.url.clone(),
+                        head_sha: None,
                     })
                 })
             };
@@ -235,6 +236,7 @@ mod tests {
                 retry_after_secs: None,
             },
             url: None,
+            head_sha: None,
         };
         let fake = Arc::new(FakePr::new(vec![Ok(deferred)]));
         let cache = CachedPrGateway::new(fake.clone());
@@ -277,6 +279,7 @@ mod tests {
         let missing = PrProbe {
             state: PrState::Missing,
             url: None,
+            head_sha: None,
         };
         let fake = Arc::new(FakePr::new(vec![Ok(missing)]));
         let cache = CachedPrGateway::new(fake.clone());
@@ -296,10 +299,12 @@ mod tests {
             Ok(PrProbe {
                 state: open(),
                 url: Some(canonical.into()),
+                head_sha: None,
             }),
             Ok(PrProbe {
                 state: PrState::Merged,
                 url: Some(canonical.into()),
+                head_sha: None,
             }),
         ]);
         fake.delay = Duration::from_millis(80);
