@@ -2571,13 +2571,7 @@ async fn task_close_silent_done_of_empty_row_refused_via_mcp_2497() {
     )
     .await
     .expect("create");
-    let n: u64 = created
-        .trim()
-        .split('#')
-        .nth(1)
-        .and_then(|s| s.split(' ').next())
-        .and_then(|s| s.parse().ok())
-        .expect("номер в ответе");
+    let n = class_receipt_number(&created);
 
     // Act: молчаливое закрытие пустой строки через MCP.
     let err = call(

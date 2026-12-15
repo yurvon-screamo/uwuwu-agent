@@ -241,6 +241,7 @@ async fn task_close_resolves_board_of_the_row_multiboard() {
     let board = Arc::new(CloseBoard {
         boards: vec![("B1".into(), vec![1]), ("B2".into(), vec![5])],
         log: Mutex::default(),
+        unreadable: false,
     });
     let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
     let writer = crate::tasks::write::TaskWriteUseCase {
@@ -276,6 +277,7 @@ async fn task_close_row_on_first_board_still_closes_there() {
     let board = Arc::new(CloseBoard {
         boards: vec![("B1".into(), vec![1]), ("B2".into(), vec![5])],
         log: Mutex::default(),
+        unreadable: false,
     });
     let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
     let writer = crate::tasks::write::TaskWriteUseCase {
@@ -315,6 +317,7 @@ async fn task_close_missing_row_is_a_loud_error_without_mutations() {
     let board = Arc::new(CloseBoard {
         boards: vec![("B1".into(), vec![1]), ("B2".into(), vec![5])],
         log: Mutex::default(),
+        unreadable: false,
     });
     let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
     let writer = crate::tasks::write::TaskWriteUseCase {
@@ -350,6 +353,7 @@ async fn task_close_silent_done_of_empty_row_is_refused() {
     let board = Arc::new(CloseBoard {
         boards: vec![("B1".into(), vec![1]), ("B2".into(), vec![5])],
         log: Mutex::default(),
+        unreadable: false,
     });
     let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
     let writer = crate::tasks::write::TaskWriteUseCase {
@@ -395,55 +399,93 @@ async fn task_close_silent_done_of_empty_row_is_refused() {
     );
 }
 
-#[tokio::test]
-async fn task_close_unreadable_row_silent_refused_but_explained_passes_without_read() {
-    // #2497 (пин tester): нечитаемая на молчаливом пути строка не
-    // закрывается молча — громкий отказ с маркером и исходной
-    // причиной чтения, доска не мутирована; явные отклонения
-    // (not_planned, непустая причина) чтения не платят и проходят,
-    // пробельная причина отклонением не считается.
-    let board = Arc::new(CloseBoard {
-        boards: vec![("B3".into(), vec![99])],
-        log: Mutex::default(),
-    });
+/// Писатель поверх CloseBoard на одной доске (Low тест-ревью #2497:
+/// клаузы гарда ниже — отдельные тесты со своими именами).
+fn close_writer(
+    board: &Arc<CloseBoard>,
+    board_name: &str,
+) -> crate::tasks::write::TaskWriteUseCase {
     let fields: Arc<dyn crate::ports::IssueFieldStore> = Arc::new(FakeFields);
-    let writer = crate::tasks::write::TaskWriteUseCase {
+    crate::tasks::write::TaskWriteUseCase {
         board: board.clone(),
         fields,
-        boards: vec![("uwuwu".into(), "B3".into())],
+        boards: vec![("uwuwu".into(), board_name.into())],
         clock: Arc::new(FixedClock),
         state: Arc::new(MemState(Mutex::default())),
-    };
-    use crate::tasks::write::TaskWriter;
+    }
+}
 
-    // Arrange у писателя один: строка №99 в CloseBoard нечитаема.
+fn unreadable_board() -> Arc<CloseBoard> {
+    Arc::new(CloseBoard {
+        boards: vec![("B3".into(), vec![5])],
+        log: Mutex::default(),
+        unreadable: true,
+    })
+}
+
+#[tokio::test]
+async fn task_close_unreadable_row_silent_refused_loudly_without_mutations() {
+    // #2497 (пин tester, Low тест-ревью: одна клауза): молчаливый путь
+    // на нечитаемой строке — громкий отказ с маркером и исходной
+    // причиной чтения, доска не мутирована.
+    use crate::tasks::write::TaskWriter;
+    let board = unreadable_board();
+    let writer = close_writer(&board, "B3");
+
     let err = writer
-        .close(99, false)
+        .close(5, false)
         .await
         .expect_err("молчаливое закрытие нечитаемой строки отказывается");
     let err = err.to_string();
     assert!(err.contains("#2497"), "отказ назван маркером: {err}");
     assert!(
-        err.contains("носитель недоступен #99"),
+        err.contains("носитель недоступен"),
         "исходная причина чтения в отказе: {err}"
     );
     assert!(
         board.log.lock().unwrap().is_empty(),
         "отказ до мутаций — статус не тронут"
     );
+}
+
+#[tokio::test]
+async fn task_close_whitespace_reason_is_not_an_explanation() {
+    // #2497 (пин tester, Low тест-ревью: одна клауза): пробельная
+    // причина модалки отклонением не считается — пустая читаемая
+    // строка судится как молчаливое закрытие, без мутаций.
+    use crate::tasks::write::TaskWriter;
+    let board = Arc::new(CloseBoard {
+        boards: vec![("B2".into(), vec![5])],
+        log: Mutex::default(),
+        unreadable: false,
+    });
+    let writer = close_writer(&board, "B2");
 
     let err = writer
-        .close_with_reason(99, false, Some("  "))
+        .close_with_reason(5, false, Some("  "))
         .await
         .expect_err("пробельная причина — не отклонение");
     assert!(
         err.to_string().contains("#2497"),
         "пробельная причина судится как молчаливое закрытие: {err}"
     );
-    assert!(board.log.lock().unwrap().is_empty(), "всё ещё без мутаций");
+    assert!(
+        board.log.lock().unwrap().is_empty(),
+        "отказ до мутаций — статус не тронут"
+    );
+}
+
+#[tokio::test]
+async fn task_close_not_planned_passes_without_reading_row() {
+    // #2497 (пин tester, Low тест-ревью: одна клауза): явное
+    // отклонение not_planned чтения строки не платит — проходит
+    // даже на нечитаемой доске.
+    use crate::tasks::write::TaskWriter;
+    let board = unreadable_board();
+    let writer = close_writer(&board, "B3");
 
     writer
-        .close(99, true)
+        .close(5, true)
         .await
         .expect("not_planned проходит без чтения строки");
     assert!(
@@ -452,13 +494,22 @@ async fn task_close_unreadable_row_silent_refused_but_explained_passes_without_r
             .lock()
             .unwrap()
             .iter()
-            .any(|e| e == "status#99=Done"),
+            .any(|e| e == "status#5=Done"),
         "строка закрыта явным отклонением"
     );
-    board.log.lock().unwrap().clear();
+}
+
+#[tokio::test]
+async fn task_close_with_reason_passes_without_reading_row() {
+    // #2497 (пин tester, Low тест-ревью: одна клауза): непустая
+    // причина модалки чтения строки не платит — проходит даже на
+    // нечитаемой доске.
+    use crate::tasks::write::TaskWriter;
+    let board = unreadable_board();
+    let writer = close_writer(&board, "B3");
 
     writer
-        .close_with_reason(99, false, Some("дубль"))
+        .close_with_reason(5, false, Some("дубль"))
         .await
         .expect("причина модалки проходит без чтения строки");
     assert!(
@@ -467,7 +518,7 @@ async fn task_close_unreadable_row_silent_refused_but_explained_passes_without_r
             .lock()
             .unwrap()
             .iter()
-            .any(|e| e == "status#99=Done"),
+            .any(|e| e == "status#5=Done"),
         "строка закрыта с причиной"
     );
 }

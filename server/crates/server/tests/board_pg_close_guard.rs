@@ -96,9 +96,40 @@ async fn close_guard_covers_override_done() {
             .expect("override с веткой проходит"),
         board::inner::Repair::Done
     );
-    // Мусорные ячейки — пустая тройка (пин tester #2497): непарсящие
-    // PR-ячейка и Branch закрытие не узаконивают; валидная PR-ячейка
-    // проводит прежним путём.
+    // Флаг отклонения виден в журнале close (#2497).
+    let k = board
+        .create_issue("Задачи uwuwu", "uwuwu", "Гард Done событие", "Тело.", None)
+        .await
+        .expect("create 3");
+    board
+        .close_issue_ext(k, true)
+        .await
+        .expect("порт close с отклонением");
+    let row = client
+        .query_one(
+            "SELECT payload::text AS p FROM task_events WHERE number = $1 AND op = 'close' ORDER BY id DESC LIMIT 1",
+            &[&(k as i64)],
+        )
+        .await
+        .expect("event row");
+    let payload: String = row.get("p");
+    assert!(
+        payload.contains("\"not_planned\": true"),
+        "отклонение записано в событие: {payload}"
+    );
+    drop(client);
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Мусорные ячейки — пустая тройка (пин tester #2497, Low тест-ревью:
+/// отдельный тест со своим именем): непарсящие PR-ячейка и Branch
+/// закрытие не узаконивают; валидная PR-ячейка проводит прежним путём.
+#[tokio::test]
+async fn close_guard_refuses_override_done_with_garbage_cells() {
+    let Some((board, pool, dbname, admin)) = pg_board("closegarbage").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
     let g = board
         .create_issue("Задачи uwuwu", "uwuwu", "Гард Done мусор", "Тело.", None)
         .await
@@ -134,26 +165,39 @@ async fn close_guard_covers_override_done() {
             .expect("override с валидной PR-ячейкой проходит"),
         board::inner::Repair::Done
     );
-    // Флаг отклонения виден в журнале close (#2497).
-    let k = board
-        .create_issue("Задачи uwuwu", "uwuwu", "Гард Done событие", "Тело.", None)
+    drop(client);
+    cleanup(pool, dbname, admin).await;
+}
+
+/// Пробельный результат — пустой результат (Low тест-ревью #2497):
+/// trim результата на адаптере ничем не защищён — снятие trim
+/// молча пропустит пробельный результат; этот кейс краснеет.
+#[tokio::test]
+async fn close_guard_refuses_override_done_with_whitespace_result() {
+    let Some((board, pool, dbname, admin)) = pg_board("closewsresult").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    let w = board
+        .create_issue("Задачи uwuwu", "uwuwu", "Гард Done пробелы", "Тело.", None)
         .await
-        .expect("create 3");
-    board
-        .close_issue_ext(k, true)
-        .await
-        .expect("порт close с отклонением");
-    let row = client
-        .query_one(
-            "SELECT payload::text AS p FROM task_events WHERE number = $1 AND op = 'close' ORDER BY id DESC LIMIT 1",
-            &[&(k as i64)],
+        .expect("create whitespace");
+    client
+        .execute(
+            "UPDATE tasks SET result = '  \t ' WHERE number = $1",
+            &[&(w as i64)],
         )
         .await
-        .expect("event row");
-    let payload: String = row.get("p");
-    assert!(
-        payload.contains("\"not_planned\": true"),
-        "отклонение записано в событие: {payload}"
+        .expect("arrange whitespace result");
+    let err = board
+        .override_status(w, Status::Done, "owner")
+        .await
+        .expect_err("override с пробельным результатом отказывается");
+    assert!(err.to_string().contains("#2497"), "рецепт назван: {err}");
+    assert_eq!(
+        board.row_status("Задачи uwuwu", w).await.expect("status"),
+        Some(Status::Analys),
+        "отказ до UPDATE — статус не сменён"
     );
     drop(client);
     cleanup(pool, dbname, admin).await;
