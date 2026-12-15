@@ -124,11 +124,16 @@ SELECT json_build_object(
 
 
 def _json_from_stdout(stdout: str) -> Any:
-    """Parse the JSON object in ssh stdout, tolerating noise before '{'."""
+    """Parse the JSON object in ssh stdout, tolerating noise around it.
+
+    raw_decode starting at the first '{' ignores both a noise prefix
+    and any trailing garbage after the closing brace.
+    """
     idx = stdout.find("{")
     if idx < 0:
         raise ValueError("no JSON object in output")
-    return json.loads(stdout[idx:])
+    data, _end = json.JSONDecoder().raw_decode(stdout[idx:])
+    return data
 
 
 def fetch_server_capabilities(service: str, timeout: int = 60) -> Tuple[Optional[Dict[str, Any]], str]:
