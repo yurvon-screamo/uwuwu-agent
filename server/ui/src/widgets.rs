@@ -1094,46 +1094,6 @@ pub(crate) fn load_body<T, R>(
     }
 }
 
-/// Пустое состояние макета (S2 #2508): карточка с рамкой, иконка
-/// в квадратном боксе, заголовок и подпись приглушённым текстом.
-pub fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, subtitle: &str) {
-    crate::page::card_frame(theme::SURFACE_LOW)
-        .inner_margin(theme::inset_all(theme::SPACE_24))
-        .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                // Квадрат 40×40 точной аллокацией (#2531 S3): фрейм в
-                // vertical_centered растягивался на всю ширину карточки.
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-                let painter = ui.painter();
-                painter.rect_filled(
-                    rect,
-                    CornerRadius::same(theme::RADIUS_CONTAINER),
-                    theme::SURFACE_HIGH,
-                );
-                painter.rect_stroke(
-                    rect,
-                    CornerRadius::same(theme::RADIUS_CONTAINER),
-                    Stroke::new(1.0, theme::BORDER),
-                    egui::StrokeKind::Inside,
-                );
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    glyph,
-                    egui::FontId::monospace(theme::TEXT_20),
-                    theme::MINT,
-                );
-                ui.add_space(theme::SPACE_12);
-                ui.label(theme::heading(title, theme::TEXT_16, theme::TEXT));
-                if !subtitle.is_empty() {
-                    ui.add_space(theme::SPACE_6);
-                    ui.label(RichText::new(subtitle).color(theme::TEXT_DIM));
-                }
-            });
-        });
-}
-
 /// Первичная кнопка: сплошной mint, тёмный текст, радиус кнопки 4px.
 pub fn primary_button(ui: &mut egui::Ui, text: &str) -> bool {
     let resp = ui.add(

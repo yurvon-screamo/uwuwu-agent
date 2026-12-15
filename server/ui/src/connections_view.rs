@@ -240,50 +240,25 @@ impl App {
         }
     }
 
-    /// Пустое состояние эталона (#2531 S8): ключ в компактном
-    /// квадрате и «+ Новый клиент» внутри карточки.
+    /// Пустое состояние эталона (#2531 S8): ключ в квадратном боксе и
+    /// «+ Новый клиент» внутри карточки.
     fn connections_empty(&mut self, ui: &mut egui::Ui) {
-        crate::page::card_frame(theme::SURFACE_LOW)
-            .inner_margin(theme::inset_all(theme::SPACE_24))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.vertical_centered(|ui| {
-                    egui::Frame::new()
-                        .fill(theme::SURFACE_HIGH)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                        .inner_margin(theme::inset_all(theme::SPACE_8))
-                        .show(ui, |ui| {
-                            ui.set_width(20.0);
-                            crate::icons::key_icon(ui, 20.0);
-                        });
-                    ui.add_space(theme::SPACE_12);
-                    ui.label(theme::heading(
-                        "Нет OAuth клиентов",
-                        theme::TEXT_18,
-                        theme::TEXT,
-                    ));
-                    ui.add_space(theme::SPACE_6);
-                    ui.label(
-                        RichText::new("Зарегистрируйте первого кнопкой ниже.")
-                            .color(theme::TEXT_DIM),
-                    );
-                    ui.add_space(theme::SPACE_16);
-                    if widgets::primary_button_named(ui, "+ Новый клиент", "＋ OAuth клиент")
-                    {
-                        self.connection_modal = ConnectionModal {
-                            open: true,
-                            editing_id: None,
-                            name: String::new(),
-                            redirect_uris: String::new(),
-                            scopes: String::new(),
-                            secret_ack: false,
-                        };
-                        self.registered_secret = None;
-                        self.connection_error = None;
-                    }
-                });
-            });
+        let empty = crate::empty::Empty::new("Нет OAuth клиентов")
+            .painted(crate::icons::key_icon)
+            .subtitle("Зарегистрируйте первого кнопкой ниже.")
+            .action("+ Новый клиент", "＋ OAuth клиент");
+        if crate::empty::empty_state(ui, empty) {
+            self.connection_modal = ConnectionModal {
+                open: true,
+                editing_id: None,
+                name: String::new(),
+                redirect_uris: String::new(),
+                scopes: String::new(),
+                secret_ack: false,
+            };
+            self.registered_secret = None;
+            self.connection_error = None;
+        }
     }
 
     /// Строка подключения по эталону (#2531 S8): ключ+имя+статус,

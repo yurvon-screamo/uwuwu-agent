@@ -105,11 +105,11 @@ impl App {
         ui.add_space(theme::SPACE_12);
         if doc.body.trim().is_empty() {
             // Пустой документ — карточка пустого состояния (S9 #2508).
-            widgets::empty_state(
+            crate::empty::empty_state(
                 ui,
-                "◈",
-                "Пустой документ",
-                "Нажмите карандаш, чтобы написать содержимое.",
+                crate::empty::Empty::new("Пустой документ")
+                    .glyph("◈")
+                    .subtitle("Нажмите карандаш, чтобы написать содержимое."),
             );
         } else {
             widgets::markdown(ui, &mut self.commonmark, &doc.body);

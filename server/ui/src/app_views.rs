@@ -73,11 +73,11 @@ impl App {
     fn goals_list(&mut self, ui: &mut egui::Ui) {
         {
             if self.goals.is_empty() {
-                widgets::empty_state(
+                crate::empty::empty_state(
                     ui,
-                    "◎",
-                    "Целей пока нет",
-                    "Создайте первую цель кнопкой выше.",
+                    crate::empty::Empty::new("Целей пока нет")
+                        .glyph("◎")
+                        .subtitle("Создайте первую цель кнопкой выше."),
                 );
             }
             let mut edit: Option<GoalRow> = None;
@@ -298,11 +298,11 @@ impl App {
     fn crons_list(&mut self, ui: &mut egui::Ui) {
         {
             if self.crons.is_empty() {
-                widgets::empty_state(
+                crate::empty::empty_state(
                     ui,
-                    "◷",
-                    "Расписаний пока нет",
-                    "Добавьте расписание кнопкой выше.",
+                    crate::empty::Empty::new("Расписаний пока нет")
+                        .glyph("◷")
+                        .subtitle("Добавьте расписание кнопкой выше."),
                 );
             }
             let mut edit: Option<CronRow> = None;

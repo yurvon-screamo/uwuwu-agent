@@ -101,46 +101,18 @@ impl App {
     /// Пустое состояние макета (#2415): только с прочитанным пустым
     /// списком — сбой чтения сюда не попадает (`Load::Failed`).
     fn devices_empty(&mut self, ui: &mut egui::Ui) {
-        // Пустое состояние эталона (#2531 S8): внешняя карточка с
-        // рамкой, иконка стойки в квадратной рамке, «+ Подключить».
-        crate::page::card_frame(theme::SURFACE_LOW)
-            .inner_margin(theme::inset_all(theme::SPACE_24))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.vertical_centered(|ui| {
-                    egui::Frame::new()
-                        .fill(theme::SURFACE_HIGH)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                        .inner_margin(theme::inset_all(theme::SPACE_8))
-                        .show(ui, |ui| {
-                            ui.set_width(20.0);
-                            crate::icons::device_icon(ui, 20.0);
-                        });
-                    ui.add_space(theme::SPACE_12);
-                    ui.label(theme::heading(
-                        "Нет подключённых устройств",
-                        theme::TEXT_18,
-                        theme::TEXT,
-                    ));
-                    ui.add_space(theme::SPACE_6);
-                    ui.label(
-                        RichText::new(
-                            "Подключите локальную машину или удалённый сервер, \
-                             чтобы отслеживать их статус в контуре.",
-                        )
-                        .color(theme::TEXT_DIM),
-                    );
-                    ui.add_space(theme::SPACE_16);
-                    if widgets::primary_button_named(
-                        ui,
-                        "+ Подключить устройство",
-                        "Подключить устройство",
-                    ) {
-                        self.open_new_device();
-                    }
-                });
-            });
+        // Пустое состояние эталона (#2531 S8): иконка стойки в квадратном
+        // боксе и «+ Подключить».
+        let empty = crate::empty::Empty::new("Нет подключённых устройств")
+            .painted(crate::icons::device_icon)
+            .subtitle(
+                "Подключите локальную машину или удалённый сервер, \
+                 чтобы отслеживать их статус в контуре.",
+            )
+            .action("+ Подключить устройство", "Подключить устройство");
+        if crate::empty::empty_state(ui, empty) {
+            self.open_new_device();
+        }
     }
 
     fn devices_list(&mut self, ui: &mut egui::Ui, devices: &[DeviceRow]) {

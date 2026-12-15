@@ -790,47 +790,15 @@ impl App {
     /// реестр проектов — объём #2424. Высокая карточка эталона
     /// projects_empty (#2551 S5): поля по вертикали центрируют блок.
     fn projects_empty(&self, ui: &mut egui::Ui) {
-        crate::page::card_frame(theme::SURFACE_LOW)
-            .inner_margin(theme::inset(theme::SPACE_24, theme::SPACE_24 * 3.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.vertical_centered(|ui| {
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-                    let painter = ui.painter();
-                    painter.rect_filled(
-                        rect,
-                        egui::CornerRadius::same(theme::RADIUS_CONTAINER),
-                        theme::SURFACE_HIGH,
-                    );
-                    painter.rect_stroke(
-                        rect,
-                        egui::CornerRadius::same(theme::RADIUS_CONTAINER),
-                        egui::Stroke::new(1.0, crate::theme::BORDER),
-                        egui::StrokeKind::Inside,
-                    );
-                    painter.text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "◈",
-                        egui::FontId::monospace(theme::TEXT_20),
-                        crate::theme::MINT,
-                    );
-                    ui.add_space(theme::SPACE_12);
-                    ui.label(crate::theme::heading(
-                        "Нет активных проектов",
-                        theme::TEXT_16,
-                        crate::theme::TEXT,
-                    ));
-                    ui.add_space(theme::SPACE_6);
-                    ui.label(
-                        egui::RichText::new(
-                            "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
-                        )
-                        .color(crate::theme::TEXT_DIM),
-                    );
-                });
-            });
+        crate::empty::empty_state(
+            ui,
+            crate::empty::Empty::new("Нет активных проектов")
+                .glyph("◈")
+                .subtitle(
+                    "Проекты задаются в конфиге сервера: файл из UWUWU_SERVER_CONFIG, секции [[project]]",
+                )
+                .pad_y(theme::SPACE_24 * 3.0),
+        );
     }
 
     /// Список проектов одной колонкой (S4 #2508): карточка с именем,

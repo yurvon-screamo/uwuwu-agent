@@ -7,9 +7,7 @@ use crate::api::SecretRow;
 use crate::app_secrets_rows::SecretAction;
 use crate::load::Load;
 use crate::page::{self, page_scroll, PageHead};
-use crate::theme;
 use crate::widgets;
-use egui::RichText;
 
 impl App {
     pub(crate) fn secrets_view(&mut self, ui: &mut egui::Ui) {
@@ -56,17 +54,9 @@ impl App {
         }
     }
 
-    /// Пустое состояние эталона (#2551 S6): одна компактная плашка с
-    /// приглушённой строкой.
+    /// Пустое состояние эталона (#2551 S6): компактная плашка без иконки.
     fn secrets_empty(&self, ui: &mut egui::Ui) {
-        crate::page::card_frame(theme::SURFACE_LOW)
-            .inner_margin(theme::inset(theme::SPACE_16, theme::SPACE_18))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("В проекте пока нет секретов").color(theme::TEXT_DIM));
-                });
-            });
+        crate::empty::empty_state(ui, crate::empty::Empty::new("В проекте пока нет секретов"));
     }
 
     fn secrets_list(&mut self, ui: &mut egui::Ui, secrets: &[SecretRow]) {
