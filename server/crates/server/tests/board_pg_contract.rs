@@ -689,7 +689,7 @@ async fn closed_at_tracks_done_transitions() {
         let client = pool.get().await.expect("client");
         client
             .execute(
-                "UPDATE tasks SET status = 'Deleted', prev_status = '' WHERE number = $1",
+                "UPDATE tasks SET status = 'Deleted', prev_status = '', closed_at = NULL WHERE number = $1",
                 &[&(n as i64)],
             )
             .await
