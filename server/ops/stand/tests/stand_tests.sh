@@ -40,6 +40,13 @@
 #      триггер-пин: shipped case-блок changes-джобы ci.yml исполняется
 #      как есть на путях конфига — доставка смоука на PR не разъезжается
 #      с ci.yml молча.
+#   9. Фаза 19 e2e.sh (#2601): снятые секции конфига в конфиг стенда не
+#      дописываются ни в одной форме (heredoc-голый заголовок строки,
+#      заголовок в кавычках на строке с редиректом/printf/echo/cat).
+#      Блок фазы (якорь — её собственные границы) без производного
+#      CONFIG_1884; старт — от исходного CONFIG под fail-обёрткой health
+#      (проба с допуском пробелов/кавычек). Дописки снятых секций нет
+#      ни в одном стенд-скрипте; проза комментариев детектор не красит.
 #
 # Запуск: bash server/ops/stand/tests/stand_tests.sh   (cargo build мока и
 # сервера сам: мок — по отсутствию, сервер в разделе 8 — безусловно)
@@ -578,5 +585,56 @@ trigger_probe "server/ops/config.memory-multi.toml" false true "config.memory-mu
 trigger_probe "server/ops/config.mock.toml" false true "config.mock.toml (рецепт R4)"
 trigger_probe "server/config.example.toml" false false "config.example.toml (осознанное исключение)"
 trigger_probe "server/crates/server/src/main.rs" true false "main.rs (generic rust, без stand)"
+
+# ---- 9. фаза 19 e2e.sh: снятые секции конфига не дописываются (#2601)--------
+# Регресс #2601: фаза 19 дописывала в конфиг снятую секцию [judge]; корень
+# Config под deny_unknown_fields (#2475) отказывает такому старту с именем
+# поля — фаза умирала на health мимо fail(). Живой e2e ловит это поздно;
+# пин здесь — структурный трипваер по блоку самой фазы (якорь — её
+# собственные границы: комментарий «фаза 19 (#1884)» … say «фаза 19 ок»),
+# а не по проза-упоминаниям в комментариях. Формы дописки заголовка снятой
+# секции, которые красит детектор ниже (не-комментарные строки): голая
+# строка заголовка, возможно с отступом (heredoc), и заголовок в кавычках
+# на строке с редиректом/printf/echo/cat (printf '%s\n' '[judge]' >>…);
+# CONFIG_1884 — любое обращение к производному конфигу фазы.
+# Поведенческая сторона класса — unit-пин
+# legacy_executor_section_refuses_start_naming_the_field
+# (config_startup_contract.rs, тот же deny_unknown_fields) и живой тик
+# фазы 19 в полном e2e.
+legacy_append_in() { # $1 — текст блока/файла; rc=0 — дописка снятой секции найдена
+  local nocmt quoted
+  nocmt="$(grep -vE '^[[:space:]]*#' <<<"$1" || true)"
+  grep -qE '^[[:space:]]*\[(judge|bots|notify|executor)\]' <<<"$nocmt" && return 0
+  quoted="$(grep -E "['\"]\[(judge|bots|notify|executor)\]['\"]" <<<"$nocmt" || true)"
+  [ -n "$quoted" ] && grep -qE '(>>|printf|echo|cat[[:space:]])' <<<"$quoted" && return 0
+  return 1
+}
+PHASE19_BLOCK="$(awk '/^# фаза 19 \(#1884\):/{on=1} on{print} on && /^say "фаза 19 ок/{exit}' "$STAND_DIR/e2e.sh")"
+if [ -z "$PHASE19_BLOCK" ]; then
+  bad "e2e.sh фаза 19: якорь блока фазы 19 не найден (пин слеп)"
+elif grep -q 'CONFIG_1884' <<<"$PHASE19_BLOCK" \
+   || legacy_append_in "$PHASE19_BLOCK"; then
+  bad "e2e.sh фаза 19: дописка снятой секции/производного конфига вернулась (CONFIG_1884 или заголовок снятой секции в блоке фазы)"
+else
+  ok "e2e.sh фаза 19: снятые секции в конфиг не дописываются (нет CONFIG_1884 и заголовков снятых секций ни в одной форме дописки)"
+fi
+# Проба B ослаблена до допуска пробелов/кавычек вокруг $CONFIG и текста
+# fail: рефакторинг строки старта без смены поведения пин не красит.
+if [ -n "$PHASE19_BLOCK" ] \
+   && grep -qE "UWUWU_SERVER_CONFIG=[\"']?\\\$CONFIG[\"']?([[:space:]]|\$)" <<<"$PHASE19_BLOCK" \
+   && grep -qE "\\|\\|[[:space:]]*fail[[:space:]]+[\"']?фаза 19:" <<<"$PHASE19_BLOCK"; then
+  ok "e2e.sh фаза 19: старт от исходного CONFIG под fail-обёрткой health"
+else
+  bad "e2e.sh фаза 19: нет старта от исходного CONFIG или fail-обёртки health (пин/старт разъехались)"
+fi
+legacy_headers=""
+for f in "$STAND_DIR"/*.sh; do
+  legacy_append_in "$(cat "$f")" && legacy_headers="$legacy_headers $(basename "$f")"
+done
+if [ -z "$legacy_headers" ]; then
+  ok "стенд-скрипты: дописок снятых секций в исполняемых строках ни в одном .sh нет"
+else
+  bad "стенд-скрипты: дописка снятой секции в:$legacy_headers"
+fi
 
 finish

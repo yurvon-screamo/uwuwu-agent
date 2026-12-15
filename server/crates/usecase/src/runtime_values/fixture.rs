@@ -32,6 +32,7 @@ pub fn test_values() -> RuntimeValues {
         sync_backoff_ms: 3_600_000,
         chunk_chars: 1200,
         digest_chars: 4000,
+        comment_chars: 4000,
         recent_issues_cap: 400,
         query_overfetch_factor: 3,
         db_pool_size: 4,

@@ -26,6 +26,21 @@ pub struct BulkDoc {
     pub content: String,
 }
 
+/// Снимок для фильтрации носителем (#2612): корпус в память целиком не
+/// читается — адаптер возвращает только доки с иглой, счётчики корпуса и
+/// префикса приходят отдельно. Порядок docs — по слагу (COLLATE "C").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrepSnapshot {
+    /// Sha снимка (40 hex) — та же формула, что у прежнего полного снимка.
+    pub sha: String,
+    /// Доков в корпусе целиком: ноль — громкий отказ, не «ничего не найдено».
+    pub total_docs: usize,
+    /// Доков под префиксом (включая без иглы) — поле docs_seen отчёта.
+    pub docs_seen: usize,
+    /// Только доки, содержащие иглу, тела целиком.
+    pub docs: Vec<BulkDoc>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrepRequest {
     /// Литеральная подстрока, регистр важен; regex не поддерживается.
@@ -114,20 +129,28 @@ impl DocsGrepUseCase {
             return Err(GrepError::Input("top must be >= 1".into()));
         }
         let prefix = sanitize_slug(&req.prefix);
-        let (sha, docs) = self
+        let snap = self
             .wiki
-            .read_docs()
+            .grep_docs(&req.pattern, &prefix)
             .await
             .map_err(|e: UsecaseError| GrepError::Source(e.to_string()))?;
-        if !is_sha40(&sha) {
-            return Err(GrepError::Source(format!("invalid archive sha «{sha}»")));
+        if !is_sha40(&snap.sha) {
+            return Err(GrepError::Source(format!(
+                "invalid archive sha «{}»",
+                snap.sha
+            )));
         }
-        // Пустой снимок — отказ при любом префиксе; префикс без совпадений
-        // при живом снимке даёт честный ноль с `docs_seen: 0`.
-        if docs.is_empty() {
+        // Пустой корпус — отказ при любом префиксе; префикс без совпадений
+        // при живом корпусе даёт честный ноль с `docs_seen: 0`.
+        if snap.total_docs == 0 {
             return Err(GrepError::Source("wiki snapshot has no docs".into()));
         }
-        Ok(grep_bulk(&docs, &req.pattern, &prefix, top as usize, &sha))
+        // Матчер считает по телам с иглой (остальные в счёт не дают);
+        // docs_seen берётся из снимка — доков под префиксом больше, чем
+        // доков с иглой.
+        let mut report = grep_bulk(&snap.docs, &req.pattern, &prefix, top as usize, &snap.sha);
+        report.docs_seen = snap.docs_seen;
+        Ok(report)
     }
 }
 
@@ -403,6 +426,13 @@ mod tests {
         struct PanicWiki;
         #[async_trait]
         impl WikiRepo for PanicWiki {
+            async fn grep_docs(
+                &self,
+                _pattern: &str,
+                _prefix: &str,
+            ) -> crate::UsecaseResult<GrepSnapshot> {
+                panic!("порт не должен читаться при плохом вводе")
+            }
             async fn read_doc(&self, _slug: &str) -> crate::UsecaseResult<Option<String>> {
                 panic!("порт не должен читаться при плохом вводе")
             }
@@ -530,8 +560,17 @@ mod tests {
         struct EmptySnapshotWiki;
         #[async_trait]
         impl WikiRepo for EmptySnapshotWiki {
-            async fn read_docs(&self) -> UsecaseResult<(String, Vec<BulkDoc>)> {
-                Ok((SHA.into(), Vec::new()))
+            async fn grep_docs(
+                &self,
+                _pattern: &str,
+                _prefix: &str,
+            ) -> UsecaseResult<GrepSnapshot> {
+                Ok(GrepSnapshot {
+                    sha: SHA.into(),
+                    total_docs: 0,
+                    docs_seen: 0,
+                    docs: Vec::new(),
+                })
             }
             async fn read_doc(&self, _slug: &str) -> crate::UsecaseResult<Option<String>> {
                 unimplemented!("не читается")
