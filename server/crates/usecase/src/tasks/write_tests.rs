@@ -239,6 +239,7 @@ impl TaskBoardRepo for FakeBoard {
         let id = format!("fakec-{}", c.comments.len() + 1);
         c.comments.push(CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: id.clone(),
             created_ms: 0,
@@ -248,6 +249,68 @@ impl TaskBoardRepo for FakeBoard {
         let _ = n;
         Ok(PostedComment {
             node_id: id,
+            ..Default::default()
+        })
+    }
+    async fn post_comment_in_channel(
+        &self,
+        n: u64,
+        body: &str,
+        channel: crate::ports::CommentChannel,
+        actor: Option<&str>,
+    ) -> UsecaseResult<PostedComment> {
+        if self.phantom {
+            return Ok(PostedComment {
+                node_id: "phantom-comment".into(),
+                ..Default::default()
+            });
+        }
+        let mut c = self.carrier.lock().expect("fake carrier");
+        let id = format!("fakec-{}", c.comments.len() + 1);
+        c.comments.push(CommentRef {
+            actor_kind: actor.unwrap_or_default().to_string(),
+            actor_ref: None,
+            channel,
+            id: id.clone(),
+            created_ms: 0,
+            database_id: None,
+            body: body.to_string(),
+        });
+        let _ = n;
+        Ok(PostedComment {
+            node_id: id,
+            channel,
+            ..Default::default()
+        })
+    }
+    async fn post_comment_authored(
+        &self,
+        n: u64,
+        body: &str,
+        channel: crate::ports::CommentChannel,
+        author: Option<&crate::ports::CommentAuthor>,
+    ) -> UsecaseResult<PostedComment> {
+        if self.phantom {
+            return Ok(PostedComment {
+                node_id: "phantom-comment".into(),
+                ..Default::default()
+            });
+        }
+        let mut c = self.carrier.lock().expect("fake carrier");
+        let id = format!("fakec-{}", c.comments.len() + 1);
+        c.comments.push(CommentRef {
+            actor_kind: author.map(|a| a.kind.clone()).unwrap_or_default(),
+            actor_ref: author.and_then(|a| a.actor_ref.clone()),
+            channel,
+            id: id.clone(),
+            created_ms: 0,
+            database_id: None,
+            body: body.to_string(),
+        });
+        let _ = n;
+        Ok(PostedComment {
+            node_id: id,
+            channel,
             ..Default::default()
         })
     }
@@ -264,7 +327,7 @@ impl TaskBoardRepo for FakeBoard {
         Ok(self.carrier.lock().expect("fake carrier").view(n))
     }
     async fn issue_fields(&self, _n: u64) -> UsecaseResult<uwuwu_domain::TaskFields> {
-        panic!("create не читает поля доски");
+        Ok(uwuwu_domain::TaskFields::default())
     }
     async fn create_issue(
         &self,
@@ -2652,6 +2715,129 @@ async fn comment_with_near_url_is_posted() {
     .expect("URL рядом — комментарий проходит");
     let comments = board.latest_comments(1).await.unwrap();
     assert_eq!(comments.len(), 1, "комментарий доставлен");
+}
+
+/// #2605: мастер-сессия волны ревью аналитики (без слота в task_sessions)
+/// штампуется своей ролью, а не родовым актором носителя.
+#[tokio::test]
+async fn master_session_comment_stamps_wave_role() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.set_master_binding("analyst-reviewer", "uwuwu", "ses_rev2605", "m", "/c");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    u.comment_verified_channel(
+        7,
+        "вердикт волны",
+        None,
+        Some(crate::ports::CommentChannel::Analys),
+        Some("ses_rev2605"),
+    )
+    .await
+    .expect("коммент мастер-сессии");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert_eq!(
+        comments[0].actor_kind, "analyst-reviewer",
+        "роль волны — автор, не родовой агент"
+    );
+    assert_eq!(comments[0].channel, crate::ports::CommentChannel::Analys);
+}
+
+/// #2605: сессия, привязанная мастером к двум разным ролям без проекта
+/// строки, не угадывается — автор неразрешим (нет штампа роли).
+#[tokio::test]
+async fn ambiguous_master_session_is_not_guessed() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.set_master_binding("analyst", "aaa", "ses_both2605", "m", "/c");
+    state.set_master_binding("analyst-reviewer", "bbb", "ses_both2605", "m", "/c");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    u.comment_verified_channel(
+        7,
+        "чья это сессия?",
+        None,
+        Some(crate::ports::CommentChannel::Analys),
+        Some("ses_both2605"),
+    )
+    .await
+    .expect("коммент проходит, автор честно не разрешён");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert!(
+        comments[0].actor_kind.is_empty(),
+        "неоднозначная привязка не штампует роль: {:?}",
+        comments[0].actor_kind
+    );
+}
+
+/// #2605 Low-3: дример-сессия резолвится по отдельной привязке
+/// источник→дример и штампуется «dreamer», а не «agent».
+#[tokio::test]
+async fn dreamer_session_comment_stamps_dreamer() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.link_dreamer_session("ses_source2605", "ses_dream2605");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    u.comment_verified_channel(
+        7,
+        "опыт записан",
+        None,
+        Some(crate::ports::CommentChannel::User),
+        Some("ses_dream2605"),
+    )
+    .await
+    .expect("коммент дримера");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert_eq!(comments[0].actor_kind, "dreamer");
+}
+
+/// #2605 UC-2: OAuth-снимок транспорта (таск-локал) — автор без
+/// сессии; подделка аргументами недостижима (снапшот не аргумент).
+#[tokio::test]
+async fn oauth_scope_stamps_oauth_author() {
+    let board = Arc::new(FakeBoard::default());
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: Arc::new(crate::pipeline::tick_tests::MemState::empty()),
+    };
+    crate::scoped_comment_oauth_author(
+        "Grok",
+        u.comment_verified_channel(
+            7,
+            "привет снаружи",
+            None,
+            Some(crate::ports::CommentChannel::User),
+            None,
+        ),
+    )
+    .await
+    .expect("коммент внешнего клиента");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert_eq!(comments[0].actor_kind, "oauth");
+    assert_eq!(comments[0].actor_ref.as_deref(), Some("Grok"));
 }
 
 // ── direct-флаг на существующей строке (MCP task_edit) ──

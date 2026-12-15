@@ -213,6 +213,7 @@ async fn test_reentry_delta_filters_foreign_pair_channel() {
     t.apply_fields(f);
     let mk = |id: &str, channel: crate::ports::CommentChannel, body: &str| CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel,
         id: id.into(),
         database_id: None,
@@ -290,6 +291,7 @@ async fn test_slot_reentry_with_foreign_comments_wakeup_owns_entry() {
     fake.idle_reply = true;
     let comments = vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "c1".into(),
         created_ms: 3000,
@@ -523,6 +525,7 @@ async fn test_reentry_delivered_when_tail_fully_own_echo() {
         vec![
             CommentRef {
                 actor_kind: String::new(),
+                actor_ref: None,
                 channel: crate::ports::CommentChannel::System,
                 id: "old-seen".into(),
                 created_ms: 1000,
@@ -531,6 +534,7 @@ async fn test_reentry_delivered_when_tail_fully_own_echo() {
             },
             CommentRef {
                 actor_kind: String::new(),
+                actor_ref: None,
                 channel: crate::ports::CommentChannel::System,
                 id: "own-echo".into(),
                 created_ms: 3000,
@@ -952,6 +956,7 @@ async fn wakeup_model_switch_failure_holds_prompt_and_seen_marker() {
         vec![dev_task(1, "ses_dev")],
         vec![CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "c1".into(),
             created_ms: 3000,
@@ -1013,6 +1018,7 @@ async fn tester_reentry_carries_verdict_after_self_echo_advanced_seen() {
         vec![t],
         vec![CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "verdict-1871".into(),
             created_ms: 3000,
@@ -1076,6 +1082,7 @@ async fn tester_reentry_holds_journal_when_activity_probe_unavailable() {
         vec![t],
         vec![CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "verdict-1871".into(),
             created_ms: 3000,

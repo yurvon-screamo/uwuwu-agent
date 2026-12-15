@@ -55,8 +55,17 @@ impl TaskWriteUseCase {
         text: &str,
         reply_to: Option<&str>,
     ) -> UsecaseResult<(PostedComment, bool)> {
-        self.comment_verified_stateful_channel(number, text, reply_to, None, None, None)
-            .await
+        let oauth = crate::comment_oauth_author();
+        self.comment_verified_stateful_channel(
+            number,
+            text,
+            reply_to,
+            None,
+            None,
+            None,
+            oauth.as_deref(),
+        )
+        .await
     }
 
     /// Как `comment_verified`, но с каналом (#2399 UC-4).
@@ -68,8 +77,17 @@ impl TaskWriteUseCase {
         channel: Option<CommentChannel>,
         session: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
+        let oauth = crate::comment_oauth_author();
         let (posted, stale) = self
-            .comment_verified_stateful_channel(number, text, reply_to, channel, session, None)
+            .comment_verified_stateful_channel(
+                number,
+                text,
+                reply_to,
+                channel,
+                session,
+                None,
+                oauth.as_deref(),
+            )
             .await?;
         if stale {
             return Err(stale_comment_error(number));
@@ -92,6 +110,85 @@ impl TaskWriteUseCase {
             .find(|slot| fields.session(*slot).is_some_and(|s| s.as_str() == session))
     }
 
+    /// Проект строки по доскам конфига — первый ключ мастер-резолва
+    /// (#2605): строка живёт ровно на одной доске.
+    async fn project_of_number(&self, number: u64) -> Option<String> {
+        for (project, board) in &self.boards {
+            if self.board.row_exists(board, number).await.unwrap_or(false) {
+                return Some(project.clone());
+            }
+        }
+        None
+    }
+
+    /// Иерархия автора комментария (#2605 UC-1/UC-2): явный hint →
+    /// слот сессии → мастер-роль волны → дример → OAuth-клиент
+    /// транспорта → None (носитель штампует scoped-актор/«agent»).
+    /// Пары гарда канала — от роли сессии (слот или мастер),
+    /// hint в гард не входит (вопрос пары адресата этим не сужается).
+    async fn resolve_comment_author(
+        &self,
+        number: u64,
+        session: Option<&str>,
+        actor_hint: Option<&str>,
+        oauth_ref: Option<&str>,
+    ) -> (
+        Option<CommentAuthor>,
+        Vec<CommentChannel>,
+        Option<CommentChannel>,
+    ) {
+        let slot = self.session_slot(number, session).await;
+        let mut own_default = slot.and_then(CommentChannel::of_slot);
+        let mut own: Vec<CommentChannel> = match slot {
+            Some(uwuwu_domain::Slot::Design) | Some(uwuwu_domain::Slot::Dev) => {
+                vec![CommentChannel::Design, CommentChannel::Dev]
+            }
+            Some(s) => CommentChannel::of_slot(s).into_iter().collect(),
+            None => Vec::new(),
+        };
+        let mut master_role: Option<String> = None;
+        let trimmed = session.map(str::trim).filter(|s| !s.is_empty());
+        if slot.is_none() {
+            if let Some(ses) = trimmed {
+                let project = self.project_of_number(number).await;
+                match self.state.master_role_of_session(ses, project.as_deref()) {
+                    MasterRoleLookup::Found(role) => {
+                        own = vec![crate::naming::channel_of_actor_kind(&role)];
+                        own_default = own.first().copied();
+                        master_role = Some(role);
+                    }
+                    MasterRoleLookup::Ambiguous => {
+                        tracing::warn!(
+                            event = "comment.author_ambiguous",
+                            number,
+                            session = ses,
+                            "сессия привязана к нескольким мастер-ролям — автор не угадывается"
+                        );
+                    }
+                    MasterRoleLookup::NotFound => {}
+                }
+            }
+        }
+        let dreamer = trimmed.is_some_and(|ses| self.state.is_dreamer_session(ses));
+        let author = actor_hint
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(CommentAuthor::role)
+            .or_else(|| slot.map(|s| CommentAuthor::role(s.actor_kind())))
+            .or_else(|| master_role.map(CommentAuthor::role))
+            .or_else(|| dreamer.then(|| CommentAuthor::role("dreamer")))
+            .or_else(|| {
+                oauth_ref
+                    .map(str::trim)
+                    .filter(|r| !r.is_empty())
+                    .map(CommentAuthor::oauth)
+            });
+        (author, own, own_default)
+    }
+
+    // Восемь параметров с OAuth-снимком #2605 — принятый техдолг
+    // value-объекта комментария, как у set_board_cells (#1662).
+    #[allow(clippy::too_many_arguments)]
     pub async fn comment_verified_stateful_channel(
         &self,
         number: u64,
@@ -100,6 +197,7 @@ impl TaskWriteUseCase {
         channel: Option<CommentChannel>,
         session: Option<&str>,
         actor_hint: Option<&str>,
+        oauth_ref: Option<&str>,
     ) -> UsecaseResult<(PostedComment, bool)> {
         if text.trim().is_empty() {
             return Err(UsecaseError::Board("the comment is empty".into()));
@@ -148,22 +246,11 @@ impl TaskWriteUseCase {
         // сессии допустимы только пользовательский и каналы её пары
         // (дев-семья — Design и Dev); чужой парный — громкий отказ до
         // поста, а не молчаливая запись в чужой канал через reply_to.
-        let slot = self.session_slot(number, session).await;
-        let own = slot.and_then(CommentChannel::of_slot);
-        let allowed = match slot {
-            Some(uwuwu_domain::Slot::Design) | Some(uwuwu_domain::Slot::Dev) => {
-                vec![CommentChannel::Design, CommentChannel::Dev]
-            }
-            Some(s) => CommentChannel::of_slot(s).into_iter().collect(),
-            None => Vec::new(),
-        };
-        // #2546: actor_kind комментария — роль слота сессии (или явный
-        // hint для вопросов, где сессия спрашивающего не участвует в
-        // гарде канала); без того и другого носитель штампует scoped-
-        // актор/«agent» как прежде.
-        let actor = actor_hint
-            .map(str::to_string)
-            .or_else(|| slot.map(|s| s.actor_kind().to_string()));
+        // #2605: автор по иерархии источников (hint → слот → мастер-
+        // роль → дример → OAuth); гард канала — по роли сессии.
+        let (author, allowed, own) = self
+            .resolve_comment_author(number, session, actor_hint, oauth_ref)
+            .await;
         // Правило допустимости — доменное (единственный владелец);
         // здесь только множество пар текущей сессии.
         let writable = |ch: CommentChannel| ch.allows_agent_write(&allowed);
@@ -189,7 +276,7 @@ impl TaskWriteUseCase {
         };
         let posted = self
             .board
-            .post_comment_in_channel(number, &body, effective, actor.as_deref())
+            .post_comment_authored(number, &body, effective, author.as_ref())
             .await?;
         let id = posted.node_id.clone();
         // Пустой id — нестандартный ответ носителя: маркировка и

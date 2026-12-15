@@ -844,6 +844,18 @@ impl TaskBoardRepo for MemoryHub {
         channel: uwuwu_usecase::CommentChannel,
         actor: Option<&str>,
     ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
+        let author = actor.map(uwuwu_usecase::CommentAuthor::role);
+        self.post_comment_authored(number, body, channel, author.as_ref())
+            .await
+    }
+
+    async fn post_comment_authored(
+        &self,
+        number: u64,
+        body: &str,
+        channel: uwuwu_usecase::CommentChannel,
+        author: Option<&uwuwu_usecase::CommentAuthor>,
+    ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
         // Fault-режим phantom-записей (#1331): «успех» со стандартным id,
         // состояние носителя не меняется — контрольное чтение юзкейса
         // обязано отказывать громко. Не пустой id: пустой — отдельная
@@ -864,7 +876,8 @@ impl TaskBoardRepo for MemoryHub {
                 .unwrap_or_default()
                 .as_millis() as u64;
             state.comments.entry(number).or_default().push(CommentRef {
-                actor_kind: actor.unwrap_or("agent").to_string(),
+                actor_kind: author.map(|a| a.kind.clone()).unwrap_or("agent".into()),
+                actor_ref: author.and_then(|a| a.actor_ref.clone()),
                 channel,
 
                 id: id.clone(),

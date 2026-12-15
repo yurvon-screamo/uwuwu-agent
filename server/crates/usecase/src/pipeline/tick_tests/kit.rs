@@ -2,8 +2,9 @@
 
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::ports::{
-    AgentSessionGateway, Clock, CommentRef, DreamerMark, Liveness, PrGateway, PrProbe, PrState,
-    QuotaProbe, SessionSpec, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore,
+    AgentSessionGateway, Clock, CommentRef, DreamerMark, Liveness, MasterRoleLookup, PrGateway,
+    PrProbe, PrState, QuotaProbe, SessionSpec, TaskBoardRepo, TaskDream, TaskDreamerStore,
+    TickStateStore,
 };
 use async_trait::async_trait;
 use std::collections::BTreeMap;
@@ -1705,6 +1706,35 @@ impl TickStateStore for MemState {
                 checkout.into(),
             ));
         }
+    }
+    fn master_role_of_session(&self, session: &str, project: Option<&str>) -> MasterRoleLookup {
+        let g = self.0.lock().unwrap();
+        let hits: Vec<&(String, String, String, String, String)> = g
+            .master
+            .iter()
+            .filter(|(_, _, s, _, _)| s == session)
+            .collect();
+        if let Some(p) = project {
+            if let Some(h) = hits.iter().find(|(_, pr, _, _, _)| pr == p) {
+                return MasterRoleLookup::Found(h.0.clone());
+            }
+        }
+        let mut roles: Vec<&str> = hits.iter().map(|h| h.0.as_str()).collect();
+        roles.sort();
+        roles.dedup();
+        match roles.as_slice() {
+            [] => MasterRoleLookup::NotFound,
+            [one] => MasterRoleLookup::Found(one.to_string()),
+            _ => MasterRoleLookup::Ambiguous,
+        }
+    }
+    fn is_dreamer_session(&self, session: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .dreamer_links
+            .values()
+            .any(|d| d == session)
     }
     fn master_compact_ms(&self, role: &str, project: &str) -> u64 {
         self.0

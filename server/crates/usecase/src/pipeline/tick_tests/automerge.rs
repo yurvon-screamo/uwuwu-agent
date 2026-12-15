@@ -197,6 +197,7 @@ fn seeded_comment(number: u64, error: &str) -> CommentRef {
         database_id: None,
         body: TickUseCase::automerge_probe_failure_comment(error),
         actor_kind: "system".to_string(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
     }
 }
@@ -1181,6 +1182,7 @@ async fn automerge_probe_episode_legacy_intervening_comment_adopts_marker() {
         database_id: None,
         body: "посторонний комментарий".to_string(),
         actor_kind: "user".to_string(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::User,
     };
     let (u, board, probe) =
