@@ -52,7 +52,7 @@
 "server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 674
 "server/crates/server/src/github/prgate_tests.rs" = 821
-"server/crates/server/src/main.rs" = 1777
+"server/crates/server/src/main.rs" = 1779
 "server/crates/server/src/mockhub.rs" = 2346
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
@@ -64,7 +64,7 @@
 "server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 1135
 "server/crates/server/src/wiki/postgres_wiki.rs" = 381
-"server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
+"server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 284
 "server/crates/server/tests/board_pg_close_guard.rs" = 244
 "server/crates/server/tests/board_pg_contract.rs" = 1219
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
@@ -82,7 +82,7 @@
 "server/crates/server/tests/mock_route_coverage.rs" = 336
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
 "server/crates/server/tests/question_stand_e2e.rs" = 545
-"server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 360
+"server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 368
 "server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 494
 "server/crates/server/tests/search/support.rs" = 218
 "server/crates/server/tests/semantic_comments.rs" = 485

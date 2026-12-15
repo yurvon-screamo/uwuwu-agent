@@ -287,10 +287,12 @@ fn memory_spawn_models(peak_provider: &str) -> Result<uwuwu_usecase::SpawnModels
             peak_provider,
         );
     }
+    // Значения — единый источник фикстуры usecase (#2629); назначения
+    // карты остаются инлайн здесь и в `test_assignments` usecase.
     let aliases: HashMap<String, String> = [
-        ("flash", "test/flash-model#high"),
-        ("common", "test/common-model#high"),
-        ("smart", "test/smart-model#max"),
+        ("flash", uwuwu_usecase::TEST_FIXTURE_FLASH_MODEL),
+        ("common", uwuwu_usecase::TEST_FIXTURE_COMMON_MODEL),
+        ("smart", uwuwu_usecase::TEST_FIXTURE_SMART_MODEL),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
