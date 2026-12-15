@@ -43,6 +43,9 @@ repo = "yurvon-screamo/uwuwu-agent"
 checkout = "/home/yurvon/uwuwu-agent"
 # корень env задач на исполнителе (~/agents-env)
 env_root = "/home/yurvon/agents-env"
+# Watcher красного master (#2492): required CI упал на голове master —
+# ровно одна задача на (repo, sha) в тике конвейера; откат — false + перезапуск
+master_ci_watch = true
 
 # Подключены 16.11 (доски смигрированы: fm→колонки/поля, ∅→Todo); строки
 # вне действующих стадий — конвейер не спавнит (владелец: «в работу не берём»).
