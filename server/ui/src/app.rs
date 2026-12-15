@@ -135,6 +135,9 @@ pub(crate) struct SecretModal {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) value: String,
+    /// Явная замена значения при правке (#2595): поле значения видно
+    /// и уходит в PUT только при включённом тоггле.
+    pub(crate) replace_value: bool,
     pub(crate) show_value: bool,
     pub(crate) error: Option<String>,
 }
@@ -507,6 +510,7 @@ impl App {
                 name: String::new(),
                 description: String::new(),
                 value: String::new(),
+                replace_value: false,
                 show_value: false,
                 error: None,
             },
