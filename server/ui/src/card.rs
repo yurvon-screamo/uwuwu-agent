@@ -17,15 +17,33 @@ struct EnumParamCfg<'a> {
 }
 
 impl App {
-    fn close_button(&self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        // «Закрыть» — сразу, без вопроса о причине (#2373).
+    fn close_button(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         if crate::widgets::danger_button(ui, "◎  Закрыть", Some("Закрыть")) {
-            self.api.spawn_send(
-                self.tx(),
-                "POST".into(),
-                format!("/api/tasks/{}/close", card.number),
-                serde_json::json!({ "reason": "" }),
-            );
+            // #2587: пустая pre-dev строка (нет Branch, нет PR-ячейки,
+            // пуст результат) молча в Done не закроется — гард #2497
+            // отказывает с рецептом «Close with a reason», а путь без
+            // причины из UI отсутствовал: сначала модалка причины,
+            // потом POST /close с ней. Непустым строкам — сразу (#2373).
+            let empty_row = card.branch.as_deref().is_none_or(|b| b.trim().is_empty())
+                && card.pr.as_deref().is_none_or(|p| p.trim().is_empty())
+                && card.result.trim().is_empty();
+            if empty_row {
+                self.reason_modal = ReasonModal {
+                    attach: Default::default(),
+                    open: true,
+                    action: "close".into(),
+                    number: card.number,
+                    reason: String::new(),
+                    target: String::new(),
+                };
+            } else {
+                self.api.spawn_send(
+                    self.tx(),
+                    "POST".into(),
+                    format!("/api/tasks/{}/close", card.number),
+                    serde_json::json!({ "reason": "" }),
+                );
+            }
         }
     }
 

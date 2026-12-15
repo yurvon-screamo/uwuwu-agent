@@ -669,7 +669,13 @@ pub fn tool_descriptors() -> Value {
              (Tigris). Give \
              data_base64 for a small file. Omit data_base64 for a presigned PUT \
              URL: upload the bytes with curl from the shell, then use the key \
-             and the GET URL from the same receipt",
+             and the GET URL from the same receipt. For an image, embed the \
+             GET URL on its own line as ![alt](<URL>) with the actual GET URL \
+             in place of <URL>; a bare link only when the image itself is not \
+             needed. A presigned URL with a TTL is never evidence for an \
+             image — evidence is an eternal attachment URL (attachment_put) \
+             or a repo-committed snapshot, also as a block embed. For \
+             non-images, the key and link text path stays unchanged",
             object(json!({
                 "filename": string("file name with extension — content-type \
                                    is derived from it"),
@@ -690,8 +696,13 @@ pub fn tool_descriptors() -> Value {
              Native attachment for tasks/comments (#2374): give data_base64 \
              for a file within the MCP body limit; omit data_base64 to \
              reserve: upload the bytes with curl to the presigned PUT URL, \
-             then call attachment_confirm. The eternal URL goes into the \
-             body/comment text — the attachment guard accepts it directly",
+             then call attachment_confirm. For an image, embed the eternal \
+             URL on its own line as ![alt](<URL>) with the actual eternal \
+             URL in place of <URL> — the attachment guard accepts it \
+             directly; a bare link only when the image itself is not needed, \
+             never a bare presigned link with its key as a wall of text. \
+             For non-images the key/URL text path stays: the eternal URL \
+             goes into the body/comment text as text",
             object(json!({
                 "filename": string("file name with extension — content-type \
                                    is derived from it"),
@@ -714,7 +725,10 @@ pub fn tool_descriptors() -> Value {
              were PUT to its presigned URL: the server checks the object \
              size against the 100 MiB cap first (oversize objects are \
              deleted and refused), then hashes the bytes. Until confirm \
-             the eternal URL answers 404",
+             the eternal URL answers 404. For an image, embed its eternal \
+             URL on its own line as ![alt](<URL>) with the actual eternal \
+             URL in place of <URL>; a bare link only when the image itself \
+             is not needed",
             object(json!({
                 "id": string("attachment id from the attachment_put reserve receipt"),
                 "project": string("project; default uwuwu")
@@ -724,7 +738,10 @@ pub fn tool_descriptors() -> Value {
             "attachment_get",
             "Returns a string: attachment metadata plus its eternal URL. \
              Download the file from the agent machine with a plain GET on \
-             that URL (no signature, no cookie)",
+             that URL (no signature, no cookie). For an image, embed that \
+             eternal URL on its own line as ![alt](<URL>) with the actual \
+             eternal URL in place of <URL>; a bare link only when the image \
+             itself is not needed",
             object(json!({
                 "id": string("attachment id (uuid)"),
                 "project": string("project; default uwuwu")
@@ -736,7 +753,10 @@ pub fn tool_descriptors() -> Value {
              object. Fresh presigned URL for a blob by key — re-signs an expired one; \
              object existence is not checked. Keys: the blob_put canon \
              (blobs/…) or a legacy assets/… key — attachments migrated from the \
-             hub repo into the bucket (#1365)",
+             hub repo into the bucket (#1365). For an image, embed the \
+             fresh URL on its own line as ![alt](<URL>) with the actual \
+             URL in place of <URL>; a bare link only when the image itself \
+             is not needed",
             object(json!({ "key": string("key from blob_put (blobs/…) or \
                              a legacy key of a migrated attachment (assets/<path>)") }))
         ),
@@ -752,7 +772,8 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "project": string("project name (required, no default)"),
                 "key": string("secret key (1-128 chars, no / : space ` | #)"),
-                "value": string("secret value; non-empty, otherwise no length limit")
+                "value": string("secret value; non-empty, otherwise no length limit"),
+                "description": string("optional description shown in the UI secrets list (#2593); omitted = keep existing")
             }))
         ),
         tool(
@@ -2175,11 +2196,27 @@ impl ToolHub {
             return Err("secret_put: value is required (non-empty)".into());
         }
         let value = uwuwu_domain::SecretValue::new(raw_value.to_string());
-        let overwritten = self
-            .secrets
-            .put(&project, &key, &value)
-            .await
-            .map_err(|e| e.to_string())?;
+        // #2593: описание — опциональный аргумент MCP; без него прежний
+        // put (описание не трогаем), с ним — put_entry с метой.
+        let overwritten = match args.get("description") {
+            None | Some(Value::Null) => self
+                .secrets
+                .put(&project, &key, &value)
+                .await
+                .map_err(|e| e.to_string())?,
+            Some(Value::String(desc)) => {
+                self.secrets
+                    .put_entry(&project, &key, Some(&value), Some(desc))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .0
+            }
+            Some(other) => {
+                return Err(format!(
+                    "secret_put: description expecting a string, got {other}"
+                ))
+            }
+        };
         let reference = uwuwu_domain::secret_ref(&project, &key);
         if overwritten {
             ok_text(format!("secret overwritten: {reference}"))
