@@ -26,6 +26,7 @@ ALWAYS RESPOND IN RUSSIAN.
 - `uwuwu_goal_list(project)` before a project task: goals set direction; work against an in-progress goal → flag the owner; the goal body is owner-maintained.
 - Own sessionID — `OPENCODE_SESSION_ID` in the shell env; terminals do not get it.
 - Outside the MCP surface (goal registry, persona, semantic maintenance, batch row deletion) — open a server task, do not bypass it.
+- **MCP unavailable = infra blocker, fail fast (#2519, NFT-1)**: an empty Code Mode catalog after `search(namespace: uwuwu)` PLUS a refused first tool call or direct probe (401) means the session started without uwuwu MCP auth — an infrastructure blocker, not a puzzle. Save the plan and any result as a local file in the task worktree, finish the turn stating the blocker, and let respawn/escalation handle it. Read-only fallbacks (e.g. `gh issue view`) are allowed; transactional writes are not. Forbidden: diagnosing the server's OAuth gate sources, credential tables or `opencode.db`, and hand-rolling an MCP client — that burns the turn (origa#975: dozens of turns on internals instead of this clause). Spawn preflight (#2519 UC-1) keeps new sessions from starting unauthenticated; this clause covers sessions raised past it and auth expiring mid-turn.
 
 ## Task work
 

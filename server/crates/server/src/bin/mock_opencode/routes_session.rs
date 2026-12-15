@@ -144,3 +144,38 @@ async fn jobs_handler(params: HashMap<String, String>) -> Response {
         None => (StatusCode::OK, Json(json!({ "data": [] }))).into_response(),
     }
 }
+
+/// Префлайт-прецедент (#2519): GET /mcp за локацией + контрольное
+/// переключение статуса. Query — deepObject `location[directory]`
+/// (стенд С0: плоский `directory` живой сервер игнорирует).
+pub(super) fn routes_mcp(ctx: &RouteCtx) -> Router {
+    use super::control::{mcp_status_view, set_mcp_status};
+    let store = ctx.store.clone();
+    Router::new()
+        .route(
+            "/api/mcp",
+            get({
+                let store = store.clone();
+                move |Query(params): Query<HashMap<String, String>>| {
+                    let store = store.clone();
+                    async move {
+                        let directory = params
+                            .get("location[directory]")
+                            .cloned()
+                            .unwrap_or_default();
+                        mcp_status_view(store, directory).await.into_response()
+                    }
+                }
+            }),
+        )
+        .route(
+            "/api/mcp/status",
+            post({
+                let store = store.clone();
+                move |Json(body): Json<Value>| {
+                    let store = store.clone();
+                    async move { set_mcp_status(store, body).await.into_response() }
+                }
+            }),
+        )
+}

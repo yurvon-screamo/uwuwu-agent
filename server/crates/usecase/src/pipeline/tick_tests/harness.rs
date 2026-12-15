@@ -132,6 +132,7 @@ pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeS
         idle_reply,
         busy_ids: Mutex::default(),
         extra: Mutex::default(),
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,

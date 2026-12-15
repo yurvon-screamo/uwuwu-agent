@@ -43,6 +43,9 @@ impl AgentSessionGateway for BudgetedSessions {
         if spec.bootstrap {
             return self.inner.create_session(spec).await;
         }
+        // Префлайт MCP (#2519, ветка A С0): до регистрации спавн-бюджета —
+        // отказ не сжигает слот часового окна и не создаёт сессию.
+        self.inner.mcp_preflight(&spec.directory).await?;
         let now = self.clock.now_ms();
         let verdict = self.budget.lock().expect("budget lock").register(now);
         match verdict {
@@ -59,6 +62,13 @@ impl AgentSessionGateway for BudgetedSessions {
                 )))
             }
         }
+    }
+
+    /// Форвард пробы префлайта (#2519): обязателен явно — без него
+    /// дефолт трейта Ok тихо вернул бы «авторизация есть» при мёртвом
+    /// MCP (пинится тестом форварда ниже, прецедент background_busy).
+    async fn mcp_preflight(&self, directory: &str) -> UsecaseResult<()> {
+        self.inner.mcp_preflight(directory).await
     }
 
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()> {
@@ -176,11 +186,42 @@ mod tests {
     use async_trait::async_trait;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct Counting(Arc<AtomicUsize>);
+    struct Counting {
+        created: Arc<AtomicUsize>,
+        preflight_calls: Arc<AtomicUsize>,
+        preflight_fails: bool,
+    }
+    impl Counting {
+        fn new() -> Self {
+            Self {
+                created: Arc::new(AtomicUsize::new(1)),
+                preflight_calls: Arc::new(AtomicUsize::new(0)),
+                preflight_fails: false,
+            }
+        }
+        fn failing_preflight() -> Self {
+            Self {
+                preflight_fails: true,
+                ..Self::new()
+            }
+        }
+    }
     #[async_trait]
     impl AgentSessionGateway for Counting {
         async fn create_session(&self, _s: &SessionSpec) -> UsecaseResult<String> {
-            Ok(format!("ses_{}", self.0.fetch_add(1, Ordering::SeqCst)))
+            Ok(format!(
+                "ses_{}",
+                self.created.fetch_add(1, Ordering::SeqCst)
+            ))
+        }
+        async fn mcp_preflight(&self, directory: &str) -> UsecaseResult<()> {
+            self.preflight_calls.fetch_add(1, Ordering::SeqCst);
+            if self.preflight_fails {
+                return Err(UsecaseError::McpPreflight(format!(
+                    "uwuwu MCP needs_auth (mock, {directory})"
+                )));
+            }
+            Ok(())
         }
         async fn prompt(&self, _s: &str, _t: &str) -> UsecaseResult<()> {
             Ok(())
@@ -239,7 +280,7 @@ mod tests {
     async fn bootstrap_sessions_bypass_budget() {
         // e2e 15.11: полный цикл с ре-энтри съедал капу bootstrap-парами;
         // логический спавн тарифа = рабочая сессия
-        let inner = Arc::new(Counting(Arc::new(AtomicUsize::new(1))));
+        let inner = Arc::new(Counting::new());
         let budgeted = BudgetedSessions::with_shared(
             inner.clone(),
             Arc::new(Mutex::new(SpawnBudget::new(
@@ -266,7 +307,7 @@ mod tests {
         // старой механики (баг остаётся, виден только warn). Тест держит
         // цепочку тик → декоратор → адаптер; чтение бюджета не тратит.
         let budgeted = BudgetedSessions::with_shared(
-            Arc::new(Counting(Arc::new(AtomicUsize::new(1)))),
+            Arc::new(Counting::new()),
             Arc::new(Mutex::new(SpawnBudget::new(
                 1,
                 uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
@@ -289,7 +330,7 @@ mod tests {
         // Проба преемпшена (#1259): готовность кандидата проверяется до
         // гашения жертвы — peek без мутаций окна, kill-switch = false
         let budgeted = BudgetedSessions::with_shared(
-            Arc::new(Counting(Arc::new(AtomicUsize::new(1)))),
+            Arc::new(Counting::new()),
             Arc::new(Mutex::new(SpawnBudget::new(
                 2,
                 uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
@@ -311,7 +352,7 @@ mod tests {
         );
         // kill-switch
         let killed = BudgetedSessions::with_shared(
-            Arc::new(Counting(Arc::new(AtomicUsize::new(1)))),
+            Arc::new(Counting::new()),
             Arc::new(Mutex::new(SpawnBudget::new(
                 0,
                 uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
@@ -319,5 +360,75 @@ mod tests {
             Arc::new(ConstClock),
         );
         assert!(!killed.spawn_allowed(), "kill-switch — пробы нет");
+    }
+
+    fn budgeted_with(inner: Counting, cap: usize) -> (BudgetedSessions, Arc<Counting>) {
+        let inner = Arc::new(inner);
+        let probe = inner.clone();
+        (
+            BudgetedSessions::with_shared(
+                inner,
+                Arc::new(Mutex::new(SpawnBudget::new(
+                    cap,
+                    uwuwu_usecase::runtime_values::spawn_budget_window_ms(),
+                ))),
+                Arc::new(ConstClock),
+            ),
+            probe,
+        )
+    }
+
+    #[tokio::test]
+    async fn preflight_refusal_blocks_create_without_spending_budget() {
+        // #2519 UC-1: отказ пробы — сессия не создана, слот бюджета цел.
+        let (budgeted, inner) = budgeted_with(Counting::failing_preflight(), 1);
+        let err = budgeted.create_session(&spec(false)).await.unwrap_err();
+        assert!(
+            err.is_mcp_preflight(),
+            "отказ inner пробрасывается как McpPreflight, факт: {err}"
+        );
+        assert_eq!(
+            inner.created.load(Ordering::SeqCst),
+            1,
+            "inner.create_session не вызывался (счётчик стартует с 1)"
+        );
+        assert_eq!(
+            inner.preflight_calls.load(Ordering::SeqCst),
+            1,
+            "проба была одна"
+        );
+        assert!(
+            budgeted.spawn_allowed(),
+            "слот бюджета не списан отказом пробы"
+        );
+    }
+
+    #[tokio::test]
+    async fn bootstrap_create_skips_preflight() {
+        // #2519: bootstrap идёт мимо и бюджета, и пробы — task-env обязан
+        // подготовиться даже при мёртвой авторизации MCP.
+        let (budgeted, inner) = budgeted_with(Counting::failing_preflight(), 1);
+        budgeted.create_session(&spec(true)).await.unwrap();
+        assert_eq!(
+            inner.preflight_calls.load(Ordering::SeqCst),
+            0,
+            "bootstrap пробу не вызывает"
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_preflight_forward_returns_inner_refusal_unchanged() {
+        // #2519 L1: без явного форварда дефолт трейта Ok тихо вернул бы
+        // «авторизация есть» (прецедент background_busy #1823).
+        let (budgeted, inner) = budgeted_with(Counting::failing_preflight(), 1);
+        let err = budgeted.mcp_preflight("/tmp/x").await.unwrap_err();
+        assert!(
+            err.is_mcp_preflight() && err.to_string().contains("needs_auth"),
+            "форвард отдаёт отказ inner без изменений, факт: {err}"
+        );
+        assert_eq!(inner.preflight_calls.load(Ordering::SeqCst), 1);
+        // и успешная проба форвардится как Ok
+        let (ok_budgeted, _) = budgeted_with(Counting::new(), 1);
+        ok_budgeted.mcp_preflight("/tmp/x").await.unwrap();
     }
 }

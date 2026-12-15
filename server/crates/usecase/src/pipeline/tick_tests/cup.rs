@@ -90,6 +90,7 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         live: Mutex::default(),
         busy_ids: Mutex::default(),
         extra: Mutex::default(),
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
@@ -404,6 +405,7 @@ async fn idle_sessions_do_not_hold_cup() {
     let sessions = Arc::new(FakeSessions {
         agent_pin_fails: AtomicBool::new(false),
         idle_reply: true,
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,

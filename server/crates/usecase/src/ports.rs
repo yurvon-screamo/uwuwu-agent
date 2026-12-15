@@ -641,6 +641,18 @@ pub trait DeviceRouteSource: Send + Sync {
 #[async_trait]
 pub trait AgentSessionGateway: Send + Sync {
     async fn create_session(&self, spec: &SessionSpec) -> UsecaseResult<String>;
+    /// Префлайт MCP-авторизации спавна (#2519, UC-1): валидна только
+    /// запись `uwuwu` со статусом connected в `GET /mcp` за директорией
+    /// создаваемой сессии. Дефолт Ok — гейтвеи без пробы (фейки портов)
+    /// не переопределяют; прод-клиент опрашивает pending/absent до
+    /// бюджета (живой стенд 2.4.2, С0: запрос за свежей директорией сам
+    /// доводит сервер до connected без создания сессии — ветка A).
+    /// Декоратор бюджета вызывает пробу до регистрации спавна и только
+    /// для не-bootstrap сессий; отказ — `McpPreflight`, спавн и prompt
+    /// не происходят, бюджет не сжигается.
+    async fn mcp_preflight(&self, _directory: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()>;
     /// Пин агента слота на живой сессии перед доставкой хода (#1300):
     /// opencode `POST /session/:id/agent` (switchAgent). Живая проба

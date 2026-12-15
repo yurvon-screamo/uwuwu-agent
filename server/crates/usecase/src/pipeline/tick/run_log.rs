@@ -30,6 +30,7 @@ impl TickUseCase {
             automerge_accepted = out.automerge_accepted,
             automerge_bounced = out.automerge_bounced,
             held_live = out.held_live,
+            held_mcp_preflight = out.held_mcp_preflight,
             stall_pings = out.stall_pings,
             soft_pings = out.soft_pings,
             soft_pings_deferred = out.soft_pings_deferred,
