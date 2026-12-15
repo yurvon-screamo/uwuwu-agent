@@ -21,7 +21,7 @@ fn hub() -> Arc<ToolHub> {
     tools
 }
 
-fn hub_with_secrets(secrets: Arc<uwuwu_usecase::SecretsUseCase>) -> Arc<ToolHub> {
+pub(crate) fn hub_with_secrets(secrets: Arc<uwuwu_usecase::SecretsUseCase>) -> Arc<ToolHub> {
     let base = hub();
     Arc::new(ToolHub {
         tasks: base.tasks.clone(),
@@ -43,7 +43,7 @@ fn hub_with_secrets(secrets: Arc<uwuwu_usecase::SecretsUseCase>) -> Arc<ToolHub>
     })
 }
 
-async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
+pub(crate) async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
     let msg = json!({ "params": { "name": name, "arguments": args } });
     match tools.call(&msg).await {
         Ok(v) => Ok(v[0]["text"].as_str().unwrap_or_default().to_string()),
@@ -414,7 +414,7 @@ async fn file_mode_hub(
     (hub_with_secrets(secrets), objects)
 }
 
-fn parse_reserve(receipt: &str) -> (String, String, String) {
+pub(crate) fn parse_reserve(receipt: &str) -> (String, String, String) {
     let id = receipt
         .lines()
         .find_map(|l| l.strip_prefix("id: "))
@@ -436,7 +436,7 @@ fn parse_reserve(receipt: &str) -> (String, String, String) {
     (id, put_url, content_type)
 }
 
-async fn agent_put(put_url: &str, content_type: &str, bytes: &[u8]) {
+pub(crate) async fn agent_put(put_url: &str, content_type: &str, bytes: &[u8]) {
     let status = reqwest::Client::new()
         .put(put_url)
         .header("content-type", content_type)
