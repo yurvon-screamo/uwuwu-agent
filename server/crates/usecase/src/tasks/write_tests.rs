@@ -41,6 +41,9 @@ struct FakeBoard {
     carrier: std::sync::Mutex<Carrier>,
     phantom: bool,
     read_err: bool,
+    /// Доски, где строка «существует» для row_exists (пин композиции
+    /// project_of_number, Low-1 ревью #2605).
+    exists_boards: Vec<String>,
 }
 
 /// Носитель контрольного чтения фейка: мутации пишут, чтения отдают.
@@ -151,8 +154,8 @@ impl TaskBoardRepo for FakeBoard {
         Ok((status != Status::Empty).then_some(status))
     }
 
-    async fn row_exists(&self, _board: &str, _number: u64) -> UsecaseResult<bool> {
-        Ok(false)
+    async fn row_exists(&self, board: &str, _number: u64) -> UsecaseResult<bool> {
+        Ok(self.exists_boards.iter().any(|b| b == board))
     }
 
     async fn read_board(&self, _board: &str) -> UsecaseResult<Vec<Task>> {
@@ -2782,6 +2785,50 @@ async fn ambiguous_master_session_is_not_guessed() {
     );
 }
 
+/// #2605 Low-1 ревью кода: композиция «проект строки» запинена на
+/// уровне usecase — row_exists настоящей доски строки выбирает
+/// привязку её проекта из двух ролей одной сессии.
+#[tokio::test]
+async fn master_role_project_of_row_wins() {
+    let board = Arc::new(FakeBoard {
+        exists_boards: vec!["BoardA".to_string()],
+        ..Default::default()
+    });
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.set_master_binding("analyst", "aaa", "ses_both2605", "m", "/c");
+    state.set_master_binding("analyst-reviewer", "bbb", "ses_both2605", "m", "/c");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![
+            ("aaa".into(), "BoardA".into()),
+            ("bbb".into(), "BoardB".into()),
+        ],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: state.clone(),
+    };
+    let posted = u
+        .comment_verified_channel(
+            7,
+            "разбор по своему проекту",
+            None,
+            Some(crate::ports::CommentChannel::Analys),
+            Some("ses_both2605"),
+        )
+        .await
+        .expect("коммент мастер-сессии");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert_eq!(
+        comments[0].actor_kind, "analyst",
+        "проект строки (BoardA→aaa) побеждает неоднозначность"
+    );
+    assert!(
+        state.own_comment(&posted.node_id),
+        "ролевой пост конвейера — свой (контроль маркировки, Low-3)"
+    );
+}
+
 /// #2605 Low-3: дример-сессия резолвится по отдельной привязке
 /// источник→дример и штампуется «dreamer», а не «agent».
 #[tokio::test]
@@ -2815,14 +2862,15 @@ async fn dreamer_session_comment_stamps_dreamer() {
 #[tokio::test]
 async fn oauth_scope_stamps_oauth_author() {
     let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
     let u = TaskWriteUseCase {
         board: board.clone(),
         fields: Arc::new(FakeFields::default()),
         boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
         clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
-        state: Arc::new(crate::pipeline::tick_tests::MemState::empty()),
+        state: state.clone(),
     };
-    crate::scoped_comment_oauth_author(
+    let posted = crate::scoped_comment_oauth_author(
         "Grok",
         u.comment_verified_channel(
             7,
@@ -2838,6 +2886,13 @@ async fn oauth_scope_stamps_oauth_author() {
     assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
     assert_eq!(comments[0].actor_kind, "oauth");
     assert_eq!(comments[0].actor_ref.as_deref(), Some("Grok"));
+    // #2605 Low-3 ревью кода: внешний oauth-пост не маркируется
+    // своим в рантайме — как boot-исключение в state_pg_worker,
+    // иначе фильтр self-эха срежет внешний комментарий у держателя.
+    assert!(
+        !state.own_comment(&posted.node_id),
+        "oauth-пост — не свой, обязан будить конвейер"
+    );
 }
 
 // ── direct-флаг на существующей строке (MCP task_edit) ──

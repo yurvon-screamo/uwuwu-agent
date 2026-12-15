@@ -259,6 +259,25 @@ async fn own_registry_from_pg_comments() {
             )
             .await
             .expect("unknown comment");
+        // #2605 Low-2 ревью кода: конвейерные kind boot-списка и
+        // исключённые owner/oauth посеяны явно — опечатка в списке
+        // state_pg_worker обязана ловиться здесь.
+        for (node_id, kind) in [
+            ("pg-own-tick", "tick"),
+            ("pg-own-dev", "developer"),
+            ("pg-own-rev", "analyst-reviewer"),
+            ("pg-other-owner", "owner"),
+            ("pg-other-oauth", "oauth"),
+        ] {
+            client
+                .execute(
+                    "INSERT INTO task_comments (node_id, number, actor_kind, body) \
+                     VALUES ($1,77,$2,'x')",
+                    &[&node_id, &kind],
+                )
+                .await
+                .expect("kind comment");
+        }
         pool.close();
     }
     let store =
@@ -268,6 +287,18 @@ async fn own_registry_from_pg_comments() {
         !store.own_comment("pg-other-1"),
         "unknown-коммент — не свой"
     );
+    for node_id in ["pg-own-tick", "pg-own-dev", "pg-own-rev"] {
+        assert!(
+            store.own_comment(node_id),
+            "{node_id} — свой по boot-списку"
+        );
+    }
+    for node_id in ["pg-other-owner", "pg-other-oauth"] {
+        assert!(
+            !store.own_comment(node_id),
+            "{node_id} — не свой (owner/oauth исключены)"
+        );
+    }
     store.mark_own_comment("live-1", 1_700_000_100_000);
     assert!(
         store.own_comment("live-1"),

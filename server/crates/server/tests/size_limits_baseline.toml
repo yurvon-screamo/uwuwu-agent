@@ -87,7 +87,7 @@
 "server/crates/server/tests/semantic_live_probe.rs" = 379
 "server/crates/server/tests/size_limits.rs" = 901
 "server/crates/server/tests/stand_harness_contract.rs" = 337
-"server/crates/server/tests/state_pg_contract.rs" = 289
+"server/crates/server/tests/state_pg_contract.rs" = 320
 "server/crates/server/tests/toml_port_bind.rs" = 297
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 403
 "server/crates/server/tests/wiki_pg_contract.rs" = 333
@@ -167,9 +167,9 @@
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
 "server/crates/usecase/src/tasks/write.rs" = 296
 "server/crates/usecase/src/tasks/write/canon.rs" = 347
-"server/crates/usecase/src/tasks/write/comment.rs" = 332
+"server/crates/usecase/src/tasks/write/comment.rs" = 341
 "server/crates/usecase/src/tasks/write/guards.rs" = 360
-"server/crates/usecase/src/tasks/write_tests.rs" = 2889
+"server/crates/usecase/src/tasks/write_tests.rs" = 2944
 
 [[functions]]
 file = "server/crates/server/src/api/oauth/admin.rs"
@@ -355,4 +355,4 @@ lines = 109
 file = "server/crates/usecase/src/tasks/write/comment.rs"
 name = "comment_verified_stateful_channel"
 ordinal = 1
-lines = 141
+lines = 150

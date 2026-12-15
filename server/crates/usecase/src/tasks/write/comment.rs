@@ -274,6 +274,11 @@ impl TaskWriteUseCase {
             Some(anchor) => format!("> {anchor}\n\n{text}"),
             None => text.to_string(),
         };
+        // #2605 Low-3 ревью кода: внешний oauth-пост своим не
+        // маркируется — зеркало boot-исключения oauth в
+        // state_pg_worker; иначе фильтр self-эха срежет внешний
+        // комментарий у держателя. Ролевые посты маркируются как прежде.
+        let mark_own = author.as_ref().is_none_or(|a| a.kind != "oauth");
         let posted = self
             .board
             .post_comment_authored(number, &body, effective, author.as_ref())
@@ -305,7 +310,9 @@ impl TaskWriteUseCase {
         .await
         {
             Delivery::Verified(_) => {
-                self.state.mark_own_comment(&id, self.clock.now_ms());
+                if mark_own {
+                    self.state.mark_own_comment(&id, self.clock.now_ms());
+                }
                 Ok((posted, false))
             }
             Delivery::Stale => {
@@ -324,7 +331,9 @@ impl TaskWriteUseCase {
                     number,
                     "Чтение ленты носителя не удалось — мутация принята, маркировка сохранена"
                 );
-                self.state.mark_own_comment(&id, self.clock.now_ms());
+                if mark_own {
+                    self.state.mark_own_comment(&id, self.clock.now_ms());
+                }
                 Ok((posted, false))
             }
         }
