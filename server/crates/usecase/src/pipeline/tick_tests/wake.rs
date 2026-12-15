@@ -424,6 +424,7 @@ async fn empty_node_id_post_is_not_marked() {
     let board = Arc::new(CloseBoard {
         boards: vec![("B".into(), vec![61])],
         log: Mutex::default(),
+        unreadable: false,
     });
     let state = Arc::new(MemState(Mutex::default()));
     let writer = crate::tasks::write::TaskWriteUseCase {
