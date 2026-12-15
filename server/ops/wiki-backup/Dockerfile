@@ -4,6 +4,7 @@ FROM postgres:18
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl jq ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-COPY backup.sh /usr/local/bin/backup.sh
+# Контекст сборки Railway — корень репо (dockerfilePath из корня).
+COPY server/ops/wiki-backup/backup.sh /usr/local/bin/backup.sh
 RUN chmod 0755 /usr/local/bin/backup.sh
 ENTRYPOINT ["/usr/local/bin/backup.sh"]
