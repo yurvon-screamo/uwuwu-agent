@@ -88,7 +88,13 @@ impl EnvGcResidue {
                 false
             }
             None => {
-                rows.insert(key, ResidueEntry { verdict, repeats: 0 });
+                rows.insert(
+                    key,
+                    ResidueEntry {
+                        verdict,
+                        repeats: 0,
+                    },
+                );
                 true
             }
         }
