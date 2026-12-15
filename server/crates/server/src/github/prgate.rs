@@ -103,9 +103,9 @@ fn probe_outcome(
 /// в usecase); прочие отказы — прежний `Pr` с прежним форматом текста
 /// байт-в-байт. Один лишь статус 405 классом не является: прочие 405
 /// обязаны bounce-иться, иначе настоящий отказ при живом Open зависнет
-/// в Review. Сообщение читается из поля `message` JSON-тела; при
-/// не-JSON теле — поиск по сырому телу (fallback как у classify_merge
-/// в gitea.rs).
+/// в Review. Сообщение читается из поля `message` JSON-тела; при его
+/// отсутствии (включая не-JSON тело) — поиск по сырому телу (fallback
+/// как у classify_merge в gitea.rs).
 fn merge_failure(status: reqwest::StatusCode, number: u64, body: &str) -> UsecaseError {
     let detail: String = body.chars().take(120).collect();
     let message = serde_json::from_str::<Value>(body)
