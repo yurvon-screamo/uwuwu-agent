@@ -20,7 +20,8 @@ impl TaskWriteUseCase {
         use Status as S;
         let relevant = matches!(
             (current, to),
-            (S::InProgress, S::UserReview)
+            (S::Todo, S::InProgress)
+                | (S::InProgress, S::UserReview)
                 | (S::ReviewResult, S::UserReview)
                 | (S::InProgress, S::Testing)
                 | (S::ReviewResult, S::Testing)

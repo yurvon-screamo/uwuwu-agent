@@ -157,17 +157,18 @@ async fn board_crud_sessions_comments_body_goals() {
         .expect("events");
     assert!(row.get::<_, i64>(0) >= 5);
 
-    // Ремонтный набор (ревью раунд 2): override синхронизирует closed_at,
-    // двойное удаление и restore живой строки — громкие гарды, журнал с актором.
-    let st = board
-        .override_status(n, Status::InProgress, "owner")
+    // Ремонтный набор (ревью раунд 2): портовая запись синхронизирует
+    // closed_at, двойное удаление и restore живой строки — громкие
+    // гарды, журнал с актором. (#2608: override_status удалён,
+    // подготовка состояния — портовая запись фикстуры.)
+    board
+        .set_status("Задачи uwuwu", n, Status::InProgress)
         .await
-        .expect("override reopen");
-    assert_eq!(st, board::inner::Repair::Done);
+        .expect("set_status reopen");
     assert_eq!(
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::InProgress),
-        "closed_at сброшен override: row_status больше не врёт Done"
+        "closed_at сброшен записью: row_status больше не врёт Done"
     );
     let del1 = board.soft_delete(n, "owner").await.expect("soft delete");
     assert_eq!(del1, board::inner::Repair::Done);
@@ -407,10 +408,10 @@ async fn board_mutations_wake_tick_but_goals_and_tick_actor_do_not() {
     assert_eq!(wake.wait(zero).await, TickWait::Woken, "close_issue_ext");
 
     board
-        .override_status(n, Status::InProgress, "owner")
+        .set_status("Задачи uwuwu", n, Status::InProgress)
         .await
-        .expect("override");
-    assert_eq!(wake.wait(zero).await, TickWait::Woken, "override_status");
+        .expect("set_status");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "set_status");
 
     board.soft_delete(n, "owner").await.expect("soft_delete");
     assert_eq!(wake.wait(zero).await, TickWait::Woken, "soft_delete");

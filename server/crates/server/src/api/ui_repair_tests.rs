@@ -486,7 +486,9 @@ async fn review_composite_edit_and_rest_refusal_on_pg() {
             pg.row_status("Задачи uwuwu", b).await.expect("status b"),
             Some(uwuwu_domain::Status::UserReview)
         );
-        // REST override в Review без PR под automerge — 400 с маркером, не 500.
+        // REST PATCH в Review без PR под automerge — канон-отказ 400 (#2608:
+        // override_status удалён, флаг игнорируется, судить PATCH может
+        // только канон-путь; маркер предохранителя здесь не возникает).
         let c = mk("REST override #2482").await;
         client
             .execute(
@@ -509,13 +511,16 @@ async fn review_composite_edit_and_rest_refusal_on_pg() {
                     .unwrap(),
             )
             .await
-            .expect("patch override");
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "override-отказ — 400");
+            .expect("patch с игнорируемым override-флагом");
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "канон-отказ — 400");
         let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
             .await
             .expect("body override");
         let text = String::from_utf8_lossy(&bytes);
-        assert!(text.contains("#2482"), "тело несёт маркер рецепта: {text}");
+        assert!(
+            text.contains("outside the pipeline canon"),
+            "тело несёт канон-отказ, не override: {text}"
+        );
         assert_eq!(
             pg.row_status("Задачи uwuwu", c).await.expect("status c"),
             Some(uwuwu_domain::Status::Analys),
@@ -546,7 +551,10 @@ async fn review_composite_edit_and_rest_refusal_on_pg() {
             .await
             .expect("body restore");
         let text = String::from_utf8_lossy(&bytes);
-        assert!(text.contains("#2482"), "тело несёт маркер рецепта: {text}");
+        assert!(
+            text.contains("outside the pipeline canon"),
+            "тело несёт канон-отказ, не override: {text}"
+        );
         assert_eq!(
             pg.row_status("Задачи uwuwu", b).await.expect("status b"),
             Some(uwuwu_domain::Status::Deleted),

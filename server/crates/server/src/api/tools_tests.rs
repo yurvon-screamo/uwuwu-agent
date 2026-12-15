@@ -566,7 +566,7 @@ async fn task_create_draft_mutually_exclusive_with_direct_and_depth() {
 
 #[tokio::test]
 async fn analysis_pipeline_edges_on_mcp_surface() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let n = call(
         &tools,
         "task_create",
@@ -606,23 +606,36 @@ async fn analysis_pipeline_edges_on_mcp_surface() {
     )
     .await
     .expect("ребро Review Analys → Todo");
-    // владелец вернул с замечаниями: Todo → Analys
+    // владелец поставил на паузу и вернул в аналитику (#2608):
+    // Todo → Wait → Analys — легальные рёбра базы.
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": number, "status": "Wait" }),
+    )
+    .await
+    .expect("ребро Todo → Wait");
     call(
         &tools,
         "task_edit",
         json!({ "project": "uwuwu", "number": number, "status": "Analys" }),
     )
     .await
-    .expect("ребро Todo → Analys");
-    // fast-track (развилка 6): Analys → In Progress
-    call(
+    .expect("ребро Wait → Analys");
+    // fast-track Analys → In Progress отменён (#2608): прямого хода нет.
+    let err = call(
         &tools,
         "task_edit",
         json!({ "project": "uwuwu", "number": number, "status": "In Progress" }),
     )
     .await
-    .expect("fast-track Analys → In Progress");
-    // запреты канона
+    .expect_err("Analys → In Progress вне канона (#2608)");
+    assert!(err.contains("outside the pipeline canon"), "{err}");
+    // запреты канона: сид In Progress фикстурой, назад в Todo нельзя
+    memory
+        .set_status("Задачи uwuwu", number, uwuwu_domain::Status::InProgress)
+        .await
+        .expect("seed in progress");
     let err = call(
         &tools,
         "task_edit",
@@ -685,7 +698,7 @@ async fn analys_exit_gate_on_mcp_surface() {
 }
 
 #[tokio::test]
-async fn fast_track_from_draft_and_todo() {
+async fn todo_in_progress_only_for_fast_or_direct() {
     // Draft → In Progress напрямую по слову владельца (#1922: черновик
     // не поднимается агентом без owner_answer; ребро для владельца живо)
     let memory = Arc::new(MemoryHub::with_seed(Some((1, uwuwu_domain::Status::Draft))));
@@ -748,25 +761,51 @@ async fn fast_track_from_draft_and_todo() {
             Arc::new(StubCronState::default()),
         )),
     });
-    call(
+    // #2608: Draft → In Progress запрещён при любом ответе; подъём
+    // драфта — только в Analys, и это база без слова владельца.
+    let err = call(
         &tools,
         "task_edit",
         json!({ "project": "uwuwu", "number": 1, "status": "In Progress", "owner_answer": "владелец: в работу" }),
     )
     .await
-    .expect("fast-track Draft → In Progress по слову владельца");
-    // Todo → In Progress (ребро существовало и до реформы)
+    .expect_err("Draft → In Progress запрещён (#2608)");
+    assert!(err.contains("outside the pipeline canon"), "{err}");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "status": "Analys" }),
+    )
+    .await
+    .expect("Draft → Analys без слова владельца");
+    // Todo → In Progress — только Fast/Direct (#2608): обычная строка
+    // получает отказ, fast-глубина открывает ребро.
     memory
         .set_status("Задачи uwuwu", 1, uwuwu_domain::Status::Todo)
         .await
         .unwrap();
+    let err = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "status": "In Progress" }),
+    )
+    .await
+    .expect_err("Todo → In Progress обычной строке закрыт (#2608)");
+    assert!(err.contains("outside the pipeline canon"), "{err}");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "depth": "fast" }),
+    )
+    .await
+    .expect("быстрая глубина на Todo");
     call(
         &tools,
         "task_edit",
         json!({ "project": "uwuwu", "number": 1, "status": "In Progress" }),
     )
     .await
-    .expect("fast-track Todo → In Progress");
+    .expect("Todo → In Progress быстрой строке легален");
 }
 
 // ===== Автомерж #1232: MCP-поверхность (schema, legacy-ключ, edit-патч) =====
@@ -906,6 +945,9 @@ fn descriptors_expose_draft_create_only() {
 
 #[tokio::test]
 async fn draft_promotion_requires_owner_word_on_mcp_surface() {
+    // #2608: подъём Draft → Analys — база без слова владельца;
+    // Draft → Todo/In Progress закрыты при любом ответе. Пара
+    // owner_answer без статуса по-прежнему требует переход.
     let memory = Arc::new(MemoryHub::with_seed(Some((1, uwuwu_domain::Status::Draft))));
     let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = memory.clone();
     let (tools, _) = tool_hub_on_board(
@@ -923,32 +965,33 @@ async fn draft_promotion_requires_owner_word_on_mcp_surface() {
     .await
     .expect_err("owner_answer без статуса — громкий отказ");
     assert!(
-        pair_err.contains("Draft → pipeline stage"),
-        "парность называет и подъём драфта: {pair_err}"
+        pair_err.contains("reason window"),
+        "парность называет окна причины: {pair_err}"
     );
-    let err = call(
+    call(
         &tools,
         "task_edit",
         json!({ "project": "uwuwu", "number": 1, "status": "Analys" }),
     )
     .await
-    .expect_err("без слова владельца подъём закрыт");
-    assert!(
-        err.contains("owner_answer"),
-        "отказ называет слово владельца: {err}"
-    );
-    call(
-        &tools,
-        "task_edit",
-        json!({ "project": "uwuwu", "number": 1, "status": "Analys", "owner_answer": "владелец: в работу" }),
-    )
-    .await
-    .expect("подъём по слову владельца");
+    .expect("Draft → Analys без слова владельца (#2608)");
     let rows = memory.read_board("Задачи uwuwu").await.unwrap();
     assert_eq!(
         rows.iter().find(|t| t.number() == 1).unwrap().status(),
         uwuwu_domain::Status::Analys
     );
+    memory
+        .set_status("Задачи uwuwu", 1, uwuwu_domain::Status::Draft)
+        .await
+        .expect("seed draft");
+    let err = call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": 1, "status": "Todo", "owner_answer": "владелец: в пайп" }),
+    )
+    .await
+    .expect_err("Draft → Todo запрещён при любом ответе (#2608)");
+    assert!(err.contains("outside the pipeline canon"), "{err}");
 }
 
 /// #1689: сложность advertised на create/edit, но не на list — list читает
@@ -1249,7 +1292,7 @@ async fn task_create_direct_is_in_progress_and_finishes_to_review() {
 /// канон финализации через ревью-конвейер не ослаблен).
 #[tokio::test]
 async fn task_edit_in_progress_to_review_rejected_without_direct() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let created = call(
         &tools,
         "task_create",
@@ -1264,7 +1307,8 @@ async fn task_edit_in_progress_to_review_rejected_without_direct() {
         .and_then(|s| s.split(' ').next())
         .and_then(|s| s.parse().ok())
         .expect("номер в ответе");
-    // Analys → In Progress (fast-track легален), затем прыжок в Review
+    // #2608: Analys → In Progress отменён — сид фикстурой, затем
+    // прыжок в Review обычной строке закрыт.
     call(
         &tools,
         "task_edit",
@@ -1272,13 +1316,10 @@ async fn task_edit_in_progress_to_review_rejected_without_direct() {
     )
     .await
     .expect("поля разбора заполнены (гейт Analys)");
-    call(
-        &tools,
-        "task_edit",
-        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
-    )
-    .await
-    .expect("fast-track легален");
+    memory
+        .set_status("Задачи uwuwu", n, uwuwu_domain::Status::InProgress)
+        .await
+        .expect("seed in progress");
     let res = call(
         &tools,
         "task_edit",
@@ -1318,7 +1359,8 @@ async fn task_create_fast_depth_short_pipe() {
     .await
     .expect("task_get ок");
     assert!(card.contains("depth: fast"), "fm depth: {card}");
-    // вход рукой: Analys → In Progress (гейт полей + fast-track)
+    // вход рукой легальной цепочкой быстрой глубины (#2608):
+    // Analys → Review Analys → Todo → In Progress (Fast) → Result review
     call(
         &tools,
         "task_edit",
@@ -1326,7 +1368,7 @@ async fn task_create_fast_depth_short_pipe() {
     )
     .await
     .expect("поля разбора заполнены (гейт Analys)");
-    for to in ["In Progress", "Result review"] {
+    for to in ["Review Analys", "Todo", "In Progress", "Result review"] {
         call(
             &tools,
             "task_edit",
@@ -1373,7 +1415,7 @@ async fn task_edit_fast_row_review_without_verdict_is_refused() {
     )
     .await
     .expect("поля разбора заполнены (гейт Analys)");
-    for to in ["In Progress", "Result review"] {
+    for to in ["Review Analys", "Todo", "In Progress", "Result review"] {
         call(
             &tools,
             "task_edit",
@@ -1492,7 +1534,7 @@ async fn task_create_lite_depth_accepts_russian_form_and_keeps_design() {
 /// только на укороченном значении (ревью тестов, раунд 1).
 #[tokio::test]
 async fn empty_depth_argument_leaves_the_cell_untouched() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let created = call(
         &tools,
         "task_create",
@@ -1515,14 +1557,12 @@ async fn empty_depth_argument_leaves_the_cell_untouched() {
         card.contains("depth: lite"),
         "пустое значение не сбрасывает глубину: {card}"
     );
-    // следствие: тест-контур по-прежнему закрыт
-    call(
-        &tools,
-        "task_edit",
-        json!({ "number": n, "status": "In Progress" }),
-    )
-    .await
-    .expect("Analys → In Progress легален");
+    // следствие: тест-контур по-прежнему закрыт (сид IP фикстурой:
+    // Analys → In Progress отменён, lite Todo → In Progress закрыт)
+    memory
+        .set_status("Задачи uwuwu", n, uwuwu_domain::Status::InProgress)
+        .await
+        .expect("seed in progress");
     let refused = call(
         &tools,
         "task_edit",
@@ -1598,7 +1638,7 @@ async fn task_edit_depth_on_needs_attention_row_keeps_number_body_and_thread() {
 /// правкой — без пересоздания и смены номера.
 #[tokio::test]
 async fn task_edit_turns_an_existing_row_into_fast_depth() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let created = call(
         &tools,
         "task_create",
@@ -1613,15 +1653,18 @@ async fn task_edit_turns_an_existing_row_into_fast_depth() {
     assert!(card.contains("depth: full"), "ordinary row: {card}");
 
     // та же строка уходит в Needs attention — сценарий владельца из #1933
-    for status in ["In Progress", "Needs attention"] {
-        call(
-            &tools,
-            "task_edit",
-            json!({ "project": "uwuwu", "number": n, "status": status }),
-        )
+    // (#2608: сид IP фикстурой — Analys → In Progress отменён)
+    memory
+        .set_status("Задачи uwuwu", n, uwuwu_domain::Status::InProgress)
         .await
-        .expect("ход {status} легален");
-    }
+        .expect("seed in progress");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Needs attention" }),
+    )
+    .await
+    .expect("ход в Needs attention легален");
 
     // дефект: этот вызов отклоняется как чужой ключ
     call(
@@ -1664,10 +1707,10 @@ async fn task_edit_turns_an_existing_row_into_fast_depth() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
+        json!({ "project": "uwuwu", "number": n, "status": "In Progress", "owner_answer": "владелец: доработай" }),
     )
     .await
-    .expect("возврат из Review в In Progress");
+    .expect("возврат из Review в In Progress с причиной (#2608)");
     let res = call(
         &tools,
         "task_edit",
@@ -1702,13 +1745,15 @@ async fn task_edit_fast_depth_cannot_enter_testing() {
     )
     .await
     .expect("поля разбора заполнены (гейт Analys)");
-    call(
-        &tools,
-        "task_edit",
-        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
-    )
-    .await
-    .expect("fast-track легален");
+    for to in ["Review Analys", "Todo", "In Progress"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": to }),
+        )
+        .await
+        .expect("ход {to} легален");
+    }
     let res = call(
         &tools,
         "task_edit",
@@ -1808,7 +1853,7 @@ async fn task_edit_depth_rejects_garbage() {
 /// строку в тест-контур — гард пары судит по результирующим значениям.
 #[tokio::test]
 async fn task_edit_fast_depth_with_testing_status_is_refused() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let created = call(
         &tools,
         "task_create",
@@ -1817,13 +1862,10 @@ async fn task_edit_fast_depth_with_testing_status_is_refused() {
     .await
     .expect("create ок");
     let n = receipt_number(&created);
-    call(
-        &tools,
-        "task_edit",
-        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
-    )
-    .await
-    .expect("In Progress");
+    memory
+        .set_status("Задачи uwuwu", n, uwuwu_domain::Status::InProgress)
+        .await
+        .expect("seed in progress");
     let res = call(
         &tools,
         "task_edit",
@@ -1864,13 +1906,15 @@ async fn task_edit_full_depth_with_testing_status_is_allowed() {
     .await
     .expect("create ок");
     let n = class_receipt_number(&created);
-    call(
-        &tools,
-        "task_edit",
-        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
-    )
-    .await
-    .expect("fast-track вход");
+    for to in ["Review Analys", "Todo", "In Progress"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": to }),
+        )
+        .await
+        .expect("ход {to} легален");
+    }
     call(
         &tools,
         "task_edit",
@@ -1892,7 +1936,7 @@ async fn task_edit_full_depth_with_testing_status_is_allowed() {
 /// Testing или Testing review — тест-контур закрывается только выходом.
 #[tokio::test]
 async fn task_edit_fast_depth_cannot_be_set_inside_testing_contour() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let created = call(
         &tools,
         "task_create",
@@ -1901,15 +1945,17 @@ async fn task_edit_fast_depth_cannot_be_set_inside_testing_contour() {
     .await
     .expect("create ок");
     let n = receipt_number(&created);
-    for status in ["In Progress", "Testing"] {
-        call(
-            &tools,
-            "task_edit",
-            json!({ "project": "uwuwu", "number": n, "status": status }),
-        )
+    memory
+        .set_status("Задачи uwuwu", n, uwuwu_domain::Status::InProgress)
         .await
-        .expect("ход {status} легален");
-    }
+        .expect("seed in progress");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Testing" }),
+    )
+    .await
+    .expect("ход в Testing легален");
     for status in ["Testing", "Testing review"] {
         let res = call(
             &tools,
@@ -1943,7 +1989,7 @@ async fn task_edit_fast_depth_cannot_be_set_inside_testing_contour() {
 /// ReviewResult → Review открывается в том же вызове, что и глубина.
 #[tokio::test]
 async fn task_edit_fast_depth_with_review_status_uses_new_value() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let created = call(
         &tools,
         "task_create",
@@ -1952,15 +1998,17 @@ async fn task_edit_fast_depth_with_review_status_uses_new_value() {
     .await
     .expect("create ок");
     let n = receipt_number(&created);
-    for status in ["In Progress", "Result review"] {
-        call(
-            &tools,
-            "task_edit",
-            json!({ "project": "uwuwu", "number": n, "status": status }),
-        )
+    memory
+        .set_status("Задачи uwuwu", n, uwuwu_domain::Status::InProgress)
         .await
-        .expect("ход {status} легален");
-    }
+        .expect("seed in progress");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Result review" }),
+    )
+    .await
+    .expect("ход в Result review легален");
     call(
         &tools,
         "task_edit",
@@ -1990,13 +2038,15 @@ async fn task_edit_resets_depth_to_full_and_reopens_testing() {
     .await
     .expect("create ок");
     let n = class_receipt_number(&created);
-    call(
-        &tools,
-        "task_edit",
-        json!({ "project": "uwuwu", "number": n, "status": "In Progress" }),
-    )
-    .await
-    .expect("fast-track вход");
+    for to in ["Review Analys", "Todo", "In Progress"] {
+        call(
+            &tools,
+            "task_edit",
+            json!({ "project": "uwuwu", "number": n, "status": to }),
+        )
+        .await
+        .expect("ход {to} легален");
+    }
     call(
         &tools,
         "task_edit",
@@ -2157,7 +2207,7 @@ async fn task_edit_fast_depth_refused_on_plan_review_row() {
 /// классов не противоречит.
 #[tokio::test]
 async fn task_edit_lite_depth_with_review_status_in_one_call() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let created = call(
         &tools,
         "task_create",
@@ -2166,15 +2216,17 @@ async fn task_edit_lite_depth_with_review_status_in_one_call() {
     .await
     .expect("create ок");
     let n = receipt_number(&created);
-    for status in ["In Progress", "Testing"] {
-        call(
-            &tools,
-            "task_edit",
-            json!({ "project": "uwuwu", "number": n, "status": status }),
-        )
+    memory
+        .set_status("Задачи uwuwu", n, uwuwu_domain::Status::InProgress)
         .await
-        .expect("ход {status} легален");
-    }
+        .expect("seed in progress");
+    call(
+        &tools,
+        "task_edit",
+        json!({ "project": "uwuwu", "number": n, "status": "Testing" }),
+    )
+    .await
+    .expect("ход в Testing легален");
     call(
         &tools,
         "task_edit",
@@ -2478,7 +2530,7 @@ async fn task_list_empty_board_reads_as_empty_json_array() {
 /// Deleted отсечены); include_closed=true возвращает все три класса.
 #[tokio::test]
 async fn task_list_excludes_closed_unless_include_closed() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let create = |title: &'static str, direct: bool| {
         let tools = &tools;
         async move {
@@ -2510,6 +2562,10 @@ async fn task_list_excludes_closed_unless_include_closed() {
     )
     .await
     .expect("result");
+    memory
+        .set_status("Задачи uwuwu", closed_n, uwuwu_domain::Status::Todo)
+        .await
+        .expect("seed todo for close");
     call(
         &tools,
         "task_close",
@@ -2521,10 +2577,10 @@ async fn task_list_excludes_closed_unless_include_closed() {
     call(
         &tools,
         "task_edit",
-        json!({ "number": deleted_n, "status": "Deleted" }),
+        json!({ "number": deleted_n, "status": "Deleted", "owner_answer": "дубль" }),
     )
     .await
-    .expect("delete");
+    .expect("delete с причиной (#2608)");
 
     async fn titles(tools: &ToolHub, args: Value) -> Vec<String> {
         let list = call(tools, "task_list", args).await.expect("list");
@@ -2563,7 +2619,7 @@ async fn task_list_excludes_closed_unless_include_closed() {
 /// явное отклонение `not_planned=true` закрывает прежним путём.
 #[tokio::test]
 async fn task_close_silent_done_of_empty_row_refused_via_mcp_2497() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let created = call(
         &tools,
         "task_create",
@@ -2572,6 +2628,12 @@ async fn task_close_silent_done_of_empty_row_refused_via_mcp_2497() {
     .await
     .expect("create");
     let n = class_receipt_number(&created);
+    // #2608: закрытие без результата — только can_close-статусы;
+    // фикстура ставит Todo прямым сидом носителя.
+    memory
+        .set_status("Задачи uwuwu", n, uwuwu_domain::Status::Todo)
+        .await
+        .expect("seed todo");
 
     // Act: молчаливое закрытие пустой строки через MCP.
     let err = call(
@@ -5245,7 +5307,9 @@ async fn needs_attention_task(tools: &ToolHub) -> u64 {
 /// Та же фикстура с явным тайтлом: в одном тесте строк несколько, а
 /// дубли тайтлов на доске запрещены.
 async fn needs_attention_named(tools: &ToolHub, title: &str) -> u64 {
-    let created = call(tools, "task_create", json!({ "title": title, "body": "б" }))
+    // #2608: Todo → In Progress только Fast/Direct — фикстура быстрой
+    // глубины идёт легальной цепочкой Analys→Review Analys→Todo→IP.
+    let created = call(tools, "task_create", json!({ "title": title, "body": "б", "depth": "fast" }))
         .await
         .expect("create ок");
     let n = receipt_number(&created);
@@ -5256,7 +5320,7 @@ async fn needs_attention_named(tools: &ToolHub, title: &str) -> u64 {
     )
     .await
     .expect("поля разбора заполнены");
-    for status in ["In Progress", "Needs attention"] {
+    for status in ["Review Analys", "Todo", "In Progress", "Needs attention"] {
         call(tools, "task_edit", json!({ "number": n, "status": status }))
             .await
             .expect("ход к Needs attention легален");
@@ -5328,7 +5392,7 @@ async fn task_edit_owner_answer_requires_status() {
 /// «переход запрещён»; ключ на обычном ходе вне NA — с припиской (#1619/#1437).
 #[tokio::test]
 async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
-    let (tools, _memory) = hub();
+    let (tools, memory) = hub();
     let n = needs_attention_task(&tools).await;
     call(
         &tools,
@@ -5366,20 +5430,26 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
     )
     .await
     .expect("поля разбора заполнены");
+    // #2608: сид IP фикстурой; обычный ход с ключом вне окон причины
+    // помечается ignored (квитанция называет окна).
+    memory
+        .set_status("Задачи uwuwu", other, uwuwu_domain::Status::InProgress)
+        .await
+        .expect("seed in progress");
     let next = call(
         &tools,
         "task_edit",
-        json!({ "number": other, "status": "In Progress", "owner_answer": "владелец: ок" }),
+        json!({ "number": other, "status": "Result review", "owner_answer": "владелец: ок" }),
     )
     .await
-    .expect("fast-track легален");
+    .expect("обычный ход легален");
     assert!(
         next.contains("owner_answer ignored"),
         "приписка вне NA: {next}"
     );
     assert!(
-        next.contains("not Draft → pipeline stage"),
-        "квитанция называет оба применения ключа: {next}"
+        next.contains("not Review → In Progress"),
+        "квитанция называет окна ключа: {next}"
     );
 }
 

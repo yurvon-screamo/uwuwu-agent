@@ -2552,19 +2552,21 @@ async fn create_get_list_roundtrip_reports_analys_receipt() {
 #[tokio::test]
 async fn status_wait_edit_reads_back_canon_wait() {
     let tools = hub();
+    // #2608: вход в Wait — только из Draft/Todo; драфт — легальная
+    // стартовая точка пина (Draft → Wait — ребро базы).
     let created = call(
         &tools,
         "task_create",
-        json!({ "title": "wait-прогон", "direct": true }),
+        json!({ "title": "wait-прогон", "draft": true }),
     )
     .await
-    .expect("create direct");
+    .expect("create draft");
     let receipt: Value = serde_json::from_str(&created).expect("create receipt is a JSON object");
     assert_eq!(receipt["number"], 1);
-    assert_eq!(receipt["kind"], "direct");
+    assert_eq!(receipt["kind"], "draft");
     assert_eq!(
         receipt["text"],
-        "direct task #1 created (In Progress) on the uwuwu board"
+        "draft task #1 created (Draft) on the uwuwu board — outside the pipeline until the owner promotes it"
     );
     let edited = call(
         &tools,
@@ -2590,10 +2592,10 @@ async fn status_weit_alias_sets_canon_wait() {
     call(
         &tools,
         "task_create",
-        json!({ "title": "wait-алиас", "direct": true }),
+        json!({ "title": "wait-алиас", "draft": true }),
     )
     .await
-    .expect("create direct");
+    .expect("create draft");
     let edited = call(
         &tools,
         "task_edit",
@@ -2619,10 +2621,10 @@ async fn status_garbage_is_loud_guard_reject() {
     call(
         &tools,
         "task_create",
-        json!({ "title": "wait-мусор", "direct": true }),
+        json!({ "title": "wait-мусор", "draft": true }),
     )
     .await
-    .expect("create direct");
+    .expect("create draft");
     call(
         &tools,
         "task_edit",
@@ -2907,10 +2909,10 @@ async fn task_edit_status_unverified_receipt_does_not_claim_success() {
     let edited = call(
         &tools,
         "task_edit",
-        json!({ "number": 1, "status": "Wait" }),
+        json!({ "number": 1, "status": "Result review" }),
     )
     .await
-    .expect("edit Wait — исход Unverified не Err, задача принята");
+    .expect("edit Result review — исход Unverified не Err, задача принята");
     assert_eq!(
         edited,
         format!(
@@ -2925,7 +2927,7 @@ async fn task_edit_status_unverified_receipt_does_not_claim_success() {
         .await
         .expect("get");
     assert!(
-        get.starts_with("#1 unverified-прогон — Wait"),
+        get.starts_with("#1 unverified-прогон — Result review"),
         "запись применена несмотря на Unverified: {get}"
     );
 }

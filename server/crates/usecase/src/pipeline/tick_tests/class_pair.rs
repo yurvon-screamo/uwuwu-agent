@@ -308,7 +308,7 @@ async fn pair_episode_reopens_after_the_row_leaves_and_returns() {
 
     // Строка ушла из активной стадии (парковка доехала до доски) — эпизод
     // закрыт: маркер снят, тик строку не трогает.
-    board.rows.lock().unwrap()[0].override_status(Status::NeedsAttention);
+    board.rows.lock().unwrap()[0].set_status_from_carrier(Status::NeedsAttention);
     let owner = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(owner.classes_conflict, 0, "мяч владельца — не гардится");
     assert!(
@@ -322,7 +322,7 @@ async fn pair_episode_reopens_after_the_row_leaves_and_returns() {
     }
 
     // Владелец вернул строку в работу с той же парой — новый эпизод.
-    board.rows.lock().unwrap()[0].override_status(Status::InProgress);
+    board.rows.lock().unwrap()[0].set_status_from_carrier(Status::InProgress);
     let back = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
         back.classes_conflict, 1,
