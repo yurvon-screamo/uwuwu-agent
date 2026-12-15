@@ -6,8 +6,8 @@
 //! идемпотентный ретрай).
 
 use crate::gitea::{
-    classify_merge, classify_pr, merge_body, merge_request_parts, parse_gitea_pr_url,
-    GiteaPrGateway,
+    classify_merge, classify_pr, merge_body, merge_request_parts, parse_gitea_pr_url, pr_head_sha,
+    pr_probe_parts, GiteaPrGateway,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -95,6 +95,27 @@ fn classifies_pr_body() {
         classify_pr(&json!({ "state": "open" })),
         PrState::Pending,
         "mergeable отсутствует — pending, не ложный конфликт"
+    );
+}
+
+#[test]
+fn extracts_head_sha_from_pr_body() {
+    // #2526: HEAD гейта повторного тестирования — head.sha тела PR.
+    assert_eq!(
+        pr_head_sha(&json!({ "head": { "sha": "gitea-head" } })),
+        Some("gitea-head".into())
+    );
+    assert_eq!(pr_head_sha(&json!({ "head": { "sha": "" } })), None);
+    assert_eq!(pr_head_sha(&json!({})), None);
+    // Проводка probe (#2526): вердикт и HEAD одним классификатором,
+    // включая Pending при null mergeable.
+    assert_eq!(
+        pr_probe_parts(&json!({ "state": "open", "mergeable": null, "head": { "sha": "gh" } })),
+        (PrState::Pending, Some("gh".into()))
+    );
+    assert_eq!(
+        pr_probe_parts(&json!({ "merged": true, "head": { "sha": "mh" } })),
+        (PrState::Merged, Some("mh".into()))
     );
 }
 

@@ -16,6 +16,14 @@ pub enum UsecaseError {
     /// (логический отказ полученного ответа) — только этот класс идут
     /// в громкость потерь работы и контрольное чтение перед повтором.
     ExecutorTransport(String),
+    /// Префлайт спавна отказал (#2519, UC-1): opencode serve не видит
+    /// авторизацию uwuwu MCP для директории создаваемой сессии
+    /// (needs_auth/failed/disabled/pending дольше бюджета опроса/
+    /// записи нет). Сессия не создавалась, prompt не доставлялся —
+    /// класс hold'а: plain-спавн ретраится следующим тиком без
+    /// actions_failed и без зарядки луп-гварда, respawn откатывает
+    /// гвард. Не-2xx самой пробы сюда НЕ попадает (громкий Session).
+    McpPreflight(String),
     /// PR-шлюз (пробы/мерж).
     Pr(String),
     /// Проба PR не состоялась по инфраструктурной причине (#2466):
@@ -95,6 +103,7 @@ impl fmt::Display for UsecaseError {
             Self::Board(m) => write!(f, "board: {m}"),
             Self::Session(m) => write!(f, "session: {m}"),
             Self::ExecutorTransport(m) => write!(f, "executor transport: {m}"),
+            Self::McpPreflight(m) => write!(f, "mcp preflight: {m}"),
             Self::Pr(m) => write!(f, "pr: {m}"),
             Self::PrTransient(m) => write!(f, "pr: {m}"),
             Self::State(m) => write!(f, "state: {m}"),
@@ -163,6 +172,13 @@ impl UsecaseError {
     /// комментария, строка остаётся в Review до следующего тика.
     pub fn is_pr_transient(&self) -> bool {
         matches!(self, Self::PrTransient(_))
+    }
+
+    /// Hold-отказ префлайта спавна (#2519): ход не стартовал, сессия не
+    /// создавалась — тик держит строку холдом (ретрай следующим тиком),
+    /// а не провалом действия.
+    pub fn is_mcp_preflight(&self) -> bool {
+        matches!(self, Self::McpPreflight(_))
     }
 }
 

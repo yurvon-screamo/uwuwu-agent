@@ -178,6 +178,7 @@ pub trait TaskBoardRepo: Send + Sync {
         number: u64,
         body: &str,
         _channel: CommentChannel,
+        _actor: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
         self.post_comment(number, body).await
     }
@@ -640,6 +641,18 @@ pub trait DeviceRouteSource: Send + Sync {
 #[async_trait]
 pub trait AgentSessionGateway: Send + Sync {
     async fn create_session(&self, spec: &SessionSpec) -> UsecaseResult<String>;
+    /// Префлайт MCP-авторизации спавна (#2519, UC-1): валидна только
+    /// запись `uwuwu` со статусом connected в `GET /mcp` за директорией
+    /// создаваемой сессии. Дефолт Ok — гейтвеи без пробы (фейки портов)
+    /// не переопределяют; прод-клиент опрашивает pending/absent до
+    /// бюджета (живой стенд 2.4.2, С0: запрос за свежей директорией сам
+    /// доводит сервер до connected без создания сессии — ветка A).
+    /// Декоратор бюджета вызывает пробу до регистрации спавна и только
+    /// для не-bootstrap сессий; отказ — `McpPreflight`, спавн и prompt
+    /// не происходят, бюджет не сжигается.
+    async fn mcp_preflight(&self, _directory: &str) -> UsecaseResult<()> {
+        Ok(())
+    }
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()>;
     /// Пин агента слота на живой сессии перед доставкой хода (#1300):
     /// opencode `POST /session/:id/agent` (switchAgent). Живая проба
@@ -839,6 +852,11 @@ pub enum PrState {
 pub struct PrProbe {
     pub state: PrState,
     pub url: Option<String>,
+    /// SHA головы PR-ветки на момент пробы (#2526): гейт повторного
+    /// тестирования сверяет его с HEAD на момент fail тестера. None —
+    /// проба не несёт голову (Deferred/Missing/Foreign, тело без sha):
+    /// гейт инертен fail-open.
+    pub head_sha: Option<String>,
 }
 
 #[async_trait]
@@ -1161,6 +1179,15 @@ pub trait TickStateStore: Send + Sync {
         None
     }
     fn set_master_ci_mark(&self, _board: &str, _repo: &str, _mark: Option<MasterCiMark>) {}
+    /// Гейт повторного тестирования (#2526): HEAD ветки на момент fail
+    /// тестера и число удержаний входа в Testing на том же HEAD.
+    /// `Option<(head, holds)>`: None — fail-состояния нет (первый цикл
+    /// или очищено pass-выходом/парковкой). Дефолт None/пусто — фейки
+    /// без контура гейта живут прежней семантикой (fail-open).
+    fn tester_fail_state(&self, _board: &str, _number: u64) -> Option<(String, u32)> {
+        None
+    }
+    fn set_tester_fail_state(&self, _board: &str, _number: u64, _value: Option<(String, u32)>) {}
     /// Сброс кулдауна спавна слота: ячейка снята переходом — новый спавн
     /// раунда не ждёт кулдаун прошлого.
     fn clear_spawn_ms(&self, board: &str, number: u64, slot: Slot);

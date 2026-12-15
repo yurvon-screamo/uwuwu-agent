@@ -146,6 +146,9 @@ impl App {
         // Заголовок экрана — «OAuth клиенты» (S11 #2508, переименование
         // раздела «Подключения»): счётчик plain-текстом, без eyebrow.
         let mut clicked = false;
+        // Верхний воздух заголовка (#2551 S2); пустое состояние без
+        // кнопки в шапке — дубль с кнопкой пустой карточки (#2551 S6).
+        ui.add_space(16.0);
         let count_text = widgets::plural(self.connections.len(), "клиент", "клиента", "клиентов");
         // Узкий экран: кнопка своей строкой — впритык к правому краю
         // на ширине 540 снимок расходится между адаптерами по краю.
@@ -158,8 +161,10 @@ impl App {
                     ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
                 }
             });
-            ui.add_space(8.0);
-            clicked = widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
+            if !self.connections.is_empty() {
+                ui.add_space(8.0);
+                clicked = widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
+            }
         } else {
             ui.horizontal(|ui| {
                 widgets::glitch_title(ui, "OAuth клиенты", 26.0, theme::TEXT);
@@ -168,10 +173,12 @@ impl App {
                 } else {
                     ui.label(RichText::new(&count_text).color(theme::TEXT_DIM));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    clicked =
-                        widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
-                });
+                if !self.connections.is_empty() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        clicked =
+                            widgets::primary_button_named(ui, "+  Новый клиент", "＋ OAuth клиент");
+                    });
+                }
             });
         }
         ui.add_space(10.0);
@@ -329,30 +336,75 @@ impl App {
                 } else {
                     theme::TEXT_DIM
                 };
+                // Правая группа по центру карточки эталона (#2551 S6):
+                // слева вертикаль title+чипы, действия — справа по центру.
                 ui.horizontal(|ui| {
-                    crate::icons::key_icon_colored(ui, 18.0, key_color);
-                    ui.add_space(2.0);
-                    widgets::wrap_label(
-                        ui,
-                        theme::heading(&widgets::soft_breaks(&name), 15.0, theme::TEXT),
-                    );
-                    ui.label(RichText::new("•").size(11.0).color(color));
-                    ui.label(RichText::new(label).monospace().size(11.0).color(color));
-                    // Ряд действий фиксированной аллокацией (#2531 S2-ревью):
-                    // время | пауза ✎ | 🗑 слева направо по построению —
-                    // без ручного RTL-порядка следования вызовов.
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            crate::icons::key_icon_colored(ui, 18.0, key_color);
+                            ui.add_space(2.0);
+                            widgets::wrap_label(
+                                ui,
+                                theme::heading(&widgets::soft_breaks(&name), 15.0, theme::TEXT),
+                            );
+                            // Статус-точка кружком пейтером, как на
+                            // доске и в устройствах (#2551-ревью Common).
+                            let (dot_rect, _) = ui
+                                .allocate_exact_size(egui::vec2(10.0, 13.0), egui::Sense::hover());
+                            ui.painter().circle_filled(dot_rect.center(), 2.5, color);
+                            ui.label(RichText::new(label).monospace().size(11.0).color(color));
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            // Чип client_id с копированием (S8), тонкая
+                            // плашка эталона (#2551 S6).
+                            egui::Frame::new()
+                                .fill(theme::alpha(theme::SURFACE_HIGH, 150))
+                                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                                .corner_radius(egui::CornerRadius::same(3))
+                                .inner_margin(egui::Margin::symmetric(8, 1))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(widgets::soft_breaks(&c.client_id))
+                                                .monospace()
+                                                .size(10.5)
+                                                .color(theme::TEXT_DIM),
+                                        );
+                                        if crate::icons::copy_icon_button(
+                                            ui,
+                                            &format!("Копировать client_id: {}", c.client_id),
+                                        ) {
+                                            ui.ctx().copy_text(c.client_id.clone());
+                                        }
+                                    });
+                                });
+                            let scopes = scopes_text(c);
+                            if !scopes.is_empty() {
+                                ui.label(
+                                    RichText::new(widgets::soft_breaks(&scopes))
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(theme::SKY),
+                                );
+                            }
+                        });
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.allocate_ui_with_layout(
                             egui::vec2(85.0, 20.0),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                let pause_name = if c.paused {
+                                // Отключённый клиент показывает запуск
+                                // (play в круге эталона, #2551 S6).
+                                let eff_paused = c.paused || !c.authorized;
+                                let pause_name = if eff_paused {
                                     format!("Возобновить OAuth клиент: {name}")
                                 } else {
                                     format!("Приостановить OAuth клиент: {name}")
                                 };
-                                if crate::icons::pause_button(ui, c.paused, &pause_name) {
+                                if crate::icons::pause_button(ui, eff_paused, &pause_name) {
                                     action = ConnAction::TogglePause;
                                 }
                                 let (edit, delete) = widgets::icon_actions(
@@ -379,40 +431,6 @@ impl App {
                             );
                         }
                     });
-                });
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    // Чип client_id с копированием (S8).
-                    egui::Frame::new()
-                        .fill(theme::alpha(theme::SURFACE_HIGH, 150))
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(3))
-                        .inner_margin(egui::Margin::symmetric(8, 2))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(widgets::soft_breaks(&c.client_id))
-                                        .monospace()
-                                        .size(11.0)
-                                        .color(theme::TEXT_DIM),
-                                );
-                                if crate::icons::copy_icon_button(
-                                    ui,
-                                    &format!("Копировать client_id: {}", c.client_id),
-                                ) {
-                                    ui.ctx().copy_text(c.client_id.clone());
-                                }
-                            });
-                        });
-                    let scopes = scopes_text(c);
-                    if !scopes.is_empty() {
-                        ui.label(
-                            RichText::new(widgets::soft_breaks(&scopes))
-                                .monospace()
-                                .size(12.0)
-                                .color(theme::SKY),
-                        );
-                    }
                 });
             });
         widgets::cyber_hover(
@@ -508,6 +526,7 @@ impl App {
                         primary_name: None,
                         primary_enabled: can_register,
                         danger_primary: false,
+                        danger_outline: false,
                         show_cancel: true,
                     },
                     |_| {},
@@ -708,6 +727,7 @@ impl App {
                         primary_name: None,
                         primary_enabled: self.save_pending.is_none(),
                         danger_primary: true,
+                        danger_outline: false,
                         show_cancel: true,
                     },
                     |_| {},

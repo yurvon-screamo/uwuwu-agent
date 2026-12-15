@@ -31,6 +31,7 @@ Desktop.ini
 *.swo
 __pycache__/
 package-lock.json
+!.railway/package-lock.json
 
 # SearXNG
 searxng/.env

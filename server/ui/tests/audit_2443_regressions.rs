@@ -66,7 +66,7 @@ fn inline_image_has_accessible_name_and_static_open_hint() {
 }
 
 /// Пикер NA без prev_status (S7 #2508): стадия выбирается компактным
-/// комбобоксом «Стадия-источник», «В работу» уводит PATCH с выбранной
+/// комбобоксом «СТАДИЯ-ИСТОЧНИК», «В работу» уводит PATCH с выбранной
 /// стадией и причиной.
 #[test]
 fn na_picker_stage_click_sends_patch_with_stage() {

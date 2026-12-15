@@ -28,6 +28,10 @@ pub const MOCK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/session/{id}/compact"),
     ("GET", "/api/experimental/job"),
     ("GET", "/api/model"),
+    // Префлайт спавна (#2519): клиентская проба + контрольная ручка
+    // переключения статуса посреди сценария
+    ("GET", "/api/mcp"),
+    ("POST", "/api/mcp/status"),
     ("GET", "/api/experimental/session/{id}/export"),
 ];
 

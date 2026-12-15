@@ -1,5 +1,33 @@
 use super::*;
 
+/// GET /mcp (#2519): префлайт-справочник статуса MCP-серверов за
+/// локацией. Форма 2.4.2 (стенд С0): `{location:{directory},
+/// data:[{name,status:{status}}]}`; статус — store (дефолт connected).
+pub(super) async fn mcp_status_view(store: Arc<Store>, directory: String) -> Resp {
+    let raw = store.mcp_status.lock().expect("mcp_status").clone();
+    let status = if raw.is_empty() { "connected" } else { &raw };
+    tracing::info!(event = "mock.mcp_probe", directory = %directory, status,
+        "GET /mcp");
+    (
+        StatusCode::OK,
+        Json(json!({
+            "location": {"directory": directory},
+            "data": [{"name": "uwuwu", "status": {"status": status}}],
+        })),
+    )
+}
+
+/// Контрольное переключение статуса мока (#2519, прецедент
+/// set_compaction_marker): {"status": "needs_auth"} — следующее GET /mcp
+/// отдаёт этот статус. Рестарт мока не нужен.
+pub(super) async fn set_mcp_status(store: Arc<Store>, body: Value) -> Resp {
+    let status = body["status"].as_str().unwrap_or("connected").to_string();
+    *store.mcp_status.lock().expect("mcp_status") = status.clone();
+    tracing::info!(event = "mock.mcp_status_set", %status,
+        "POST /mcp/status");
+    (StatusCode::OK, Json(json!({"data": {"status": status}})))
+}
+
 /// Abort/interrupt (преемпшен #1259): мок принимает оба пути клиента.
 /// busy-режим: abort снимает ход — сессия получает финальный ответ
 /// («работа остановлена») и перестаёт держать busy-учёт сервера

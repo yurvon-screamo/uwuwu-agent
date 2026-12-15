@@ -258,6 +258,7 @@ async fn reviewer_prompt_fail_in_reuse_charges_nothing() {
         "/tmp/checkout",
     );
     let sessions = Arc::new(FakeSessions {
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: true,
         ..FakeSessions::new()
     });
@@ -291,6 +292,7 @@ async fn reviewer_prompt_fail_in_recreate_keeps_binding_for_retry() {
     // перезаписана (ретрай reuse), гварды не заряжены.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions {
+        create_preflight_fails: AtomicBool::new(false),
         prompt_fails: true,
         ..FakeSessions::new()
     });

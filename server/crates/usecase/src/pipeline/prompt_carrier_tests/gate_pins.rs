@@ -338,6 +338,25 @@ fn opencode_json_uwuwu_server_is_oauth_mode_2318() {
     );
 }
 
+/// #2519 (NFT-1): фейл-фаст клауза при недоступном uwuwu MCP — канон
+/// `AGENTS.md` держит её целиком; без пина удаление клаузы зелёно, а
+/// сессия мимо префлайта спавна снова уходит диагностировать
+/// внутренности (инстанс origa#975).
+#[test]
+fn mcp_unavailable_fail_fast_clause_is_present_in_agents_md_2519() {
+    let canon = repo_file("AGENTS.md");
+    assert_clauses(
+        &canon,
+        "AGENTS.md",
+        &[
+            "**MCP unavailable = infra blocker, fail fast (#2519, NFT-1)**",
+            "Save the plan and any result as a local file in the task worktree, finish the turn stating the blocker, and let respawn/escalation handle it.",
+            "Read-only fallbacks (e.g. `gh issue view`) are allowed; transactional writes are not.",
+            "Forbidden: diagnosing the server's OAuth gate sources, credential tables or `opencode.db`, and hand-rolling an MCP client",
+        ],
+    );
+}
+
 /// #2178: шаблон `/fast` в `opencode.json` — сначала person/search, креды
 /// только из access-дока вики, дока нет — спросить владельца.
 #[test]

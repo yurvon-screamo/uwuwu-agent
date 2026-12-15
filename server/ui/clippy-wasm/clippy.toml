@@ -1,0 +1,16 @@
+# Гейт wasm-часов (#2516, класс #2502/#2520): std-часы паникуют на
+# wasm32-unknown-unknown. Конфиг читает только wasm-clippy шаг job ui
+# через CLIPPY_CONF_DIR; подпапка (не корень пакета) — чтобы запрет не
+# встал на нативный шаг и тесты (грабля foilcap #1929).
+# Единый механизм времени: crate::api::now_ms (wasm — JS Date).
+
+disallowed-types = [
+    { path = "std::time::Instant", reason = "wasm32 паникует на std-часах: время бери из crate::api::now_ms (миллисекунды i64) или интервал — std::time::Duration" },
+    { path = "std::time::SystemTime", reason = "wasm32 паникует на std-часах: время бери из crate::api::now_ms (миллисекунды i64) или интервал — std::time::Duration" },
+]
+
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "wasm32 паникует на std-часах: время бери из crate::api::now_ms (миллисекунды i64) или интервал — std::time::Duration" },
+    { path = "std::time::SystemTime::now", reason = "wasm32 паникует на std-часах: время бери из crate::api::now_ms (миллисекунды i64) или интервал — std::time::Duration" },
+    { path = "std::time::SystemTime::elapsed", reason = "wasm32 паникует на std-часах: время бери из crate::api::now_ms (миллисекунды i64) или интервал — std::time::Duration" },
+]
