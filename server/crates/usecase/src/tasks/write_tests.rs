@@ -41,9 +41,10 @@ struct FakeBoard {
     carrier: std::sync::Mutex<Carrier>,
     phantom: bool,
     read_err: bool,
-    /// Close-путь (#2610): строка существует на доске (row_exists),
-    /// иначе close_impl её не находит вообще.
-    exists: bool,
+    /// Доски, где строка «существует» для row_exists (пин композиции
+    /// project_of_number, Low-1 ревью #2605); close-путь (#2610)
+    /// находит строку на доске из этого списка.
+    exists_boards: Vec<String>,
     /// Исход фейковой пробы доставки (#2610); None — проба не
     /// подключена (delivery_probe отдаёт None, как memory-стенд).
     probe_outcome: Option<crate::ports::BranchDelivery>,
@@ -178,8 +179,8 @@ impl TaskBoardRepo for FakeBoard {
         Ok((status != Status::Empty).then_some(status))
     }
 
-    async fn row_exists(&self, _board: &str, _number: u64) -> UsecaseResult<bool> {
-        Ok(self.exists)
+    async fn row_exists(&self, board: &str, _number: u64) -> UsecaseResult<bool> {
+        Ok(self.exists_boards.iter().any(|b| b == board))
     }
 
     fn delivery_probe(&self, _board: &str) -> Option<Arc<dyn crate::ports::BranchDeliveryProbe>> {
@@ -275,6 +276,7 @@ impl TaskBoardRepo for FakeBoard {
         let id = format!("fakec-{}", c.comments.len() + 1);
         c.comments.push(CommentRef {
             actor_kind: String::new(),
+            actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: id.clone(),
             created_ms: 0,
@@ -284,6 +286,68 @@ impl TaskBoardRepo for FakeBoard {
         let _ = n;
         Ok(PostedComment {
             node_id: id,
+            ..Default::default()
+        })
+    }
+    async fn post_comment_in_channel(
+        &self,
+        n: u64,
+        body: &str,
+        channel: crate::ports::CommentChannel,
+        actor: Option<&str>,
+    ) -> UsecaseResult<PostedComment> {
+        if self.phantom {
+            return Ok(PostedComment {
+                node_id: "phantom-comment".into(),
+                ..Default::default()
+            });
+        }
+        let mut c = self.carrier.lock().expect("fake carrier");
+        let id = format!("fakec-{}", c.comments.len() + 1);
+        c.comments.push(CommentRef {
+            actor_kind: actor.unwrap_or_default().to_string(),
+            actor_ref: None,
+            channel,
+            id: id.clone(),
+            created_ms: 0,
+            database_id: None,
+            body: body.to_string(),
+        });
+        let _ = n;
+        Ok(PostedComment {
+            node_id: id,
+            channel,
+            ..Default::default()
+        })
+    }
+    async fn post_comment_authored(
+        &self,
+        n: u64,
+        body: &str,
+        channel: crate::ports::CommentChannel,
+        author: Option<&crate::ports::CommentAuthor>,
+    ) -> UsecaseResult<PostedComment> {
+        if self.phantom {
+            return Ok(PostedComment {
+                node_id: "phantom-comment".into(),
+                ..Default::default()
+            });
+        }
+        let mut c = self.carrier.lock().expect("fake carrier");
+        let id = format!("fakec-{}", c.comments.len() + 1);
+        c.comments.push(CommentRef {
+            actor_kind: author.map(|a| a.kind.clone()).unwrap_or_default(),
+            actor_ref: author.and_then(|a| a.actor_ref.clone()),
+            channel,
+            id: id.clone(),
+            created_ms: 0,
+            database_id: None,
+            body: body.to_string(),
+        });
+        let _ = n;
+        Ok(PostedComment {
+            node_id: id,
+            channel,
             ..Default::default()
         })
     }
@@ -300,7 +364,7 @@ impl TaskBoardRepo for FakeBoard {
         Ok(self.carrier.lock().expect("fake carrier").view(n))
     }
     async fn issue_fields(&self, _n: u64) -> UsecaseResult<uwuwu_domain::TaskFields> {
-        panic!("create не читает поля доски");
+        Ok(uwuwu_domain::TaskFields::default())
     }
     async fn create_issue(
         &self,
@@ -2690,6 +2754,251 @@ async fn comment_with_near_url_is_posted() {
     assert_eq!(comments.len(), 1, "комментарий доставлен");
 }
 
+/// #2605: мастер-сессия волны ревью аналитики (без слота в task_sessions)
+/// штампуется своей ролью, а не родовым актором носителя.
+#[tokio::test]
+async fn master_session_comment_stamps_wave_role() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.set_master_binding("analyst-reviewer", "uwuwu", "ses_rev2605", "m", "/c");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    u.comment_verified_channel(
+        7,
+        "вердикт волны",
+        None,
+        Some(crate::ports::CommentChannel::Analys),
+        Some("ses_rev2605"),
+    )
+    .await
+    .expect("коммент мастер-сессии");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert_eq!(
+        comments[0].actor_kind, "analyst-reviewer",
+        "роль волны — автор, не родовой агент"
+    );
+    assert_eq!(comments[0].channel, crate::ports::CommentChannel::Analys);
+}
+
+/// #2605: сессия, привязанная мастером к двум разным ролям без проекта
+/// строки, не угадывается — автор неразрешим (нет штампа роли).
+#[tokio::test]
+async fn ambiguous_master_session_is_not_guessed() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.set_master_binding("analyst", "aaa", "ses_both2605", "m", "/c");
+    state.set_master_binding("analyst-reviewer", "bbb", "ses_both2605", "m", "/c");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    u.comment_verified_channel(
+        7,
+        "чья это сессия?",
+        None,
+        Some(crate::ports::CommentChannel::Analys),
+        Some("ses_both2605"),
+    )
+    .await
+    .expect("коммент проходит, автор честно не разрешён");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert!(
+        comments[0].actor_kind.is_empty(),
+        "неоднозначная привязка не штампует роль: {:?}",
+        comments[0].actor_kind
+    );
+}
+
+/// #2605 Low-1 ревью кода: композиция «проект строки» запинена на
+/// уровне usecase — row_exists настоящей доски строки выбирает
+/// привязку её проекта из двух ролей одной сессии.
+#[tokio::test]
+async fn master_role_project_of_row_wins() {
+    let board = Arc::new(FakeBoard {
+        exists_boards: vec!["BoardA".to_string()],
+        ..Default::default()
+    });
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.set_master_binding("analyst", "aaa", "ses_both2605", "m", "/c");
+    state.set_master_binding("analyst-reviewer", "bbb", "ses_both2605", "m", "/c");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![
+            ("aaa".into(), "BoardA".into()),
+            ("bbb".into(), "BoardB".into()),
+        ],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: state.clone(),
+    };
+    let posted = u
+        .comment_verified_channel(
+            7,
+            "разбор по своему проекту",
+            None,
+            Some(crate::ports::CommentChannel::Analys),
+            Some("ses_both2605"),
+        )
+        .await
+        .expect("коммент мастер-сессии");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert_eq!(
+        comments[0].actor_kind, "analyst",
+        "проект строки (BoardA→aaa) побеждает неоднозначность"
+    );
+    assert!(
+        state.own_comment(&posted.node_id),
+        "ролевой пост конвейера — свой (контроль маркировки, Low-3)"
+    );
+}
+
+/// #2605 Low-3: дример-сессия резолвится по отдельной привязке
+/// источник→дример и штампуется «dreamer», а не «agent».
+#[tokio::test]
+async fn dreamer_session_comment_stamps_dreamer() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.link_dreamer_session("ses_source2605", "ses_dream2605");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    u.comment_verified_channel(
+        7,
+        "опыт записан",
+        None,
+        Some(crate::ports::CommentChannel::User),
+        Some("ses_dream2605"),
+    )
+    .await
+    .expect("коммент дримера");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert_eq!(comments[0].actor_kind, "dreamer");
+}
+
+/// #2605 UC-2: OAuth-снимок транспорта (таск-локал) — автор без
+/// сессии; подделка аргументами недостижима (снапшот не аргумент).
+#[tokio::test]
+async fn oauth_scope_stamps_oauth_author() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: state.clone(),
+    };
+    let posted = crate::scoped_comment_oauth_author(
+        "Grok",
+        u.comment_verified_channel(
+            7,
+            "привет снаружи",
+            None,
+            Some(crate::ports::CommentChannel::User),
+            None,
+        ),
+    )
+    .await
+    .expect("коммент внешнего клиента");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert_eq!(comments[0].actor_kind, "oauth");
+    assert_eq!(comments[0].actor_ref.as_deref(), Some("Grok"));
+    // #2605 Low-3 ревью кода: внешний oauth-пост не маркируется
+    // своим в рантайме — как boot-исключение в state_pg_worker,
+    // иначе фильтр self-эха срежет внешний комментарий у держателя.
+    assert!(
+        !state.own_comment(&posted.node_id),
+        "oauth-пост — не свой, обязан будить конвейер"
+    );
+}
+
+/// #2605 (пин тестера): мастер-роль волны сильнее OAuth-клиента
+/// транспорта — общий клиент конвейера не схлопывает роль волны.
+#[tokio::test]
+async fn master_role_beats_oauth_snapshot() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.set_master_binding("analyst-reviewer", "uwuwu", "ses_wave2605", "m", "/c");
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    crate::scoped_comment_oauth_author(
+        "Grok",
+        u.comment_verified_channel(
+            7,
+            "вердикт тем же транспортом",
+            None,
+            Some(crate::ports::CommentChannel::Analys),
+            Some("ses_wave2605"),
+        ),
+    )
+    .await
+    .expect("коммент мастер-сессии");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(
+        comments[0].actor_kind, "analyst-reviewer",
+        "роль волны побеждает снимок"
+    );
+    assert_eq!(
+        comments[0].actor_ref, None,
+        "oauth-снимок роль не перетирает"
+    );
+}
+
+/// #2605 (пин тестера): пробельный OAuth-снимок автора не разрешает —
+/// честный неразрешённый автор, а не kind oauth с пустой ссылкой.
+#[tokio::test]
+async fn blank_oauth_snapshot_leaves_author_unresolved() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    crate::scoped_comment_oauth_author(
+        "  ",
+        u.comment_verified_channel(
+            7,
+            "привет без имени",
+            None,
+            Some(crate::ports::CommentChannel::User),
+            None,
+        ),
+    )
+    .await
+    .expect("коммент проходит, автор не разрешён");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert!(
+        comments[0].actor_kind.is_empty(),
+        "пробельный снимок не штампует oauth: {:?}",
+        comments[0].actor_kind
+    );
+}
+
 // ── direct-флаг на существующей строке (MCP task_edit) ──
 
 fn class_fields() -> Arc<FakeFields> {
@@ -2741,20 +3050,20 @@ async fn direct_flag_edit_opens_review_edge_with_new_flag() {
 // ===== Гейт доставки ветки (#2610, S2): красные пины основного пути =====
 
 /// Писатель с доской-фикстурой #2208: ветка work/task-2208, PR-ячейка —
-/// не-PR URL (ран дашборда), статус InProgress; проба — заготовленный
-/// исход. Возвращает писателя, доску (проверки/carrier) и журнал
-/// вызовов пробы.
+/// не-PR URL (ран дашборда), статус Todo (закрываемый по can_close
+/// #2608 — In Progress кнопка «Закрыть» не открывает); проба —
+/// заготовленный исход. Возвращает писателя, доску и журнал вызовов.
 fn delivery_writer(
     outcome: Option<crate::ports::BranchDelivery>,
 ) -> (TaskWriteUseCase, Arc<FakeBoard>) {
     let board = Arc::new(FakeBoard {
         carrier: std::sync::Mutex::new(Carrier {
-            status: Status::InProgress,
+            status: Status::Todo,
             branch: Some("work/task-2208".to_string()),
             pr: Some("https://dash.example/run/42".to_string()),
             ..Default::default()
         }),
-        exists: true,
+        exists_boards: vec!["Задачи uwuwu".to_string()],
         probe_outcome: outcome,
         ..Default::default()
     });
@@ -2792,7 +3101,7 @@ async fn close_refuses_undelivered_branch_with_marker() {
     assert!(err.contains("ahead=1"), "ahead-счёт назван: {err}");
     assert_eq!(
         board.carrier.lock().expect("carrier").status,
-        Status::InProgress,
+        Status::Todo,
         "отказ до записи статуса"
     );
     assert_eq!(
@@ -2817,7 +3126,7 @@ async fn close_unknown_probe_fails_closed_with_reason() {
     assert!(err.contains("fetch"), "причина пробы названа: {err}");
     assert_eq!(
         board.carrier.lock().expect("carrier").status,
-        Status::InProgress,
+        Status::Todo,
         "строка не закрыта"
     );
 }
@@ -2835,7 +3144,7 @@ async fn close_without_probe_wiring_fails_closed() {
     assert!(err.contains("#2610"), "отказ назван маркером: {err}");
     assert_eq!(
         board.carrier.lock().expect("carrier").status,
-        Status::InProgress,
+        Status::Todo,
         "строка не закрыта"
     );
 }

@@ -1,7 +1,7 @@
 //! uwuwu-domain: агрегаты и инварианты контура uwuwu (hub#1133).
-//! Самый внутренний слой: ноль зависимостей — ни инфры, ни юзкейсов,
-//! ни имён носителей (маппинг имён — usecase::naming; канон имён ролей —
-//! `Agent::name` в домене, #2425). Значения времени/
+//! Самый внутренний слой: ноль зависимостей — ни инфры, ни юзкейсов.
+//! Канон имён — доменное знание (`Agent::name`, #2425; имена статусов
+//! и матрица переходов — `status.rs`, #2608). Значения времени/
 //! идентификаторов — value-типы здесь; источники (часы, сеть, ФС) —
 //! порты юзкейс-слоя.
 
@@ -16,6 +16,9 @@ mod pipeline;
 mod project;
 mod question;
 mod secret;
+mod status;
+mod status_names;
+mod status_predicates;
 mod task;
 mod task_type;
 
@@ -31,6 +34,7 @@ pub use guard::{sighting_is_live, sighting_known, spawn_guard, SessionSighting, 
 pub use project::{Goal, Persona, Project, ProjectName};
 pub use question::{AnswerBy, QuestionRole, QuestionState, TransitionError, UnansweredReason};
 pub use secret::{secret_ref, SecretEntry, SecretKey, SecretValue, SECRET_KEY_MAX_CHARS};
+pub use status::{PrimaryAction, SilentCloseProbe, CLOSE_REFUSAL_MARK, REVIEW_REFUSAL_MARK};
 pub use task::{
     compose_body, split_body, BranchName, PrUrl, SessionRef, Slot, Status, Task, TaskFields, Vcs,
 };

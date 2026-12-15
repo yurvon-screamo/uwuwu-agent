@@ -35,6 +35,9 @@ pub fn build(name: &str, ui: &mut UiTest) {
             app.debug_seed_card(card);
         }),
         "card-comments" => ui.seed(|app| seed_for_screen(app, "card-comments")),
+        "card-authors-user" => ui.seed(|app| seed_for_screen(app, "card-authors-user")),
+        "card-authors-analys" => ui.seed(|app| seed_for_screen(app, "card-authors-analys")),
+        "card-authors-system" => ui.seed(|app| seed_for_screen(app, "card-authors-system")),
         "board-card" => ui.seed(|app| seed_for_screen(app, "board-card")),
         "board-card-wide" => ui.seed(|app| seed_for_screen(app, "board-card-wide")),
         "board-narrow-long-titles" => {
@@ -60,6 +63,14 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "reason-delete" => ui.seed(|app| {
             seed_for_screen(app, "card");
             app.debug_open_reason("delete", 2371, "Причина указана владельцем.");
+        }),
+        "reason-delete-empty" => ui.seed(|app| {
+            seed_for_screen(app, "card");
+            app.debug_open_reason("delete", 2371, "");
+        }),
+        "reason-delete-spaces" => ui.seed(|app| {
+            seed_for_screen(app, "card");
+            app.debug_open_reason("delete", 2371, "   ");
         }),
         "card-todo" => ui.seed(|app| {
             let mut card = task_card(2371, "Тестовая экосистема веб-UI");

@@ -119,60 +119,13 @@ impl PostgresBoard {
         Ok(row.map(|r| r.get::<_, String>("status")))
     }
 
-    /// Override статуса (ремонтный набор владельца): любое ребро, закрытие
-    /// синхронизирует closed_at, журнал — в той же транзакции.
-    pub async fn override_status(
-        &self,
-        number: u64,
-        status: Status,
-        actor_kind: &str,
-    ) -> UsecaseResult<Repair> {
-        if self.current_status(number).await?.is_none() {
-            return Ok(Repair::NotFound);
-        }
-        // Гейт доставки ветки (#2610): проба — ДО транзакции записи
-        // (shell не исполняется под открытой транзакцией); предикат
-        // и отказ зеркалят основной путь close.
-        self.guard_branch_delivery(number, status).await?;
-        let name = uwuwu_usecase::status_name(status);
-        let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
-            .await
-            .map_err(db::map_err)?;
-        let tx = client.transaction().await.map_err(db::map_err)?;
-        db::set_local_timeouts(&tx).await?;
-        // Предохранитель Review (#2482): override судит тот же предикат,
-        // что основной путь; выход — PR-ячейка или automerge off в PATCH.
-        self.guard_review_entry(&tx, number, status).await?;
-        // Гард молчаливого Done (#2497): override в Done пустой pre-dev
-        // строки отказывается до UPDATE; выход — заполненный результат/
-        // PR-ячейка или кнопка «Закрыть» с причиной.
-        self.guard_silent_close(&tx, number, status).await?;
-        tx.execute(
-            "UPDATE tasks SET status = $1, prev_status = CASE WHEN $1 = 'Needs attention' THEN status WHEN status = 'Needs attention' THEN NULL ELSE prev_status END, closed_at = CASE WHEN $1 = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, updated_at = now() WHERE number = $2",
-            &[&name, &(number as i64)],
-        )
-        .await
-        .map_err(db::map_err)?;
-        event_as(
-            &tx,
-            Some(number as i64),
-            actor_kind,
-            None,
-            "override_status",
-            &format!("{{\"status\":\"{name}\"}}"),
-        )
-        .await?;
-        let analys = matches!(status, Status::Analys | Status::ReviewAnalys);
-        self.commit_wake_analys(tx, analys).await?;
-        Ok(Repair::Done)
-    }
-
-    /// Возврат в работу (ремонтный набор): только из Done/Deleted.
+    /// Возврат в работу (ремонтный набор): доменный `can_reopen`
+    /// (только Done; причина проверена хендлером до вызова, #2608).
     pub async fn reopen_row(&self, number: u64, actor_kind: &str) -> UsecaseResult<Repair> {
         let Some(cur) = self.current_status(number).await? else {
             return Ok(Repair::NotFound);
         };
-        if cur != "Done" && cur != "Deleted" {
+        if !Status::can_reopen(uwuwu_usecase::parse_status(&cur), true) {
             return Ok(Repair::WrongStatus);
         }
         let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
@@ -192,12 +145,16 @@ impl PostgresBoard {
     }
 
     /// Soft-delete с гардом: двойное удаление не затирает prev_status.
+    /// Судья — доменный `can_delete` (причина проверена хендлером, #2608).
     pub async fn soft_delete(&self, number: u64, actor_kind: &str) -> UsecaseResult<Repair> {
         let Some(cur) = self.current_status(number).await? else {
             return Ok(Repair::NotFound);
         };
         if cur == "Deleted" {
             return Ok(Repair::AlreadyDeleted);
+        }
+        if !Status::can_delete(uwuwu_usecase::parse_status(&cur), true) {
+            return Ok(Repair::WrongStatus);
         }
         let mut client = crate::db::checkout(&self.pool, "board.repo_repair")
             .await
@@ -263,15 +220,22 @@ impl PostgresBoard {
             .await
             .map_err(db::map_err)?
             .and_then(|r| r.get::<_, Option<String>>("prev_status"));
-        let restored = prev
-            .as_deref()
-            .map(uwuwu_usecase::parse_status)
-            .filter(|s| *s != Status::Empty)
+        let prev_status = prev.as_deref().map(uwuwu_usecase::parse_status);
+        let restored = prev_status
+            .filter(|s| !matches!(s, Status::Empty | Status::Deleted))
             .unwrap_or(Status::Todo);
+        // Судья восстановления — доменный `can_restore` (#2608).
+        if !Status::can_restore(Status::Deleted, restored, prev_status) {
+            return Ok(Repair::WrongStatus);
+        }
         self.guard_review_entry(&tx, number, restored).await?;
+        // Исполнитель пишет вычисленный судьёй статус, а не сырой
+        // prev_status: невалидный prev (пустой/мусор/Deleted) обязан
+        // уходить в Todo по доменному обещанию can_restore (#2608).
+        let restored_name = uwuwu_usecase::status_name(restored);
         tx.execute(
-            "UPDATE tasks SET status = COALESCE(prev_status, 'Todo'), closed_at = CASE WHEN COALESCE(prev_status, 'Todo') = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, prev_status = NULL, updated_at = now() WHERE number = $1 AND status = 'Deleted'",
-            &[&(number as i64)],
+            "UPDATE tasks SET status = $2, closed_at = CASE WHEN $2 = 'Done' THEN COALESCE(closed_at, now()) ELSE NULL END, prev_status = NULL, updated_at = now() WHERE number = $1 AND status = 'Deleted'",
+            &[&(number as i64), &restored_name],
         )
         .await
         .map_err(db::map_err)?;
@@ -283,6 +247,48 @@ impl PostgresBoard {
 }
 
 impl PostgresBoard {
+    /// Предохранитель входа в Review на прямой записи (#2482, предикат
+    /// — доменный #2608): automerge без PR-ячейки в Review не пускает.
+    /// Единственный прямой писатель в Review здесь — восстановление.
+    pub(crate) async fn guard_review_entry(
+        &self,
+        tx: &deadpool_postgres::Transaction<'_>,
+        number: u64,
+        target: Status,
+    ) -> UsecaseResult<()> {
+        if target != Status::UserReview {
+            return Ok(());
+        }
+        let row = tx
+            .query_opt(
+                "SELECT status, automerge, pr_url FROM tasks WHERE number = $1",
+                &[&(number as i64)],
+            )
+            .await
+            .map_err(crate::db::map_err)?;
+        let Some(row) = row else {
+            return Ok(());
+        };
+        let current = uwuwu_usecase::parse_status(&row.get::<_, String>("status"));
+        let automerge = row.get::<_, bool>("automerge");
+        let pr_url: Option<String> = row.get("pr_url");
+        let has_pr = pr_url
+            .as_deref()
+            .is_some_and(|p| uwuwu_domain::PrUrl::parse(p).is_some());
+        if Status::review_entry_refused(target, current, automerge, has_pr) {
+            return Err(uwuwu_usecase::UsecaseError::Board(format!(
+                "transition → {:?} refused ({}): automerge is on and \
+                 the PR cell is empty — the automerge daemon has nothing to \
+                 probe/merge; fill the PR cell (the PR URL for a code row, the \
+                 wiki artifact URL for a docs-only row), or consciously set \
+                 automerge: false first, then retry",
+                uwuwu_usecase::status_name(target),
+                uwuwu_domain::REVIEW_REFUSAL_MARK
+            )));
+        }
+        Ok(())
+    }
+
     /// Одно-колоночная правка с журналом (колонки — только литералы кода).
     pub async fn update_col(
         &self,

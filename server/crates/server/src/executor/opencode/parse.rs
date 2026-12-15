@@ -53,6 +53,91 @@ pub(crate) fn unwrap_export(resp: &Value) -> String {
     resp.to_string()
 }
 
+/// Info сессии для сборки fallback-экспорта (#2562): data-обёртка
+/// снимается при наличии; Null — транспортный класс (гард Null),
+/// не-объект или чужой id — громкий Session: собранный дамп обязан
+/// нести info именно этой сессии.
+pub(crate) fn export_info(resp: &Value, session: &str, what: &str) -> UsecaseResult<Value> {
+    if resp.is_null() {
+        return Err(UsecaseError::ExecutorTransport(format!(
+            "{what}: Null-тело ответа"
+        )));
+    }
+    let inner = if resp.as_object().is_some_and(|o| o.contains_key("data")) {
+        &resp["data"]
+    } else {
+        resp
+    };
+    if inner["id"].as_str() != Some(session) {
+        return Err(UsecaseError::Session(format!(
+            "{what}: info не-объект или чужой id — {}",
+            inner["id"].as_str().unwrap_or("<нет>")
+        )));
+    }
+    Ok(inner.clone())
+}
+
+/// Страница листинга сборки fallback-экспорта (#2562): голый массив
+/// ИЛИ {data: [...]} с необязательным cursor.next. Null-тело —
+/// ExecutorTransport (гард Null), иной конверт — громкий Session:
+/// толерантный прецедент parse_session_page здесь сознательно не
+/// копируется (пустая страница по битому конверту молча резала бы
+/// хвост сборки).
+pub(crate) fn export_page(resp: &Value, what: &str) -> UsecaseResult<(Vec<Value>, Option<String>)> {
+    if resp.is_null() {
+        return Err(UsecaseError::ExecutorTransport(format!(
+            "{what}: Null-страница листинга"
+        )));
+    }
+    if let Some(items) = resp.as_array() {
+        return Ok((items.clone(), None));
+    }
+    let Some(items) = resp["data"].as_array() else {
+        return Err(UsecaseError::Session(format!(
+            "{what}: битый конверт страницы листинга"
+        )));
+    };
+    let next = resp["cursor"]["next"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Ok((items.clone(), next))
+}
+
+/// Элементы страницы сборки (#2562) в общий список дословно:
+/// не-объект элемент, элемент без id и дубль id (внутри страницы и
+/// между страницами — общий `seen`) — громкий Session.
+pub(crate) fn push_export_items(
+    items: Vec<Value>,
+    what: &str,
+    seen: &mut std::collections::HashSet<String>,
+    out: &mut Vec<Value>,
+) -> UsecaseResult<()> {
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            return Err(UsecaseError::Session(format!(
+                "{what}: элемент листинга не объект"
+            )));
+        };
+        let Some(id) = obj
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            return Err(UsecaseError::Session(format!(
+                "{what}: элемент листинга без id"
+            )));
+        };
+        if !seen.insert(id.to_string()) {
+            return Err(UsecaseError::Session(format!(
+                "{what}: дубль id элемента {id}"
+            )));
+        }
+        out.push(item);
+    }
+    Ok(())
+}
+
 /// Текст shell-сообщения живой формы (opencode 2.3.2, живая проба #1526):
 /// {"type":"shell","command","status","output":{"output",...}}.
 /// None — сообщение ещё в полёте (status running) или чужое.

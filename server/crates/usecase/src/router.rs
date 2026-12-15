@@ -50,6 +50,72 @@ pub fn merge_reachable(
 /// Гейтвей одного исполнителя (OpencodeClient или бюджетный декоратор).
 pub type Gateway = Arc<dyn AgentSessionGateway>;
 
+/// Бюджет транспортных отказов экспорта на исполнителя (#2562): три
+/// неудачные попытки суммарно по обоим веерам одного вызова
+/// `export_session` — третья неудача исчерпывает бюджет, и исполнитель
+/// в префиксном веере повторно не вызывается.
+const EXPORT_TRANSPORT_BUDGET: usize = 3;
+
+/// Один веер экспорта (#2562): каждый исполнитель пробуется один раз,
+/// транспортный отказ повторяется к нему же в пределах общего бюджета
+/// `budget` (счётчик по индексу снимка, кап EXPORT_TRANSPORT_BUDGET
+/// суммарно по веерам). Исчерпанный бюджетом исполнитель в повторном
+/// веере не вызывается: его финальная ошибка (`finals`) входит в
+/// агрегат повторно. Возврат: успешное тело, если есть; причины по
+/// исполнителям и флаг «весь веер — not-found класс» (#2496).
+async fn export_fan(
+    all: &[(String, Gateway)],
+    id: &str,
+    budget: &mut [usize],
+    finals: &mut [Option<UsecaseError>],
+) -> (Option<String>, Vec<String>, bool) {
+    let mut failures: Vec<String> = Vec::new();
+    let mut all_not_found = !all.is_empty();
+    for (idx, (name, gateway)) in all.iter().enumerate() {
+        if budget[idx] >= EXPORT_TRANSPORT_BUDGET {
+            if let Some(e) = &finals[idx] {
+                all_not_found &= matches!(e, UsecaseError::SessionNotFound(_));
+                failures.push(format!("«{name}»: {e}"));
+            }
+            continue;
+        }
+        match export_one(gateway, id, &mut budget[idx], &mut finals[idx]).await {
+            Ok(text) => return (Some(text), failures, all_not_found),
+            Err(e) => {
+                all_not_found &= matches!(e, UsecaseError::SessionNotFound(_));
+                failures.push(format!("«{name}»: {e}"));
+            }
+        }
+    }
+    (None, failures, all_not_found)
+}
+
+/// Один исполнитель веера (#2562): транспортный отказ повторяется к
+/// нему же, пока счётчик `budget` не исчерпан; финальная ошибка —
+/// в `final_err` для агрегата повторного веера.
+async fn export_one(
+    gateway: &Gateway,
+    id: &str,
+    budget: &mut usize,
+    final_err: &mut Option<UsecaseError>,
+) -> UsecaseResult<String> {
+    loop {
+        match gateway.export_session(id).await {
+            Ok(text) => return Ok(text),
+            Err(e) => {
+                let transport = e.is_executor_transport();
+                if transport {
+                    *budget += 1;
+                }
+                *final_err = Some(e.clone());
+                if !transport || *budget >= EXPORT_TRANSPORT_BUDGET {
+                    return Err(e);
+                }
+            }
+        }
+    }
+}
+
 /// Громкая заглушка недоступного устройства (#2475, NFT-3): проект с
 /// привязкой к выключенному/удалённому устройству спавнится в неё и
 /// получает именованную ошибку — молчаливого фолбэка на дефолт нет.
@@ -338,22 +404,24 @@ impl SessionRouter {
     /// (хоть один транспортный отказ), ноль исполнителей и отказы
     /// резолва (короткий/неоднозначный префикс, неполный скан) — прежний
     /// громкий Session: сессия может жить на недоступном исполнителе.
+    ///
+    /// Транспортный отказ держателя повторяется к нему же в веере
+    /// (#2562, бюджет EXPORT_TRANSPORT_BUDGET на исполнителя суммарно
+    /// по обоим веерам); не-транспортные финалы ретрая не получают.
     pub async fn export_session_any_tracked(
         &self,
         session: &str,
     ) -> (UsecaseResult<String>, Vec<String>) {
         let all = self.snapshot().all;
         let names: Vec<String> = all.iter().map(|(name, _)| name.clone()).collect();
-        let mut failures: Vec<String> = Vec::new();
-        let mut all_not_found = !all.is_empty();
-        for (name, gateway) in &all {
-            match gateway.export_session(session).await {
-                Ok(text) => return (Ok(text), names),
-                Err(e) => {
-                    all_not_found &= matches!(e, UsecaseError::SessionNotFound(_));
-                    failures.push(format!("«{name}»: {e}"));
-                }
-            }
+        // Общий бюджет транспортных отказов (#2562): счётчик и финальные
+        // ошибки по индексу снимка живут через оба веера.
+        let mut budget = vec![0usize; all.len()];
+        let mut finals: Vec<Option<UsecaseError>> = vec![None; all.len()];
+        let (found, failures, all_not_found) =
+            export_fan(&all, session, &mut budget, &mut finals).await;
+        if let Some(text) = found {
+            return (Ok(text), names);
         }
         let aggregate = format!(
             "export_session {session} — executors: {}",
@@ -369,16 +437,10 @@ impl SessionRouter {
             Ok(None) => return (Err(exact_err), names),
             Err(e) => return (Err(e), names),
         };
-        let mut failures: Vec<String> = Vec::new();
-        let mut all_not_found = !all.is_empty();
-        for (name, gateway) in &all {
-            match gateway.export_session(&full_id).await {
-                Ok(text) => return (Ok(text), names),
-                Err(e) => {
-                    all_not_found &= matches!(e, UsecaseError::SessionNotFound(_));
-                    failures.push(format!("«{name}»: {e}"));
-                }
-            }
+        let (found, failures, all_not_found) =
+            export_fan(&all, &full_id, &mut budget, &mut finals).await;
+        if let Some(text) = found {
+            return (Ok(text), names);
         }
         let aggregate = format!(
             "export_session {full_id} — executors: {}",

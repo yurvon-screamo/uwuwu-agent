@@ -100,8 +100,25 @@ impl TaskBoardRepo for PostgresBoard {
         channel: uwuwu_usecase::CommentChannel,
         actor: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
-        self.w_post_comment_channel(number, body, channel, actor)
+        self.w_post_comment_channel(number, body, channel, actor, None)
             .await
+    }
+
+    async fn post_comment_authored(
+        &self,
+        number: u64,
+        body: &str,
+        channel: uwuwu_usecase::CommentChannel,
+        author: Option<&uwuwu_usecase::CommentAuthor>,
+    ) -> UsecaseResult<PostedComment> {
+        self.w_post_comment_channel(
+            number,
+            body,
+            channel,
+            author.map(|a| a.kind.as_str()),
+            author.and_then(|a| a.actor_ref.as_deref()),
+        )
+        .await
     }
 
     async fn comments_window_channel(
@@ -218,7 +235,7 @@ impl PostgresBoard {
             .map_err(db::map_err)?;
         let rows = client
             .query(
-                "SELECT id, node_id, actor_kind, channel, (extract(epoch from created_at)*1000)::bigint AS created_at, body \
+                "SELECT id, node_id, actor_kind, actor_ref, channel, (extract(epoch from created_at)*1000)::bigint AS created_at, body \
                  FROM task_comments WHERE number = $1 ORDER BY id",
                 &[&(number as i64)],
             )
@@ -228,6 +245,7 @@ impl PostgresBoard {
             .iter()
             .map(|r| CommentRef {
                 actor_kind: r.get("actor_kind"),
+                actor_ref: r.get("actor_ref"),
                 channel: uwuwu_usecase::parse_channel(r.get::<_, String>("channel").as_str()),
                 id: r.get("node_id"),
                 database_id: Some(r.get::<_, i64>("id") as u64),

@@ -3,7 +3,6 @@
 //! Порты прежние; семантика — как у MemoryHub, носитель — SQL.
 
 pub mod attachments;
-pub mod close_guard;
 pub mod comments_channel;
 pub mod delivery_guard;
 pub mod fields;
@@ -17,7 +16,6 @@ pub mod repo_read;
 pub mod repo_repair;
 pub mod repo_write;
 pub mod repo_write2;
-pub mod review_guard;
 pub mod session_lookup;
 pub mod wakeup;
 

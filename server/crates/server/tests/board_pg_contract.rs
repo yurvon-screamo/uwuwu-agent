@@ -157,17 +157,18 @@ async fn board_crud_sessions_comments_body_goals() {
         .expect("events");
     assert!(row.get::<_, i64>(0) >= 5);
 
-    // Ремонтный набор (ревью раунд 2): override синхронизирует closed_at,
-    // двойное удаление и restore живой строки — громкие гарды, журнал с актором.
-    let st = board
-        .override_status(n, Status::InProgress, "owner")
+    // Ремонтный набор (ревью раунд 2): портовая запись синхронизирует
+    // closed_at, двойное удаление и restore живой строки — громкие
+    // гарды, журнал с актором. (#2608: override_status удалён,
+    // подготовка состояния — портовая запись фикстуры.)
+    board
+        .set_status("Задачи uwuwu", n, Status::InProgress)
         .await
-        .expect("override reopen");
-    assert_eq!(st, board::inner::Repair::Done);
+        .expect("set_status reopen");
     assert_eq!(
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::InProgress),
-        "closed_at сброшен override: row_status больше не врёт Done"
+        "closed_at сброшен записью: row_status больше не врёт Done"
     );
     let del1 = board.soft_delete(n, "owner").await.expect("soft delete");
     assert_eq!(del1, board::inner::Repair::Done);
@@ -407,10 +408,10 @@ async fn board_mutations_wake_tick_but_goals_and_tick_actor_do_not() {
     assert_eq!(wake.wait(zero).await, TickWait::Woken, "close_issue_ext");
 
     board
-        .override_status(n, Status::InProgress, "owner")
+        .set_status("Задачи uwuwu", n, Status::InProgress)
         .await
-        .expect("override");
-    assert_eq!(wake.wait(zero).await, TickWait::Woken, "override_status");
+        .expect("set_status");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "set_status");
 
     board.soft_delete(n, "owner").await.expect("soft_delete");
     assert_eq!(wake.wait(zero).await, TickWait::Woken, "soft_delete");
@@ -681,6 +682,28 @@ async fn closed_at_tracks_done_transitions() {
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::Done)
     );
+    // #2608 ревью Low: невалидный prev_status (пустая строка легаси)
+    // восстанавливается в Todo — исполнитель пишет вычисленный
+    // статус, а не сырой COALESCE(prev_status).
+    {
+        let client = pool.get().await.expect("client");
+        client
+            .execute(
+                "UPDATE tasks SET status = 'Deleted', prev_status = '', closed_at = NULL WHERE number = $1",
+                &[&(n as i64)],
+            )
+            .await
+            .expect("arrange deleted empty prev");
+    }
+    board
+        .restore_row_repair(n, "owner")
+        .await
+        .expect("restore при пустом prev");
+    assert_eq!(
+        board.row_status("Задачи uwuwu", n).await.expect("status"),
+        Some(Status::Todo),
+        "пустой prev восстанавливается в Todo, а не в пустой статус"
+    );
     cleanup(pool, dbname, admin).await;
 }
 
@@ -756,6 +779,48 @@ async fn channel_window_on_pg_counts_offset_within_channel() {
     assert_eq!(test_window.total, 2);
     assert_eq!(test_window.comments.len(), 1);
     assert_eq!(test_window.comments[0].body, "test2");
+    cleanup(pool, dbname, admin).await;
+}
+
+/// #2605: носитель пишет снимок автора (`actor_ref` при kind oauth)
+/// и читает его обратно в окне; системный пост под scoped-актором
+/// `tick` штампует актор скоупа, а не литеральный `agent`.
+#[tokio::test]
+async fn authored_oauth_and_tick_system_post_on_pg() {
+    let Some((board, pool, dbname, admin)) = pg_board("authored").await else {
+        return;
+    };
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Автор комментария",
+            "## Постановка\n\nТело.",
+            Some("Feature"),
+        )
+        .await
+        .expect("create");
+    let author = uwuwu_usecase::CommentAuthor::oauth("Grok");
+    board
+        .post_comment_authored(n, "привет от Grok", CommentChannel::User, Some(&author))
+        .await
+        .expect("authored-коммент");
+    board::inner::scoped_actor("tick", board.post_comment(n, "системная запись"))
+        .await
+        .expect("системный пост под tick");
+    let window = board
+        .comments_window_channel(n, 0, 10, CommentChannel::User)
+        .await
+        .expect("окно user");
+    assert_eq!(window.comments.len(), 1, "user-коммент один: {window:?}");
+    assert_eq!(window.comments[0].actor_kind, "oauth");
+    assert_eq!(window.comments[0].actor_ref.as_deref(), Some("Grok"));
+    let all = board.latest_comments(n).await.expect("лента целиком");
+    let sys = all
+        .iter()
+        .find(|c| c.body == "системная запись")
+        .expect("системный пост в ленте");
+    assert_eq!(sys.actor_kind, "tick", "scoped-актор вместо литерала agent");
     cleanup(pool, dbname, admin).await;
 }
 

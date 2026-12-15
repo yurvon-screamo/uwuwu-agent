@@ -313,15 +313,14 @@ async fn prune_spares_comment_slugs_but_not_malformed() {
 }
 
 #[tokio::test]
-async fn long_comment_tail_is_indexed_without_truncation() {
+async fn long_comment_tail_beyond_comment_chars_is_not_indexed() {
     let Some(pg) = pg_test("comments-long").await else {
         return;
     };
-    // Тело длиннее обрезки дайджеста в СИМВОЛАХ (прод режет
-    // take(digest_chars()) по chars, не по байтам): уникальный
-    // маркер начинается позже digest_chars-го символа текста с
-    // шапкой, иначе будущая обрезка как у дайджеста задачи тест не
-    // заметит. Хвост обязан находиться целиком (план #2367).
+    // Контракт #2612 (прежний пин #2367 «хвост целиком» отменён словом
+    // владельца): тело комментария в индексе режется до comment_chars
+    // символов. Маркер дальше лимита поиском не находится, суммарный
+    // текст чанков ограничен шапкой плюс лимитом.
     let filler = "Заполнительная строка про обычные вещи и служебные детали \
                   внутри длинного вердикта по обычному поводу. "
         .repeat(3);
@@ -335,31 +334,33 @@ async fn long_comment_tail_is_indexed_without_truncation() {
         + body[..body.find("хвостзефир").expect("маркер в теле")]
             .chars()
             .count();
+    let limit = uwuwu_usecase::runtime_values::comment_chars();
     assert!(
-        marker_char > uwuwu_usecase::runtime_values::digest_chars(),
-        "маркер за пределами обрезки дайджеста: позиция {marker_char} при лимите {}",
-        uwuwu_usecase::runtime_values::digest_chars()
+        marker_char > header_chars + limit,
+        "маркер за пределами лимита комментария: позиция {marker_char} при лимите {limit}"
     );
     let b = open_backend(pg.pool.clone(), vec![digest(41, &body)]).await;
     assert_eq!(b.sync_index(10).await.expect("тик"), 1);
     let client = pg.pool.get().await.expect("client");
-    let chunks: i64 = client
+    let indexed_chars: i64 = client
         .query_one(
-            "SELECT count(*) FROM search_chunks WHERE slug = 'task-777-c41'",
+            "SELECT coalesce(sum(char_length(text)), 0) FROM search_chunks WHERE slug = 'task-777-c41'",
             &[],
         )
         .await
-        .expect("chunks")
+        .expect("indexed chars")
         .get(0);
-    assert!(chunks >= 2, "длинное тело разбито на чанки: {chunks}");
+    assert!(
+        indexed_chars <= (header_chars + limit + 16) as i64,
+        "текст в индексе ограничен лимитом: {indexed_chars} при лимите {limit}"
+    );
     let hits = b
         .fulltext(&["хвостзефир".to_string()], 5)
         .await
         .expect("fulltext хвоста");
-    assert_eq!(
-        hits,
-        vec!["task-777-c41".to_string()],
-        "хвост находится поиском"
+    assert!(
+        hits.is_empty(),
+        "хвост за лимитом поиском не находится: {hits:?}"
     );
     pg.cleanup().await;
 }

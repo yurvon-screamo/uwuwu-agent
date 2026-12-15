@@ -368,6 +368,7 @@ fn build_blob_usecase(blob: &config::BlobCfg) -> Result<Arc<uwuwu_usecase::BlobU
 fn build_secrets_usecase(
     cfg: &Config,
     config_path: &std::path::Path,
+    upload: Option<(Arc<dyn uwuwu_usecase::BlobStore>, uwuwu_usecase::BlobLimits)>,
 ) -> Arc<uwuwu_usecase::SecretsUseCase> {
     let projects: Vec<String> = cfg
         .project
@@ -400,10 +401,15 @@ fn build_secrets_usecase(
                 projects = projects.len(),
                 "хранилище секретов открыто"
             );
-            Arc::new(uwuwu_usecase::SecretsUseCase::ready(
+            let uc = Arc::new(uwuwu_usecase::SecretsUseCase::ready(
                 Arc::new(store),
                 projects,
-            ))
+            ));
+            // Файловый режим (#2621): стадия загрузки — тот же blob-носитель.
+            if let Some((store, limits)) = upload {
+                uc.attach_blob_store(store, limits);
+            }
+            uc
         }
         Err(reason) => {
             tracing::error!(
@@ -1084,7 +1090,10 @@ async fn run(
         };
 
     // Хранилище секретов (#1892): redb рядом со state.json — см. build_secrets_usecase.
-    let secrets_usecase = build_secrets_usecase(&cfg, &config_path);
+    let upload = blobs_usecase
+        .store_arc()
+        .map(|s| (s, blobs_usecase.limits()));
+    let secrets_usecase = build_secrets_usecase(&cfg, &config_path, upload);
 
     // Писатель один: комментарий вопроса/ответа публикуется тем же
     // write-путём, что и обычный коммент (#2007); собран выше у TickUseCase.

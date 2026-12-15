@@ -38,6 +38,21 @@ references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
 # фича: card | снимок: card-comments.png | тот же экран карточки, высокий вьюпорт ради ленты каналов (#2399)
 
 [[state]]
+id = "card-authors-user"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-authors-user.png | тот же экран карточки; ветки авторов ленты (#2605)
+
+[[state]]
+id = "card-authors-analys"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-authors-analys.png | тот же экран карточки; ветки авторов ленты (#2605)
+
+[[state]]
+id = "card-authors-system"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-authors-system.png | тот же экран карточки; ветки авторов ленты (#2605)
+
+[[state]]
 id = "card-mobile"
 references = ["screens/task_mobile/index.png"]
 # фича: card | снимок: card-mobile.png

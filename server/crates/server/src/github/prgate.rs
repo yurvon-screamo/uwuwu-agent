@@ -117,6 +117,15 @@ fn pr_head_sha(pr: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Ветка головы PR из тела (#2613): демон различает по ней собственный
+/// закрытый PR строки от целевого. Пустой/отсутствующий ref — None.
+fn pr_head_ref(pr: &Value) -> Option<String> {
+    pr["head"]["ref"]
+        .as_str()
+        .filter(|r| !r.is_empty())
+        .map(str::to_string)
+}
+
 /// Ранние вердикты тела PR вместе с HEAD (#2526, пин проводки среза 1).
 /// Классификатор отдаёт Merged/Closed/Pending (mergeable=null —
 /// GitHub ещё считает, #1232) плюс `head.sha` из того же тела;
@@ -130,7 +139,12 @@ fn classify_pull_early(pr: &Value) -> Option<(PrState, Option<String>)> {
         return Some((PrState::Merged, head_sha));
     }
     if pr["state"].as_str() == Some("closed") {
-        return Some((PrState::Closed, head_sha));
+        return Some((
+            PrState::Closed {
+                head_ref: pr_head_ref(pr),
+            },
+            head_sha,
+        ));
     }
     // mergeable=null — pending, не ложный конфликт (#1232)
     pr["mergeable"]
@@ -184,6 +198,7 @@ fn compose_pr_state(
         return PrState::Open {
             mergeable: false,
             ci_green: verdict.unwrap_or(false),
+            ci_verified: verdict.is_some(),
             base_fresh,
         };
     }
@@ -191,6 +206,7 @@ fn compose_pr_state(
         Some(false) => PrState::Open {
             mergeable: true,
             ci_green: false,
+            ci_verified: true,
             base_fresh,
         },
         // Текстовый мерж подтверждён GitHub против текущего конца базы —
@@ -198,18 +214,21 @@ fn compose_pr_state(
         Some(true) if merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: true,
         },
         // GitHub держит PR, а анализ уже упал: ждать нечего — красный.
         Some(true) if analysis_failed && !merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: false,
+            ci_verified: true,
             base_fresh: true,
         },
         // Strict-база ушла: потребитель скажет «обнови ветку» по свежести.
         Some(true) if merge_state == "behind" => PrState::Open {
             mergeable: true,
             ci_green: true,
+            ci_verified: true,
             base_fresh: false,
         },
         _ => PrState::Pending,
