@@ -782,6 +782,48 @@ async fn channel_window_on_pg_counts_offset_within_channel() {
     cleanup(pool, dbname, admin).await;
 }
 
+/// #2605: носитель пишет снимок автора (`actor_ref` при kind oauth)
+/// и читает его обратно в окне; системный пост под scoped-актором
+/// `tick` штампует актор скоупа, а не литеральный `agent`.
+#[tokio::test]
+async fn authored_oauth_and_tick_system_post_on_pg() {
+    let Some((board, pool, dbname, admin)) = pg_board("authored").await else {
+        return;
+    };
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Автор комментария",
+            "## Постановка\n\nТело.",
+            Some("Feature"),
+        )
+        .await
+        .expect("create");
+    let author = uwuwu_usecase::CommentAuthor::oauth("Grok");
+    board
+        .post_comment_authored(n, "привет от Grok", CommentChannel::User, Some(&author))
+        .await
+        .expect("authored-коммент");
+    board::inner::scoped_actor("tick", board.post_comment(n, "системная запись"))
+        .await
+        .expect("системный пост под tick");
+    let window = board
+        .comments_window_channel(n, 0, 10, CommentChannel::User)
+        .await
+        .expect("окно user");
+    assert_eq!(window.comments.len(), 1, "user-коммент один: {window:?}");
+    assert_eq!(window.comments[0].actor_kind, "oauth");
+    assert_eq!(window.comments[0].actor_ref.as_deref(), Some("Grok"));
+    let all = board.latest_comments(n).await.expect("лента целиком");
+    let sys = all
+        .iter()
+        .find(|c| c.body == "системная запись")
+        .expect("системный пост в ленте");
+    assert_eq!(sys.actor_kind, "tick", "scoped-актор вместо литерала agent");
+    cleanup(pool, dbname, admin).await;
+}
+
 /// #2399 (tester, дельта merges с вложениями): резолв канала
 /// владельческого PG-порта post_comment_as_channel — явный канал
 /// старше канала цели ответа, ответ без явного наследует цель,

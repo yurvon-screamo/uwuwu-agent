@@ -5,6 +5,33 @@ use super::factories::{
 use uwuwu_ui::api::ProjectRow;
 use uwuwu_ui::app::App;
 
+/// Сид карточки с ветками авторов комментариев (#2605): владелец,
+/// OAuth-снимок, роли пары аналитики, исторический `agent` и tick —
+/// по вкладкам каналов.
+fn seed_card_authors(app: &mut App, filter: &str) {
+    let mut card = task_card(2605, "Комментарии задач: роль автора");
+    card.statement = "В комментариях не видно роль автора.".into();
+    card.result = "Роль автора видна подписью.".into();
+    let mut oauth = comment_row(2, "oauth", "Комментарий внешнего агента (Grok).");
+    oauth.channel = "user".into();
+    oauth.actor_ref = Some("Grok".into());
+    let mut legacy = comment_row(5, "agent", "Исторический комментарий без автора.");
+    legacy.channel = "analys".into();
+    let mut tick = comment_row(7, "tick", "Системная запись конвейера.");
+    tick.channel = "system".into();
+    card.comments = vec![
+        comment_row(1, "owner", "Вопрос владельца."),
+        oauth,
+        comment_row(3, "developer", "Отчёт исполнителя."),
+        comment_row(4, "analyst", "Разбор строки аналитиком."),
+        comment_row(6, "analyst-reviewer", "Вердикт ревью аналитики."),
+        legacy,
+        tick,
+    ];
+    app.debug_seed_card(card);
+    app.debug_set_comment_filter(filter);
+}
+
 /// Сид экрана по имени из инвентаря — общий для снапшотов и захвата
 /// (#2391, S2: константа DOC_SCREENS удалена, единственный источник —
 /// `inventory.toml`; имя сида — поле `seed` записи).
@@ -68,6 +95,12 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             ];
             app.debug_seed_card(card);
         }
+        // #2605: подписи авторов по каналам — снимок каждой вкладки
+        // ленты (user: владелец+OAuth-снимок; analys: роли пары и
+        // исторический пояс; system: tick).
+        "card-authors-user" => seed_card_authors(app, "user"),
+        "card-authors-analys" => seed_card_authors(app, "analys"),
+        "card-authors-system" => seed_card_authors(app, "system"),
         "board-card" => {
             let mut card = task_card(
                 2359,

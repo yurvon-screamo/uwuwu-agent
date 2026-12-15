@@ -215,6 +215,7 @@ async fn single_short_depth_row_is_not_guarded() {
 fn owner_comment() -> Vec<CommentRef> {
     vec![CommentRef {
         actor_kind: String::new(),
+        actor_ref: None,
         channel: crate::ports::CommentChannel::System,
         id: "c-pair".into(),
         created_ms: 3000,
