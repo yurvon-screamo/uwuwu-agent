@@ -1277,6 +1277,13 @@ fn task_env_reuse_from_non_git_cwd_refuses_naming_env_source() {
         stderr.contains(fx.carrier.to_str().expect("utf8")),
         "stderr называет env-источник: {stderr}"
     );
+    // Подсказка именно не-git ветки (Low ревью результата): общий гард
+    // говорит «разные репозитории» — без этого ассерта отключение спец-ветки
+    // случая 5 пин не роняет.
+    assert!(
+        stderr.contains("cwd не внутри git-чекаута проекта"),
+        "stderr называет причину не-git ветки: {stderr}"
+    );
     cleanup(fx);
 }
 
