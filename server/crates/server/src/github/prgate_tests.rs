@@ -475,17 +475,32 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
     let open = |mergeable, ci_green| PrState::Open {
         mergeable,
         ci_green,
+        ci_verified: true,
         base_fresh: true,
     };
     let stale = PrState::Open {
         mergeable: true,
         ci_green: true,
+        ci_verified: true,
         base_fresh: false,
     };
     // (mergeable, state, verdict, base_fresh, analysis_failed, expected)
     let cases = [
         (false, "dirty", Some(true), true, false, open(false, true)),
-        (false, "dirty", None, true, false, open(false, false)),
+        // mergeable=false без вердикта: зелёный не проверялся (#2619)
+        (
+            false,
+            "dirty",
+            None,
+            true,
+            false,
+            PrState::Open {
+                mergeable: false,
+                ci_green: false,
+                ci_verified: false,
+                base_fresh: true,
+            },
+        ),
         (false, "dirty", Some(false), true, false, open(false, false)),
         (true, "clean", Some(true), true, false, open(true, true)),
         // инстанс origa#2354: GitHub подтвердил текстовый мерж против
@@ -528,6 +543,7 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
             PrState::Open {
                 mergeable: true,
                 ci_green: false,
+                ci_verified: true,
                 base_fresh: false,
             },
         ),
@@ -546,6 +562,7 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
             PrState::Open {
                 mergeable: false,
                 ci_green: true,
+                ci_verified: true,
                 base_fresh: false,
             },
         ),
@@ -752,6 +769,7 @@ async fn live_probe_reads_open_pr_through_the_adapter() {
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
+                ci_verified: true,
                 ..
             }
         ),
@@ -778,6 +796,7 @@ async fn live_probe_reads_open_pr_through_the_adapter() {
         PrState::Open {
             mergeable: true,
             ci_green: false,
+            ci_verified: true,
             base_fresh: true,
         },
         "URL: {red_url}"
