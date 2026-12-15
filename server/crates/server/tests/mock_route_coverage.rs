@@ -262,3 +262,75 @@ async fn mock_router_serves_every_manifest_route() {
          {unrouted:?} — синхронизируй роутер с MOCK_ROUTES"
     );
 }
+
+/// #2519: контрольное переключение статуса мока посреди сценария —
+/// GET /api/mcp отдаёт новый статус без рестарта бинаря, форма 2.4.2
+/// (`data[].status.status`), локация резолвится из deepObject-query.
+/// Манифест-проба выше проверяет лишь «не 404», семантику тела здесь.
+#[tokio::test]
+async fn mcp_status_control_roundtrip_changes_probe_status_2519() {
+    let (base, _mock) = spawn_mock(&[("MOCK_MCP_STATUS", "needs_auth")]);
+    wait_ready(&base).await;
+    let http = reqwest::Client::new();
+    let probe = format!("{base}/api/mcp?location%5Bdirectory%5D=/tmp/fresh%20dir");
+    let status_of = |body: &serde_json::Value| {
+        body["data"]
+            .as_array()
+            .expect("data — массив")
+            .iter()
+            .find(|e| e["name"] == "uwuwu")
+            .expect("запись uwuwu в пробе")["status"]["status"]
+            .as_str()
+            .expect("status.status — строка")
+            .to_string()
+    };
+
+    let first: serde_json::Value = http
+        .get(&probe)
+        .send()
+        .await
+        .expect("probe needs_auth")
+        .error_for_status()
+        .expect("2xx пробы")
+        .json()
+        .await
+        .expect("json пробы");
+    assert_eq!(status_of(&first), "needs_auth", "env-дефолт мока: {first}");
+    assert_eq!(
+        first["location"]["directory"], "/tmp/fresh dir",
+        "deepObject-query декодирован сервером: {first}"
+    );
+
+    for next in ["pending", "connected"] {
+        let switched: serde_json::Value = http
+            .post(format!("{base}/api/mcp/status"))
+            .json(&serde_json::json!({"status": next}))
+            .send()
+            .await
+            .expect("control POST")
+            .error_for_status()
+            .expect("2xx контроля")
+            .json()
+            .await
+            .expect("json контроля");
+        assert_eq!(
+            switched["data"]["status"], next,
+            "контроль эхоит установленный статус: {switched}"
+        );
+        let after: serde_json::Value = http
+            .get(&probe)
+            .send()
+            .await
+            .expect("probe после переключения")
+            .error_for_status()
+            .expect("2xx пробы после переключения")
+            .json()
+            .await
+            .expect("json пробы после переключения");
+        assert_eq!(
+            status_of(&after),
+            next,
+            "проба видит переключённый статус без рестарта: {after}"
+        );
+    }
+}
