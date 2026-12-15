@@ -40,13 +40,18 @@ impl App {
         // рамка, поля кнопки меньше дефолтных (scoped-стиль, #2370).
         ui.scope(|ui| {
             let style = ui.style_mut();
-            // Открытый попап: у триггера активная мятная рамка (S3).
-            if self.project_selector_open {
-                style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::MINT);
-            }
             style.visuals.widgets.inactive.bg_fill = theme::alpha(theme::FIELD_BG, 235);
             style.visuals.widgets.inactive.weak_bg_fill = theme::alpha(theme::FIELD_BG, 235);
-            style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER);
+            // Открытый попап: у триггера активная мятная рамка (S3,
+            // #2551 S2 — прежняя строка BORDER перекрывала её следом).
+            style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(
+                1.0,
+                if self.project_selector_open {
+                    theme::MINT
+                } else {
+                    theme::BORDER
+                },
+            );
             style.visuals.widgets.hovered.bg_fill = theme::alpha(theme::SURFACE_HIGHEST, 180);
             style.visuals.widgets.hovered.weak_bg_fill = theme::alpha(theme::SURFACE_HIGHEST, 180);
             style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, theme::MINT);
@@ -54,7 +59,9 @@ impl App {
             // Кастомный попап вместо ComboBox (#2416): ComboBox не
             // открывается в egui_kittest — снятие project-selector-popup
             // требует детерминированного Area-попапа под кнопкой.
-            let btn = egui::Button::new(project_label(&current)).min_size(egui::vec2(150.0, 0.0));
+            // Селектор по контенту эталона (#2551 S2), без растяжения
+            // на всю ширину строки мобильной шапки.
+            let btn = egui::Button::new(project_label(&current));
             let resp = ui.add(btn);
             resp.clone().accessible_name("Проект");
             if resp.clicked() {
@@ -83,6 +90,13 @@ impl App {
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
                     .inner_margin(egui::Margin::same(6))
                     .corner_radius(egui::CornerRadius::same(4))
+                    // Тень попапа эталона (#2551 S2).
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 8],
+                        blur: 16,
+                        spread: 0,
+                        color: egui::Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+                    })
                     .show(ui, |ui| {
                         ui.set_width(220.0);
                         ui.vertical(|ui| {
@@ -166,8 +180,10 @@ impl App {
     /// стрелка макета «← Проекты» (S2 #2508).
     fn projects_button(&mut self, ui: &mut egui::Ui) {
         // Узкая ширина (#2531 S2): компактная квадратная «←» вместо
-        // полной текстовой — эталон мобильного топбара.
-        if ui.available_width() < 620.0 {
+        // полной текстовой — эталон мобильного топбара. Порог — по
+        // ширине вьюпорта: на планшете аллокация зоны уже 620, а
+        // эталон держит текстовую кнопку (#2551 S2).
+        if ui.ctx().viewport_rect().width() < 620.0 {
             let btn = egui::Button::new(RichText::new("←").color(theme::TEXT))
                 .fill(theme::alpha(theme::FIELD_BG, 235))
                 .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -200,27 +216,31 @@ impl App {
     /// пропорциональные дают длинным подписям их ширину без переноса.
     fn tabs_row_spread(&mut self, ui: &mut egui::Ui) {
         let total = ui.available_width();
-        // Нулевые горизонтальные паддинги вкладок: с дефолтными
-        // «Документация» в ячейку 1/5 не влезала и переносилась
-        // посреди слова (Common 2 ревью S1-раунда).
+        // Паддинги вкладок (#2551 S2): активная плашка эталона имеет
+        // горизонтальный воздух («квадрат вплотную к тексту» аудита —
+        // дефект прежнего x=1). На самой узкой ширине паддинг меньше,
+        // иначе «Документация» не влезала в ячейку.
         ui.scope(|ui| {
-            ui.style_mut().spacing.button_padding.x = 1.0;
+            ui.style_mut().spacing.button_padding.x = if total < 340.0 { 2.0 } else { 6.0 };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 for (tab, name, weight) in [
-                    (Tab::Board, "Доска", 4.0),
-                    (Tab::Goals, "Цели", 4.0),
-                    (Tab::Schedule, "Расписание", 10.0),
+                    (Tab::Board, "Доска", 5.0),
+                    (Tab::Goals, "Цели", 4.5),
+                    (Tab::Schedule, "Расписание", 9.0),
                     (Tab::Docs, "Документация", 12.0),
                     (Tab::Secrets, "Секреты", 7.0),
                 ] {
-                    let cell = total * weight / 37.0;
+                    let cell = total * weight / 37.5;
                     // Единый кегль ряда по ОБЩЕЙ ширине (Low ревью раунда 3):
                     // смешанный размер по ячейкам давал «Доска»/«Цели»
                     // мельче длинных подписей в одном ряду.
                     let size = if total < 340.0 { 10.0 } else { 12.5 };
+                    // Фиксированная высота ячейки (#2551 S2): аллокация
+                    // высотой 0 ставила вкладки «лесенкой» — каждая на
+                    // свою высоту кнопки относительно центра ряда.
                     ui.allocate_ui_with_layout(
-                        egui::vec2(cell, 0.0),
+                        egui::vec2(cell, 32.0),
                         egui::Layout::top_down(egui::Align::Center),
                         |ui| self.tab_btn(ui, tab, name, size),
                     );
@@ -331,6 +351,40 @@ impl App {
                         st.text_styles
                             .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
                     }
+                    if compact && self.tab == Tab::Board {
+                        // Планшет (#2551 S2/S3): зона «+ Новая задача»
+                        // аллоцируется первой явной шириной, вкладки
+                        // живут в оставшейся — кнопка больше не
+                        // наезжает на «Документацию» (дефект аудита).
+                        let btn_w = ui.ctx().fonts_mut(|f| {
+                            f.layout_no_wrap(
+                                "+  Новая задача".to_string(),
+                                egui::FontId::proportional(13.0),
+                                egui::Color32::WHITE,
+                            )
+                            .size()
+                            .x
+                        }) + 28.0;
+                        ui.horizontal(|ui| {
+                            let left_w = (ui.available_width() - btn_w).max(200.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(left_w, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    self.projects_button(ui);
+                                    self.project_combo(ui);
+                                    ui.separator();
+                                    ui.horizontal_wrapped(|ui| self.tabs_row(ui));
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(btn_w, 0.0),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| self.new_task_button(ui),
+                            );
+                        });
+                        return;
+                    }
                     ui.horizontal(|ui| {
                         self.projects_button(ui);
                         self.project_combo(ui);
@@ -365,9 +419,14 @@ fn popup_items(ui: &mut egui::Ui, names: &[String], current: &str) -> Option<Str
             .show(ui, |ui| {
                 ui.set_width(204.0);
                 ui.horizontal(|ui| {
-                    let item = egui::RichText::new(format!("◈ {p}"))
-                        .monospace()
-                        .color(if is_current { theme::MINT } else { theme::TEXT });
+                    let item =
+                        egui::RichText::new(format!("◈ {p}"))
+                            .monospace()
+                            .color(if is_current {
+                                theme::MINT
+                            } else {
+                                theme::TEXT_DIM
+                            });
                     label_clicked = ui.selectable_label(false, item).clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if is_current {

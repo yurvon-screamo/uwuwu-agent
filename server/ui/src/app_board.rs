@@ -147,11 +147,16 @@ impl App {
     }
 
     /// Карточка строки доски: рамка + мета; возвращает клик.
-    fn board_card(ui: &mut egui::Ui, t: &TaskRow, in_detail: bool) -> bool {
-        // Ширина карточки = ширина колонки/стека минус рамка и поля (#2368):
-        // без явного ограничения Frame растягивается по самому длинному
-        // слову заголовка и уезжает за край на узком экране.
-        let max_w = (ui.available_width() - 24.0).max(40.0);
+    /// `col_w` — ширина колонки, замеренная вызывающим ДО скролла:
+    /// внутри ScrollArea available_width ненадёжен (карточка
+    /// «Требует внимания» уезжала за край сетки на 700px, #2551 S3).
+    fn board_card(ui: &mut egui::Ui, t: &TaskRow, in_detail: bool, col_w: f32) -> bool {
+        // Ширина карточки = ширина колонки минус рамка, поля и
+        // жёлоб между колонками (#2551 S3): прежде рамка карточки
+        // «Требует внимания» на 700px уходила за правый край сетки
+        // и налезала на соседнюю колонку. Без явного ограничения
+        // Frame также растягивается по самому длинному слову (#2368).
+        let max_w = (col_w - 40.0).max(40.0);
         let mut num_clicked = false;
         // Карточка макета (#2370): полупрозрачная поверхность поверх
         // атмосферы; в «Требует внимания» — красноватые тон и рамка.
@@ -241,8 +246,9 @@ impl App {
                             .or_else(|| stage_slot_of(&t.status).map(stage_label))
                     };
                     if let Some(stage) = stage {
-                        ui.label(RichText::new(stage).small().color(theme::SKY));
                         ui.add_space(2.0);
+                        ui.label(RichText::new(stage).small().color(theme::SKY));
+                        ui.add_space(3.0);
                     }
                     // Нижняя таблица свойств (S5 #2508): без пилюль.
                     let prio_raw = if t.priority.is_empty() {
@@ -432,6 +438,8 @@ impl App {
         in_detail: bool,
     ) -> Option<i64> {
         let mut clicked: Option<i64> = None;
+        // Ширина колонки — ДО скролла (причина в board_card, #2551 S3).
+        let col_w = ui.available_width();
         // Вертикальные скроллы колонок — тем же тонким тёмным стилем
         // макета (foreground_color=false, см. board_detail_scroll).
         ui.scope(|ui| {
@@ -443,12 +451,13 @@ impl App {
                 // Мобильный стек: колонка по контенту, не на весь вьюпорт.
                 .auto_shrink([!fill_height, !fill_height])
                 .show(ui, |ui| {
+                    ui.set_width(col_w);
                     if rows.is_empty() && fill_height {
                         // Пустая высокая колонка (#2443): приглушённая метка
                         // вверху, чтобы туннель не читался как сломанный рендер.
                         ui.add_space(10.0);
                         ui.label(
-                            RichText::new("Пусто")
+                            RichText::new("пусто")
                                 .small()
                                 .color(theme::alpha(theme::TEXT_DIM, 160)),
                         );
@@ -460,7 +469,7 @@ impl App {
                         ui.add_space(16.0);
                     }
                     for t in rows {
-                        if Self::board_card(ui, t, in_detail) {
+                        if Self::board_card(ui, t, in_detail, col_w) {
                             clicked = Some(t.number);
                         }
                         ui.add_space(8.0);
