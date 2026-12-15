@@ -874,9 +874,9 @@ pub trait PrGateway: Send + Sync {
 }
 
 /// Вердикт зонда «required CI на голове ветки» (uwuwu#2492 срез 2).
-/// Скоуп сигнала — репозитории с classic branch protection: contexts
-/// из protection и есть точное множество required ветки; без classic
-/// protection вердикт Uncovered, а не тихое Green.
+/// Required-контексты — union classic branch protection и branch
+/// rules (uwuwu#2559); без достоверного набора ни в одном источнике
+/// вердикт Uncovered, а не тихое Green.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MasterCiVerdict {
     /// Все required завершены успешно (или required-контекстов нет).
@@ -890,8 +890,8 @@ pub enum MasterCiVerdict {
     Pending,
     /// Квота исчерпана (defer-гейт адаптера): вердикта нет до reset.
     Deferred,
-    /// Classic branch protection отсутствует: required могут жить в
-    /// rulesets, которые этот зонд не читает (названный остаток).
+    /// Ни classic protection, ни branch rules достоверного
+    /// required-набора не дали (uwuwu#2559).
     Uncovered,
 }
 
@@ -912,8 +912,8 @@ pub trait MasterCiProbe: Send + Sync {
     /// Текущий sha головы ветки одним GET (или Deferred под гейтом квоты).
     async fn head_sha(&self, project_repo: &str, branch: &str) -> UsecaseResult<MasterCiHead>;
     /// Полная классификация required-контекстов на заданном sha:
-    /// protection → контексты, состояние имени — check-runs, иначе
-    /// combined status коммита.
+    /// union protection и branch rules → контексты, состояние имени —
+    /// check-runs, иначе combined status коммита.
     async fn master_ci(
         &self,
         project_repo: &str,

@@ -2,6 +2,7 @@
 //! Доска хаба на GitHub снесена в #2349 (носитель задач — PostgreSQL).
 
 mod master_ci;
+mod master_ci_rules;
 mod prgate;
 mod prgate_checks;
 

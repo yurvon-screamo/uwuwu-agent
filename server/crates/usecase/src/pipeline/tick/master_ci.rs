@@ -180,7 +180,7 @@ impl TickUseCase {
             MasterCiVerdict::Uncovered => {
                 tracing::warn!(event = "master_ci.uncovered", board = %bp.board,
                     repo = %bp.repo, sha = %head,
-                    "Classic branch protection отсутствует: watcher репозиторий не покрывает");
+                    "Required ни в classic protection, ни в branch rules: watcher репозиторий не покрывает");
                 self.set_mark(bp, mark_new(head, MasterCiVerdictMark::Uncovered, now_ms));
             }
             MasterCiVerdict::Pending => {
