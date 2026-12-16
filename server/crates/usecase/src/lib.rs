@@ -104,10 +104,10 @@ pub use ports::{
     CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute, DeviceRouteSource,
     DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest, IssueDigest,
     IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead, MasterCiMark,
-    MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup, PostCheck,
-    PostedComment, PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef,
-    SessionInfo, SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream,
-    TaskDreamerStore, TickStateStore, WikiRepo,
+    MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup, McpSurfaceStore,
+    PostCheck, PostedComment, PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe,
+    QuotaSnapshot, RowRef, SessionInfo, SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo,
+    TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL, PR_PENDING_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};

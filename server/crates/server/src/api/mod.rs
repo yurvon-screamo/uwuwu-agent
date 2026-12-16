@@ -79,4 +79,7 @@ mod pr_status_tester_tests;
 pub use http::{router as http_router, AppState};
 pub use mcp::{router as mcp_router, McpState};
 pub use oauth::{build_oauth, OauthGate, OauthVerdict};
+/// Поверхность тулов для watermark (#2658): исполнитель считает
+/// surface_hash по тому же реестру, что отдаёт tools/list.
+pub(crate) use tools::tool_descriptors;
 pub use tools::ToolHub;

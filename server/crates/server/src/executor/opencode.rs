@@ -25,6 +25,10 @@ pub struct OpencodeClient {
     /// внутри одного тика: не шлём второй GET и не создаём лишнее окно 404
     /// между liveness и сменой. Смена модели запись инвалидирует.
     session_docs: std::sync::Mutex<std::collections::HashMap<String, (Instant, Value)>>,
+    /// Watermark поверхности MCP (#2658): None — легаси-режим без
+    /// актуализации снимков (юнит-клиенты старого образца); прод-
+    /// фабрика кладёт StateStore.
+    surface_store: Option<std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>>,
 }
 
 /// Возраст документа liveness-пробы, в течение которого он годится для
@@ -34,6 +38,7 @@ mod export;
 mod gateway;
 mod liveness;
 mod mcp;
+mod mcp_surface;
 mod parse;
 mod prompt;
 mod sessions;
@@ -74,7 +79,18 @@ impl OpencodeClient {
                 .expect("reqwest client"),
             model_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
             session_docs: std::sync::Mutex::new(std::collections::HashMap::new()),
+            surface_store: None,
         }
+    }
+
+    /// Watermark-стор поверхности MCP (#2658): фабрика сервера кладёт
+    /// StateStore; без него preflight — прежний status-only (#2519).
+    pub fn with_surface_store(
+        mut self,
+        store: std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>,
+    ) -> Self {
+        self.surface_store = Some(store);
+        self
     }
 
     /// call: маршруты клиента. Бюджет (Option<u64>) — per-request таймаут
@@ -198,3 +214,7 @@ mod tests;
 #[cfg(test)]
 #[path = "gate_timeout_pin_tests.rs"]
 mod gate_timeout_pin;
+
+#[cfg(test)]
+#[path = "opencode/mcp_surface_tests.rs"]
+mod mcp_surface_tests;

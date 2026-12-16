@@ -71,6 +71,13 @@ impl AgentSessionGateway for BudgetedSessions {
         self.inner.mcp_preflight(directory).await
     }
 
+    /// Форвард актуализации поверхности (#2658): без явного проброса
+    /// дефолт трейта Ok(false) тихо вернул бы «свежее» при живом
+    /// stale-снимке (прецедент mcp_preflight выше).
+    async fn mcp_surface_refresh(&self, directory: &str) -> UsecaseResult<bool> {
+        self.inner.mcp_surface_refresh(directory).await
+    }
+
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()> {
         self.inner.prompt(session, text).await
     }
@@ -190,6 +197,7 @@ mod tests {
         created: Arc<AtomicUsize>,
         preflight_calls: Arc<AtomicUsize>,
         preflight_fails: bool,
+        refresh_calls: Arc<AtomicUsize>,
     }
     impl Counting {
         fn new() -> Self {
@@ -197,6 +205,7 @@ mod tests {
                 created: Arc::new(AtomicUsize::new(1)),
                 preflight_calls: Arc::new(AtomicUsize::new(0)),
                 preflight_fails: false,
+                refresh_calls: Arc::new(AtomicUsize::new(0)),
             }
         }
         fn failing_preflight() -> Self {
@@ -222,6 +231,10 @@ mod tests {
                 )));
             }
             Ok(())
+        }
+        async fn mcp_surface_refresh(&self, _directory: &str) -> UsecaseResult<bool> {
+            self.refresh_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(true)
         }
         async fn prompt(&self, _s: &str, _t: &str) -> UsecaseResult<()> {
             Ok(())
@@ -430,5 +443,15 @@ mod tests {
         // и успешная проба форвардится как Ok
         let (ok_budgeted, _) = budgeted_with(Counting::new(), 1);
         ok_budgeted.mcp_preflight("/tmp/x").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mcp_surface_refresh_forwards_to_inner_unchanged() {
+        // #2658: без явного форварда дефолт трейта Ok(false) тихо
+        // вернул бы «поверхность свежая» при живом stale-снимке.
+        let (budgeted, inner) = budgeted_with(Counting::new(), 1);
+        let done = budgeted.mcp_surface_refresh("/tmp/x").await.unwrap();
+        assert!(done, "форвард отдаёт вердикт inner без изменений");
+        assert_eq!(inner.refresh_calls.load(Ordering::SeqCst), 1);
     }
 }
