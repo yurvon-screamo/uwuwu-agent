@@ -18,7 +18,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use uwuwu_domain::{AgentSlot, SpawnModel};
 
+mod command;
 mod parse;
+use command::probe_command;
 use parse::{parse_probe_output, reapable};
 
 /// Текст скрипта пробы: один источник правды адаптера и shell-теста
@@ -136,29 +138,6 @@ impl GatewayBranchProbe {
             }
         }
     }
-}
-
-/// Один одинарный кавычковой аргумент shell: литерал кавычки —
-/// идиома `'\''`. Внутри одинарных кавычек fish/bash/sh не
-/// расширяют ничего; скрипт пробы бэкслешей не содержит (пин —
-/// shell-тест скрипта).
-fn shell_single_quoted(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-/// Команда run_shell: `bash -c '<script>' probe '<branch>'`
-/// (ветка — $1). Heredoc-формы здесь быть не должно (#2705):
-/// shell исполнителя — fish, он отклоняет heredoc-редирект на
-/// парсинге целиком, и проба умирала «unparseable», блокируя
-/// закрытие любой строки с веткой. Одинарные кавычки fish
-/// переваривает. Ветка валидирована BranchName выше; кавычка всё
-/// равно экранируется.
-fn probe_command(branch: &str) -> String {
-    format!(
-        "bash -c {} probe {}",
-        shell_single_quoted(PROBE_SCRIPT.trim_end()),
-        shell_single_quoted(branch)
-    )
 }
 
 #[async_trait]
