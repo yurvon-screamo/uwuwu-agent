@@ -24,6 +24,7 @@ pub mod app_wiki_edit;
 pub mod app_wiki_handlers;
 pub mod app_wiki_modals;
 pub mod app_wiki_tree;
+pub mod app_wiki_tree_rows;
 pub mod app_wiki_view;
 pub mod attach;
 pub mod backdrop;

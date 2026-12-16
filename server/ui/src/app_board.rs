@@ -734,7 +734,7 @@ impl App {
                     // колонке, далее второй, без выравнивания рядов
                     // и пустых дыр прежней сетки ui.columns(2).
                     // Деление пополам по числу групп — баланс потока.
-                    let half = (columns_data.len() + 1) / 2;
+                    let half = columns_data.len().div_ceil(2);
                     let col_w = ((ui.available_width() - theme::SPACE_8) / 2.0).max(120.0);
                     ui.horizontal_top(|ui| {
                         for (pi, part) in [&columns_data[..half], &columns_data[half..]]

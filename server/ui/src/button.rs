@@ -4,7 +4,10 @@
 //! и дерево доступности ведёт egui: иконки — атомы `Paint`, ширина — `add_sized`.
 
 use crate::theme::{self, CONTROL_H, SPACE_6};
+
+mod glow;
 use egui::{Color32, CornerRadius, RichText, Stroke};
+pub use glow::primary_glow_layers;
 
 /// Иконка слева от текста (глифы — [`crate::icons`]).
 #[derive(Clone, Copy)]
@@ -137,7 +140,7 @@ impl<'a> Btn<'a> {
         let resp = resp.accessible_name(self.name.unwrap_or(self.text));
         let glowing = self.enabled && self.variant == Variant::Primary;
         if glowing {
-            primary_hover_glow(ui, &resp);
+            glow::primary_hover_glow(ui, &resp);
         }
         // Disabled не выглядит кликабельной (#2443 ревью L4).
         let cursor = if self.enabled {
@@ -188,28 +191,5 @@ fn icon_atom(icon: Icon) -> egui::Atom<'static> {
         Icon::Attach => egui::Atom::paint(ATTACH_BOX, |ui, args| {
             crate::icons::clip_icon_at(ui.painter(), args.rect, 15.0, args.fallback_text_color);
         }),
-    }
-}
-
-/// Слои свечения primary-кнопки (#2551 S1): тень эталона только на
-/// hover; три полупрозрачные обводки приближают CSS box-shadow.
-pub fn primary_glow_layers(hovered: bool) -> [(f32, f32, u8); 3] {
-    if !hovered {
-        return [(0.0, 0.0, 0); 3];
-    }
-    [(8.0, 6.0, 39), (5.0, 5.0, 66), (2.5, 4.0, 108)]
-}
-
-fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
-    if !resp.hovered() {
-        return;
-    }
-    for (expand, width, alpha) in primary_glow_layers(true) {
-        ui.painter().rect_stroke(
-            resp.rect.expand(expand),
-            CornerRadius::same(theme::RADIUS_CONTAINER + 5),
-            Stroke::new(width, theme::alpha(theme::MINT, alpha)),
-            egui::StrokeKind::Inside,
-        );
     }
 }

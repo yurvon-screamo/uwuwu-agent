@@ -4,10 +4,13 @@
 //! здесь — только зазоры самих шапок.
 
 use crate::button::Btn;
-use crate::page::{gutter, is_mobile, PAD_TOP, TITLE_SIZE};
+use crate::page::{is_mobile, PAD_TOP};
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
+
+pub mod panels;
+pub use panels::{card_frame, page_title, top_bar, top_bar_row};
 
 /// Высота контролов шапки (первичная кнопка, interact_size темы) и
 /// ряд под них.
@@ -20,7 +23,7 @@ pub const TOP_BAR_H: f32 = 48.0;
 pub const TOP_BAR_ROW_PAD: f32 = 7.0;
 pub const TOP_BAR_NAV_PAD: f32 = 3.0;
 /// Зазор переносимых строк внутри ряда шапки.
-const ROW_WRAP_GAP: f32 = theme::SPACE_4;
+pub(super) const ROW_WRAP_GAP: f32 = theme::SPACE_4;
 
 /// Заголовок ↔ счётчик (gap-3).
 const TITLE_GAP: f32 = theme::SPACE_12;
@@ -33,18 +36,6 @@ const HEADER_GAP: f32 = theme::SPACE_24;
 /// строка + gap-1 до заголовка.
 const EYEBROW_TOP: f32 = theme::SPACE_8;
 const EYEBROW_GAP: f32 = theme::SPACE_4;
-
-/// Заголовок страницы: [`TITLE_SIZE`], глитч-подпись либо обычный
-/// заголовок эталона (secrets, public_docs — без `data-text`). Обычный
-/// заголовок переносится явно: имя задачи бывает длинным, а в ряду
-/// шапки (горизонтальная раскладка) метки egui сами не переносятся.
-pub fn page_title(ui: &mut egui::Ui, text: &str, glitch: bool) {
-    if glitch {
-        widgets::glitch_title(ui, text, TITLE_SIZE, theme::TEXT);
-    } else {
-        widgets::wrap_label(ui, theme::heading(text, TITLE_SIZE, theme::TEXT));
-    }
-}
 
 /// Шапка страницы: заголовок, счётчик, первичное действие и разделитель.
 pub struct PageHead<'a> {
@@ -198,65 +189,4 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
     }
     ui.add_space(HEADER_GAP);
     clicked
-}
-
-/// Карточка-оболочка экрана: поверхность, волосная рамка и радиус
-/// контейнера — в одной точке (прежние panel_frame, wiki_card и
-/// public_card были побайтно одинаковы). Поля по умолчанию — 16;
-/// карточке с другим ритмом их задаёт сам экран поверх.
-pub fn card_frame(fill: egui::Color32) -> egui::Frame {
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-        .inner_margin(theme::inset_all(theme::SPACE_16))
-}
-
-/// Шапка приложения (h-12): непрозрачная поверхность, поле [`gutter`],
-/// линия низа — штатный разделитель панели на её краю (свои линии
-/// экранов давали вторую линию над краем). В одну строку — ряд
-/// [`ROW_H`] в полях [`TOP_BAR_ROW_PAD`]; `stacked` (телефон, шапка
-/// карточки) — ряды раскладывает сам контур через [`top_bar_row`].
-pub fn top_bar<R>(
-    ui: &mut egui::Ui,
-    salt: &'static str,
-    stacked: bool,
-    add: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    let avail = ui.available_width();
-    let pad_y = if stacked { 0.0 } else { TOP_BAR_ROW_PAD };
-    egui::Panel::top(salt)
-        .frame(
-            egui::Frame::new()
-                .fill(theme::SURFACE_LOW)
-                .inner_margin(egui::Margin::symmetric(gutter(avail) as i8, pad_y as i8)),
-        )
-        .show(ui, |ui| {
-            // Зазоры между рядами — явные поля [`top_bar_row`]: поток
-            // панели (штатный item_spacing) ничего не добавляет.
-            ui.spacing_mut().item_spacing.y = 0.0;
-            if stacked {
-                add(ui)
-            } else {
-                top_bar_row(ui, 0.0, add)
-            }
-        })
-        .inner
-}
-
-/// Ряд контролов шапки: поле `pad_y`, строка [`ROW_H`] по центру высоты.
-pub fn top_bar_row<R>(ui: &mut egui::Ui, pad_y: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.add_space(pad_y);
-    let w = ui.available_width();
-    let row = ui.scope(|ui| {
-        // Перенос строк внутри ряда — с зазором (поток панели обнулён).
-        ui.spacing_mut().item_spacing.y = ROW_WRAP_GAP;
-        ui.allocate_ui_with_layout(
-            egui::vec2(w, ROW_H),
-            egui::Layout::left_to_right(egui::Align::Center),
-            add,
-        )
-    });
-    ui.add_space(pad_y);
-    row.inner.inner
 }
