@@ -96,12 +96,24 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
         // факту рендера, остаток воздуха добирается до неё — заголовок
         // всех экранов стоит на одной высоте.
         ui.add_space(EYEBROW_TOP);
-        let eyebrow_h = ui
-            .scope(|ui| widgets::eyebrow(ui, glyph, text))
-            .response
-            .rect
-            .height();
-        let rest = PAD_TOP - EYEBROW_TOP - eyebrow_h - EYEBROW_GAP;
+        // Слот eyebrow точной высоты бюджета (20pt): живой ряд
+        // выше (23–34pt по interact_size) сдвигал заголовок против
+        // остальных экранов (#2654 S9, пин page_guides).
+        const EYEBROW_H: f32 = 28.0;
+        let slot_top = ui.cursor().min.y;
+        let (eyebrow_rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), EYEBROW_H),
+            egui::Sense::hover(),
+        );
+        let builder = egui::UiBuilder::new()
+            .max_rect(eyebrow_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min));
+        ui.scope_builder(builder, |ui| widgets::eyebrow(ui, glyph, text));
+        // Остаток воздуха — по фактическому потреблению слота
+        // (курсор до/после, #2654 S9): аллокация сжимается до
+        // контента, и фикс-высота бюджета заголовок не держит.
+        let consumed = ui.cursor().min.y - slot_top;
+        let rest = PAD_TOP - EYEBROW_TOP - consumed - EYEBROW_GAP;
         ui.add_space(EYEBROW_GAP + rest.max(0.0));
     } else {
         ui.add_space(PAD_TOP);
@@ -138,7 +150,26 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
         }
     };
     let clicked = match head.action {
-        Some((text, name)) if !mobile || head.inline_action_mobile => {
+        Some((text, name)) if mobile && head.inline_action_mobile => {
+            // Мобильная inline-ветка (#2654 S5): та же аллокация
+            // ROW_H, что у стековой раскладки (верх заголовка не
+            // сдвигается — пин page_guides), действие — у правого
+            // края той же строки вместо строки под заголовком.
+            let w = ui.available_width();
+            ui.allocate_ui_with_layout(
+                egui::vec2(w, ROW_H),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    title_row(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        Btn::new(text).name(name).show(ui)
+                    })
+                    .inner
+                },
+            )
+            .inner
+        }
+        Some((text, name)) if !mobile => {
             egui::Sides::new()
                 .height(ROW_H)
                 .spacing(ACTION_GAP)

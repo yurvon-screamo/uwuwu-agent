@@ -395,10 +395,17 @@ impl App {
                             render_chips(ui);
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.scope(|ui| {
-                                ui.spacing_mut().item_spacing.x = theme::SPACE_4;
-                                render_actions(ui);
-                            });
+                            // Группа действий — LTR-аллокацией: прямой
+                            // RTL-рендер ставил паузу правее корзины
+                            // (#2654 S8, пин порядка audit_2531).
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(85.0, 20.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = theme::SPACE_4;
+                                    render_actions(ui);
+                                },
+                            );
                             ui.add_space(theme::SPACE_10);
                             if let Some(rel) = &rel {
                                 ui.label(

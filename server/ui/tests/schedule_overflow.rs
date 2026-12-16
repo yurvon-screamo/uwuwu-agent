@@ -43,12 +43,12 @@ fn assert_inside(ui: &UiTest, viewport: egui::Vec2, label: &str) {
 #[test]
 fn mobile_390_schedule_header_and_cron_row_inside_delete_clickable() {
     let mut ui = schedule_ui(MOBILE_390, vec![seeded_cron()]);
+    // Сегменты меты — один виджет «лейбл: значение» (#2654 S9):
+    // лейбл и значение не рвутся при переносе по отдельности.
     for label in [
         "＋ Расписание",
-        "Прошлый:",
-        "01.12 08:45",
-        "Следующий:",
-        "02.12 03:00",
+        "Прошлый: 01.12 08:45",
+        "Следующий: 02.12 03:00",
     ] {
         assert_inside(&ui, MOBILE_390, label);
     }
@@ -125,8 +125,12 @@ fn schedule_header_button_threshold_both_sides() {
 
 #[test]
 fn goals_header_button_threshold_both_sides() {
+    // #2654 S5: кнопка целей в строке заголовка на любой ширине
+    // эталона goals_mobile (inline_action_mobile) — порога
+    // «перенос под заголовок» больше нет, обе стороны BP_MOBILE
+    // держат одну строку.
     let bp = uwuwu_ui::page::BP_MOBILE;
-    for (width, same_row) in [(bp - 2.0, false), (bp + 2.0, true)] {
+    for (width, same_row) in [(bp - 2.0, true), (bp + 2.0, true)] {
         let mut ui = UiTest::new(egui::vec2(width, 900.0));
         ui.seed(|app| app.debug_seed_goals(vec![goal_row(1, "Цель-", "open")]));
         ui.settle();
@@ -154,7 +158,7 @@ fn mobile_390_second_cron_row_icons_meta_inside_delete_clickable() {
     // заголовок не уходит под иконки.
     let edit = "Редактировать расписание: Часовой синк и дедупликация вложений персоны";
     let del = "Удалить расписание: Часовой синк и дедупликация вложений персоны";
-    for label in [edit, del, "29.11 08:45", "03.12 03:00"] {
+    for label in [edit, del, "Прошлый: 29.11 08:45", "Следующий: 03.12 03:00"] {
         assert_inside(&ui, MOBILE_390, label);
     }
     let title_rect = ui.rect_label("Часовой синк и дедупликация вложений персоны");
@@ -206,8 +210,8 @@ fn desktop_schedule_header_and_meta_row_stay_one_line() {
         "на десктопе кнопка шапки обязана остаться в строке заголовка"
     );
     assert_eq!(
-        ui.rect_label("Следующий:").top(),
-        ui.rect_label("Прошлый:").top(),
+        ui.rect_contains("Следующий:").top(),
+        ui.rect_contains("Прошлый:").top(),
         "на десктопе мета-ряд крона обязан остаться одной строкой"
     );
 }

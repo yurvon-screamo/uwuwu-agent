@@ -5,6 +5,9 @@ use crate::widgets;
 use crate::wiki::WikiCtx;
 use egui::RichText;
 use std::collections::BTreeSet;
+/// Базовый отступ дерева от края панели (ступени шкалы нет: 12px, #2654 S6).
+const TREE_BASE_INDENT: f32 = 12.0;
+
 pub(crate) struct TreeRender<'a> {
     pub(crate) active: Option<&'a str>,
     pub(crate) draft: Option<&'a str>,
@@ -100,7 +103,7 @@ impl App {
         out: &mut TreeOut,
     ) {
         ui.horizontal(|ui| {
-            ui.add_space(12.0 + depth as f32 * 14.0);
+            ui.add_space(TREE_BASE_INDENT + depth as f32 * 14.0);
             let expanded = !render.collapsed.contains(&node.path);
             if crate::icons::chevron_button(ui, expanded, &format!("Папка {}", node.name)) {
                 out.toggled = Some(node.path.clone());

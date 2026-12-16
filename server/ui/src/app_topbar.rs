@@ -239,17 +239,31 @@ impl App {
             // Высота плашки эталона py-1 + text-body-sm ≈ 28pt,
             // не interact_size темы 34.
             st.spacing.interact_size.y = 28.0;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = theme::SPACE_4;
-                for (tab, name) in [
-                    (Tab::Board, "Доска"),
-                    (Tab::Goals, "Цели"),
-                    (Tab::Schedule, "Расписание"),
-                    (Tab::Docs, "Документация"),
-                    (Tab::Secrets, "Секреты"),
-                ] {
-                    self.tab_btn(ui, tab, name, theme::TEXT_12);
-                }
+            // Высота строки — ROW_H эталона (88pt суммарно с первой
+            // строкой): плашка 28 центрируется в 34 аллокацией
+            // (#2654 S9, иначе заголовки workspace уезжали на 3px
+            // против глобальных экранов — пин page_guides).
+            let (row_rect, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), theme::CONTROL_H),
+                egui::Sense::hover(),
+            );
+            let builder = egui::UiBuilder::new()
+                .max_rect(row_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min));
+            ui.scope_builder(builder, |ui| {
+                ui.add_space((theme::CONTROL_H - 28.0) / 2.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::SPACE_4;
+                    for (tab, name) in [
+                        (Tab::Board, "Доска"),
+                        (Tab::Goals, "Цели"),
+                        (Tab::Schedule, "Расписание"),
+                        (Tab::Docs, "Документация"),
+                        (Tab::Secrets, "Секреты"),
+                    ] {
+                        self.tab_btn(ui, tab, name, theme::TEXT_12);
+                    }
+                });
             });
         });
     }

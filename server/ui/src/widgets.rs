@@ -1209,25 +1209,32 @@ pub fn eyebrow(ui: &mut egui::Ui, glyph: &str, text: &str) {
     // Ромбы eyebrow — пейтерные контурные с точкой (#2654 S5):
     // текстовый глиф ◈ фолбэком шрифта рисовался залитым (правый
     // на schedule/goals — сплошным синим), эталон — контурные ◈/⟐.
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme::SPACE_6;
-        if glyph == "◈" {
-            crate::icons::diamond_icon(ui, 10.0, theme::MINT);
-        } else {
+    ui.scope(|ui| {
+        // Высота ряда — по кеглю текста (#2654 S9, пин page_guides):
+        // interact_size темы (34) раздувал eyebrow против PAD_TOP.
+        // Стиль ставится ДО horizontal: его placer берёт высоту
+        // interact_size родителя при создании.
+        ui.style_mut().spacing.interact_size.y = theme::TEXT_12;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::SPACE_6;
+            if glyph == "◈" {
+                crate::icons::diamond_icon(ui, 10.0, theme::MINT);
+            } else {
+                ui.label(
+                    RichText::new(glyph)
+                        .monospace()
+                        .size(theme::TEXT_11)
+                        .color(theme::MINT),
+                );
+            }
             ui.label(
-                RichText::new(glyph)
+                RichText::new(text)
                     .monospace()
                     .size(theme::TEXT_11)
-                    .color(theme::MINT),
+                    .color(theme::TEXT_DIM),
             );
-        }
-        ui.label(
-            RichText::new(text)
-                .monospace()
-                .size(theme::TEXT_11)
-                .color(theme::TEXT_DIM),
-        );
-        crate::icons::diamond_icon(ui, 10.0, theme::SKY);
+            crate::icons::diamond_icon(ui, 10.0, theme::SKY);
+        });
     });
 }
 

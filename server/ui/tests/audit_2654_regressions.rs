@@ -119,12 +119,14 @@ fn device_status_badge_is_compact() {
 #[test]
 fn cron_badge_is_compact() {
     let ui = seeded(common::DESKTOP, "schedule");
-    // Узел значения cron — свой контекст строки расписания.
+    // Узел значения cron — свой контекст строки расписания:
+    // самый низкий из носителей текста значения (текст бейджа,
+    // не родительские контейнеры строки).
     let badge = ui
         .harness
         .query_all_by_label_contains("daily")
-        .next()
-        .map(|n| n.rect());
+        .map(|n| n.rect())
+        .min_by(|a, b| a.height().partial_cmp(&b.height()).unwrap());
     if let Some(badge) = badge {
         assert!(badge.height() <= 26.0, "бейдж cron выше 26pt: {badge:?}");
     }
