@@ -8,8 +8,10 @@ FakeMcp stubs the external Stitch MCP transport; everything else is real.
 Run: python3 -m unittest discover -s design/tests -v
 """
 
+import contextlib
 import copy
 import hashlib
+import io
 import importlib.util
 import json
 import tempfile
@@ -445,6 +447,159 @@ class FinalizeSyncTest(unittest.TestCase):
                 out, copy.deepcopy(screens), raw,
                 failed=[("html/A.html", "boom")])
             self.assertTrue(written)
+
+    def test_f_missing_index_is_not_noop_and_heals(self):
+        # uwuwu#2627 (tester): absent INDEX.md forbids no-op; the writing
+        # path must recreate it instead of crashing or skipping.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            (out / "INDEX.md").unlink()
+            written, applied = self.finalize(
+                out, copy.deepcopy(screens), raw)
+            self.assertTrue(written)
+            self.assertEqual(applied, NEW_SYNC)
+            self.assertEqual(
+                (out / "INDEX.md").read_text(encoding="utf-8"),
+                sync.render_index(out, PROJECT, NEW_SYNC, screens))
+
+    def test_h_missing_manifest_writes(self):
+        # uwuwu#2627 (tester): no on-disk manifest (old_raw=None) can
+        # never be a byte-identical no-op, even for an equal candidate.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _raw, screens = self.seed(out)
+            (out / "manifest.json").unlink()
+            written, applied = self.finalize(
+                out, copy.deepcopy(screens), None)
+            self.assertTrue(written)
+            self.assertEqual(applied, NEW_SYNC)
+            on_disk = json.loads(
+                (out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["projectId"], PROJECT)
+            self.assertEqual(on_disk["syncedAt"], NEW_SYNC)
+
+    def test_i_noop_log_states_reason(self):
+        # uwuwu#2627 UC-1 (tester): the no-op branch must say why, with
+        # the preserved syncedAt, in one explicit log line.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                written, _applied = self.finalize(
+                    out, copy.deepcopy(screens), raw)
+            self.assertFalse(written)
+            log = buf.getvalue()
+            self.assertIn("no-op", log)
+            self.assertIn(OLD_SYNC, log)
+
+    def test_j_png_removed_heals_index_without_image_line(self):
+        # uwuwu#2627 (tester): INDEX byte-check uses current PNG
+        # presence; a vanished PNG makes the on-disk INDEX stale, so
+        # finalize writes and the healed INDEX drops that image line.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            (out / "html" / "A.png").unlink()
+            written, _applied = self.finalize(
+                out, copy.deepcopy(screens), raw)
+            self.assertTrue(written)
+            index = (out / "INDEX.md").read_text(encoding="utf-8")
+            self.assertNotIn("![A](html/A.png)", index)
+            self.assertIn("![B](html/B.png)", index)
+
+    def test_k_unchanged_without_previous_etag_takes_fresh(self):
+        # uwuwu#2627 NFT-1 (tester): etag-carry needs a previous etag;
+        # an old entry without one falls back to the fresh node etag.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            html = out / "html" / "A.html"
+            html.parent.mkdir(parents=True)
+            html.write_text("<html>a</html>", encoding="utf-8")
+            (out / "html" / "A.png").write_bytes(b"\x89PNG")
+            screens = [{"sourceUri": "html/A.html", "title": "A",
+                        "etag": "fresh-node-etag", "width": 10, "height": 20,
+                        "canvasNode": True}]
+            old = {"html/A.html": {
+                "htmlSha256": hashlib.sha256(html.read_bytes()).hexdigest()}}
+            new_manifest = {}
+            sync.build_jobs(screens, out, old, new_manifest,
+                            force=False, no_render=False)
+            self.assertEqual(new_manifest["html/A.html"]["etag"],
+                             "fresh-node-etag")
+
+    def test_l_metadata_only_change_writes_but_carries_etag(self):
+        # uwuwu#2627 (tester): same htmlSha256 but a changed title is a
+        # real manifest change (writes), while the etag still carries.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            for uri in screens:
+                p = out / uri
+                screens[uri]["htmlSha256"] = hashlib.sha256(
+                    p.read_bytes()).hexdigest()
+            raw = {"projectId": PROJECT, "syncedAt": OLD_SYNC,
+                   "screens": screens}
+            (out / "manifest.json").write_text(
+                json.dumps(raw, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8")
+            sync.write_index(out, PROJECT, OLD_SYNC, screens)
+            nodes = [
+                {"sourceUri": "html/A.html", "title": "A renamed",
+                 "etag": "fresh-a", "width": 10, "height": 20,
+                 "canvasNode": True},
+                {"sourceUri": "html/B.html", "title": "B",
+                 "etag": "fresh-b", "width": 10, "height": 20,
+                 "canvasNode": True},
+            ]
+            candidate = sync.prune_manifest(
+                copy.deepcopy(screens), {"html/A.html", "html/B.html"})
+            jobs, _skipped = sync.build_jobs(
+                nodes, out, screens, candidate, force=False, no_render=False)
+            self.assertEqual(jobs, [])
+            written, applied = self.finalize(
+                out, candidate, raw, rendered=0)
+            self.assertTrue(written)
+            self.assertEqual(applied, NEW_SYNC)
+            self.assertEqual(candidate["html/A.html"]["etag"], "old-a")
+            self.assertEqual(candidate["html/A.html"]["title"], "A renamed")
+
+    def test_m_only_subset_unchanged_is_noop(self):
+        # uwuwu#2627 (tester): --only unchanged subset goes through
+        # prune + build_jobs and still lands in no-op (bytes + mtime).
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            raw, screens = self.seed(out)
+            for uri in screens:
+                p = out / uri
+                screens[uri]["htmlSha256"] = hashlib.sha256(
+                    p.read_bytes()).hexdigest()
+            raw = {"projectId": PROJECT, "syncedAt": OLD_SYNC,
+                   "screens": screens}
+            (out / "manifest.json").write_text(
+                json.dumps(raw, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8")
+            sync.write_index(out, PROJECT, OLD_SYNC, screens)
+            before_m = (out / "manifest.json").read_bytes()
+            before_i = (out / "INDEX.md").read_bytes()
+            before_mtime = (out / "manifest.json").stat().st_mtime_ns
+            candidate = sync.prune_manifest(
+                copy.deepcopy(screens), {"html/A.html", "html/B.html"})
+            nodes = [{"sourceUri": "html/A.html", "title": "A",
+                      "etag": "fresh-a", "width": 10, "height": 20,
+                      "canvasNode": True}]
+            jobs, _skipped = sync.build_jobs(
+                nodes, out, screens, candidate, force=False, no_render=False)
+            self.assertEqual(jobs, [])
+            written, applied = self.finalize(
+                out, candidate, raw, rendered=0)
+            self.assertFalse(written)
+            self.assertEqual(applied, OLD_SYNC)
+            self.assertEqual((out / "manifest.json").read_bytes(), before_m)
+            self.assertEqual((out / "INDEX.md").read_bytes(), before_i)
+            self.assertEqual(
+                (out / "manifest.json").stat().st_mtime_ns, before_mtime)
 
 
 if __name__ == "__main__":
