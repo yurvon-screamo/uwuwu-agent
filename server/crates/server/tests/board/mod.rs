@@ -100,7 +100,12 @@ impl ProbeStub {
 
 #[async_trait::async_trait]
 impl uwuwu_usecase::BranchDeliveryProbe for ProbeStub {
-    async fn probe(&self, board: &str, branch: &str, _number: u64) -> uwuwu_usecase::BranchDelivery {
+    async fn probe(
+        &self,
+        board: &str,
+        branch: &str,
+        _number: u64,
+    ) -> uwuwu_usecase::BranchDelivery {
         self.calls
             .lock()
             .expect("calls")
