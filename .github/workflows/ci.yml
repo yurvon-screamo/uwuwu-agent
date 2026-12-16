@@ -224,6 +224,8 @@ jobs:
         run: bash server/ops/wiki-backup/backup.test.sh
       - name: uwu-text-scan tests
         run: bash scripts/uwu-text-scan.test.sh
+      - name: use-railway analyze-postgres tests (2635)
+        run: python3 skills/use-railway/scripts/analyze-postgres.test.py
 
   design-sync:
     # design/sync.py (Stitch-синк): python3 на раннере есть всегда, тесты
