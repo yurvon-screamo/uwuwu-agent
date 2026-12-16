@@ -473,6 +473,27 @@ fn writecase_prod_carrier(fields: Arc<FakeFields>, phantom: bool) -> TaskWriteUs
     writecase_carrier_mode(fields, phantom, false, true)
 }
 
+/// Прод-носитель с ручкой на доске — секционный пин (#2706 tester)
+/// читает носитель напрямую.
+fn writecase_prod_carrier_board(fields: Arc<FakeFields>) -> (TaskWriteUseCase, Arc<FakeBoard>) {
+    let board = Arc::new(FakeBoard {
+        carrier: std::sync::Mutex::new(Carrier {
+            status: Status::InProgress,
+            ..Default::default()
+        }),
+        prod_carrier: true,
+        ..Default::default()
+    });
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: Arc::new(crate::pipeline::tick_tests::MemState::empty()),
+    };
+    (u, board)
+}
+
 fn writecase_carrier_mode(
     fields: Arc<FakeFields>,
     phantom: bool,
@@ -1761,6 +1782,83 @@ async fn phantom_on_prod_carrier_is_loud() {
         !err.to_string().contains("GitHub"),
         "отказ не называет GitHub (#2706): {err}"
     );
+}
+
+/// Классы 3+4 плана (#2706): содержимое итога обрезается по краям,
+/// хвостовые пробелы заголовка «## Итог» теряются — прод-носитель
+/// отдаёт N(clean), запись подтверждена, квитанция от прочитанного.
+#[tokio::test]
+async fn prod_carrier_itog_trimmed_and_heading_spaces_is_verified() {
+    prod_carrier_write_is_verified(
+        "## Итог   \n\n  текст итога  \n\n## Постановка\n\nтекст постановки\n",
+    )
+    .await;
+}
+
+/// Класс 6 плана (#2706): пустая секция итога при непустой постановке
+/// исчезает вместе с заголовком на прод-носителе.
+#[tokio::test]
+async fn prod_carrier_empty_itog_is_verified() {
+    prod_carrier_write_is_verified("## Итог\n\n## Постановка\n\nтекст постановки\n").await;
+}
+
+/// Класс 7 плана (#2706): тело только из итога получает ровно один
+/// завершающий перевод строки на прод-носителе.
+#[tokio::test]
+async fn prod_carrier_only_itog_trailing_newline_is_verified() {
+    prod_carrier_write_is_verified("## Итог\n\nтекст итога").await;
+}
+
+/// Секционный путь на прод-носителе (#2706): `set_body_section`
+/// идёт через тот же `deliver_body`; контент итога с краевыми пустыми
+/// строками даёт неканоническое полное тело — квитанция Verified
+/// от прочитанного (нормализованного) носителем тела.
+#[tokio::test]
+async fn prod_carrier_section_edit_is_verified() {
+    let (u, board) = writecase_prod_carrier_board(Arc::new(FakeFields::default()));
+    let seed = "## Итог\n\nстарый итог\n\n## Постановка\n\nтекст постановки\n";
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(seed),
+            confirm: false,
+        },
+    )
+    .await
+    .expect("seed на прод-носителе");
+    let stored = board
+        .read_issue("Задачи uwuwu", 1)
+        .await
+        .expect("чтение seed")
+        .body;
+    let base_hash = md_section::body_hash(&stored);
+    let r = u
+        .set_body_section(
+            "uwuwu",
+            1,
+            SectionWrite {
+                section: "Итог",
+                content: Some("\n\nновый итог\n\n"),
+                base_hash: &base_hash,
+                confirm: false,
+            },
+        )
+        .await
+        .expect("секционная запись на прод-носителе подтверждена");
+    assert!(r.verified, "квитанция с контрольным чтением");
+    let after = board
+        .read_issue("Задачи uwuwu", 1)
+        .await
+        .expect("чтение после секции")
+        .body;
+    assert!(after.contains("новый итог"), "секция записана: {after}");
+    assert_eq!(
+        r.body_hash,
+        md_section::body_hash(&after),
+        "квитанция — от прочитанного тела"
+    );
+    assert_eq!(r.body_size, after.len());
 }
 
 /// Честный носитель: коммент найден в ленте — успех.

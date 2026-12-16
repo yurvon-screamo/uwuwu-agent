@@ -4007,6 +4007,39 @@ async fn task_body_crlf_fm_readback_is_clean_and_idempotent() {
     );
 }
 
+/// Дословная ветка предиката на MCP-поверхности (#2706): MemoryHub
+/// отдаёт тело как записано — «## Итог» в середине тела пишется
+/// байт-в-байт и подтверждается, квитанция — хэш отправленного.
+#[tokio::test]
+async fn task_body_itog_in_middle_verbatim_on_memory_hub() {
+    let (tools, memory) = hub();
+    let (number, _) = create_task(&tools, "t: итог в середине", "## Постановка\n\nтекст.\n").await;
+    let body = "## Постановка\n\nтекст постановки\n\n## Итог\n\nтекст итога\n\n## Проверка\n\nтекст проверки\n";
+    let receipt = call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body": body }),
+    )
+    .await
+    .expect("task_body ок на дословном носителе");
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+    assert_eq!(stored, body, "носитель байт-в-байт: {stored}");
+    let hash = receipt
+        .split("body_hash: ")
+        .nth(1)
+        .map(str::trim)
+        .expect("квитанция несёт body_hash");
+    assert_eq!(
+        hash,
+        uwuwu_usecase::body_hash(body).as_str(),
+        "квитанция: {receipt}"
+    );
+}
+
 /// #1604 (ревью раунда 5, Low-2) + #2149: строгость зеркала держится и на
 /// актуальной 8-ключевой форме (fact_track + body_bytes после слива
 /// #1631) — чужая строка между type и body_hash ломает срез, и копия
