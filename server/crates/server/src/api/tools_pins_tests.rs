@@ -613,6 +613,58 @@ async fn docs_append_refuses_suffix_of_live_article_with_candidate() {
     assert!(read.is_err(), "append создал файл-сироту: {read:?}");
 }
 
+/// Миграция слага (#2722): префикс сменился, имя файла сохранено —
+/// отказы append/edit-nonexistent называют живой слаг redirect-кандидатом
+/// по последнему сегменту; дубль-призрак по старому слагу не создаётся.
+#[tokio::test]
+async fn docs_missing_refusals_name_migrated_candidate_by_last_segment() {
+    let tools = hub();
+    let live_slug = "Projects/uwuwu/мигрировавшая2722";
+    let old_slug = "Experience/cli/мигрировавшая2722";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": live_slug, "content": "# статья\n" }),
+    )
+    .await
+    .expect("seed");
+    let err = call(
+        &tools,
+        "docs_append",
+        json!({ "slug": old_slug, "line": "строка" }),
+    )
+    .await
+    .expect_err("отказ append");
+    assert!(
+        err.contains("append-nonexistent"),
+        "ветка не названа в отказе: {err}"
+    );
+    assert!(
+        err.contains(&format!("possibly migrated: {live_slug}")),
+        "redirect-кандидат не назван в отказе: {err}"
+    );
+    let err = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": old_slug, "old": "a", "new": "b" }),
+    )
+    .await
+    .expect_err("отказ edit");
+    assert!(
+        err.contains("edit-nonexistent"),
+        "ветка не названа в отказе: {err}"
+    );
+    assert!(
+        err.contains(&format!("possibly migrated: {live_slug}")),
+        "redirect-кандидат не назван в отказе: {err}"
+    );
+    let read = call(&tools, "docs_read", json!({ "slug": old_slug })).await;
+    assert!(
+        read.is_err(),
+        "отказ создал дубль-призрак по старому слагу: {read:?}"
+    );
+}
+
 /// #2270 (п. 4): docs_edit правит фрагмент через checked-путь; соседние
 /// разделы целы (регресс #2241); нет якоря / множественный якорь / no-op —
 /// отказы без записи; квитанция несёт счётчики и хеши до/после.
@@ -1932,7 +1984,7 @@ async fn docs_append_degraded_tree_refuses_without_candidates() {
         "ветка не названа в отказе: {err}"
     );
     assert!(
-        !err.contains("suffix candidates"),
+        !err.contains("suffix candidates") && !err.contains("possibly migrated"),
         "кандидаты из мёртвого дерева: {err}"
     );
     assert_event(&records.lock().expect("trap lock"), "slug_guard.degraded");
