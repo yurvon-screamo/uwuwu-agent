@@ -101,6 +101,32 @@ impl TaskView {
             .collect())
     }
 
+    /// Список строк вместе с самой ранней правкой тела (#2637):
+    /// зеркало сигнатуры `list(project, include_closed)` — тот же
+    /// фильтр открытых строк; возврат — строки в порядке `list` и
+    /// метка edited_ms старейшей записанной ревизии тела (создание —
+    /// первая ревизия) либо None при пустой истории ревизий. Порт
+    /// зовётся ровно по показанным номерам одной картой.
+    pub async fn list_with_first_edit(
+        &self,
+        project: &str,
+        include_closed: bool,
+    ) -> Result<Vec<(Task, Option<u64>)>, ViewError> {
+        let rows = self.list(project, include_closed).await?;
+        let board = self.board_of(project).ok_or_else(|| {
+            ViewError::NotFound(format!("project «{project}» is not in the config"))
+        })?;
+        let numbers: Vec<u64> = rows.iter().map(|t| t.number()).collect();
+        let first = self.board.body_first_edits(board, &numbers).await?;
+        Ok(rows
+            .into_iter()
+            .map(|t| {
+                let stamp = first.get(&t.number()).copied();
+                (t, stamp)
+            })
+            .collect())
+    }
+
     /// Карточка task_get: агрегат + тело + хвост комментов. Один клиент —
     /// tools.rs task_get, поэтому обёртка здесь, а не поле в порте
     /// (ревью #1604: без риппла по конструкторам IssueView).

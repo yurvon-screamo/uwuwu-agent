@@ -204,6 +204,14 @@ impl TaskBoardRepo for PostgresBoard {
     ) -> UsecaseResult<BodyEdits> {
         self.w_body_edits(number, after_ms, limit).await
     }
+
+    async fn body_first_edits(
+        &self,
+        board: &str,
+        numbers: &[u64],
+    ) -> UsecaseResult<std::collections::BTreeMap<u64, u64>> {
+        self.w_body_first_edits(board, numbers).await
+    }
 }
 
 impl PostgresBoard {

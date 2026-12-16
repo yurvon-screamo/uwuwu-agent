@@ -240,9 +240,14 @@ pub fn tool_descriptors() -> Value {
         tool(
             "task_list",
             "Returns a JSON array: rows with number, status, priority, type, \
-             title; empty cells are null; OPEN rows only by default — Done and \
-             Deleted are excluded; pass include_closed=true for the full \
-             history list. Filter/aggregate further in script — \
+             title, body_first_edit_at; empty cells are null; OPEN rows only \
+             by default — Done and Deleted are excluded; pass \
+             include_closed=true for the full history list. \
+             body_first_edit_at (#2637): RFC3339 UTC stamp of the earliest \
+             recorded body revision («(earliest recorded)» of task_get \
+             history:true — row creation counts as the first revision), or \
+             null when the row has no recorded body revisions at all. \
+             Filter/aggregate further in script — \
              the full list may exceed the model-facing output window",
             object(json!({
                 "project": string("project name; default uwuwu"),
@@ -967,18 +972,19 @@ impl ToolHub {
             .unwrap_or(false);
         let rows = self
             .tasks
-            .list(project, include_closed)
+            .list_with_first_edit(project, include_closed)
             .await
             .map_err(view_err)?;
         let rows: Vec<Value> = rows
             .iter()
-            .map(|t| {
+            .map(|(t, first_edit_ms)| {
                 json!({
                     "number": t.number(),
                     "status": status_cell(t.status()),
                     "priority": priority_cell(t.priority()),
                     "type": t.kind().map(uwuwu_usecase::task_type_name),
                     "title": t.title(),
+                    "body_first_edit_at": first_edit_ms.map(iso_utc_stamp),
                 })
             })
             .collect();
