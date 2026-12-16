@@ -144,4 +144,3 @@ async fn jobs_handler(params: HashMap<String, String>) -> Response {
         None => (StatusCode::OK, Json(json!({ "data": [] }))).into_response(),
     }
 }
-
