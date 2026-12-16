@@ -744,6 +744,88 @@ async fn automerge_merge_race_class_reprobe_own_closed_bounces() {
 }
 
 #[tokio::test]
+async fn automerge_merge_race_class_reprobe_merged_no_bounce() {
+    // #2631, таблица диспозиции: класс + перепроба Merged — терминально
+    // без bounce (рука гонки #2440 идёт до классовой Open-руки).
+    let (u, board) = usecase_with_prs(121, Arc::new(race_probe_class(PrState::Merged)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_bounced, 0, "класс + Merged — не bounce");
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("status#121")),
+        "строка остаётся в Review: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_merge_race_class_reprobe_missing_bounces() {
+    // #2631, таблица диспозиции: класс + перепроба Missing — bounce с
+    // исходной причиной мержа (класс не превращает отсутствие PR в ожидание).
+    let (u, board) = usecase_with_prs(122, Arc::new(race_probe_class(PrState::Missing)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.automerge_bounced, 1, "класс + Missing — bounce");
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.contains("status#122=InProgress")),
+        "строка отбита в работу: {log:?}"
+    );
+    assert!(
+        log.iter().any(|l| l.starts_with("comment#122=")
+            && l.contains("merge failed: pr: merge #84: HTTP 405")),
+        "исходная причина отказа мержа: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_merge_race_class_reprobe_other_error_bounces() {
+    // #2631, таблица диспозиции: класс + перепроба отказала прочим Err
+    // (не PrTransient) — bounce с исходной причиной мержа.
+    let probe = Arc::new(RaceProbe {
+        second_error: Some(UsecaseError::Pr(
+            "probe pulls/84: HTTP 404 Not Found".into(),
+        )),
+        ..race_probe_class(PrState::Pending)
+    });
+    let prs: Arc<dyn PrGateway> = probe.clone();
+    let (u, board) = usecase_with_prs(123, prs);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 1,
+        "класс + прочая ошибка перепробы — bounce"
+    );
+    let log = board.log.lock().unwrap();
+    assert!(
+        log.iter().any(|l| l.contains("status#123=InProgress")),
+        "строка отбита в работу: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn automerge_merge_race_class_reprobe_open_any_form_no_bounce() {
+    // #2631, граница 2 плана: перепроба Open любой формы (конфликт,
+    // красный CI, stale-база) под классом — ожидание без bounce на этом
+    // тике; форму разложит обычная проба следующего тика.
+    let not_green_open = PrState::Open {
+        mergeable: false,
+        ci_green: false,
+        ci_verified: false,
+        base_fresh: false,
+    };
+    let (u, board) = usecase_with_prs(124, Arc::new(race_probe_class(not_green_open)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.automerge_bounced, 0,
+        "класс + Open любой формы — ожидание без bounce"
+    );
+    assert_eq!(comment_posts(&board, 124), 1, "один след на эпизод");
+    let log = board.log.lock().unwrap();
+    assert!(
+        !log.iter().any(|l| l.contains("status#124")),
+        "строка остаётся в Review: {log:?}"
+    );
+}
+
+#[tokio::test]
 async fn automerge_merge_failure_reprobe_open_bounces() {
     // #2631, страж среза 4: обычный Pr-отказ мержа + перепроба Open —
     // bounce с причиной. Мутация «no-bounce на Open для любого Err»

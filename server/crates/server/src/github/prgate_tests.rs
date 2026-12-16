@@ -149,6 +149,28 @@ fn merge_failure_other_statuses_and_messages_stay_plain_pr() {
 }
 
 #[test]
+fn merge_failure_json_message_field_outranks_body_phrase() {
+    // #2631 (tester): поле message присутствует и отлично от фразы —
+    // класс не присваивается поиском по сырому телу (фраза в hint не
+    // в счёт); поле message отсутствует — fallback по сырому телу
+    // (прецедент classify_merge в gitea.rs) класс присваивает.
+    use reqwest::StatusCode;
+    let with_other_message =
+        r#"{"message":"Pull Request is not mergeable","hint":"Merge already in progress"}"#;
+    assert_eq!(
+        merge_failure(StatusCode::METHOD_NOT_ALLOWED, 7, with_other_message),
+        UsecaseError::Pr(format!(
+            "merge #7: HTTP 405 Method Not Allowed: {with_other_message}"
+        ))
+    );
+    let without_message = r#"{"hint":"Merge already in progress"}"#;
+    assert!(
+        merge_failure(StatusCode::METHOD_NOT_ALLOWED, 7, without_message).is_pr_merge_in_progress(),
+        "без поля message фраза в теле — класс по fallback"
+    );
+}
+
+#[test]
 fn base_fresh_transient_statuses_are_infrastructure_only() {
     // #2466: 401/403/429/5xx на GET свежести — transient; прочие
     // не-success (404 и подобные) остаются fail-closed false
