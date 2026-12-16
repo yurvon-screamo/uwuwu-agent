@@ -292,6 +292,19 @@ pub trait TaskBoardRepo: Send + Sync {
     ) -> UsecaseResult<BodyEdits> {
         Ok(BodyEdits::default())
     }
+    /// Самая ранняя записанная правка тела по номерам (#2637): карта
+    /// number → edited_ms старейшей ревизии (создание строки — первая
+    /// ревизия, метка «(earliest recorded)» полной истории). Номер без
+    /// записанных ревизий в карту не попадает (потребитель читает это
+    /// как null). Дефолт — пустая карта (адаптеры без носителя ревизий);
+    /// живой носитель и стенд переопределяют.
+    async fn body_first_edits(
+        &self,
+        _board: &str,
+        _numbers: &[u64],
+    ) -> UsecaseResult<std::collections::BTreeMap<u64, u64>> {
+        Ok(std::collections::BTreeMap::new())
+    }
     /// Запись нативного типа issue (PATCH issue {"type": имя}; #1271):
     /// неизвестное имя — HTTP 422 от GitHub (громко через gherr),
     /// тихий дроп без push-доступа ловится сверкой эха ответа.

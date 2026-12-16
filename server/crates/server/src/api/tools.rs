@@ -240,9 +240,14 @@ pub fn tool_descriptors() -> Value {
         tool(
             "task_list",
             "Returns a JSON array: rows with number, status, priority, type, \
-             title; empty cells are null; OPEN rows only by default — Done and \
-             Deleted are excluded; pass include_closed=true for the full \
-             history list. Filter/aggregate further in script — \
+             title, body_first_edit_at; empty cells are null; OPEN rows only \
+             by default — Done and Deleted are excluded; pass \
+             include_closed=true for the full history list. \
+             body_first_edit_at (#2637): RFC3339 UTC stamp of the earliest \
+             recorded body revision («(earliest recorded)» of task_get \
+             history:true — row creation counts as the first revision), or \
+             null when the row has no recorded body revisions at all. \
+             Filter/aggregate further in script — \
              the full list may exceed the model-facing output window",
             object(json!({
                 "project": string("project name; default uwuwu"),
@@ -346,11 +351,15 @@ pub fn tool_descriptors() -> Value {
              An attachment claim in the body without an http(s) URL next to it is \
              refused: attachment_put → put its eternal URL in the body (blob_put → \
              GET-check remains the legacy fallback), or say \
-             «снимок не сохранён»)",
+             «снимок не сохранён». Exactly one of body/body_blob: both are refused. \
+             For a large body, body_blob names a blob_put object with the UTF-8 \
+             markdown — the server reads it; an empty or whitespace-only blob \
+             object is refused and no row is created)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
-                "body": string("markdown body (problem statement); a copied task_get header and comments tail are stripped; legacy composed input — split into statement/result by section"),
+                "body": string("markdown body (problem statement); a copied task_get header and comments tail are stripped; legacy composed input — split into statement/result by section; exactly one of body/body_blob"),
+                "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded via blob_put; the server reads it — no manual escaping); exactly one of body/body_blob; an empty or whitespace-only blob object is refused before the row is created"),
                 "statement": string("explicit statement field (#2373): wins over the body split; omit to split body"),
                 "result": string("explicit result field (#2373): wins over the body split; omit to split body"),
                 "type": string(&type_enum_list()),
@@ -963,18 +972,19 @@ impl ToolHub {
             .unwrap_or(false);
         let rows = self
             .tasks
-            .list(project, include_closed)
+            .list_with_first_edit(project, include_closed)
             .await
             .map_err(view_err)?;
         let rows: Vec<Value> = rows
             .iter()
-            .map(|t| {
+            .map(|(t, first_edit_ms)| {
                 json!({
                     "number": t.number(),
                     "status": status_cell(t.status()),
                     "priority": priority_cell(t.priority()),
                     "type": t.kind().map(uwuwu_usecase::task_type_name),
                     "title": t.title(),
+                    "body_first_edit_at": first_edit_ms.map(iso_utc_stamp),
                 })
             })
             .collect();
@@ -1745,7 +1755,10 @@ impl ToolHub {
             }
             _ => !direct,
         };
-        let (split_statement, split_result) = uwuwu_domain::split_body(&arg_str(args, "body"));
+        let body_text = resolve_text(&self.blobs, args, "body", "body_blob")
+            .await?
+            .unwrap_or_default();
+        let (split_statement, split_result) = uwuwu_domain::split_body(&body_text);
         let spec = uwuwu_usecase::NewTask {
             title: arg_str(args, "title"),
             statement: if args.get("statement").is_some() {
