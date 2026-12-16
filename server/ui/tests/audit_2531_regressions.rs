@@ -316,6 +316,10 @@ fn mode_cards_one_aligned_row_of_equal_thirds() {
     let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
     ui.seed(|app| seed_for_screen(app, "new-task"));
     ui.settle();
+    // #2654 S3: параметры свёрнуты аккордеоном эталона — карточки
+    // режима живут под «ПАРАМЕТРЫ», сначала раскрываем аккордеон.
+    ui.click_label_contains("ПАРАМЕТРЫ");
+    ui.settle();
     let normal = ui.rect_label("Обычная задача");
     let direct = ui.rect_label("Прямая задача (сразу в работе)");
     let draft = ui.rect_label("Черновик (вне пайплайна до подъёма владельцем)");

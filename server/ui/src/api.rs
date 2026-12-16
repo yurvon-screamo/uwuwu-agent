@@ -447,6 +447,8 @@ pub struct SpawnSettings {
 
 /// Фиксированное «сейчас» сидов экрана устройств (#2415): снапшоты
 /// детерминированы, относительное время сидов считается от него.
+/// Только тестовый контур (фича `test-support`).
+#[cfg(feature = "test-support")]
 pub const DEBUG_DEVICES_NOW_MS: i64 = 1_800_000_000_000;
 
 #[derive(Debug, Clone, Deserialize)]

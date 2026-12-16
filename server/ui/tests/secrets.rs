@@ -251,8 +251,9 @@ fn create_failure_keeps_modal_and_input() {
     ui.settle();
     assert!(ui.has_label_contains("плохой ключ"), "ошибка в модалке");
     assert!(ui.has_value("typed-value-2"), "ввод значения цел");
-    // Подписи модалки — обычный регистр эталона (#2551 S6).
-    assert!(ui.has_label_contains("Название"), "модалка открыта");
+    // Подписи модалки — mono uppercase эталона (#2654 S8 по HTML
+    // secrets_modal_create; прежний plain-регистр #2551 S6 снят).
+    assert!(ui.has_label_contains("НАЗВАНИЕ"), "модалка открыта");
 }
 
 /// #2595: правка без тоггла «Заменить значение» поле значения не

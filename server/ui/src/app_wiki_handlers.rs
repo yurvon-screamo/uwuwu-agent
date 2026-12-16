@@ -6,7 +6,6 @@
 
 use super::app::App;
 use crate::wiki::WikiCtx;
-use crate::wiki::WikiLoad;
 
 impl App {
     /// Тег ответа совпадает с состоянием контекста: префикс равен
@@ -35,12 +34,11 @@ impl App {
                 }
                 let st = self.wiki_state_mut(ctx);
                 st.list_in_flight = false;
-                st.load = WikiLoad::Loaded;
-                st.slugs = slugs;
                 let pending = st.pending_open.take();
                 let first = pending
-                    .filter(|p| st.slugs.contains(p))
-                    .or_else(|| st.slugs.first().cloned());
+                    .filter(|p| slugs.contains(p))
+                    .or_else(|| slugs.first().cloned());
+                st.slugs = crate::load::Load::Done(slugs);
                 let needs_open = first.as_ref().is_some_and(|slug| {
                     st.active.as_deref() != Some(slug.as_str()) || st.doc.is_none()
                 });
@@ -60,7 +58,7 @@ impl App {
                 }
                 let st = self.wiki_state_mut(ctx);
                 st.list_in_flight = false;
-                st.load = WikiLoad::Failed(e);
+                st.slugs = crate::load::Load::Failed(e);
             }
         }
     }

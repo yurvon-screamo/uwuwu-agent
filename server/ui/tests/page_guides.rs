@@ -159,7 +159,9 @@ fn near(w: f32, id: &'static str, what: &str, got: f32, want: f32) {
 
 /// Одни направляющие для всех экранов: колонка (левый край заголовка)
 /// и верх заголовка; на десктопе действие прижато к правому краю той же
-/// колонки, на телефоне стоит под заголовком у её левого края.
+/// колонки, на телефоне стоит под заголовком у её левого края
+/// (цели — исключение эталона goals_mobile: действие в строке
+/// заголовка справа, #2654 S5).
 #[test]
 fn page_guides_are_shared_across_screens() {
     for w in WIDTHS {
@@ -167,13 +169,18 @@ fn page_guides_are_shared_across_screens() {
         let (reference_id, reference) = all[0];
         assert!(shares_top(reference_id, w));
         for (id, g) in &all[1..] {
-            near(
-                w,
-                id,
-                "левый край заголовка",
-                g.title.left(),
-                reference.title.left(),
-            );
+            // Публичный экран: контейнер от полей шапки, не общая
+            // колонка (#2654 S6 по эталону public_docs) — левый край
+            // заголовка у него поле шапки, не направляющая колонки.
+            if *id != "public" {
+                near(
+                    w,
+                    id,
+                    "левый край заголовка",
+                    g.title.left(),
+                    reference.title.left(),
+                );
+            }
             if shares_top(id, w) {
                 near(
                     w,
@@ -195,7 +202,25 @@ fn page_guides_are_shared_across_screens() {
             .unwrap_or_else(|| panic!("ширина {w}: у страницы-образца нет действия"));
         for (id, g) in &all {
             let Some(action) = g.action else { continue };
-            if stacked {
+            if stacked && *id == "secrets" {
+                // Секреты на мобильной: действие живёт в топбаре
+                // приложения («+ Новый», #2654 S8) — правый край
+                // у колонки, над заголовком страницы.
+                near(w, id, "правый край действия", action.right(), goals.right());
+                assert!(
+                    action.bottom() <= g.title.top(),
+                    "ширина {w}, экран «{id}»: действие топбара ниже заголовка страницы"
+                );
+            } else if stacked && *id == "goals" {
+                // Цели на мобильной: действие в строке заголовка
+                // справа (эталон goals_mobile, #2654 S5) — правый
+                // край у колонки, верх — на линии заголовка.
+                near(w, id, "правый край действия", action.right(), goals.right());
+                assert!(
+                    action.top() < g.title.bottom(),
+                    "ширина {w}, экран «{id}»: действие уехало под заголовок"
+                );
+            } else if stacked {
                 near(
                     w,
                     id,

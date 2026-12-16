@@ -13,6 +13,9 @@ pub mod app_screens;
 pub mod app_secrets;
 pub mod app_secrets_modals;
 pub mod app_secrets_rows;
+/// Debug-сиды экранов: только тестовый контур (фича `test-support`),
+/// в wasm-бандл модуль не компилируется.
+#[cfg(feature = "test-support")]
 pub mod app_seeds;
 pub mod app_topbar;
 pub mod app_views;
@@ -21,15 +24,23 @@ pub mod app_wiki_edit;
 pub mod app_wiki_handlers;
 pub mod app_wiki_modals;
 pub mod app_wiki_tree;
+pub mod app_wiki_tree_rows;
 pub mod app_wiki_view;
 pub mod attach;
 pub mod backdrop;
+pub mod button;
 pub mod card;
 pub mod comments;
 pub mod connections_view;
+pub mod doc_browser;
+pub mod empty;
 pub mod fields;
 pub mod icons;
+pub mod list_screen;
+pub mod load;
 pub mod modals;
+pub mod modals_cron;
+pub mod modals_new_task;
 pub mod page;
 pub mod page_frame;
 pub mod public;

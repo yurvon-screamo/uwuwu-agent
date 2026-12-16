@@ -58,7 +58,7 @@ pub fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
 /// Тот же глаз с доступным именем вызывающего (#2551 S6: глаз
 /// внутри поля «Значение» модалки секрета).
 pub fn eye_button_named(ui: &mut egui::Ui, shown: bool, name: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), Sense::click());
     let resp = resp.accessible_name(name);
     resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
     let color = if resp.hovered() {
@@ -71,7 +71,11 @@ pub fn eye_button_named(ui: &mut egui::Ui, shown: bool, name: &str) -> bool {
 }
 
 /// Рисунок глаза-миндаля в прямоугольнике (eye_button и
-/// reveal_toggle_button делят одну форму, #2551 S6).
+/// reveal_toggle_button делят одну форму, #2551 S6). Семантика
+/// эталона (#2654, JS secrets/login): иконка — целевое действие —
+/// скрыто показывает открытый глаз (`visibility`), раскрыто —
+/// перечёркнутый (`visibility_off`); параметр `shown` = «значение
+/// сейчас видно», диагональ рисуется при `shown`.
 fn eye_glyph(p: &egui::Painter, rect: egui::Rect, shown: bool, color: Color32) {
     let stroke = Stroke::new(1.3, color);
     let c = rect.center();
@@ -108,7 +112,7 @@ fn eye_glyph(p: &egui::Painter, rect: egui::Rect, shown: bool, color: Color32) {
         stroke,
     );
     p.circle_stroke(c, 2.6, stroke);
-    if !shown {
+    if shown {
         p.line_segment(
             [
                 Pos2::new(c.x - w - 1.0, c.y + h + 1.0),
@@ -189,7 +193,7 @@ fn copy_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(rect.left() + x, rect.top() + y);
     p.rect_stroke(
         egui::Rect::from_min_max(at(5.0, 5.0), at(14.0, 14.0)),
-        CornerRadius::same(1),
+        CornerRadius::same(theme::RADIUS_HAIR),
         stroke,
         egui::StrokeKind::Inside,
     );
@@ -204,7 +208,7 @@ fn copy_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
 /// surface-container-high эталона. Компактная форма — только иконка
 /// (мобильная первая строка).
 pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
-    let font = egui::FontId::proportional(12.0);
+    let font = egui::FontId::proportional(theme::TEXT_12);
     // Ширина подписи замеряется шрифтом (паттерн reveal_toggle_button):
     // прежняя константа 44 под кегль 14 давала чужой запас под 12.
     let text_w = if compact {
@@ -224,7 +228,11 @@ pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
     resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(4), theme::SURFACE_HIGH);
+        p.rect_filled(
+            rect,
+            CornerRadius::same(theme::RADIUS_CONTAINER),
+            theme::SURFACE_HIGH,
+        );
     }
     let color = if resp.hovered() {
         theme::TEXT
@@ -251,9 +259,9 @@ pub fn logout_button(ui: &mut egui::Ui, compact: bool) -> bool {
     resp.clicked()
 }
 
-/// Рисунок входа/выхода (дверь + стрелка) в прямоугольнике 18×22
-/// (logout_button и login_primary_button, #2551 S7).
-fn logout_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
+/// Рисунок входа/выхода (дверь + стрелка) в прямоугольнике `rect`
+/// (logout_button и атом `Icon::Logout` кнопки «Войти», #2551 S7).
+pub(crate) fn logout_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
     let stroke = Stroke::new(1.3, color);
     let x = rect.left() + 2.0;
     let y = rect.top() + 4.0;
@@ -297,48 +305,6 @@ pub fn search_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
         ],
         stroke,
     );
-}
-
-/// Mint-кнопка «Войти» публичной шапки (#2551 S7): иконка входа
-/// слева от текста, hover-тень primary только на hover (S1).
-pub fn login_primary_button(ui: &mut egui::Ui, text: &str, name: &str) -> bool {
-    let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui
-        .ctx()
-        .fonts_mut(|f| f.layout_no_wrap(text.to_string(), font_id.clone(), Color32::WHITE));
-    let pad = 12.0;
-    let icon_w = 18.0;
-    let gap = 6.0;
-    let size = egui::vec2(pad + icon_w + gap + galley.size().x + pad, 34.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let resp = resp.accessible_name(name);
-    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(4), theme::MINT);
-    logout_glyph(
-        p,
-        egui::Rect::from_min_size(
-            egui::pos2(rect.left() + pad, rect.center().y - 11.0),
-            egui::vec2(icon_w, 22.0),
-        ),
-        theme::ON_MINT,
-    );
-    p.text(
-        egui::pos2(rect.left() + pad + icon_w + gap, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        font_id,
-        theme::ON_MINT,
-    );
-    if resp.hovered() {
-        p.rect_stroke(
-            rect.expand(2.5),
-            CornerRadius::same(6),
-            Stroke::new(4.0, theme::alpha(theme::MINT, 108)),
-            egui::StrokeKind::Inside,
-        );
-    }
-    resp.clicked()
 }
 
 /// Шеврон дерева вики (S9 #2508): глифы ▸/▾ в UI-шрифте отсутствуют
@@ -469,7 +435,7 @@ pub fn monitor_icon(ui: &mut egui::Ui, size: f32) {
     let p = ui.painter();
     p.rect_stroke(
         egui::Rect::from_min_max(at(3.0, 4.0), at(21.0, 16.0)),
-        egui::CornerRadius::same(1),
+        egui::CornerRadius::same(theme::RADIUS_HAIR),
         stroke,
         egui::StrokeKind::Inside,
     );
@@ -484,6 +450,12 @@ pub fn device_icon(ui: &mut egui::Ui, size: f32) {
     device_icon_colored(ui, size, theme::TEXT_DIM);
 }
 
+/// Мятная стойка пустого состояния устройств эталона
+/// (`text-primary` dns, #2654 S7).
+pub fn device_icon_mint(ui: &mut egui::Ui, size: f32) {
+    device_icon_colored(ui, size, theme::MINT);
+}
+
 /// Онлайн-устройство красится мятным (#2531 S8, эталон devices).
 pub fn device_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
@@ -491,16 +463,26 @@ pub fn device_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     let p = ui.painter();
     let unit = size / 24.0;
     let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
-    // Без субпиксельных кружков-точек: они растеризуются по-разному
-    // между GPU и lavapipe CI (#2415 ревью раунда: дифф снимка
-    // devices-mobile только на точках иконки).
-    // Две секции стойки эталона (#2551 S6).
+    // Две секции стойки эталона (#2551 S6) с точками-индикаторами
+    // (#2654 S7): точки — осевые квадраты 2×2 по сетке unit, без
+    // субпиксельных кружков (их растеризация расходилась между
+    // GPU и lavapipe CI, #2415).
     for top in [4.0, 13.0] {
         p.rect_stroke(
             egui::Rect::from_min_max(at(3.0, top), at(21.0, top + 6.0)),
-            egui::CornerRadius::same(1),
+            egui::CornerRadius::same(theme::RADIUS_HAIR),
             stroke,
             egui::StrokeKind::Inside,
+        );
+        p.rect_filled(
+            egui::Rect::from_min_max(at(6.0, top + 2.0), at(8.0, top + 4.0)),
+            egui::CornerRadius::ZERO,
+            color,
+        );
+        p.rect_filled(
+            egui::Rect::from_min_max(at(16.0, top + 2.0), at(18.0, top + 4.0)),
+            egui::CornerRadius::ZERO,
+            color,
         );
     }
 }
@@ -627,7 +609,7 @@ pub fn actor_icon(ui: &mut egui::Ui, kind: &str, size: f32, tint: Color32) {
         _ => {
             p.rect_stroke(
                 egui::Rect::from_min_max(at(4.0, 6.0), at(20.0, 20.0)),
-                CornerRadius::same(3),
+                CornerRadius::same(theme::RADIUS_TAG),
                 stroke,
                 egui::StrokeKind::Inside,
             );
@@ -697,7 +679,7 @@ pub fn image_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
     let p = ui.painter();
     p.rect_stroke(
         egui::Rect::from_min_max(at(3.0, 4.0), at(21.0, 20.0)),
-        CornerRadius::same(2),
+        CornerRadius::same(theme::RADIUS_MARK),
         stroke,
         egui::StrokeKind::Inside,
     );
@@ -776,153 +758,30 @@ pub fn copy_icon_button(ui: &mut egui::Ui, name: &str) -> bool {
     resp.clicked()
 }
 
-/// Primary-кнопка с самолётиком (#2551 S4): «Отправить» формы
-/// комментария эталона — mint-плашка с бумажным самолётиком слева
-/// от текста. Disabled — приглушённая палитра primary-кнопок.
-pub fn send_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
-    let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui
-        .ctx()
-        .fonts_mut(|f| f.layout_no_wrap(text.to_string(), font_id.clone(), Color32::WHITE));
-    let pad = 14.0;
-    let icon_w = 15.0;
-    let gap = 6.0;
-    let size = egui::vec2(pad + icon_w + gap + galley.size().x + pad, 34.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let resp = resp.accessible_name(name);
-    let (fg, fill, border_c) = if enabled {
-        (theme::ON_MINT, theme::MINT, theme::MINT)
-    } else {
-        (theme::TEXT_DIM, theme::SURFACE_HIGHEST, theme::BORDER)
-    };
-    let p = ui.painter();
-    p.rect(
-        rect,
-        CornerRadius::same(4),
-        fill,
-        Stroke::new(1.0, border_c),
-        egui::StrokeKind::Inside,
-    );
-    // Самолётик lucide-send: контур конверта-стрелки + складка.
-    let s = icon_w / 24.0;
-    let ox = rect.left() + pad;
-    let oy = rect.center().y - 12.0 * s;
-    let at = |x: f32, y: f32| Pos2::new(ox + x * s, oy + y * s);
-    let stroke = Stroke::new(1.7 * s.max(0.6), fg);
+/// Самолётик lucide-send (#2551 S4): контур конверта-стрелки + складка
+/// в квадрате `rect` (сетка 24) — атом иконки кнопки «Отправить».
+pub(crate) fn send_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let s = rect.width() / 24.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * s, rect.top() + y * s);
+    let stroke = Stroke::new(1.7 * s.max(0.6), color);
     p.line_segment([at(22.0, 2.0), at(11.0, 13.0)], stroke);
     p.line_segment([at(22.0, 2.0), at(15.0, 22.0)], stroke);
     p.line_segment([at(15.0, 22.0), at(11.0, 13.0)], stroke);
     p.line_segment([at(11.0, 13.0), at(3.0, 10.0)], stroke);
     p.line_segment([at(3.0, 10.0), at(22.0, 2.0)], stroke);
-    p.text(
-        egui::pos2(rect.left() + pad + icon_w + gap, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        font_id,
-        fg,
-    );
-    if enabled && resp.hovered() {
-        // Hover-тень primary эталона — только на hover (#2551 S1):
-        // та же мятная обводка, что у primary-кнопок.
-        p.rect_stroke(
-            rect.expand(2.5),
-            CornerRadius::same(6),
-            Stroke::new(4.0, theme::alpha(theme::MINT, 108)),
-            egui::StrokeKind::Inside,
-        );
-    }
-    let clicked = enabled && resp.clicked();
-    resp.on_hover_cursor(if enabled {
-        egui::CursorIcon::PointingHand
-    } else {
-        egui::CursorIcon::Default
-    });
-    clicked
 }
 
 /// Опасная кнопка футера модалки («Удалить…») видна только когда есть
 /// что удалять (редактируемая запись): вызовы в футерах целей/крона.
 pub fn danger_delete_button(ui: &mut egui::Ui, visible: bool, label: &str) -> bool {
-    visible && crate::widgets::danger_button(ui, label, None)
+    visible && crate::button::Btn::new(label).danger_outline().show(ui)
 }
 
-/// Красная первичная кнопка подтверждения (#2531 S1/S8): сплошная
-/// заливка bg-error с тёмным текстом без иконок — как деструктивные
-/// подтверждения эталонов (Отозвать/Отключить/Удалить задачу).
-pub fn danger_primary_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
-    let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui
-        .ctx()
-        .fonts_mut(|f| f.layout_no_wrap(text.to_string(), font_id.clone(), Color32::WHITE));
-    let pad = 12.0;
-    let size = egui::vec2(pad + galley.size().x + pad, 34.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let resp = resp.accessible_name(name);
-    // Disabled (#2443): приглушённая палитра вместо красного — иначе
-    // неактивная опасная кнопка выглядит доступной.
-    let (fg, fill, border_c) = if enabled {
-        (theme::ON_ERROR, theme::ERROR, theme::ERROR)
-    } else {
-        (theme::TEXT_DIM, theme::SURFACE_HIGHEST, theme::BORDER)
-    };
-    let p = ui.painter();
-    p.rect(
-        rect,
-        CornerRadius::same(4),
-        fill,
-        Stroke::new(1.0, border_c),
-        egui::StrokeKind::Inside,
-    );
-    p.text(rect.center(), Align2::CENTER_CENTER, text, font_id, fg);
-    let clicked = enabled && resp.clicked();
-    // Disabled не выглядит кликабельной (#2443 ревью L4).
-    resp.on_hover_cursor(if enabled {
-        egui::CursorIcon::PointingHand
-    } else {
-        egui::CursorIcon::Default
-    });
-    clicked
-}
-
-/// Опасная кнопка подтверждения удаления эталона (#2551 S4/S6):
-/// тёмная подложка `bg-error/15`, рамка `border-error/50`, красный
-/// текст и иконка корзины — НЕ сплошная заливка (сплошная в эталоне
-/// только у «Отозвать»/«Отключить»). Токены — из HTML task/
-/// secrets delete-confirm.
-pub fn danger_outline_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
-    let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let galley = ui
-        .ctx()
-        .fonts_mut(|f| f.layout_no_wrap(text.to_string(), font_id.clone(), Color32::WHITE));
-    let pad = 12.0;
-    let icon_w = 16.0;
-    let gap = 6.0;
-    let size = egui::vec2(pad + icon_w + gap + galley.size().x + pad, 34.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let resp = resp.accessible_name(name);
-    let (fg, fill, border_c) = if enabled {
-        (
-            theme::ERROR,
-            theme::alpha(theme::ERROR, 64),
-            theme::alpha(theme::ERROR, 190),
-        )
-    } else {
-        (theme::TEXT_DIM, theme::SURFACE_HIGHEST, theme::BORDER)
-    };
-    let p = ui.painter();
-    p.rect(
-        rect,
-        CornerRadius::same(4),
-        fill,
-        Stroke::new(1.0, border_c),
-        egui::StrokeKind::Inside,
-    );
-    // Корзина слева от текста (координаты icon_button, масштаб 16/24).
-    let s = icon_w / 24.0;
-    let ox = rect.left() + pad;
-    let oy = rect.center().y - 8.0;
-    let at = |x: f32, y: f32| Pos2::new(ox + x * s * 1.5, oy + y * s * 1.5);
-    let stroke = Stroke::new(1.2, fg);
+/// Корзина в прямоугольнике `rect` — сетка 24 (координаты icon_button,
+/// #2425), чернило 16×14; атом иконки кнопки удаления.
+pub(crate) fn trash_glyph(p: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x - 4.0, rect.top() + y - 3.0);
+    let stroke = Stroke::new(1.2, color);
     p.line_segment([at(9.0, 3.0), at(15.0, 3.0)], stroke);
     p.line_segment([at(4.0, 6.0), at(20.0, 6.0)], stroke);
     p.line_segment([at(6.5, 6.0), at(8.0, 17.0)], stroke);
@@ -930,18 +789,4 @@ pub fn danger_outline_button(ui: &mut egui::Ui, text: &str, name: &str, enabled:
     p.line_segment([at(8.0, 17.0), at(16.0, 17.0)], stroke);
     p.line_segment([at(10.5, 9.0), at(11.0, 14.0)], stroke);
     p.line_segment([at(13.5, 9.0), at(13.0, 14.0)], stroke);
-    p.text(
-        egui::pos2(rect.left() + pad + icon_w + gap, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        font_id,
-        fg,
-    );
-    let clicked = enabled && resp.clicked();
-    resp.on_hover_cursor(if enabled {
-        egui::CursorIcon::PointingHand
-    } else {
-        egui::CursorIcon::Default
-    });
-    clicked
 }
