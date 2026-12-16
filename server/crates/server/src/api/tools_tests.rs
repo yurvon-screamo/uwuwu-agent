@@ -6464,6 +6464,327 @@ async fn task_body_refuses_both_text_sources() {
     assert!(!card.contains("из блоба"), "{card}");
 }
 
+/// Blob-объект без ещё не существующей строки (#2644): misc-сегмент
+/// ключа, как пресайнин PUT до создания строки в живом канале.
+async fn put_misc_text_blob(tools: &ToolHub, text: &str) -> String {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+    let receipt = call(
+        tools,
+        "blob_put",
+        json!({
+            "filename": "create-body.md",
+            "data_base64": encoded,
+            "project": "uwuwu"
+        }),
+    )
+    .await
+    .expect("blob_put без номера");
+    receipt
+        .lines()
+        .find_map(|line| line.strip_prefix("key: "))
+        .expect("key in the blob_put receipt")
+        .to_string()
+}
+
+/// Число открытых строк доски — счётчик «строка не создана» для
+/// негативных проб create.
+async fn board_row_count(tools: &ToolHub) -> usize {
+    let list = call(tools, "task_list", json!({ "project": "uwuwu" }))
+        .await
+        .expect("list");
+    let rows: Value = serde_json::from_str(&list).expect("rows — JSON-массив");
+    rows.as_array().expect("массив строк").len()
+}
+
+#[tokio::test]
+async fn task_create_takes_body_from_blob_key() {
+    let (tools, memory) = hub();
+    let mut body = String::from(
+        "## Постановка\n\nblob-тело при создании строки.\n\n## Итог\n\nрезультат из блоба\n\n",
+    );
+    for i in 0..240 {
+        body.push_str(&format!(
+            "строка {i}: \"кавычки\" и \\ слеши — маркер 2644\n"
+        ));
+    }
+    assert!(
+        body.len() > 10_000,
+        "тело порядка десятка КБ: {}",
+        body.len()
+    );
+    let key = put_misc_text_blob(&tools, &body).await;
+    assert!(key.contains("/misc/"), "объект до строки — misc: {key}");
+
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({ "title": "t: тело из блоба", "body_blob": key }),
+    )
+    .await
+    .expect("create by blob key");
+    let number = receipt_number(&receipt);
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+
+    // Тот же текст инлайн рождает байт-в-байт то же тело: blob-текст
+    // проходит ровно тот же split_body/рендер, что инлайн-body.
+    let (inline_number, _) = create_task(&tools, "t: тело инлайн", &body).await;
+    let stored_inline = memory
+        .read_issue("Задачи uwuwu", inline_number)
+        .await
+        .expect("read inline twin")
+        .body;
+    assert_eq!(stored, stored_inline, "blob-тело равно инлайн-близнецу");
+    assert!(
+        stored.contains("результат из блоба") && stored.contains("строка 239:"),
+        "хвост и итог доехали: {} …",
+        &stored[..stored.len().min(120)]
+    );
+
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("control read");
+    assert!(
+        card.contains(&format!("body_bytes: {}", stored.len())),
+        "заявленный размер равен записанному телу: {card}"
+    );
+}
+
+#[tokio::test]
+async fn task_create_explicit_fields_win_over_blob_body() {
+    let (tools, memory) = hub();
+    let key = put_misc_text_blob(
+        &tools,
+        "## Постановка\n\nblob-only-marker\n\n## Итог\n\nblob-result-marker\n",
+    )
+    .await;
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({
+            "title": "t: явные поля поверх блоба",
+            "body_blob": key,
+            "statement": "explicit-statement-marker",
+            "result": "explicit-result-marker"
+        }),
+    )
+    .await
+    .expect("create with explicit fields");
+    let number = receipt_number(&receipt);
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+    assert!(
+        stored.contains("explicit-statement-marker") && stored.contains("explicit-result-marker"),
+        "явные поля записаны: {stored}"
+    );
+    assert!(
+        !stored.contains("blob-only-marker") && !stored.contains("blob-result-marker"),
+        "сплит blob-тела отброшен явными полями: {stored}"
+    );
+}
+
+/// Негативы #2644: оба источника, пустой/пробельный объект,
+/// отсутствующий объект и чужой ключ — все отказы до создания
+/// строки (счётчик доски не двигается); без обоих ключей тела
+/// прежнее создание с пустым телом сохраняется.
+#[tokio::test]
+async fn task_create_refuses_bad_blob_sources_without_creating_a_row() {
+    use uwuwu_usecase::BlobStore as _;
+
+    let store = Arc::new(crate::s3::MemoryBlobStore::default());
+    let blobs = Arc::new(uwuwu_usecase::BlobUseCase::ready(
+        store.clone(),
+        crate::api::test_support::blob_limits(),
+    ));
+    let (tools, _memory) = tool_hub(
+        Arc::new(StubWiki),
+        blobs,
+        Arc::new(StubCronState::default()),
+    );
+    let before = board_row_count(&tools).await;
+
+    let both = call(
+        &tools,
+        "task_create",
+        json!({
+            "title": "t: оба тела",
+            "body": "инлайн",
+            "body_blob": "blobs/uwuwu/misc/x-a.md"
+        }),
+    )
+    .await
+    .expect_err("обе формы — отказ");
+    assert!(both.contains("not both"), "{both}");
+
+    for (index, content) in ["", " \n\t "].into_iter().enumerate() {
+        let blob = uwuwu_domain::BlobKey::parse(&format!("blobs/uwuwu/misc/e{index}-empty.md"))
+            .expect("ключ пробы");
+        store
+            .put(&blob, "text/plain", content.as_bytes())
+            .await
+            .expect("empty object in the store");
+        let err = call(
+            &tools,
+            "task_create",
+            json!({
+                "title": "t: пустой блоб",
+                "body_blob": blob.as_str().to_string()
+            }),
+        )
+        .await
+        .expect_err("пустой блоб — отказ");
+        assert!(err.contains("empty"), "{err}");
+    }
+
+    let missing = call(
+        &tools,
+        "task_create",
+        json!({
+            "title": "t: нет объекта",
+            "body_blob": "blobs/uwuwu/misc/absent-2644.md"
+        }),
+    )
+    .await
+    .expect_err("отсутствующий объект — отказ");
+    assert!(missing.contains("no such object"), "{missing}");
+
+    let wrong = call(
+        &tools,
+        "task_create",
+        json!({ "title": "t: чужой ключ", "nope": 1 }),
+    )
+    .await
+    .expect_err("чужой ключ — отказ");
+    assert!(wrong.contains("body_blob"), "{wrong}");
+    assert!(wrong.contains("the tool knows"), "{wrong}");
+
+    assert_eq!(
+        board_row_count(&tools).await,
+        before,
+        "ни один отказ не создал строку"
+    );
+
+    // Легаси: ни одного ключа тела — строка создаётся как прежде.
+    let created = call(&tools, "task_create", json!({ "title": "t: без тела" }))
+        .await
+        .expect("create without body keys");
+    let number = receipt_number(&created);
+    let card = call(&tools, "task_get", json!({ "number": number }))
+        .await
+        .expect("control read");
+    assert!(
+        card.contains("## Постановка\n\nt: без тела"),
+        "легаси-рендер пустого тела: {card}"
+    );
+}
+
+/// Частичные явные поля (#2644, tester): заданное поле выигрывает,
+/// незаданное добирается сплитом blob-тела.
+#[tokio::test]
+async fn task_create_partial_explicit_fields_take_rest_from_blob() {
+    let (tools, memory) = hub();
+    let key = put_misc_text_blob(
+        &tools,
+        "## Постановка\n\nblob-statement-marker\n\n## Итог\n\nblob-result-marker\n",
+    )
+    .await;
+
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({
+            "title": "t: явный statement поверх блоба",
+            "body_blob": key,
+            "statement": "explicit-only-statement"
+        }),
+    )
+    .await
+    .expect("create: explicit statement + blob");
+    let stored = memory
+        .read_issue("Задачи uwuwu", receipt_number(&receipt))
+        .await
+        .expect("read")
+        .body;
+    assert!(stored.contains("explicit-only-statement"), "{stored}");
+    assert!(stored.contains("blob-result-marker"), "{stored}");
+    assert!(!stored.contains("blob-statement-marker"), "{stored}");
+
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({
+            "title": "t: явный result поверх блоба",
+            "body_blob": key,
+            "result": "explicit-only-result"
+        }),
+    )
+    .await
+    .expect("create: explicit result + blob");
+    let stored = memory
+        .read_issue("Задачи uwuwu", receipt_number(&receipt))
+        .await
+        .expect("read")
+        .body;
+    assert!(stored.contains("explicit-only-result"), "{stored}");
+    assert!(stored.contains("blob-statement-marker"), "{stored}");
+    assert!(!stored.contains("blob-result-marker"), "{stored}");
+}
+
+/// Плохой blob-ключ отказывает даже при обоих явных полях (#2644,
+/// tester): тело читается и валидируется до сплита, плохой ключ не
+/// игнорируется молча; строка не создаётся.
+#[tokio::test]
+async fn task_create_bad_blob_refused_even_when_explicit_fields_win() {
+    let (tools, _memory) = hub();
+    let before = board_row_count(&tools).await;
+    let err = call(
+        &tools,
+        "task_create",
+        json!({
+            "title": "t: явные поля и битый блоб",
+            "body_blob": "blobs/uwuwu/misc/absent-2644-explicit.md",
+            "statement": "explicit-statement-marker",
+            "result": "explicit-result-marker"
+        }),
+    )
+    .await
+    .expect_err("битый блоб при явных полях — отказ");
+    assert!(err.contains("no such object"), "{err}");
+    assert_eq!(board_row_count(&tools).await, before, "строка не создана");
+}
+
+/// Пустая строка ключа body_blob — «не задан» (#2644, tester):
+/// легаси-создание без тела, как при отсутствии обоих ключей.
+#[tokio::test]
+async fn task_create_empty_blob_key_means_absent() {
+    let (tools, _memory) = hub();
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({ "title": "t: пустой ключ блоба", "body_blob": "  " }),
+    )
+    .await
+    .expect("create with empty blob key");
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": receipt_number(&receipt) }),
+    )
+    .await
+    .expect("control read");
+    assert!(
+        card.contains("## Постановка\n\nt: пустой ключ блоба"),
+        "легаси-рендер пустого тела: {card}"
+    );
+}
+
 #[test]
 fn descriptors_advertise_blob_text_channels() {
     let list = tool_descriptors();
@@ -6498,6 +6819,27 @@ fn descriptors_advertise_blob_text_channels() {
     assert!(
         props.contains_key("body") && props.contains_key("body_blob"),
         "обе формы тела в схеме: {props:?}"
+    );
+
+    let create = list
+        .as_array()
+        .expect("catalog")
+        .iter()
+        .find(|t| t["name"] == "task_create")
+        .expect("task_create in catalog");
+    let props = create["inputSchema"]["properties"]
+        .as_object()
+        .expect("props");
+    assert!(
+        props.contains_key("body") && props.contains_key("body_blob"),
+        "обе формы тела create в схеме: {props:?}"
+    );
+    let description = create["description"].as_str().expect("description");
+    assert!(
+        description.contains("body_blob")
+            && description.contains("blob_put")
+            && description.contains("UTF-8"),
+        "контракт blob-канала create в описании: {description}"
     );
 
     let section = list

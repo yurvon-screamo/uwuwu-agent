@@ -346,11 +346,15 @@ pub fn tool_descriptors() -> Value {
              An attachment claim in the body without an http(s) URL next to it is \
              refused: attachment_put → put its eternal URL in the body (blob_put → \
              GET-check remains the legacy fallback), or say \
-             «снимок не сохранён»)",
+             «снимок не сохранён». Exactly one of body/body_blob: both are refused. \
+             For a large body, body_blob names a blob_put object with the UTF-8 \
+             markdown — the server reads it; an empty or whitespace-only blob \
+             object is refused and no row is created)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
-                "body": string("markdown body (problem statement); a copied task_get header and comments tail are stripped; legacy composed input — split into statement/result by section"),
+                "body": string("markdown body (problem statement); a copied task_get header and comments tail are stripped; legacy composed input — split into statement/result by section; exactly one of body/body_blob"),
+                "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded via blob_put; the server reads it — no manual escaping); exactly one of body/body_blob; an empty or whitespace-only blob object is refused before the row is created"),
                 "statement": string("explicit statement field (#2373): wins over the body split; omit to split body"),
                 "result": string("explicit result field (#2373): wins over the body split; omit to split body"),
                 "type": string(&type_enum_list()),
@@ -1745,7 +1749,10 @@ impl ToolHub {
             }
             _ => !direct,
         };
-        let (split_statement, split_result) = uwuwu_domain::split_body(&arg_str(args, "body"));
+        let body_text = resolve_text(&self.blobs, args, "body", "body_blob")
+            .await?
+            .unwrap_or_default();
+        let (split_statement, split_result) = uwuwu_domain::split_body(&body_text);
         let spec = uwuwu_usecase::NewTask {
             title: arg_str(args, "title"),
             statement: if args.get("statement").is_some() {

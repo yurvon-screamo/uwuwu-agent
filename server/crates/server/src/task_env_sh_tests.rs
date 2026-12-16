@@ -804,13 +804,69 @@ fn run_installer(installer: &Path, target: &Path) -> String {
 }
 
 #[test]
-fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
+fn task_env_installs_size_limits_merge_driver_when_carrier_has_it_and_warns_when_missing() {
     if skip_if_no_bash() {
         return;
     }
     // uwuwu#2465: task-env зовёт установщик драйвера снимка, когда носитель
     // его несёт; конфиг после спавна виден из env-ворктри (он общий).
+    // uwuwu#2655 срез 4: отсутствующий или падающий установщик — громкая
+    // строка-предупреждение в stdout, спавн продолжается; успешный
+    // установщик строки не даёт (асерты ниже). Финальную строку пиним
+    // только подстрокой «env ready» (форма после соседа #2636 не зашивается).
     let fx = fixture();
+    let env_root = fx.root.join("env");
+
+    // Установщика нет в носителе (дефолтная фикстура его не несёт).
+    let out = run_task_env(&env_root, &fx.carrier, "2655absent");
+    assert!(
+        out.status.success(),
+        "task-env без установщика не падает: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        stdout.contains("size-limits merge driver: предупреждение"),
+        "предупреждение об отсутствии установщика в stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("env ready"),
+        "спавн дошёл до конца: {stdout}"
+    );
+
+    // Установщик есть, исполняем и завершается ненулевым кодом.
+    let warn_ops_dst = fx.carrier.join("server/ops");
+    std::fs::create_dir_all(&warn_ops_dst).expect("ops-каталог носителя создан");
+    let failing_src = fx.root.join("failing-installer.sh");
+    std::fs::write(&failing_src, "#!/usr/bin/env bash\nexit 1\n")
+        .expect("падающий установщик записан");
+    copy_script(
+        &failing_src,
+        &warn_ops_dst.join("install-size-limits-driver.sh"),
+    );
+    git_out(&fx.carrier, &["add", "server/ops"]);
+    git_out(
+        &fx.carrier,
+        &["commit", "-q", "-m", "carrier failing installer"],
+    );
+    git_out(&fx.carrier, &["push", "-q", "origin", "master"]);
+    git_out(&fx.carrier, &["fetch", "-q", "origin"]);
+    let out = run_task_env(&env_root, &fx.carrier, "2655failing");
+    assert!(
+        out.status.success(),
+        "task-env с падающим установщиком не падает: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        stdout.contains("size-limits merge driver: предупреждение"),
+        "предупреждение о падающем установщике в stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("env ready"),
+        "спавн дошёл до конца: {stdout}"
+    );
+
     let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
     let ops_dst = fx.carrier.join("server/ops");
     std::fs::create_dir_all(&ops_dst).expect("ops-каталог носителя создан");
@@ -831,12 +887,21 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it() {
     // uwuwu#2518: установщик из носителя обязан писать стабильный путь —
     // драйвер в носителе, не в эфемерном env, иначе после сноса env путь
     // в общем конфиге висячий.
-    let env_root = fx.root.join("env");
     let out = run_task_env(&env_root, &fx.carrier, "2465fx");
     assert!(
         out.status.success(),
         "task-env с драйвером в носителе зелёный: stderr={}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    // uwuwu#2655: успешная установка предупреждающей строки не даёт.
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        !stdout.contains("size-limits merge driver: предупреждение"),
+        "успешная установка без предупреждения: {stdout}"
+    );
+    assert!(
+        stdout.contains("env ready"),
+        "спавн дошёл до конца: {stdout}"
     );
     let repo = env_root.join("2465fx").join("repo");
     let (driver_cmd, _) = git_out(&repo, &["config", "merge.size-limits.driver"]);
@@ -1195,6 +1260,12 @@ fn task_env_reuse_from_foreign_repo_refuses_without_touching_env() {
     assert!(
         !stdout.contains("env ready"),
         "отказ не рапортует готовность: {stdout}"
+    );
+    // uwuwu#2655 срез 4: путь отказа reuse завершается до блока установщика
+    // драйвера — предупреждения о драйвере нет по построению.
+    assert!(
+        !stdout.contains("size-limits merge driver: предупреждение"),
+        "отказ reuse без предупреждения драйвера: {stdout}"
     );
     for needle in [
         bare_a.to_str().expect("utf8"),

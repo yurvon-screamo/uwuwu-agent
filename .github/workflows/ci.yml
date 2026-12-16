@@ -87,6 +87,9 @@ jobs:
                 AGENTS.md|agents/*|TASK-TEMPLATE.md) rust=true; plugins=true ;;
                 opencode.json) rust=true ;;
                 skills/rules-qlty/SKILL.md) rust=true; scripts=true ;;
+                # engineer-egui-skill.test.ts читает весь skills/engineer-egui/** —
+                # точная ветка ВЫШЕ generic skills/* (#2651).
+                skills/engineer-egui/*) scripts=true; plugins=true ;;
                 plugins/*|lib/*) plugins=true ;;
                 server/ops/stand/*) stand=true ;;
                 # Бэкап-скрипт (#2276): retention.test.sh едет в scripts-shell,
@@ -95,8 +98,22 @@ jobs:
                 # Проба доставки ветки (#2610): shell-тест в scripts-shell.
                 server/ops/branch-delivery-probe.*) scripts=true ;;
                 scripts/*|skills/*) scripts=true ;;
-                server/ui/*|server/Dockerfile) ui=true ;;
+                # server/Dockerfile читает dockerfile-cache-mounts.test.ts —
+                # отдельной веткой ui+plugins; server/ui/* остаётся только ui,
+                # иначе каждый ui-PR гонял бы bun-джобу (#2651, ревью C1).
+                # Корневой Dockerfile, .gitattributes и server/ops/relay/*
+                # читает relay-deploy-contract.test.ts — plugins на них (#2651).
+                server/Dockerfile) ui=true; plugins=true ;;
+                server/ui/*) ui=true ;;
+                Dockerfile|.gitattributes) plugins=true ;;
+                server/ops/relay/*) plugins=true ;;
                 design/sync.py|design/tests/*) designsync=true ;;
+              esac
+              # Второй независимый case поверх первого (#2651): relay-контракт
+              # обходит ВСЁ дерево *.sh на CR-байты — любой скрипт обязан
+              # триггерить plugins, не затеняя stand/ui/scripts из первого case.
+              case "$f" in
+                *.sh) plugins=true ;;
               esac
             done <<< "$files"
             echo "rust=$rust" >> "$GITHUB_OUTPUT"
