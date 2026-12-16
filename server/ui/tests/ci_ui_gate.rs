@@ -226,11 +226,17 @@ fn ui_job_triggers_and_commands_are_pinned() {
         "snapshot-retry.test.sh потерял verbatim-фикстуру сигнатуры"
     );
 
-    // Область изменений: правки server/ui включают job ui.
+    // Область изменений: правки server/ui включают job ui. С #2651 ui-ветка
+    // расщеплена: server/ui/* — только ui; server/Dockerfile отдельно
+    // ui+plugins (dockerfile-cache-mounts читает его lib-пинами).
     let changes = job_block(&yaml, "changes");
     assert!(
-        changes.contains("server/ui/*|server/Dockerfile) ui=true"),
+        changes.contains("server/ui/*) ui=true"),
         "область server/ui/* потеряна в changes"
+    );
+    assert!(
+        changes.contains("server/Dockerfile) ui=true; plugins=true"),
+        "область server/Dockerfile потеряна в changes"
     );
     assert!(
         changes.contains("ui: ${{ steps.areas.outputs.ui }}"),

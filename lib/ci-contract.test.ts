@@ -81,6 +81,20 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
     expect(changes).toContain("skills/rules-qlty/SKILL.md) rust=true; scripts=true")
   })
 
+  test("остаток класса lib-носителей включает plugins-область (#2651)", () => {
+    // relay-deploy-contract читает корневой Dockerfile, .gitattributes,
+    // server/ops/relay/* и обходит всё дерево *.sh; engineer-egui-skill —
+    // skills/engineer-egui/**; dockerfile-cache-mounts — server/Dockerfile.
+    // server/ui/* остаётся только ui (негативный пин — логика-тест, C1 ревью №1).
+    expect(changes).toContain("server/Dockerfile) ui=true; plugins=true")
+    expect(changes).toContain("server/ui/*) ui=true")
+    expect(changes).not.toContain("server/ui/*|server/Dockerfile) ui=true")
+    expect(changes).toContain("Dockerfile|.gitattributes) plugins=true")
+    expect(changes).toContain("server/ops/relay/*) plugins=true")
+    expect(changes).toContain("skills/engineer-egui/*) scripts=true; plugins=true")
+    expect(changes).toContain("*.sh) plugins=true")
+  })
+
   test("агрегатор «CI» держит прежний needs — required-контекст ADR-063", () => {
     expect(lastMapping(aggregator, "needs")).toBe(
       "[changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate, sweep-merged-branches-test]",
