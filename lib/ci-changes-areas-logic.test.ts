@@ -182,6 +182,9 @@ describe("ci.yml changes — логика областей исполняетс�
       ["Dockerfile", { plugins: "true" }],
       [".gitattributes", { plugins: "true" }],
       ["server/ops/relay/entrypoint.sh", { plugins: "true" }],
+      // Сам файл-ловушка relay-пина (existsSync=false): его появление в PR
+      // обязано триггерить plugins, иначе красный пин снова виден только на master.
+      ["server/ops/relay/Dockerfile", { plugins: "true" }],
       ["skills/engineer-egui/SKILL.md", { scripts: "true", plugins: "true" }],
       ["skills/engineer-egui/assets/demo.png", { scripts: "true", plugins: "true" }],
     ]
@@ -203,6 +206,22 @@ describe("ci.yml changes — логика областей исполняетс�
     const plain = runOne("server/ops/check-migration-numbers.sh", "changed\n", "pull_request")
     expect(plain.plugins).toBe("true")
     expect(plain.scripts).toBe("false")
+    // Второй case не затеняет scripts/ui-области первого: wiki-backup и ui-скрипты
+    // едут также в свои джобы (tester #2651).
+    const backup = runOne("server/ops/wiki-backup/retention.test.sh", "changed\n", "pull_request")
+    expect(backup.scripts).toBe("true")
+    expect(backup.plugins).toBe("true")
+    const uiSh = runOne("server/ui/snapshot-retry.test.sh", "changed\n", "pull_request")
+    expect(uiSh.ui).toBe("true")
+    expect(uiSh.plugins).toBe("true")
+  })
+
+  test("pull_request: удаление носителя lib-пина всё равно включает его область (tester #2651)", () => {
+    // git diff --name-only несёт удалённый путь — снос AGENTS.md/agents/* обязан
+    // триггерить те же rust+plugins, что и правка (иначе пин краснеет молча).
+    const out = runDeleted("agents/developer.md")
+    expect(out.rust).toBe("true")
+    expect(out.plugins).toBe("true")
   })
 
   test("pull_request: design/sync.py и design/tests/** → только designsync (#2459)", () => {
@@ -225,6 +244,20 @@ describe("ci.yml changes — логика областей исполняетс�
     expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true", ui: "true", designsync: "true" })
   })
 })
+
+/** Один прогон удаления базового файла: свежая песочница, outputs шага. */
+function runDeleted(path: string): Record<string, string> {
+  let out: Record<string, string> = {}
+  withSandbox((dir) => {
+    rmSync(join(dir, path))
+    const add = spawnSync("git", ["add", "-A"], { cwd: dir, stdio: "pipe" })
+    if (add.status !== 0) throw new Error(`git add: ${add.stderr.toString()}`)
+    const c = spawnSync("git", ["commit", "-m", `delete ${path}`], { cwd: dir, stdio: "pipe" })
+    if (c.status !== 0) throw new Error(`git commit: ${c.stderr.toString()}`)
+    out = runStep(dir, "pull_request")
+  })
+  return out
+}
 
 /** Один прогон: свежая песочница, одна правка, outputs шага. */
 function runOne(path: string, content: string, eventName: string): Record<string, string> {
