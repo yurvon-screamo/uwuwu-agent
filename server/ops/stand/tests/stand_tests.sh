@@ -48,7 +48,8 @@
 #      (проба с допуском пробелов/кавычек). Дописки снятых секций нет
 #      ни в одном стенд-скрипте; проза комментариев детектор не красит.
 #   10. Единый источник моделей стендов (#2629): прод-литералы
-#      (opencode-go/, zai-coding-plan/) запрещены в ожиданиях analyst-/
+#      (opencode-go/, zai-coding-plan/ и голые "opencode-go"/"zai-coding-plan")
+#      запрещены в ожиданиях analyst-/
 #      квотного стендов (файл целиком, не-комментарные строки) и в блоке
 #      фазы 16 e2e.sh; литерал фазы 16 сверяется с common-константой
 #      фикстуры usecase. Shell Rust-константы импортировать не может —
@@ -654,11 +655,14 @@ fi
 # с источником локально. По построению НЕ накрыто: e2e_peak.sh (легитимно
 # несёт прод-провайдеры пик-гейта) и peak_provider фикстуры; комментарии
 # детектор не красит (прецедент §9) — исторические упоминания продовых
-# провайдеров в комментариях ложными красными не становятся.
+# провайдеров в комментариях ложными красными не становятся. Формы
+# литерала: слэш-форма модели (opencode-go/...) и голый провайдер в
+# кавычках (provider = "opencode-go" — форма инстанса #2597 для квотного
+# стенда, где слэша нет по построению).
 model_pin_prod_literal_in() { # $1 — текст; rc=0 — прод-литерал в не-комментарной строке
   local nocmt
   nocmt="$(grep -vE '^[[:space:]]*(//|#)' <<<"$1" || true)"
-  grep -qE 'opencode-go/|zai-coding-plan/' <<<"$nocmt"
+  grep -qE '(opencode-go|zai-coding-plan)(/|")' <<<"$nocmt"
 }
 phase16_model_literal_in() { # $1 — текст блока; эхо литерала ожидания фазы 16 или пусто
   grep -oE 'bound\.get\("model"\) == "[^"]+"' <<<"$1" | head -1 | sed 's/.*== "//; s/"$//'
@@ -680,7 +684,7 @@ else
   ok "модели стендов (#2629): литерал фазы 16 == TEST_FIXTURE_COMMON_MODEL ($COMMON_CONST)"
 fi
 for stand_file in "$ANALYST_STAND" "$QUOTA_STAND"; do
-  hits="$(awk '/opencode-go\/|zai-coding-plan\// && $0 !~ /^[[:space:]]*(\/\/|#)/ {print FILENAME":"FNR}' "$stand_file")"
+  hits="$(awk '/(opencode-go|zai-coding-plan)(\/|")/ && $0 !~ /^[[:space:]]*(\/\/|#)/ {print FILENAME":"FNR}' "$stand_file")"
   if [ -n "$hits" ]; then
     bad "модели стендов (#2629): прод-литерал в $(basename "$stand_file") (${hits}) — ожидание обязано выводиться из models_fixture"
   else
@@ -710,6 +714,13 @@ if model_pin_prod_literal_in "$REPLICA_PROD"; then
   ok "гард моделей (#2629): реплика с прод-литералом краснеет"
 else
   bad "гард моделей (#2629): реплика с прод-литералом пропущена — слепой пин"
+fi
+REPLICA_BARE='provider = "opencode-go"
+'
+if model_pin_prod_literal_in "$REPLICA_BARE"; then
+  ok "гард моделей (#2629): реплика с голым провайдером краснеет"
+else
+  bad "гард моделей (#2629): реплика с голым провайдером пропущена — слепой пин"
 fi
 if [ "$(phase16_model_literal_in "$REPLICA_DESYNC")" != "$COMMON_CONST" ]; then
   ok "гард моделей (#2629): реплика с рассинхроном краснеет"
