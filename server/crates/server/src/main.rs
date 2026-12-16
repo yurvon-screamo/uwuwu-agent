@@ -1889,6 +1889,10 @@ async fn tick_loop(args: TickLoopArgs) {
 }
 
 #[cfg(test)]
+#[path = "mcp_surface_boot_tests.rs"]
+mod mcp_surface_boot_tests;
+
+#[cfg(test)]
 mod spawn_cap_tests {
     use super::spawn_cap_from;
 

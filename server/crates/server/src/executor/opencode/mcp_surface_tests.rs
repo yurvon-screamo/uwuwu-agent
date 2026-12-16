@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uwuwu_usecase::McpSurfaceStore;
 
-struct FakeStore {
-    map: Mutex<HashMap<String, String>>,
+pub(super) struct FakeStore {
+    pub(super) map: Mutex<HashMap<String, String>>,
 }
 
 impl McpSurfaceStore for FakeStore {
@@ -29,7 +29,7 @@ impl McpSurfaceStore for FakeStore {
     }
 }
 
-fn stub(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
+pub(super) fn stub(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let hits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -65,9 +65,9 @@ fn stub(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String
     (format!("http://127.0.0.1:{port}"), hits)
 }
 
-const CONNECTED: &str = r#"{"location":{"directory":"/tmp/wd"},"data":[{"name":"uwuwu","status":{"status":"connected"}}]}"#;
+pub(super) const CONNECTED: &str = r#"{"location":{"directory":"/tmp/wd"},"data":[{"name":"uwuwu","status":{"status":"connected"}}]}"#;
 
-fn client(base: String, store: Arc<FakeStore>) -> OpencodeClient {
+pub(super) fn client(base: String, store: Arc<FakeStore>) -> OpencodeClient {
     OpencodeClient::new(base, "pw".into(), None).with_surface_store(store)
 }
 

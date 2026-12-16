@@ -266,6 +266,104 @@ async fn mock_router_serves_every_manifest_route() {
     );
 }
 
+async fn mcp_probe_status_2658(http: &reqwest::Client, base: &str, dir: &str) -> String {
+    let body: serde_json::Value = http
+        .get(format!("{base}/api/mcp?location%5Bdirectory%5D={dir}"))
+        .send()
+        .await
+        .expect("probe статуса")
+        .error_for_status()
+        .expect("2xx пробы")
+        .json()
+        .await
+        .expect("json пробы");
+    body["data"]
+        .as_array()
+        .expect("data — массив")
+        .iter()
+        .find(|e| e["name"] == "uwuwu")
+        .expect("запись uwuwu в пробе")["status"]["status"]
+        .as_str()
+        .expect("status.status — строка")
+        .to_string()
+}
+
+async fn mcp_transition_2658(http: &reqwest::Client, base: &str, action: &str, dir: &str) -> u16 {
+    http.post(format!(
+        "{base}/api/experimental/mcp/uwuwu/{action}?location%5Bdirectory%5D={dir}"
+    ))
+    .send()
+    .await
+    .expect("POST перехода")
+    .status()
+    .as_u16()
+}
+
+/// #2658: connect/disconnect мока по контракту живого serve — 204,
+/// disconnect ставит статус disabled (проба P0b), connect возвращает
+/// connected, журнал переходов отдаёт последовательность с сервером
+/// и локацией. Манифест-проба выше проверяет лишь «не 404», семантику
+/// переходов пинит этот тест.
+#[tokio::test]
+async fn mcp_connect_disconnect_transitions_recorded_in_order_2658() {
+    let (base, _mock) = spawn_mock(&[]);
+    wait_ready(&base).await;
+    let http = reqwest::Client::new();
+    let dir = "/tmp/scratch2658";
+    assert_eq!(
+        mcp_probe_status_2658(&http, &base, dir).await,
+        "connected",
+        "дефолт мока"
+    );
+    assert_eq!(
+        mcp_transition_2658(&http, &base, "disconnect", dir).await,
+        204,
+        "disconnect по контракту живого serve — 204"
+    );
+    assert_eq!(
+        mcp_probe_status_2658(&http, &base, dir).await,
+        "disabled",
+        "после disconnect статус disabled (проба P0b живого serve)"
+    );
+    assert_eq!(
+        mcp_transition_2658(&http, &base, "connect", dir).await,
+        204,
+        "connect по контракту живого serve — 204"
+    );
+    assert_eq!(
+        mcp_probe_status_2658(&http, &base, dir).await,
+        "connected",
+        "после connect статус connected"
+    );
+
+    let journal: serde_json::Value = http
+        .get(format!("{base}/api/mcp/transitions"))
+        .send()
+        .await
+        .expect("GET переходов")
+        .error_for_status()
+        .expect("2xx журнала")
+        .json()
+        .await
+        .expect("json журнала");
+    let rows = journal["data"].as_array().expect("журнал — массив");
+    let got: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["action"].as_str().expect("action"),
+                r["server"].as_str().expect("server"),
+                r["directory"].as_str().expect("directory"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [("disconnect", "uwuwu", dir), ("connect", "uwuwu", dir)],
+        "переходы записаны по порядку с сервером и локацией"
+    );
+}
+
 /// #2519: контрольное переключение статуса мока посреди сценария —
 /// GET /api/mcp отдаёт новый статус без рестарта бинаря, форма 2.4.2
 /// (`data[].status.status`), локация резолвится из deepObject-query.

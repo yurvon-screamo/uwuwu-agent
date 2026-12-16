@@ -125,3 +125,7 @@ impl OpencodeClient {
 #[cfg(test)]
 #[path = "mcp_surface_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mcp_surface_preflight_tests.rs"]
+mod preflight_tests;
