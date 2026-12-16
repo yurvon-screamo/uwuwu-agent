@@ -71,7 +71,7 @@ impl App {
 
     /// Кнопка удаления/восстановления в баре действий «ПАРАМЕТРОВ»
     /// (S4 #2654): один обработчик на оба состояния строки.
-    fn header_delete(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+    fn params_delete(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         if card.status != "Deleted"
             && crate::widgets::text_button(
                 ui,
@@ -533,7 +533,7 @@ impl App {
                     self.close_button(ui, card, Self::close_filled(card));
                 }
                 ui.add_space(theme::SPACE_6);
-                self.header_delete(ui, card);
+                self.params_delete(ui, card);
             });
         });
         resp.response.rect
