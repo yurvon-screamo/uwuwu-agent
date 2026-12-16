@@ -41,6 +41,10 @@ struct FakeBoard {
     carrier: std::sync::Mutex<Carrier>,
     phantom: bool,
     read_err: bool,
+    /// Имитация прод-носителя PostgreSQL (#2706): replace_body кладёт
+    /// тело как `compose_body(split_body(body))` — ровно путь
+    /// w_replace_body + w_read_issue. Default false: дословный путь.
+    prod_carrier: bool,
     /// Доски, где строка «существует» для row_exists (пин композиции
     /// project_of_number, Low-1 ревью #2605); close-путь (#2610)
     /// находит строку на доске из этого списка.
@@ -412,7 +416,13 @@ impl TaskBoardRepo for FakeBoard {
     }
     async fn replace_body(&self, _n: u64, b: &str) -> UsecaseResult<()> {
         if !self.phantom {
-            self.carrier.lock().expect("fake carrier").body = b.to_string();
+            let stored = if self.prod_carrier {
+                let (statement, result) = uwuwu_domain::split_body(b);
+                uwuwu_domain::compose_body(&statement, &result)
+            } else {
+                b.to_string()
+            };
+            self.carrier.lock().expect("fake carrier").body = stored;
         }
         Ok(())
     }
@@ -454,6 +464,42 @@ fn writecase(fields: Arc<FakeFields>) -> (TaskWriteUseCase, Arc<FakeBoard>) {
 /// носитель не меняется» — красный класс инцидента #1331) или read_err
 /// (носитель не читается ни разу — Blind-ветка ADR-093).
 fn writecase_carrier(fields: Arc<FakeFields>, phantom: bool, read_err: bool) -> TaskWriteUseCase {
+    writecase_carrier_mode(fields, phantom, read_err, false)
+}
+
+/// Вариант с имитацией прод-носителя PostgreSQL (#2706): тело на
+/// носителе — `N(body) = compose_body(split_body(body))`.
+fn writecase_prod_carrier(fields: Arc<FakeFields>, phantom: bool) -> TaskWriteUseCase {
+    writecase_carrier_mode(fields, phantom, false, true)
+}
+
+/// Прод-носитель с ручкой на доске — секционный пин (#2706 tester)
+/// читает носитель напрямую.
+fn writecase_prod_carrier_board(fields: Arc<FakeFields>) -> (TaskWriteUseCase, Arc<FakeBoard>) {
+    let board = Arc::new(FakeBoard {
+        carrier: std::sync::Mutex::new(Carrier {
+            status: Status::InProgress,
+            ..Default::default()
+        }),
+        prod_carrier: true,
+        ..Default::default()
+    });
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields,
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: Arc::new(crate::pipeline::tick_tests::MemState::empty()),
+    };
+    (u, board)
+}
+
+fn writecase_carrier_mode(
+    fields: Arc<FakeFields>,
+    phantom: bool,
+    read_err: bool,
+    prod_carrier: bool,
+) -> TaskWriteUseCase {
     let board = Arc::new(FakeBoard {
         cells: std::sync::Mutex::default(),
         complexity_cells: std::sync::Mutex::default(),
@@ -465,6 +511,7 @@ fn writecase_carrier(fields: Arc<FakeFields>, phantom: bool, read_err: bool) -> 
         }),
         phantom,
         read_err,
+        prod_carrier,
         ..Default::default()
     });
     TaskWriteUseCase {
@@ -1539,6 +1586,10 @@ async fn phantom_body_write_is_loud() {
         err.to_string().contains("was not confirmed"),
         "текст отказа: {err}"
     );
+    assert!(
+        !err.to_string().contains("GitHub"),
+        "отказ не называет GitHub — носитель PostgreSQL (#2706): {err}"
+    );
 }
 
 /// Коммент: пост «принят» с id, лента носителя его не содержит — громко.
@@ -1641,6 +1692,173 @@ async fn honest_body_receipt_carries_carrier_body() {
         .unwrap();
     assert!(r.verified, "квитанция с контрольным чтением");
     assert_eq!(r.body_hash, md_section::body_hash("## Тело\n"));
+}
+
+/// Тело, которое прод-носитель PostgreSQL отдаёт после записи (#2706):
+/// `N(body) = compose_body(split_body(body))`.
+fn prod_normalized(body: &str) -> String {
+    let (statement, result) = uwuwu_domain::split_body(body);
+    uwuwu_domain::compose_body(&statement, &result)
+}
+
+/// Запись на прод-имитирующем носителе: квитанция Verified от
+/// прочитанного (нормализованного) тела, а не ложный Stale (#2706).
+async fn prod_carrier_write_is_verified(input: &str) {
+    let expected = prod_normalized(input);
+    assert_ne!(
+        expected, input,
+        "пин обязан попадать в класс N(x) != x, иначе он не красный"
+    );
+    let u = writecase_prod_carrier(Arc::new(FakeFields::default()), false);
+    let r = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(input),
+                confirm: false,
+            },
+        )
+        .await
+        .expect("прод-носитель отдал N(clean) — запись подтверждена");
+    assert!(r.verified, "квитанция с контрольным чтением");
+    assert_eq!(
+        r.body_hash,
+        md_section::body_hash(&expected),
+        "квитанция — от прочитанного тела (как покажет следующий task_get)"
+    );
+    assert_eq!(r.body_size, expected.len());
+}
+
+/// Инстанция foilcap #2700 (#2706, класс 2): «## Итог» первой секцией,
+/// без пустой строки после заголовка — прод-носитель её вставляет.
+#[tokio::test]
+async fn prod_carrier_itog_without_blank_line_is_verified() {
+    prod_carrier_write_is_verified("## Итог\nтекст итога\n\n## Постановка\n\nтекст постановки\n")
+        .await;
+}
+
+/// Класс целиком (#2706, класс 1): «## Итог» в середине тела —
+/// прод-носитель переносит итог наверх.
+#[tokio::test]
+async fn prod_carrier_itog_in_middle_is_verified() {
+    prod_carrier_write_is_verified(
+        "## Постановка\n\nтекст постановки\n\n## Итог\n\nтекст итога\n\n## Проверка\n\nтекст проверки\n",
+    )
+    .await;
+}
+
+/// CRLF-вариант инстанса (#2706, класс 5): при наличии итога
+/// `lines()` в split_body теряет `\r`, compose отдаёт LF.
+#[tokio::test]
+async fn prod_carrier_crlf_itog_is_verified() {
+    prod_carrier_write_is_verified(
+        "## Итог\r\nтекст итога\r\n\r\n## Постановка\r\n\r\nтекст постановки\r\n",
+    )
+    .await;
+}
+
+/// Фантом на прод-имитирующем носителе остаётся громким Stale (#2706):
+/// предикат принимает только `clean` и `N(clean)`, чужое тело — отказ.
+#[tokio::test]
+async fn phantom_on_prod_carrier_is_loud() {
+    let u = writecase_prod_carrier(Arc::new(FakeFields::default()), true);
+    let err = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some("## Итог\nтекст итога\n\n## Постановка\n\nтекст\n"),
+                confirm: false,
+            },
+        )
+        .await
+        .expect_err("фантом на прод-носителе — громкий отказ");
+    assert!(
+        err.to_string().contains("was not confirmed"),
+        "текст отказа: {err}"
+    );
+    assert!(
+        !err.to_string().contains("GitHub"),
+        "отказ не называет GitHub (#2706): {err}"
+    );
+}
+
+/// Классы 3+4 плана (#2706): содержимое итога обрезается по краям,
+/// хвостовые пробелы заголовка «## Итог» теряются — прод-носитель
+/// отдаёт N(clean), запись подтверждена, квитанция от прочитанного.
+#[tokio::test]
+async fn prod_carrier_itog_trimmed_and_heading_spaces_is_verified() {
+    prod_carrier_write_is_verified(
+        "## Итог   \n\n  текст итога  \n\n## Постановка\n\nтекст постановки\n",
+    )
+    .await;
+}
+
+/// Класс 6 плана (#2706): пустая секция итога при непустой постановке
+/// исчезает вместе с заголовком на прод-носителе.
+#[tokio::test]
+async fn prod_carrier_empty_itog_is_verified() {
+    prod_carrier_write_is_verified("## Итог\n\n## Постановка\n\nтекст постановки\n").await;
+}
+
+/// Класс 7 плана (#2706): тело только из итога получает ровно один
+/// завершающий перевод строки на прод-носителе.
+#[tokio::test]
+async fn prod_carrier_only_itog_trailing_newline_is_verified() {
+    prod_carrier_write_is_verified("## Итог\n\nтекст итога").await;
+}
+
+/// Секционный путь на прод-носителе (#2706): `set_body_section`
+/// идёт через тот же `deliver_body`; контент итога с краевыми пустыми
+/// строками даёт неканоническое полное тело — квитанция Verified
+/// от прочитанного (нормализованного) носителем тела.
+#[tokio::test]
+async fn prod_carrier_section_edit_is_verified() {
+    let (u, board) = writecase_prod_carrier_board(Arc::new(FakeFields::default()));
+    let seed = "## Итог\n\nстарый итог\n\n## Постановка\n\nтекст постановки\n";
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(seed),
+            confirm: false,
+        },
+    )
+    .await
+    .expect("seed на прод-носителе");
+    let stored = board
+        .read_issue("Задачи uwuwu", 1)
+        .await
+        .expect("чтение seed")
+        .body;
+    let base_hash = md_section::body_hash(&stored);
+    let r = u
+        .set_body_section(
+            "uwuwu",
+            1,
+            SectionWrite {
+                section: "Итог",
+                content: Some("\n\nновый итог\n\n"),
+                base_hash: &base_hash,
+                confirm: false,
+            },
+        )
+        .await
+        .expect("секционная запись на прод-носителе подтверждена");
+    assert!(r.verified, "квитанция с контрольным чтением");
+    let after = board
+        .read_issue("Задачи uwuwu", 1)
+        .await
+        .expect("чтение после секции")
+        .body;
+    assert!(after.contains("новый итог"), "секция записана: {after}");
+    assert_eq!(
+        r.body_hash,
+        md_section::body_hash(&after),
+        "квитанция — от прочитанного тела"
+    );
+    assert_eq!(r.body_size, after.len());
 }
 
 /// Честный носитель: коммент найден в ленте — успех.

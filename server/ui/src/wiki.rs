@@ -14,15 +14,6 @@ pub struct WikiDoc {
     pub blob_sha: String,
 }
 
-/// Состояние загрузки списка префикса.
-#[derive(Default, PartialEq)]
-pub(crate) enum WikiLoad {
-    #[default]
-    Loading,
-    Loaded,
-    Failed(String),
-}
-
 /// Контекст вики: документация проекта или глобальный опыт.
 /// Едет тегом в каждом канальном ответе (#2414 ревью Common-1):
 /// ответ применяется только к состоянию своего контекста.
@@ -84,8 +75,8 @@ impl WikiEdit {
 pub(crate) struct WikiState {
     /// Префикс, для которого загружены данные (`Projects/{p}`/`Experience`).
     pub(crate) context_key: String,
-    pub(crate) load: WikiLoad,
-    pub(crate) slugs: Vec<String>,
+    /// Список префикса: грузится, прочитан или сбой ([`crate::load::Load`]).
+    pub(crate) slugs: crate::load::Load<Vec<String>>,
     pub(crate) active: Option<String>,
     pub(crate) doc: Option<WikiDoc>,
     pub(crate) doc_loading: bool,

@@ -5,17 +5,15 @@
 
 use super::app::{App, Screen};
 use crate::api::PublicListData;
-use crate::public::PublicLoad;
+use crate::button::{Btn, Icon};
 use crate::theme;
 use egui::RichText;
 
 impl App {
-    /// Вход на экран публичной документации (#2446): список читается
-    /// один раз, повторный вход состояние не сбрасывает.
-    pub(crate) fn open_public_docs(&mut self) {
-        self.screen = Screen::PublicDocs;
-        self.ensure_public_loaded(false);
-    }
+    // Перехода на экран из продакшн-UI больше нет: ссылка
+    // «Документация» на входе удалена по эталону login (#2654 S2);
+    // экран остаётся для сидов/прямого входа, загрузку ведёт
+    // ensure_public_loaded из его же вью.
 
     /// Загрузка публичного списка, если ещё не загружен; ошибка
     /// липкая — повтор только явный (`force` по «Повторить»).
@@ -24,13 +22,13 @@ impl App {
         if st.list_in_flight && !force {
             return;
         }
-        if !force && st.load == PublicLoad::Loaded {
+        if !force && st.entries.is_done() {
             return;
         }
-        if !force && matches!(st.load, PublicLoad::Failed(_)) {
+        if !force && st.entries.error().is_some() {
             return;
         }
-        st.load = PublicLoad::Loading;
+        st.entries = crate::load::Load::Loading;
         st.list_in_flight = true;
         self.api.spawn_public_list(self.tx());
     }
@@ -42,17 +40,21 @@ impl App {
         match result {
             Ok(data) => {
                 self.public.guide_title = data.guide_title;
-                self.public.entries = data.docs;
-                self.public.load = PublicLoad::Loaded;
+                self.public.entries = crate::load::Load::Done(data.docs);
                 if self.public.active.is_none() {
-                    if let Some(first) = self.public.entries.first() {
+                    if let Some(first) = self
+                        .public
+                        .entries
+                        .get()
+                        .and_then(|entries| entries.first())
+                    {
                         let slug = first.slug.clone();
                         self.open_public_doc(slug);
                     }
                 }
             }
             Err(e) => {
-                self.public.load = PublicLoad::Failed(crate::api::wiki_error_text(&e));
+                self.public.entries = crate::load::Load::Failed(crate::api::wiki_error_text(&e));
             }
         }
     }
@@ -111,8 +113,8 @@ impl App {
                 egui::Frame::new()
                     .fill(theme::FIELD_BG)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(3))
-                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                    .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_3))
                     .show(ui, |ui| {
                         // Высота плашки — по её строке, а не по interact_size
                         // темы (34): иначе рамка с меткой раздувает ряд шапки
@@ -124,27 +126,27 @@ impl App {
                             // шрифта рисовался залитым и раздувал строку
                             // шапки до 42pt.
                             crate::icons::diamond_icon(ui, 13.0, theme::MINT);
-                            ui.add_space(4.0);
+                            ui.add_space(theme::SPACE_4);
                             ui.label(
                                 RichText::new("UWUWU")
                                     .monospace()
-                                    .size(13.0)
+                                    .size(theme::TEXT_13)
                                     .strong()
                                     .color(theme::MINT),
                             );
                         });
                     });
                 if wide {
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_8);
                     // Голубая подпись «Документация» эталона.
                     ui.label(RichText::new("Документация").color(theme::SKY));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::icons::login_primary_button(ui, "Войти", "Войти") {
+                    if Btn::new("Войти").icon(Icon::Logout).show(ui) {
                         self.screen = Screen::Login;
                     }
                     if wide {
-                        ui.add_space(8.0);
+                        ui.add_space(theme::SPACE_8);
                         self.public_search(ui, 224.0);
                     }
                 });
@@ -156,27 +158,34 @@ impl App {
     /// лупа внутри рамки поля эталона (#2551 S7).
     pub(crate) fn public_search(&mut self, ui: &mut egui::Ui, width: f32) {
         let w = width.min(ui.available_width());
-        egui::Frame::new()
-            .fill(theme::FIELD_BG)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(3))
-            .inner_margin(egui::Margin::symmetric(8, 5))
-            .show(ui, |ui| {
-                // Текст по центру рамки (#2551-ревью Low): высота
-                // инпута не выше строки лупы, ряд центрирует обоих.
-                ui.style_mut().spacing.interact_size.y = 20.0;
-                ui.horizontal(|ui| {
-                    crate::icons::search_icon(ui, 15.0, theme::TEXT_DIM);
-                    ui.add_space(2.0);
-                    let edit = egui::TextEdit::singleline(&mut self.public.query)
-                        .frame(egui::Frame::NONE)
-                        .hint_text(
-                            egui::RichText::new("Поиск по разделам...").color(theme::TEXT_DIM),
-                        )
-                        .desired_width((w - 42.0).max(60.0));
-                    let resp = ui.add(edit);
-                    resp.accessible_name("Поиск по документации");
-                });
-            });
+        // Точная ширина аллокации + LTR (#2654 S6): поле живёт в
+        // RTL-шапке — лупа слева от текста, ширина поля задана.
+        ui.allocate_ui_with_layout(
+            egui::vec2(w, 30.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                egui::Frame::new()
+                    .fill(theme::FIELD_BG)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_5))
+                    .show(ui, |ui| {
+                        ui.style_mut().spacing.interact_size.y = 20.0;
+                        ui.horizontal(|ui| {
+                            crate::icons::search_icon(ui, 15.0, theme::TEXT_DIM);
+                            ui.add_space(theme::SPACE_2);
+                            let edit = egui::TextEdit::singleline(&mut self.public.query)
+                                .frame(egui::Frame::NONE)
+                                .hint_text(
+                                    egui::RichText::new("Поиск по разделам...")
+                                        .color(theme::TEXT_DIM),
+                                )
+                                .desired_width((w - 42.0).max(60.0));
+                            let resp = ui.add(edit);
+                            resp.accessible_name("Поиск по документации");
+                        });
+                    });
+            },
+        );
     }
 }

@@ -23,15 +23,45 @@ async fn undelivered_and_fetch_failure() {
         }
     );
 
+    // fetch упал по-настоящему: remote-форма не судится, локальная —
+    // судится по имеющемуся remote-tracking (#2708 follow-up).
     let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
-    fake.queue_outputs(&["fatal: unable to connect\n"]);
-    match make_probe(fake)
+    fake.queue_outputs(&[
+        "fatal: unable to connect\n",
+        "refs/remotes/origin/master\n",
+        HEX,
+        HEX,
+        "2\n",
+    ]);
+    let out = make_probe(fake)
         .probe("Задачи uwuwu", "work/task-1", 1)
-        .await
-    {
-        BranchDelivery::Unknown { reason } => assert_eq!(reason, "fetch"),
-        other => panic!("fetch-fail обязан в Unknown(fetch), получено {other:?}"),
-    }
+        .await;
+    assert_eq!(
+        out,
+        BranchDelivery::Undelivered {
+            ahead: 2,
+            form: "local".to_string(),
+            main: "master".to_string(),
+        },
+        "fetch-провал: вердикт по локальной форме"
+    );
+
+    // fetch с шумом (SSH host-key warning), но без маркеров ошибки —
+    // цепочка продолжается и доходит до вердикта (#2708 follow-up).
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    fake.queue_outputs(&[
+        "Warning: Permanently added 'host' (ED25519) to the list of known hosts.\n",
+    ]);
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
+    let out = make_probe(fake)
+        .probe("Задачи uwuwu", "work/task-1", 1)
+        .await;
+    assert_eq!(
+        out,
+        BranchDelivery::Delivered,
+        "шум fetch не блокирует пробу"
+    );
 }
 
 #[tokio::test]
@@ -65,4 +95,27 @@ async fn env_fallback_when_branch_absent_from_board_checkout() {
         vec!["/srv/checkout", "/srv/env/42/repo"],
         "сначала чекаут доски, затем env-репо строки"
     );
+}
+
+#[tokio::test]
+async fn env_fallback_when_board_fetch_fails() {
+    // Живой случай #1871: fetch в чекауте доски — 403 по кредам;
+    // env-репо с другим remote ходит и даёт вердикт.
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    // Доска: fetch 403 → remote пропущена, локальной ветки нет → NoBranch.
+    fake.queue_outputs(&[
+        "fatal: unable to access 'https://gitlab.example/x.git/': returned error: 403\n",
+        "refs/remotes/origin/master\n",
+        HEX,
+        "fatal: Needed a single revision\n",
+    ]);
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
+    let out = make_probe(fake.clone())
+        .probe("Задачи uwuwu", "btb-1871", 1871)
+        .await;
+    assert_eq!(out, BranchDelivery::Delivered, "env-репо довёл пробу");
+    let created = fake.created.lock().expect("lock");
+    let dirs: Vec<&str> = created.iter().map(|s| s.directory.as_str()).collect();
+    assert_eq!(dirs, vec!["/srv/checkout", "/srv/env/1871/repo"]);
 }

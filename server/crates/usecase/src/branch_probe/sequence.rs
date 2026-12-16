@@ -74,6 +74,33 @@ fn parse_count(text: &str) -> Option<u64> {
     text.trim().parse::<u64>().ok()
 }
 
+/// fetch origin --quiet: непустой вывод — в лог; провал судят по
+/// маркерам ошибки (SSH host-key warning и прочий шум stderr
+/// успешному fetch не мешает). `Ok(false)` — fetch не состоялся
+/// (напр. 403 по кредам): remote-форма недостоверна, но локальную
+/// ветку против имеющегося remote-tracking сверить можно — ahead=0
+/// там не врёт в сторону «доставлено» (main не откатывается сам),
+/// а ahead>0 — честный отказ. Живой случай — #1871 (redmi).
+async fn fetch_origin(gateway: &Gateway, session: &str, deadline_ms: u64) -> Result<bool, Attempt> {
+    let text = shell_text(gateway, session, "git fetch origin --quiet", deadline_ms).await?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(true);
+    }
+    let snippet: String = trimmed.chars().take(300).collect();
+    tracing::warn!(
+        event = "branch_probe.fetch_output",
+        output = %snippet,
+        "fetch дал непустой вывод — судим по маркерам ошибки"
+    );
+    let low = trimmed.to_lowercase();
+    let failed = low.contains("fatal")
+        || low.contains("error:")
+        || low.contains("not recognized")
+        || low.contains("failed to");
+    Ok(!failed)
+}
+
 /// Цепочка в одной bootstrap-сессии (cwd = чекаут попытки).
 pub(super) async fn probe_in(
     gateway: &Gateway,
@@ -81,13 +108,10 @@ pub(super) async fn probe_in(
     branch: &str,
     deadline_ms: u64,
 ) -> Attempt {
-    // fetch --quiet: успех молчит; любой непустой вывод — проблема
-    // (fatal/предупреждения): stale-refs молча пропускать нельзя.
-    match shell_text(gateway, session, "git fetch origin --quiet", deadline_ms).await {
-        Ok(text) if text.trim().is_empty() => {}
-        Ok(_) => return Attempt::ShellFailed("fetch".to_string()),
+    let fetched = match fetch_origin(gateway, session, deadline_ms).await {
+        Ok(f) => f,
         Err(e) => return e,
-    }
+    };
     // main: кандидат origin/HEAD, затем master, затем main.
     let mut candidates: Vec<String> = Vec::new();
     if let Ok(head) = shell_text(
@@ -130,6 +154,11 @@ pub(super) async fn probe_in(
         ("remote", format!("refs/remotes/origin/{branch}")),
         ("local", format!("refs/heads/{branch}")),
     ] {
+        // Без свежего fetch remote-tracking ветки недостоверен —
+        // remote-форму не судим (локальная — судим, см. fetch_origin).
+        if form == "remote" && !fetched {
+            continue;
+        }
         let verify = format!("git rev-parse --verify {refname}");
         match shell_text(gateway, session, &verify, deadline_ms).await {
             Ok(text) if ref_exists(&text) => {}

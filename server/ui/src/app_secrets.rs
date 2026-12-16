@@ -1,14 +1,15 @@
 //! Вкладка «Секреты» (#2507): список секретов проекта без значений,
 //! показ значения — только явным reveal, копирование — только из
-//! показанного состояния. Состояния чтения — `SecretsLoad`.
+//! показанного состояния. Состояние чтения — [`crate::load::Load`].
 
-use super::app::{App, Screen, SecretModal, SecretsLoad};
+use super::app::{App, Screen, SecretModal};
 use crate::api::SecretRow;
 use crate::app_secrets_rows::SecretAction;
-use crate::page::{self, page_scroll, PageHead};
+use crate::list_screen::{list_screen, ListHead};
+use crate::load::Load;
+use crate::page::page_scroll;
 use crate::theme;
 use crate::widgets;
-use egui::RichText;
 
 impl App {
     pub(crate) fn secrets_view(&mut self, ui: &mut egui::Ui) {
@@ -28,60 +29,64 @@ impl App {
     /// показываются по данным: действие скрыто у пустого списка (кнопка
     /// живёт в карточке пустого состояния, #2551 S6).
     fn secrets_body(&mut self, ui: &mut egui::Ui) {
-        let loaded = matches!(self.secrets_load, SecretsLoad::Loaded);
-        let count =
-            loaded.then(|| widgets::plural(self.secrets.len(), "секрет", "секрета", "секретов"));
-        let action =
-            (loaded && !self.secrets.is_empty()).then_some(("+ Новый секрет", "Новый секрет"));
-        let create = page::page_header(
+        // Шапка и тело — общий каркас экрана-списка (list_screen).
+        let secrets = self.secrets.clone();
+        let create = list_screen(
             ui,
-            PageHead {
+            ListHead {
                 title: "Секреты",
                 glitch: false,
-                count_text: count,
-                action,
-                eyebrow: None,
+                count: |n| widgets::plural(n, "секрет", "секрета", "секретов"),
+                chip_zero: false,
+                action: Some(("+ Новый секрет", "Новый секрет")),
+                // Эталон secrets_empty (#2654 S8): кнопка в шапке
+                // и при пустом списке; на мобильной — компактная
+                // кнопка топбара приложения, из шапки страницы скрыта.
+                action_always: true,
+                inline_action_mobile: false,
+                action_mobile_hidden: true,
+            },
+            &secrets,
+            |ui, rows| {
+                if rows.is_empty() {
+                    self.secrets_empty(ui);
+                } else {
+                    self.secrets_list(ui, rows);
+                }
             },
         );
-        match &self.secrets_load {
-            SecretsLoad::Loading => {
-                ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
-            }
-            SecretsLoad::Failed(_) => {}
-            SecretsLoad::Loaded => {
-                if self.secrets.is_empty() {
-                    // Пустое состояние эталона (#2551 S6): одна
-                    // компактная плашка с приглушённой строкой.
-                    egui::Frame::new()
-                        .fill(theme::SURFACE_LOW)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .inner_margin(egui::Margin::symmetric(16, 18))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    RichText::new("В проекте пока нет секретов")
-                                        .color(theme::TEXT_DIM),
-                                );
-                            });
-                        });
-                } else {
-                    self.secrets_list(ui);
-                }
-            }
-        }
         if create {
             self.open_new_secret();
         }
     }
 
-    fn secrets_list(&mut self, ui: &mut egui::Ui) {
+    /// Пустое состояние эталона (#2654 S8): плашка во всю ширину
+    /// с py-12 (прежняя компактная плашка empty_plaque вдвое ниже);
+    /// кнопка создания живёт в шапке (`action_always`).
+    fn secrets_empty(&self, ui: &mut egui::Ui) {
+        crate::page::card_frame(theme::SURFACE_LOW)
+            .inner_margin(theme::inset(
+                theme::SPACE_16,
+                theme::SPACE_32 + theme::SPACE_16,
+            ))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new("В проекте пока нет секретов")
+                            .size(theme::TEXT_12)
+                            .color(theme::TEXT_DIM),
+                    );
+                });
+            });
+    }
+
+    fn secrets_list(&mut self, ui: &mut egui::Ui, secrets: &[SecretRow]) {
         let mut action: Option<(SecretAction, SecretRow)> = None;
-        for row in self.secrets.clone() {
-            let a = self.secret_row(ui, &row);
+        for row in secrets {
+            let a = self.secret_row(ui, row);
             if !matches!(a, SecretAction::None) {
-                action = Some((a, row));
+                action = Some((a, row.clone()));
             }
         }
         let Some((action, row)) = action else { return };
@@ -156,8 +161,7 @@ impl App {
         self.poll_in_flight = false;
         self.revealed
             .retain(|k, _| list.iter().any(|r| &r.key == k));
-        self.secrets = list;
-        self.secrets_load = SecretsLoad::Loaded;
+        self.secrets = Load::Done(list);
     }
 
     /// Ошибка чтения списка секретов (#2507): отдельный канал —
@@ -168,7 +172,7 @@ impl App {
         if e.starts_with("HTTP 401") && self.screen != Screen::Login {
             self.enter_login_on_401();
         } else {
-            self.secrets_load = SecretsLoad::Failed(e);
+            self.secrets = Load::Failed(e);
         }
     }
 

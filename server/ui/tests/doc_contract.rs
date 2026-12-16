@@ -216,16 +216,28 @@ fn snapshots_match_inventory_and_code_surface() {
             "вариант Tab::{variant} без покрытия в инвентаре"
         );
     }
-    // Вызовы модалок: ровно четыре modal_window в modals.rs (модалки
-    // контура подключений #2375 живут в connections_view.rs, модалки
-    // устройств #2415 — в app_devices.rs: оба вынесены по file-complexity), каждая функция
+    // Вызовы модалок: ровно четыре modal_window суммарно по файлам
+    // модалок (модалки контура подключений #2375 живут в
+    // connections_view.rs, устройств #2415 — в app_devices.rs;
+    // новая задача и расписание вынесены в modals_new_task.rs /
+    // modals_cron.rs под размерный канон, #2654 S9), каждая функция
     // покрыта cover.
-    let modals_src =
-        std::fs::read_to_string(manifest_dir().join("src/modals.rs")).expect("modals.rs читается");
-    let calls = modals_src.matches("modal_window(").count();
+    let calls: usize = [
+        "src/modals.rs",
+        "src/modals_new_task.rs",
+        "src/modals_cron.rs",
+    ]
+    .iter()
+    .map(|f| {
+        std::fs::read_to_string(manifest_dir().join(f))
+            .expect("файл модалки читается")
+            .matches("modal_window(")
+            .count()
+    })
+    .sum();
     assert_eq!(
         calls, 4,
-        "вызовов modal_window в modals.rs ровно четыре: {calls}"
+        "вызовов modal_window по файлам модалок ровно четыре: {calls}"
     );
     for cover in [
         "modal:new-task",

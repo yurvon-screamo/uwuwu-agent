@@ -1,12 +1,13 @@
 //! Экран устройств контура (#2415): глобальный список по макетам
 //! Stitch — счётчик, строки с пилюлей статуса и относительным
-//! временем, честное пустое состояние. Состояния чтения —
-//! `DevicesLoad` по образцу экрана проектов (#2416).
+//! временем, честное пустое состояние. Состояние чтения —
+//! [`crate::load::Load`] по образцу экрана проектов (#2416).
 
-use super::app::{App, DeviceDisconnect, DeviceModal, DevicesLoad, SaveKind};
+use super::app::{App, DeviceDisconnect, DeviceModal, SaveKind};
 use crate::api::DeviceRow;
 use crate::fields::field;
-use crate::page::{self, PageHead};
+use crate::list_screen::{list_screen, ListHead};
+use crate::page;
 use crate::theme;
 use crate::widgets;
 use egui::RichText;
@@ -57,34 +58,28 @@ impl App {
     /// действие показываются по данным: у пустого списка единственная
     /// кнопка живёт в карточке пустого состояния (#2551 S6).
     fn devices_body(&mut self, ui: &mut egui::Ui) {
-        let loaded = matches!(self.devices_load, DevicesLoad::Loaded);
-        let count = loaded
-            .then(|| widgets::plural(self.devices.len(), "устройство", "устройства", "устройств"));
-        let action = (loaded && !self.devices.is_empty())
-            .then_some(("+ Подключить", "Подключить устройство"));
-        let connect = page::page_header(
+        let devices = self.devices.clone();
+        let connect = list_screen(
             ui,
-            PageHead {
+            ListHead {
                 title: "Устройства",
                 glitch: true,
-                count_text: count,
-                action,
-                eyebrow: None,
+                count: |n| widgets::plural(n, "устройство", "устройства", "устройств"),
+                chip_zero: true,
+                action: Some(("+ Подключить", "Подключить устройство")),
+                action_always: false,
+                inline_action_mobile: false,
+                action_mobile_hidden: false,
             },
-        );
-        match &self.devices_load {
-            DevicesLoad::Loading => {
-                ui.label(RichText::new("Загрузка…").color(theme::TEXT_DIM));
-            }
-            DevicesLoad::Failed(_) => {}
-            DevicesLoad::Loaded => {
-                if self.devices.is_empty() {
+            &devices,
+            |ui, rows| {
+                if rows.is_empty() {
                     self.devices_empty(ui);
                 } else {
-                    self.devices_list(ui);
+                    self.devices_list(ui, rows);
                 }
-            }
-        }
+            },
+        );
         if connect {
             self.open_new_device();
         }
@@ -104,61 +99,31 @@ impl App {
         };
     }
 
-    /// Пустое состояние макета (#2415): только при Loaded и пустом
-    /// списке — сбой чтения сюда не попадает (DevicesLoad::Failed).
+    /// Пустое состояние макета (#2415): только с прочитанным пустым
+    /// списком — сбой чтения сюда не попадает (`Load::Failed`).
     fn devices_empty(&mut self, ui: &mut egui::Ui) {
-        // Пустое состояние эталона (#2531 S8): внешняя карточка с
-        // рамкой, иконка стойки в квадратной рамке, «+ Подключить».
-        egui::Frame::new()
-            .fill(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-            .inner_margin(egui::Margin::same(24))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.vertical_centered(|ui| {
-                    egui::Frame::new()
-                        .fill(theme::SURFACE_HIGH)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                        .inner_margin(egui::Margin::same(8))
-                        .show(ui, |ui| {
-                            ui.set_width(20.0);
-                            crate::icons::device_icon(ui, 20.0);
-                        });
-                    ui.add_space(12.0);
-                    ui.label(theme::heading(
-                        "Нет подключённых устройств",
-                        18.0,
-                        theme::TEXT,
-                    ));
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(
-                            "Подключите локальную машину или удалённый сервер, \
-                             чтобы отслеживать их статус в контуре.",
-                        )
-                        .color(theme::TEXT_DIM),
-                    );
-                    ui.add_space(16.0);
-                    if widgets::primary_button_named(
-                        ui,
-                        "+ Подключить устройство",
-                        "Подключить устройство",
-                    ) {
-                        self.open_new_device();
-                    }
-                });
-            });
+        // Пустое состояние эталона (#2531 S8): иконка стойки в квадратном
+        // боксе и «+ Подключить».
+        let empty = crate::empty::Empty::new("Нет подключённых устройств")
+            .painted(crate::icons::device_icon_mint)
+            .subtitle(
+                "Подключите локальную машину или удалённый сервер, \
+                 чтобы отслеживать их статус в контуре.",
+            )
+            .subtitle_max_w(448.0)
+            .action("+ Подключить устройство", "Подключить устройство");
+        if crate::empty::empty_state(ui, empty) {
+            self.open_new_device();
+        }
     }
 
-    fn devices_list(&mut self, ui: &mut egui::Ui) {
+    fn devices_list(&mut self, ui: &mut egui::Ui, devices: &[DeviceRow]) {
         let now = self.devices_now();
         let mut edit: Option<DeviceRow> = None;
         let mut disconnect: Option<DeviceRow> = None;
         let mut spawn_settings = false;
-        for d in self.devices.clone() {
-            match self.device_row(ui, &d, now) {
+        for d in devices {
+            match self.device_row(ui, d, now) {
                 DeviceAction::Edit => edit = Some(d.clone()),
                 DeviceAction::Disconnect => disconnect = Some(d.clone()),
                 DeviceAction::SpawnSettings => spawn_settings = true,
@@ -204,22 +169,17 @@ impl App {
             egui::vec2(w, 0.0),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                let frame = egui::Frame::new()
-                    .fill(theme::SURFACE_LOW)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| {
-                        // Узкая ширина — мобильная раскладка макета: имя и
-                        // пилюля переносятся внутри карточки, время и иконки
-                        // — своей строкой; длинные значения не вылезают за
-                        // экран (#2415 приёмка, состояние devices-mobile-long).
-                        if ui.available_width() < 620.0 {
-                            self.device_row_narrow(ui, d, now_ms, &mut action);
-                        } else {
-                            self.device_row_wide(ui, d, now_ms, &mut action);
-                        }
-                    });
+                let frame = crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
+                    // Узкая ширина — мобильная раскладка макета: имя и
+                    // пилюля переносятся внутри карточки, время и иконки
+                    // — своей строкой; длинные значения не вылезают за
+                    // экран (#2415 приёмка, состояние devices-mobile-long).
+                    if crate::page::is_mobile(ui.available_width()) {
+                        self.device_row_narrow(ui, d, now_ms, &mut action);
+                    } else {
+                        self.device_row_wide(ui, d, now_ms, &mut action);
+                    }
+                });
                 widgets::cyber_hover(
                     ui,
                     frame.response.rect,
@@ -245,27 +205,27 @@ impl App {
                 theme::TEXT_DIM
             };
             crate::icons::device_icon_colored(ui, 24.0, icon_color);
-            ui.add_space(6.0);
+            ui.add_space(theme::SPACE_6);
             self.device_name(ui, d);
             // Время и иконки — справа (S10 #2508); кнопка «Модели
             // спавна» — отклонение S0-3 на карточке (живой маршрут
             // #2475), вторичная кнопка перед временем.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.device_icons(ui, d, action);
-                ui.add_space(10.0);
+                ui.add_space(theme::SPACE_10);
                 ui.label(
                     RichText::new(relative_seen(d.last_seen_ms, now_ms))
                         .monospace()
-                        .size(12.0)
+                        .size(theme::TEXT_12)
                         .color(theme::TEXT_DIM),
                 );
-                ui.add_space(10.0);
+                ui.add_space(theme::SPACE_10);
                 if spawn_button(ui) {
                     *action = DeviceAction::SpawnSettings;
                 }
             });
         });
-        ui.add_space(2.0);
+        ui.add_space(theme::SPACE_2);
         // Эталон devices: под именем только конфигурация (URL — в
         // модалке редактирования, на карточке его нет, #2531 S8).
         widgets::wrap_label(
@@ -288,27 +248,27 @@ impl App {
                 theme::TEXT_DIM
             };
             crate::icons::device_icon_colored(ui, 24.0, icon_color);
-            ui.add_space(6.0);
+            ui.add_space(theme::SPACE_6);
             self.device_name(ui, d);
         });
-        ui.add_space(2.0);
+        ui.add_space(theme::SPACE_2);
         widgets::wrap_label(
             ui,
             RichText::new(widgets::soft_breaks(&d.spec)).color(theme::TEXT_DIM),
         );
-        ui.add_space(6.0);
+        ui.add_space(theme::SPACE_6);
         // Нижняя строка эталона (#2531 S8): время — ПО ЛЕВОМУ краю,
         // иконки справа единым хелпером (✎ | спавн | 🗑 не инвертированы).
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(relative_seen(d.last_seen_ms, now_ms))
                     .monospace()
-                    .size(12.0)
+                    .size(theme::TEXT_12)
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.device_icons(ui, d, action);
-                ui.add_space(10.0);
+                ui.add_space(theme::SPACE_10);
                 if spawn_button(ui) {
                     *action = DeviceAction::SpawnSettings;
                 }
@@ -319,7 +279,7 @@ impl App {
     fn device_name(&self, ui: &mut egui::Ui, d: &DeviceRow) {
         widgets::wrap_label(
             ui,
-            theme::heading(&widgets::soft_breaks(&d.name), 17.0, theme::TEXT),
+            theme::heading(&widgets::soft_breaks(&d.name), theme::TEXT_17, theme::TEXT),
         );
         // Статусы — прямоугольные 3px теги с цветной точкой (S10 #2508).
         let (label, pill) = if d.online {
@@ -342,6 +302,7 @@ impl App {
             ui,
             &format!("Редактировать устройство: {}", d.name),
             &format!("Отключить устройство: {}", d.name),
+            true,
         );
         if edit {
             *action = DeviceAction::Edit;
@@ -351,6 +312,10 @@ impl App {
     }
 }
 
+/// Горизонтальное поле тега статуса устройства (`px-[7px]` эталона,
+/// #2551 S6) — вне лестницы отступов.
+const STATUS_TAG_PAD_X: f32 = 7.0;
+
 /// Тег статуса устройства: рамка 3px и цветная точка перед текстом.
 fn status_tag(ui: &mut egui::Ui, text: &str, pill: &theme::Pill) {
     // Тонкая плашка эталона вровень с заголовком (#2551 S6): точка
@@ -359,12 +324,12 @@ fn status_tag(ui: &mut egui::Ui, text: &str, pill: &theme::Pill) {
         .fill(pill.bg)
         .stroke(egui::Stroke::new(1.0, pill.border))
         .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
-        .inner_margin(egui::Margin::symmetric(7, 1))
+        .inner_margin(theme::inset(STATUS_TAG_PAD_X, theme::SPACE_1))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 12.0), egui::Sense::hover());
                 ui.painter().circle_filled(rect.center(), 2.5, pill.fg);
-                ui.label(RichText::new(text).size(11.0).color(pill.fg));
+                ui.label(RichText::new(text).size(theme::TEXT_11).color(pill.fg));
             });
         });
 }
@@ -380,11 +345,15 @@ enum DeviceAction {
 /// Вторичная кнопка «Модели спавна» строки действий карточки
 /// (отклонение S0-3): компактная ghost-кнопка 26px по токенам.
 fn spawn_button(ui: &mut egui::Ui) -> bool {
-    let btn = egui::Button::new(RichText::new("Модели спавна").size(12.0).color(theme::TEXT))
-        .fill(egui::Color32::TRANSPARENT)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(3))
-        .min_size(egui::vec2(0.0, 26.0));
+    let btn = egui::Button::new(
+        RichText::new("Модели спавна")
+            .size(theme::TEXT_12)
+            .color(theme::TEXT),
+    )
+    .fill(egui::Color32::TRANSPARENT)
+    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+    .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+    .min_size(egui::vec2(0.0, 26.0));
     ui.add(btn).clicked()
 }
 
@@ -409,12 +378,12 @@ impl App {
             && url_ok
             && self.save_pending.is_none();
         let error = self.device_modal.error.clone();
-        let project_names: Vec<String> = self.projects.iter().map(|p| p.name.clone()).collect();
+        let project_names = self.project_names();
         let outcome = widgets::modal_window(
             ctx,
             title,
             &mut self.device_modal.open,
-            560.0,
+            512.0,
             |ui, _out| {
                 field(ui, "Имя устройства", |ui, lab| {
                     ui.add(
@@ -446,11 +415,11 @@ impl App {
                         &mut self.device_modal.is_default,
                         "Устройство по умолчанию",
                     );
-                    ui.add_space(16.0);
+                    ui.add_space(theme::SPACE_16);
                     crate::widgets::checkbox_inline(ui, &mut self.device_modal.enabled, "Включено");
                 });
                 if self.device_modal.id.is_some() && !project_names.is_empty() {
-                    ui.add_space(6.0);
+                    ui.add_space(theme::SPACE_6);
                     ui.label(RichText::new("Проекты на этом устройстве").color(crate::theme::TEXT));
                     for name in &project_names {
                         let mut checked = self.device_modal.projects.contains(name);
@@ -465,7 +434,7 @@ impl App {
                 }
                 if let Some(err) = &error {
                     ui.label(egui::RichText::new(err).color(crate::theme::ERROR));
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_8);
                 }
             },
             |ui, out| {
@@ -529,7 +498,7 @@ impl App {
             ctx,
             "⚠ Отключить устройство?",
             &mut self.device_disconnect.open,
-            560.0,
+            448.0,
             |ui, _out| {
                 // Большой ⚠ по центру тела нет (#2531 S8): одна
                 // красная иконка в заголовке (modal_header).
@@ -545,9 +514,9 @@ impl App {
                         byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
                         format: egui::TextFormat {
                             font_id: if mono {
-                                egui::FontId::monospace(14.0)
+                                egui::FontId::monospace(theme::TEXT_14)
                             } else {
-                                egui::FontId::proportional(14.0)
+                                egui::FontId::proportional(theme::TEXT_14)
                             },
                             color: if mono {
                                 crate::theme::TEXT
@@ -566,7 +535,7 @@ impl App {
                 );
                 ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap));
                 if let Some(err) = &error {
-                    ui.add_space(10.0);
+                    ui.add_space(theme::SPACE_10);
                     ui.label(egui::RichText::new(err).color(crate::theme::ERROR));
                 }
             },
@@ -636,30 +605,30 @@ impl App {
                         .labelled_by(lab);
                     });
                 }
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_6);
                 ui.label(RichText::new("Назначения агентов").color(theme::TEXT));
                 for (agent, alias) in self.spawn_settings_modal.assignments.iter_mut() {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(agent.clone()).color(theme::TEXT_DIM));
                         let resp = egui::ComboBox::from_id_salt(format!("spawn-asn-{agent}"))
                             .selected_text(alias.clone())
+                            .icon(crate::widgets::combo_icon)
                             .show_ui(ui, |ui| {
                                 for option in ["flash", "common", "smart"] {
                                     ui.selectable_value(alias, option.to_string(), option);
                                 }
                             })
                             .response;
-                        crate::widgets::combo_chevron(ui, resp.rect);
                         resp.accessible_name(format!("Назначение: {agent}"));
                     });
                 }
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_6);
                 ui.label(
                     RichText::new("Применится после перезапуска сервера.").color(theme::TEXT_DIM),
                 );
                 if let Some(err) = &error {
                     ui.label(egui::RichText::new(err).color(crate::theme::ERROR));
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_8);
                 }
             },
             |ui, out| {

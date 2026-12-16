@@ -151,18 +151,25 @@ impl BranchDeliveryProbe for GatewayBranchProbe {
             .attempt_in_dir(&gateway, board, &ctx.checkout, branch)
             .await;
         // Фолбэк (#2708): ветки нет в чекауте доски (мультирепо-доска)
-        // — env-репо строки на том же исполнителе. Транспортные
-        // падения не ретраим на втором чекауте тем же каналом.
-        let attempt = match first {
-            Attempt::NoBranch if !ctx.env_root.trim().is_empty() => {
-                let env_dir = format!("{}/{}/repo", ctx.env_root.trim_end_matches('/'), number);
-                match self.attempt_in_dir(&gateway, board, &env_dir, branch).await {
-                    Attempt::NoBranch => Attempt::NoBranch,
-                    other => other,
-                }
+        // или чекаут доски не ходит в свой remote (fetch 403 на
+        // game-service, живой случай #1871) — env-репо строки на том
+        // же исполнителе (другой remote/креды). Если env-попытка
+        // тоже NoBranch — исход доски сохраняется (причина честнее).
+        let mut attempt = first;
+        if matches!(attempt, Attempt::NoBranch | Attempt::ShellFailed(_))
+            && !ctx.env_root.trim().is_empty()
+        {
+            let env_dir = format!("{}/{}/repo", ctx.env_root.trim_end_matches('/'), number);
+            let env_attempt = self.attempt_in_dir(&gateway, board, &env_dir, branch).await;
+            // Доска выигрывает при двойном провале (её причина —
+            // первая и конкретная, напр. fetch 403), env — во всех
+            // остальных исходах, кроме собственного NoBranch.
+            let board_failed = matches!(attempt, Attempt::ShellFailed(_));
+            let env_failed = matches!(env_attempt, Attempt::ShellFailed(_));
+            if !matches!(env_attempt, Attempt::NoBranch) && !(board_failed && env_failed) {
+                attempt = env_attempt;
             }
-            other => other,
-        };
+        }
         finish(attempt.into_delivery())
     }
 }

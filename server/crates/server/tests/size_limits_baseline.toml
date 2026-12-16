@@ -22,7 +22,7 @@
 "server/crates/server/src/api/test_support.rs" = 1039
 "server/crates/server/src/api/tools.rs" = 3807
 "server/crates/server/src/api/tools_pins_tests.rs" = 4901
-"server/crates/server/src/api/tools_tests.rs" = 7581
+"server/crates/server/src/api/tools_tests.rs" = 7614
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
@@ -88,7 +88,7 @@
 "server/crates/server/tests/semantic_comments.rs" = 485
 "server/crates/server/tests/semantic_contract.rs" = 793
 "server/crates/server/tests/semantic_live_probe.rs" = 379
-"server/crates/server/tests/size_limits.rs" = 951
+"server/crates/server/tests/size_limits.rs" = 972
 "server/crates/server/tests/stand_harness_contract.rs" = 337
 "server/crates/server/tests/state_pg_contract.rs" = 320
 "server/crates/server/tests/toml_port_bind.rs" = 297
@@ -175,7 +175,31 @@
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 341
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 3808
+"server/crates/usecase/src/tasks/write_tests.rs" = 4026
+"server/ui/src/api.rs" = 1161
+"server/ui/src/app.rs" = 1047
+"server/ui/src/app_board.rs" = 788
+"server/ui/src/app_devices.rs" = 700
+"server/ui/src/app_public_view.rs" = 306
+"server/ui/src/app_screens.rs" = 1148
+"server/ui/src/app_secrets.rs" = 238
+"server/ui/src/app_secrets_modals.rs" = 252
+"server/ui/src/app_secrets_rows.rs" = 230
+"server/ui/src/app_seeds.rs" = 444
+"server/ui/src/app_topbar.rs" = 466
+"server/ui/src/app_views.rs" = 415
+"server/ui/src/app_wiki_edit.rs" = 485
+"server/ui/src/app_wiki_view.rs" = 257
+"server/ui/src/attach.rs" = 688
+"server/ui/src/card.rs" = 1128
+"server/ui/src/comments.rs" = 471
+"server/ui/src/connections_view.rs" = 742
+"server/ui/src/icons.rs" = 792
+"server/ui/src/modals.rs" = 509
+"server/ui/src/modals_new_task.rs" = 349
+"server/ui/src/web_transport.rs" = 486
+"server/ui/src/widgets.rs" = 2202
+"server/ui/src/wiki.rs" = 247
 
 [[functions]]
 file = "server/crates/server/src/api/oauth/admin.rs"
@@ -362,3 +386,135 @@ file = "server/crates/usecase/src/tasks/write/comment.rs"
 name = "comment_verified_stateful_channel"
 ordinal = 1
 lines = 150
+
+[[functions]]
+file = "server/ui/src/app.rs"
+name = "new"
+ordinal = 1
+lines = 152
+
+[[functions]]
+file = "server/ui/src/app_board.rs"
+name = "board_card"
+ordinal = 1
+lines = 191
+
+[[functions]]
+file = "server/ui/src/app_board.rs"
+name = "column_header"
+ordinal = 1
+lines = 115
+
+[[functions]]
+file = "server/ui/src/app_devices.rs"
+name = "device_modal"
+ordinal = 1
+lines = 125
+
+[[functions]]
+file = "server/ui/src/app_devices.rs"
+name = "spawn_settings_modal"
+ordinal = 1
+lines = 105
+
+[[functions]]
+file = "server/ui/src/app_public_view.rs"
+name = "public_list_pane"
+ordinal = 1
+lines = 117
+
+[[functions]]
+file = "server/ui/src/app_screens.rs"
+name = "login_form"
+ordinal = 1
+lines = 115
+
+[[functions]]
+file = "server/ui/src/app_screens.rs"
+name = "on_done_ok"
+ordinal = 1
+lines = 102
+
+[[functions]]
+file = "server/ui/src/app_screens.rs"
+name = "project_card"
+ordinal = 1
+lines = 305
+
+[[functions]]
+file = "server/ui/src/app_secrets_modals.rs"
+name = "secret_modal"
+ordinal = 1
+lines = 161
+
+[[functions]]
+file = "server/ui/src/attach.rs"
+name = "attach_field_widget"
+ordinal = 1
+lines = 118
+
+[[functions]]
+file = "server/ui/src/card.rs"
+name = "card_params"
+ordinal = 1
+lines = 104
+
+[[functions]]
+file = "server/ui/src/comments.rs"
+name = "comment_form"
+ordinal = 1
+lines = 108
+
+[[functions]]
+file = "server/ui/src/connections_view.rs"
+name = "connection_register_modal"
+ordinal = 1
+lines = 128
+
+[[functions]]
+file = "server/ui/src/connections_view.rs"
+name = "connection_row"
+ordinal = 1
+lines = 172
+
+[[functions]]
+file = "server/ui/src/modals.rs"
+name = "goal_modal"
+ordinal = 1
+lines = 120
+
+[[functions]]
+file = "server/ui/src/modals.rs"
+name = "reason_modal"
+ordinal = 1
+lines = 109
+
+[[functions]]
+file = "server/ui/src/modals.rs"
+name = "reason_picker"
+ordinal = 1
+lines = 120
+
+[[functions]]
+file = "server/ui/src/modals_cron.rs"
+name = "cron_modal"
+ordinal = 1
+lines = 160
+
+[[functions]]
+file = "server/ui/src/modals_new_task.rs"
+name = "mode_cards"
+ordinal = 1
+lines = 141
+
+[[functions]]
+file = "server/ui/src/modals_new_task.rs"
+name = "new_task_modal"
+ordinal = 1
+lines = 194
+
+[[functions]]
+file = "server/ui/src/page_frame.rs"
+name = "header_body"
+ordinal = 1
+lines = 112
