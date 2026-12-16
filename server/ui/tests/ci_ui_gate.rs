@@ -36,13 +36,13 @@ fn job_block<'a>(yaml: &'a str, name: &str) -> &'a str {
     rest
 }
 
-/// Токенное присутствие `--test <stem>`: следующий символ обязан быть
-/// границей токена, иначе префиксный stem (connections внутри
-/// connections_v2) маскирует потерянный бинарь (Low-ревью PR #767).
-fn has_test_token(line: &str, stem: &str) -> bool {
-    let needle = format!("--test {stem}");
+/// Токенное присутствие needle: следующий символ обязан быть
+/// границей токена, иначе префикс (connections внутри connections_v2,
+/// `--retry 12` внутри `--retry 123`) маскирует потерю значения
+/// (Low-ревью PR #767, #2714).
+fn has_token(line: &str, needle: &str) -> bool {
     let mut from = 0;
-    while let Some(rel) = line[from..].find(&needle) {
+    while let Some(rel) = line[from..].find(needle) {
         let after = from + rel + needle.len();
         let boundary = line[after..]
             .chars()
@@ -54,6 +54,16 @@ fn has_test_token(line: &str, stem: &str) -> bool {
         from = after;
     }
     false
+}
+
+/// Токенное присутствие `--test <stem>` через has_token.
+fn has_test_token(line: &str, stem: &str) -> bool {
+    has_token(line, &format!("--test {stem}"))
+}
+
+/// Токенное присутствие флага со значением (`--retry 12`) через has_token.
+fn has_flag_token(line: &str, flag: &str) -> bool {
+    has_token(line, flag)
 }
 
 /// Имена объявленных [[test]]-таргетов из Cargo.toml: разбор по блокам
@@ -274,7 +284,10 @@ fn ui_job_triggers_and_commands_are_pinned() {
 /// PPA красил required CI на master (run 49826401214 на 3cc4166).
 /// Ровно два curl шага ходят на ppa.launchpadcontent.net, и каждый
 /// обязан нести повторы; громкий отказ без фолбэка на стоковую mesa
-/// (сообщение шага) сохраняется.
+/// (сообщение шага) сохраняется. Бюджет повтора выведен из окна
+/// инцидента: два master-рана падали на PPA с 503 в 14:54:37Z и
+/// 14:59:57Z — разнос 320 с; 12 попыток с задержкой 30 с дают 360 с
+/// ожидания на выборку, дольше наблюдавшегося окна (Common-ревью).
 #[test]
 fn lavapipe_ppa_fetches_retry_transient_errors() {
     let yaml = workflow();
@@ -290,9 +303,16 @@ fn lavapipe_ppa_fetches_retry_transient_errors() {
         "шаг lavapipe качает PPA не ровно двумя curl: {}",
         fetches.len()
     );
+    // Граница токена доказана на паре-префиксе: подстрока без границы
+    // не считается присутствием флага.
+    assert!(!has_flag_token("curl --retry 123 -fsSL", "--retry 12"));
+    assert!(has_flag_token("curl --retry 12 -fsSL", "--retry 12"));
     for line in &fetches {
-        for flag in ["--retry 5", "--retry-delay 5", "--retry-all-errors"] {
-            assert!(line.contains(flag), "PPA-выборка потеряла {flag}: {line:?}");
+        for flag in ["--retry 12", "--retry-delay 30", "--retry-all-errors"] {
+            assert!(
+                has_flag_token(line, flag),
+                "PPA-выборка потеряла {flag}: {line:?}"
+            );
         }
     }
     assert!(

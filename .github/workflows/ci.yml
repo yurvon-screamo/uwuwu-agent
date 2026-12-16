@@ -303,20 +303,23 @@ jobs:
       # resolute отдаёт пустой amd64v3-индекс, apt выбирает стоковую —
       # поэтому дебы качаем напрямую из пула PPA по Packages-индексу.
       # Выборки PPA — с повторами (#2714): транзиентный 503 внешнего
-      # PPA (run 49826401214 на 3cc4166) не должен красить required CI;
+      # PPA (run 49826401214 на 3cc4166) не должен красить required CI.
+      # Бюджет 12×30 с на выборку выведен из окна инцидента: два
+      # master-рана падали на PPA с 503 в 14:54:37Z и 14:59:57Z
+      # (разнос 320 с) — 360 с ожидания длиннее наблюдавшегося окна;
       # после исчерпания попыток шаг по-прежнему падает громко.
       - name: lavapipe (софтверный Vulkan)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
           cd /tmp
-          curl --retry 5 --retry-delay 5 --retry-all-errors -fsSL -o kisak-packages.gz https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
+          curl --retry 12 --retry-delay 30 --retry-all-errors -fsSL -o kisak-packages.gz https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
           for pkg in mesa-vulkan-drivers mesa-libgallium; do
             fn=$(zcat kisak-packages.gz | grep "^Filename:.*${pkg}_" | head -1 | cut -d' ' -f2 || true)
             if [ -z "$fn" ]; then echo "kisak $pkg не найден в индексе PPA — падаем громко, не молча на стоковой mesa"; exit 1; fi
             sha=$(zcat kisak-packages.gz | grep -A5 "^Filename: $fn\$" | grep "^SHA256:" | head -1 | awk '{print $2}' || true)
             if [ -z "$sha" ]; then echo "SHA256 для $fn не найден в индексе PPA"; exit 1; fi
-            curl --retry 5 --retry-delay 5 --retry-all-errors -fsSL -O "https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/$fn"
+            curl --retry 12 --retry-delay 30 --retry-all-errors -fsSL -O "https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/$fn"
             echo "$sha  $(basename "$fn")" | sha256sum -c -
           done
           sudo dpkg -i mesa-vulkan-drivers_*_amd64.deb mesa-libgallium_*_amd64.deb || sudo apt-get install -y -fqq
