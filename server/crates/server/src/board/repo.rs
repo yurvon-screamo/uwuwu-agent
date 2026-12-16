@@ -144,6 +144,15 @@ impl TaskBoardRepo for PostgresBoard {
         self.w_read_issue(_board, number).await
     }
 
+    /// Проба доставки ветки (#2610): тот же Arc, что судит PG-зеркало
+    /// override/restore (main ставит один раз на обе роли).
+    fn delivery_probe(
+        &self,
+        _board: &str,
+    ) -> Option<std::sync::Arc<dyn uwuwu_usecase::BranchDeliveryProbe>> {
+        self.delivery_probe_arc()
+    }
+
     async fn issue_fields(&self, number: u64) -> UsecaseResult<TaskFields> {
         self.w_issue_fields(number).await
     }
@@ -203,6 +212,14 @@ impl TaskBoardRepo for PostgresBoard {
         limit: usize,
     ) -> UsecaseResult<BodyEdits> {
         self.w_body_edits(number, after_ms, limit).await
+    }
+
+    async fn body_first_edits(
+        &self,
+        board: &str,
+        numbers: &[u64],
+    ) -> UsecaseResult<std::collections::BTreeMap<u64, u64>> {
+        self.w_body_first_edits(board, numbers).await
     }
 }
 

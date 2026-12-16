@@ -1,63 +1,27 @@
 //! Naming: маппинг доменных значений ↔ канонические имена носителей
-//! (доска/опенкод/поля issue/state.json). Имена — конфигурация платформы,
-//! не бизнес-логика: домен не знает, как он называется снаружи. Меняется
-//! носитель — меняется этот модуль, домен нет.
+//! (доска/опенкод/поля issue/state.json). Каноническое имя статуса —
+//! доменное знание (прецедент `Agent::name`, #2425; переезд #2608):
+//! `status_name`/`status_names`/`parse_status` только делегируют в
+//! домен. Прочие имена платформы остаются здесь.
 
 use uwuwu_domain::{
     Agent, Complexity, Depth, Priority, Schedule, ScheduleKind, Slot, Status, TaskType,
 };
 
-/// Все валидные имена статуса на носителе: канон первым (запись/lookup
-/// предпочитает его), легаси-русские — чтение/резолв досок до rename
-/// опций (контракт окна merge→rename #1383, прецедент #1280 Autodone).
+/// Все валидные имена статуса на носителе: делегирует домену (#2608).
 pub fn status_names(s: Status) -> &'static [&'static str] {
-    match s {
-        Status::Draft => &["Draft"],
-        Status::Analys => &["Analys"],
-        Status::ReviewAnalys => &["Review Analys"],
-        Status::Todo => &["Todo"],
-        Status::Design => &["Design"],
-        Status::ReviewPlan => &["Plan review", "Ревью плана"],
-        Status::InProgress => &["In Progress"],
-        Status::ReviewResult => &["Result review", "Ревью результата"],
-        Status::Testing => &["Testing", "Тестирование"],
-        Status::ReviewTesting => &["Testing review", "Ревью тестирования"],
-        Status::UserReview => &["Review"],
-        Status::Done => &["Done"],
-        Status::NeedsAttention => &["Needs attention"],
-        Status::Wait => &["Wait", "Вейт"],
-        Status::Deleted => &["Deleted"],
-        Status::Empty => &[],
-    }
+    s.names()
 }
 
-/// Каноническое имя статуса (колонка доски) — первый из status_names.
+/// Каноническое имя статуса (колонка доски) — делегирует домену (#2608).
 pub fn status_name(s: Status) -> &'static str {
-    status_names(s).first().copied().unwrap_or("")
+    s.name()
 }
 
-/// Парсинг статуса с доски. Неизвестное имя → Empty: строка выпадает из
-/// рабочих списков (легаси/мусор); логирование сырых имён — дело инфры.
-/// Принимает канон и легаси-русские имена (окно merge→rename #1383).
+/// Парсинг статуса с доски — делегирует домену (#2608): канон и
+/// легаси-русские имена, неизвестное → Empty.
 pub fn parse_status(raw: &str) -> Status {
-    match raw.trim() {
-        "Draft" => Status::Draft,
-        "Analys" => Status::Analys,
-        "Review Analys" => Status::ReviewAnalys,
-        "Todo" => Status::Todo,
-        "Design" => Status::Design,
-        "Plan review" | "Ревью плана" => Status::ReviewPlan,
-        "In Progress" => Status::InProgress,
-        "Result review" | "Ревью результата" => Status::ReviewResult,
-        "Testing" | "Тестирование" => Status::Testing,
-        "Testing review" | "Ревью тестирования" => Status::ReviewTesting,
-        "Review" => Status::UserReview,
-        "Done" => Status::Done,
-        "Needs attention" => Status::NeedsAttention,
-        "Wait" | "Вейт" => Status::Wait,
-        "Deleted" => Status::Deleted,
-        _ => Status::Empty,
-    }
+    Status::parse(raw)
 }
 
 /// Каноническое имя агента опенкода (agent-параметр create_session).
@@ -185,14 +149,9 @@ pub fn depth_name(depth: Depth) -> &'static str {
 /// влияют. Пустое и неизвестное — ошибка (граница MCP отклоняет мусор
 /// до мутаций доски, семейство parse_complexity_strict, #1689).
 pub fn parse_depth_strict(raw: &str) -> Result<Depth, String> {
-    match raw.trim().to_lowercase().as_str() {
-        "full" | "полный" => Ok(Depth::Full),
-        "lite" | "упрощённый" | "упрощенный" => Ok(Depth::Lite),
-        "fast" | "быстрый" => Ok(Depth::Fast),
-        _ => Err(format!(
-            "неизвестная глубина '{raw}' (full|lite|fast: полный|упрощённый|быстрый)"
-        )),
-    }
+    Depth::from_name(raw).ok_or_else(|| {
+        format!("неизвестная глубина '{raw}' (full|lite|fast: полный|упрощённый|быстрый)")
+    })
 }
 
 /// Мягкое чтение носителя: пустое/неизвестное → Full. Событий не

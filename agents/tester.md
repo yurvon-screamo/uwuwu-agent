@@ -36,14 +36,19 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
 4. **Other quality checks**: CI green — by `pr_status` snapshot re-asks (#2439, general canon):
    `state=open` with `ci_green=true` and `mergeable=true` is the green required verdict.
    Only required checks (the merge gate, e.g. `CI Gate`) decide the verdict: a red non-required check
-   such as CodeQL goes into the report, not into a `fail`. `pending` — re-ask (probes are cached 60s
-   behind the shared quota defer gate); between long waits — a background sleep command with a wakeup,
+   such as CodeQL goes into the report, not into a `fail`. `pending` — re-ask (pending probes are
+   cached 5s, terminal probes 60s, behind the shared quota defer gate (#2623)); between long waits — a background sleep command with a wakeup,
    quota is not spent sleeping. `deferred` is NOT a verdict: the state is unknown until `reset_text` —
    wait for reset, then re-ask; never pass on unverified CI. `vendor=gitea` answers `ci_green=true`
    only with `ci_verified=true` (the server read the head's combined status, #2619);
    `ci_verified=false` means the forge holds the required checks and the factory did not read them
    (ADR-112) — `ci_green=false` then, not equal to GitHub-green — state that caveat verbatim in
-   the report. `gh`/`gt` `--required --watch` watchers are
+   the report. A `pass` verdict likewise rests only on runs on the branch's final head, after the
+   last commit, cross-checked against the PR head from the `pr_status` snapshot's `head_sha`
+   (#2673; when `head_sha` is null or absent — an old server before the #2673 deploy emits no
+   such key at all — from `gh pr view` (`headRefOid`; the `gt pr view` head sha on
+   Forgejo/Gitea)) matching the local
+   `HEAD`, with that head's check-runs confirming it (#2667). `gh`/`gt` `--required --watch` watchers are
    the fallback only where the surface cannot answer (foreign vendor form, Gitea without token, project
    without repo in the server config), with the reason in the report. The report in the body matches the checklist
    canon (`~/uwuwu-agent/TASK-TEMPLATE.md` — the agent's master-checkout file, not in the wiki);

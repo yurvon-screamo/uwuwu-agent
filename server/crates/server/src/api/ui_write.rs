@@ -4,7 +4,6 @@
 
 use super::http::AppState;
 use super::ui::{err, gate, ok, project_of, ui};
-use crate::board::Repair;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -14,27 +13,10 @@ use std::sync::Arc;
 use uwuwu_domain::Status;
 use uwuwu_usecase::{TaskPatch, TaskWriter};
 
-/// Строгий разбор статуса по каноническим и легаси-именам носителя.
+/// Строгий разбор статуса — доменный (#2608, единый источник имён):
+/// канон и легаси-имена, мусор — None.
 fn parse_status_strict(raw: &str) -> Option<Status> {
-    const ALL: [Status; 15] = [
-        Status::Draft,
-        Status::Analys,
-        Status::ReviewAnalys,
-        Status::Todo,
-        Status::Design,
-        Status::ReviewPlan,
-        Status::InProgress,
-        Status::ReviewResult,
-        Status::Testing,
-        Status::ReviewTesting,
-        Status::UserReview,
-        Status::Done,
-        Status::NeedsAttention,
-        Status::Wait,
-        Status::Deleted,
-    ];
-    ALL.into_iter()
-        .find(|s| uwuwu_usecase::status_names(*s).contains(&raw.trim()))
+    Status::parse_strict(raw)
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,7 +32,6 @@ pub(crate) struct PatchTaskBody {
     pr: Option<String>,
     direct: Option<bool>,
     owner_answer: Option<String>,
-    override_status: Option<bool>,
     attachment_ids: Option<Vec<String>>,
 }
 
@@ -113,12 +94,6 @@ pub(crate) async fn patch_task(
         Ok(v) => v,
         Err(e) => return err(StatusCode::BAD_REQUEST, &e),
     };
-    if b.override_status == Some(true) {
-        let Some(status) = status else {
-            return err(StatusCode::BAD_REQUEST, "override_status без status");
-        };
-        return apply_override(&ui, n, status, &attachment_ids, &project).await;
-    }
     // Текст ответа до мутации: после успешного перехода записывается
     // комментарием владельца (#2395, слово владельца: ответы из модалок —
     // его комментарий, а не молчаливый гейт).
@@ -169,40 +144,5 @@ pub(crate) async fn patch_task(
             ok(body)
         }
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
-    }
-}
-
-/// Override-ветка патча (#2374: вложения линкуются и здесь).
-async fn apply_override(
-    ui: &super::ui::UiState,
-    n: i64,
-    status: Status,
-    attachment_ids: &[uwuwu_domain::AttachmentId],
-    project: &str,
-) -> axum::response::Response {
-    match ui.pg.override_status(n as u64, status, "owner").await {
-        Ok(Repair::Done) => {
-            let mut body = json!({ "number": n, "status": uwuwu_usecase::status_name(status) });
-            if let Some(warning) =
-                super::attachment_ids::link_ids(&ui.attachments, attachment_ids, n, None, project)
-                    .await
-            {
-                body["attachments_warning"] = json!(warning);
-            }
-            ok(body)
-        }
-        Ok(Repair::NotFound) => err(StatusCode::NOT_FOUND, &format!("task #{n}")),
-        Ok(_) => err(StatusCode::BAD_REQUEST, "override не применён"),
-        // Отказ предохранителей Review (#2482) / молчаливого Done
-        // (#2497) — рецепт владельцу, не 500.
-        Err(e)
-            if e.to_string()
-                .contains(crate::board::review_guard::REVIEW_REFUSAL_MARK)
-                || e.to_string()
-                    .contains(crate::board::close_guard::CLOSE_REFUSAL_MARK) =>
-        {
-            err(StatusCode::BAD_REQUEST, &e.to_string())
-        }
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }

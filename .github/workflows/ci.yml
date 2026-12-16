@@ -81,16 +81,39 @@ jobs:
                 server/crates/*|server/Cargo.toml|server/Cargo.lock) rust=true ;;
                 # Пины prompt_carrier читают эти доки — без rust-области
                 # на docs-PR они в CI не бегают (#2314, хвост #1359).
-                AGENTS.md|agents/*|TASK-TEMPLATE.md|opencode.json) rust=true ;;
+                # Те же носители читают lib/*-contract тесты (plugins-джоба):
+                # без plugins-области расхождение пина видно только на
+                # master-push (#2641: PR #828 смержился при skipping plugins).
+                AGENTS.md|agents/*|TASK-TEMPLATE.md) rust=true; plugins=true ;;
+                opencode.json) rust=true ;;
                 skills/rules-qlty/SKILL.md) rust=true; scripts=true ;;
+                # engineer-egui-skill.test.ts читает весь skills/engineer-egui/** —
+                # точная ветка ВЫШЕ generic skills/* (#2651).
+                skills/engineer-egui/*) scripts=true; plugins=true ;;
                 plugins/*|lib/*) plugins=true ;;
                 server/ops/stand/*) stand=true ;;
                 # Бэкап-скрипт (#2276): retention.test.sh едет в scripts-shell,
                 # без этой ветки тест в CI не ходит никогда.
                 server/ops/wiki-backup/*) scripts=true ;;
+                # Проба доставки ветки (#2610): shell-тест в scripts-shell.
+                server/ops/branch-delivery-probe.*) scripts=true ;;
                 scripts/*|skills/*) scripts=true ;;
-                server/ui/*|server/Dockerfile) ui=true ;;
+                # server/Dockerfile читает dockerfile-cache-mounts.test.ts —
+                # отдельной веткой ui+plugins; server/ui/* остаётся только ui,
+                # иначе каждый ui-PR гонял бы bun-джобу (#2651, ревью C1).
+                # Корневой Dockerfile, .gitattributes и server/ops/relay/*
+                # читает relay-deploy-contract.test.ts — plugins на них (#2651).
+                server/Dockerfile) ui=true; plugins=true ;;
+                server/ui/*) ui=true ;;
+                Dockerfile|.gitattributes) plugins=true ;;
+                server/ops/relay/*) plugins=true ;;
                 design/sync.py|design/tests/*) designsync=true ;;
+              esac
+              # Второй независимый case поверх первого (#2651): relay-контракт
+              # обходит ВСЁ дерево *.sh на CR-байты — любой скрипт обязан
+              # триггерить plugins, не затеняя stand/ui/scripts из первого case.
+              case "$f" in
+                *.sh) plugins=true ;;
               esac
             done <<< "$files"
             echo "rust=$rust" >> "$GITHUB_OUTPUT"
@@ -222,8 +245,12 @@ jobs:
         run: bash server/ops/wiki-backup/retention.test.sh
       - name: wiki-backup script contract tests
         run: bash server/ops/wiki-backup/backup.test.sh
+      - name: branch-delivery-probe tests
+        run: bash server/ops/branch-delivery-probe.test.sh
       - name: uwu-text-scan tests
         run: bash scripts/uwu-text-scan.test.sh
+      - name: use-railway analyze-postgres tests (2635)
+        run: python3 skills/use-railway/scripts/analyze-postgres.test.py
 
   design-sync:
     # design/sync.py (Stitch-синк): python3 на раннере есть всегда, тесты

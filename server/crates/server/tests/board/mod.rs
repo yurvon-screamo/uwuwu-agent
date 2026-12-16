@@ -75,6 +75,49 @@ pub fn replace_dbname(url: &str, dbname: &str) -> String {
     }
 }
 
+/// Фейковая проба доставки ветки (#2610) для PG-пинов гейта:
+/// исход переключается между arrange-шагами, вызовы пишутся для
+/// пинов «проба не звалась».
+pub struct ProbeStub {
+    pub outcome: std::sync::Arc<std::sync::Mutex<uwuwu_usecase::BranchDelivery>>,
+    pub calls: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+}
+
+impl ProbeStub {
+    pub fn new(outcome: uwuwu_usecase::BranchDelivery) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            outcome: std::sync::Arc::new(std::sync::Mutex::new(outcome)),
+            calls: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        })
+    }
+    pub fn set(&self, outcome: uwuwu_usecase::BranchDelivery) {
+        *self.outcome.lock().expect("outcome") = outcome;
+    }
+    pub fn calls(&self) -> Vec<(String, String)> {
+        self.calls.lock().expect("calls").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::BranchDeliveryProbe for ProbeStub {
+    async fn probe(&self, board: &str, branch: &str) -> uwuwu_usecase::BranchDelivery {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push((board.to_string(), branch.to_string()));
+        self.outcome.lock().expect("outcome").clone()
+    }
+}
+
+/// Заготовка Undelivered для пинов гейта доставки (#2610).
+pub fn undelivered_probe() -> uwuwu_usecase::BranchDelivery {
+    uwuwu_usecase::BranchDelivery::Undelivered {
+        ahead: 1,
+        form: "remote".to_string(),
+        main: "master".to_string(),
+    }
+}
+
 pub async fn cleanup(pool: deadpool_postgres::Pool, dbname: String, admin_url: String) {
     pool.close();
     if let Ok(admin) = db::open_pool(&admin_url) {

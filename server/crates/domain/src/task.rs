@@ -62,146 +62,7 @@ impl Status {
         matches!(self, Self::Done | Self::Deleted)
     }
 
-    /// Канон переходов (AGENTS.md «статусы кто ставит» + пайп конвейера):
-    /// рёбра пайплайна + Needs attention из любой рабочей стадии; Done —
-    /// только через close владельца (не task_edit); Done/Deleted/Empty —
-    /// без исходящих рёбер (реопен/легаси — владелец в UI, мимо MCP).
-    /// Fast-track (#1135, развилка 6): Analys/Todo → In Progress —
-    /// владелец тащит простые задачи сразу в работу. Драфт (#1922) входит
-    /// в пайплайн только со словом владельца — см. can_transition_with_answer.
-    pub fn can_transition(from: Self, to: Self) -> bool {
-        use Status as S;
-        if from == to {
-            return true; // идемпотентная переустановка
-        }
-        // Возврат в Wait открыт из рабочих/финальных статусов: крон-мастер
-        // после правок тела обязан вернуться в Wait (файр-гейт пускает только
-        // из него; унификация кронов с задачами забыла это ребро — мастер
-        // #384 застрял в In Progress, расписание умерло). Из Draft Wait не
-        // ставится: черновики в Wait проводит триаж.
-        let to_wait = matches!(to, S::Wait)
-            && matches!(
-                from,
-                S::Todo
-                    | S::Design
-                    | S::ReviewPlan
-                    | S::InProgress
-                    | S::ReviewResult
-                    | S::Testing
-                    | S::ReviewTesting
-                    | S::UserReview
-                    | S::NeedsAttention
-            );
-        if to_wait {
-            return true;
-        }
-        matches!(
-            (from, to),
-            (S::Draft, S::Deleted)
-                | (
-                    S::Analys,
-                    S::ReviewAnalys | S::InProgress | S::NeedsAttention | S::Deleted
-                )
-                | (S::ReviewAnalys, S::Todo | S::Analys | S::NeedsAttention)
-                | (S::Todo, S::Design | S::InProgress | S::Analys | S::Deleted)
-                | (S::Wait, S::Todo | S::Design | S::InProgress | S::Analys)
-                | (S::Design, S::ReviewPlan | S::InProgress | S::NeedsAttention)
-                | (S::ReviewPlan, S::Design | S::InProgress | S::NeedsAttention)
-                | (
-                    S::InProgress,
-                    S::ReviewPlan | S::ReviewResult | S::Testing | S::NeedsAttention
-                )
-                | (
-                    S::ReviewResult,
-                    S::InProgress | S::Testing | S::NeedsAttention
-                )
-                | (
-                    S::Testing,
-                    S::UserReview | S::ReviewTesting | S::InProgress | S::NeedsAttention
-                )
-                | (
-                    // Ревью тестирования (#1413): вердикт тест-ревьювера —
-                    // чисто в Review, находки назад тестировщику (пара
-                    // счёта капа #1311), вопрос владельцу. Прод-код в
-                    // In Progress не возвращается — fail-цикл тестировщика.
-                    S::ReviewTesting,
-                    S::UserReview | S::Testing | S::NeedsAttention
-                )
-                | (S::UserReview, S::InProgress | S::NeedsAttention)
-                | (S::NeedsAttention, S::InProgress | S::Analys)
-        )
-    }
-
-    /// Канон + direct-класс (#1357) + глубина пайпа (#2163, было
-    /// fact_track #1631): In Progress → Review открыто строке с флагом
-    /// direct (прямое поручение владельца — «сразу в ревью»);
-    /// ReviewResult → Review — строке с укороченной глубиной
-    /// (`lite`/`fast`: дизайн при lite остаётся, тест-контур минуется,
-    /// код-ревью обязательно); тест-контур (In Progress → Testing,
-    /// ReviewResult → Testing) укороченной глубине закрыт — тестер по
-    /// ней не спавнится. Базовый `can_transition` и его пин-тесты не
-    /// тронуты.
-    pub fn can_transition_with(from: Self, to: Self, direct: bool, depth: Depth) -> bool {
-        use Status as S;
-        // Дизайн-стадий у direct/fast в маршруте нет (#2373): вход в
-        // Design/ReviewPlan им запрещён каноном, а не только UI.
-        // Идемпотентная переустановка (from == to) не блокируется.
-        if from != to && (direct || depth == Depth::Fast) && matches!(to, S::Design | S::ReviewPlan)
-        {
-            return false;
-        }
-        if depth.is_short()
-            && matches!(
-                (from, to),
-                (S::InProgress, S::Testing) | (S::ReviewResult, S::Testing)
-            )
-        {
-            return false;
-        }
-        let direct_review = direct && from == S::InProgress && to == S::UserReview;
-        let short_review = depth.is_short() && from == S::ReviewResult && to == S::UserReview;
-        direct_review || short_review || Self::can_transition(from, to)
-    }
-
-    /// Стадии, из которых агент уходил в Needs attention с вопросом.
-    /// Возврат по ответу владельца открыт только в них (#1619).
-    pub fn can_resume_after_answer(to: Self) -> bool {
-        use Status as S;
-        matches!(
-            to,
-            S::Analys
-                | S::ReviewAnalys
-                | S::Design
-                | S::ReviewPlan
-                | S::InProgress
-                | S::ReviewResult
-                | S::Testing
-                | S::ReviewTesting
-                | S::UserReview
-        )
-    }
-
-    /// Канон + факт ответа владельца (#1619): возврат из Needs attention
-    /// в стадию-источник открыт только при непустом ответе. Базовый
-    /// канон не расширяется — существующие пины остаются в силе.
-    pub fn can_transition_with_answer(
-        from: Self,
-        to: Self,
-        direct: bool,
-        depth: Depth,
-        owner_answer: Option<&str>,
-    ) -> bool {
-        let answered = owner_answer.is_some_and(|text| !text.trim().is_empty());
-        // #1922: драфт агента лежит вне пайплайна; слово владельца —
-        // единственный вход в Analys/Todo/ fast-track. Self-attested:
-        // актеры MCP неразличимы, ответ — дословная цитата слова владельца.
-        let draft_promotion = from == Self::Draft
-            && answered
-            && matches!(to, Self::Analys | Self::Todo | Self::InProgress);
-        Self::can_transition_with(from, to, direct, depth)
-            || draft_promotion
-            || (from == Self::NeedsAttention && answered && Self::can_resume_after_answer(to))
-    }
+    // Матрица переходов, имена и ремонтные предикаты — status.rs (#2608).
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -694,7 +555,7 @@ impl Task {
     /// кэша доски после успешной мутации (#1235). Канон-гард лежит в
     /// usecase edit(); здесь значение только фиксируется — носитель
     /// уже принял его.
-    pub fn override_status(&mut self, to: Status) {
+    pub fn set_status_from_carrier(&mut self, to: Status) {
         self.status = to;
     }
 
@@ -1191,107 +1052,10 @@ mod tests {
     }
 
     #[test]
-    fn status_transitions_canon() {
+    fn status_transitions_mutation_guard() {
         use Status as S;
-        // рёбра пайпа
-        for (from, to) in [
-            (S::Draft, S::Deleted),
-            (S::Todo, S::Design),
-            (S::Todo, S::InProgress),
-            (S::Todo, S::Deleted),
-            (S::Design, S::ReviewPlan),
-            (S::Design, S::InProgress),
-            (S::Design, S::NeedsAttention),
-            (S::ReviewPlan, S::Design),
-            (S::ReviewPlan, S::InProgress),
-            (S::InProgress, S::ReviewPlan),
-            (S::InProgress, S::ReviewResult),
-            // прямая отправка на тест (#1349): дев-агент из In Progress
-            (S::InProgress, S::Testing),
-            (S::ReviewResult, S::Testing),
-            (S::ReviewResult, S::InProgress),
-            (S::Testing, S::UserReview),
-            (S::Testing, S::InProgress),
-            // ревью тестирования (#1413): pass с тест-коммитами и вердикты
-            (S::Testing, S::ReviewTesting),
-            (S::ReviewTesting, S::UserReview),
-            (S::ReviewTesting, S::Testing),
-            (S::ReviewTesting, S::NeedsAttention),
-            (S::UserReview, S::InProgress),
-            (S::NeedsAttention, S::InProgress),
-            // аналитика (#1135): вход потока и цикл с ревью
-            (S::Analys, S::ReviewAnalys),
-            (S::Analys, S::NeedsAttention),
-            (S::Analys, S::Deleted),
-            (S::ReviewAnalys, S::Todo),
-            (S::ReviewAnalys, S::Analys),
-            (S::ReviewAnalys, S::NeedsAttention),
-            (S::Todo, S::Analys),
-            (S::Wait, S::Analys),
-            (S::NeedsAttention, S::Analys),
-            // fast-track (развилка 6): Analys/Todo → In Progress
-            (S::Analys, S::InProgress),
-        ] {
-            assert!(
-                S::can_transition(from, to),
-                "{from:?} → {to:?} должно быть разрешено"
-            );
-        }
-        // запреты
-        assert!(!S::can_transition(S::Done, S::InProgress));
-        assert!(
-            !S::can_transition(S::UserReview, S::Done),
-            "Done — только close владельца"
-        );
-        assert!(!S::can_transition(S::InProgress, S::Todo));
-        assert!(
-            !S::can_transition(S::ReviewTesting, S::InProgress),
-            "тест-ревьювер прод-код не правит — fail-цикл тестировщика"
-        );
-        assert!(
-            !S::can_transition(S::ReviewTesting, S::ReviewResult),
-            "назад в код-ревью тест-дельта не ходит"
-        );
-        assert!(
-            !S::can_transition(S::Empty, S::Todo),
-            "легаси — владельцу в UI"
-        );
-        assert!(
-            !S::can_transition(S::InProgress, S::Deleted),
-            "в работе — не удаляют"
-        );
-        // аналитика: цикл замкнут, мимо ревью в пайп не пройти
-        assert!(
-            !S::can_transition(S::Analys, S::Todo),
-            "Todo — вердикт ревьювера"
-        );
-        assert!(
-            !S::can_transition(S::Analys, S::Design),
-            "Design — через Todo (мяч владельца)"
-        );
-        assert!(
-            !S::can_transition(S::Draft, S::ReviewAnalys),
-            "Review Analys ставит только аналитик"
-        );
-        assert!(
-            !S::can_transition(S::ReviewAnalys, S::InProgress),
-            "fast-track — из очереди и Todo, не из ревью аналитики"
-        );
-        // Needs attention — из любой рабочей стадии
-        for from in [
-            S::Design,
-            S::ReviewPlan,
-            S::InProgress,
-            S::ReviewResult,
-            S::Testing,
-            S::UserReview,
-        ] {
-            assert!(
-                S::can_transition(from, S::NeedsAttention),
-                "{from:?} → Needs attention"
-            );
-        }
-        // мутация с каноном
+        // Мутация агрегата судит доменную матрицу (status.rs, #2608):
+        // легальное ребро проходит, запрещённое — громкая ошибка без мутации.
         let mut t = Task::new(9, "t".into(), S::InProgress);
         assert!(t.transition(S::ReviewResult).is_ok());
         assert!(t.transition(S::Done).is_err());
@@ -1300,115 +1064,9 @@ mod tests {
             S::ReviewResult,
             "запрещённый переход не мутировал"
         );
-    }
-
-    #[test]
-    fn owner_answer_opens_source_stage_from_needs_attention() {
-        use Status as S;
-        // Новые рёбра: без ответа закрыты, с ответом открыты (#1619).
-        for source in [
-            S::ReviewAnalys,
-            S::Design,
-            S::ReviewPlan,
-            S::ReviewResult,
-            S::Testing,
-            S::ReviewTesting,
-            S::UserReview,
-        ] {
-            assert!(
-                S::can_resume_after_answer(source),
-                "{source:?} — источник вопроса"
-            );
-            assert!(
-                !S::can_transition(S::NeedsAttention, source),
-                "базовый канон без ответа не расширен: {source:?}"
-            );
-            assert!(
-                !S::can_transition_with_answer(S::NeedsAttention, source, false, Depth::Full, None),
-                "нет ответа — снятие NA закрыто: {source:?}"
-            );
-            assert!(
-                !S::can_transition_with_answer(
-                    S::NeedsAttention,
-                    source,
-                    false,
-                    Depth::Full,
-                    Some("   ")
-                ),
-                "пробелы не считаются ответом: {source:?}"
-            );
-            assert!(
-                S::can_transition_with_answer(
-                    S::NeedsAttention,
-                    source,
-                    false,
-                    Depth::Full,
-                    Some("владелец: делай так")
-                ),
-                "ответ открывает возврат в {source:?}"
-            );
-        }
-        // Прежние рёбра работают без ответа.
-        for target in [S::InProgress, S::Analys] {
-            assert!(
-                S::can_transition_with_answer(S::NeedsAttention, target, false, Depth::Full, None),
-                "{target:?} — прежнее ребро"
-            );
-        }
-        // Стадии вне белого списка не открываются даже с ответом.
-        for closed in [S::Draft, S::Todo, S::Done, S::Deleted, S::Empty] {
-            assert!(
-                !S::can_resume_after_answer(closed),
-                "{closed:?} не источник вопроса"
-            );
-            assert!(
-                !S::can_transition_with_answer(
-                    S::NeedsAttention,
-                    closed,
-                    false,
-                    Depth::Full,
-                    Some("ответ")
-                ),
-                "{closed:?} не открыт даже с ответом"
-            );
-        }
-        assert!(!S::can_resume_after_answer(S::Wait), "Wait — не вопрос");
-    }
-
-    #[test]
-    fn owner_word_promotes_draft_into_pipeline() {
-        use Status as S;
-        for target in [S::Analys, S::Todo, S::InProgress] {
-            assert!(
-                !S::can_transition(S::Draft, target),
-                "без слова владельца драфт не входит в пайплайн: {target:?}"
-            );
-            assert!(
-                !S::can_transition_with_answer(S::Draft, target, false, Depth::Full, None),
-                "пустое слово владельца не открывает {target:?}"
-            );
-            assert!(
-                !S::can_transition_with_answer(S::Draft, target, false, Depth::Full, Some("   "),),
-                "пробелы не считаются словом владельца: {target:?}"
-            );
-            assert!(
-                S::can_transition_with_answer(
-                    S::Draft,
-                    target,
-                    false,
-                    Depth::Full,
-                    Some("владелец: подними"),
-                ),
-                "слово владельца открывает {target:?}"
-            );
-        }
         assert!(
-            S::can_transition(S::Draft, S::Deleted),
-            "снос драфта не требует подъёма"
-        );
-        assert!(
-            !S::can_transition(S::Draft, S::Wait),
-            "Draft → Wait по-прежнему вне канона"
+            t.transition(S::Testing).is_ok(),
+            "ReviewResult → Testing в базе"
         );
     }
 
@@ -1427,16 +1085,32 @@ mod tests {
     #[test]
     fn direct_review_edge_is_flag_gated() {
         use Status as S;
-        // direct-ребро (#1357): In Progress → Review только с флагом
-        assert!(
-            S::can_transition_with(S::InProgress, S::UserReview, true, Depth::Full),
-            "direct-строка финализируется агентом сам"
-        );
-        assert!(
-            !S::can_transition_with(S::InProgress, S::UserReview, false, Depth::Full),
-            "без флага — «Ревью результата» обязателен (канон)"
-        );
-        // флаг не открывает лишнего: остальные прямые — по канону
+        // direct-ребро (#1357): In Progress → Review только с флагом,
+        // а с #2608 — ещё и короткой глубине (Low-сценарий lite/fast).
+        assert!(S::can_transition_with(
+            S::InProgress,
+            S::UserReview,
+            true,
+            Depth::Full
+        ));
+        assert!(!S::can_transition_with(
+            S::InProgress,
+            S::UserReview,
+            false,
+            Depth::Full
+        ));
+        assert!(S::can_transition_with(
+            S::InProgress,
+            S::UserReview,
+            false,
+            Depth::Lite
+        ));
+        assert!(S::can_transition_with(
+            S::InProgress,
+            S::UserReview,
+            false,
+            Depth::Fast
+        ));
         assert!(!S::can_transition_with(
             S::InProgress,
             S::Done,
@@ -1449,7 +1123,6 @@ mod tests {
             true,
             Depth::Full
         ));
-        // мутация на агрегате: флаг default false, сеттер пишет
         let mut t = Task::new(7, "direct-строка".into(), S::InProgress);
         assert!(!t.direct(), "по умолчанию строка не direct");
         assert!(t.transition(S::UserReview).is_err());
@@ -1461,46 +1134,39 @@ mod tests {
     #[test]
     fn depth_edges() {
         use Status as S;
-        // #2163: три глубины. Full — канон; Lite и Fast — укороченный
-        // тест-контур; Fast маршрутом без Design.
-        // позитив: approve Ревью результата ведёт сразу в Review у обеих
-        // укороченных глубин
+        // #2163/#2608: укороченная глубина закрывает тест-контур и
+        // открывает выходы в Review; дизайн-стадии запрещены Direct/Fast.
         for depth in [Depth::Lite, Depth::Fast] {
-            assert!(
-                S::can_transition_with(S::ReviewResult, S::UserReview, false, depth),
-                "{depth:?}: строка после код-ревью — сразу на приёмку"
-            );
-            assert!(
-                S::can_transition_with(S::ReviewResult, S::NeedsAttention, false, depth),
-                "{depth:?}: ребро вопроса владельца достижимо"
-            );
-            // негативы: тест-контур укороченной глубине закрыт
-            assert!(
-                !S::can_transition_with(S::InProgress, S::Testing, false, depth),
-                "{depth:?}: прямая отправка на тест запрещена — тестер не спавнится"
-            );
-            assert!(
-                !S::can_transition_with(S::ReviewResult, S::Testing, false, depth),
-                "{depth:?}: вердикт approve уводит в Review, не в Testing"
-            );
-            // флаг не открывает лишнего
+            assert!(S::can_transition_with(
+                S::ReviewResult,
+                S::UserReview,
+                false,
+                depth
+            ));
+            assert!(S::can_transition_with(
+                S::ReviewResult,
+                S::NeedsAttention,
+                false,
+                depth
+            ));
+            assert!(!S::can_transition_with(
+                S::InProgress,
+                S::Testing,
+                false,
+                depth
+            ));
+            assert!(!S::can_transition_with(
+                S::ReviewResult,
+                S::Testing,
+                false,
+                depth
+            ));
             assert!(!S::can_transition_with(
                 S::InProgress,
                 S::Done,
                 false,
                 depth
             ));
-            assert!(!S::can_transition_with(
-                S::Analys,
-                S::UserReview,
-                false,
-                depth
-            ));
-            assert!(
-                !S::can_transition_with(S::InProgress, S::UserReview, false, depth),
-                "{depth:?}: прыжок в Review мимо код-ревью закрыт"
-            );
-            // request_changes — как в каноне
             assert!(S::can_transition_with(
                 S::ReviewResult,
                 S::InProgress,
@@ -1508,8 +1174,6 @@ mod tests {
                 depth
             ));
         }
-        // Full — канон побайтово: выход из ревью результата только через
-        // Тестирование, тест-контур открыт
         assert!(S::can_transition_with(
             S::InProgress,
             S::Testing,
@@ -1522,11 +1186,12 @@ mod tests {
             false,
             Depth::Full
         ));
-        assert!(
-            !S::can_transition_with(S::ReviewResult, S::UserReview, false, Depth::Full),
-            "Полная строка идёт через Тестирование"
-        );
-        // мутация на агрегате: дефолт Full, сеттер пишет, гвард держит
+        assert!(!S::can_transition_with(
+            S::ReviewResult,
+            S::UserReview,
+            false,
+            Depth::Full
+        ));
         let mut t = Task::new(7, "полная строка".into(), S::InProgress);
         assert_eq!(t.depth(), Depth::Full, "дефолт глубины — Полный");
         assert!(t.transition(S::Testing).is_ok(), "Full — канон");
@@ -1537,8 +1202,6 @@ mod tests {
         t.transition(S::ReviewResult).expect("канонный ход");
         assert!(t.transition(S::UserReview).is_ok());
         assert_eq!(t.status(), S::UserReview);
-        // #2373: дизайн-стадий у direct/fast в маршруте нет — канон
-        // запрещает вход в Design/ReviewPlan, у Lite дизайн остаётся.
         for (direct, depth) in [
             (false, Depth::Fast),
             (true, Depth::Full),
@@ -1551,47 +1214,23 @@ mod tests {
                 );
             }
         }
-        assert!(
-            S::can_transition_with(S::Todo, S::Design, false, Depth::Lite),
-            "Lite: дизайн в маршруте"
-        );
-        assert!(
-            S::can_transition_with(S::Design, S::Design, true, Depth::Fast),
-            "идемпотентная переустановка не блокируется"
-        );
-        // легаси-мост: булев флаг = Fast, снятие флага = Full
+        assert!(S::can_transition_with(
+            S::Todo,
+            S::Design,
+            false,
+            Depth::Lite
+        ));
+        assert!(S::can_transition_with(
+            S::Design,
+            S::Design,
+            true,
+            Depth::Fast
+        ));
         assert_eq!(Depth::from_fact_track(true), Depth::Fast);
         assert_eq!(Depth::from_fact_track(false), Depth::Full);
         assert!(Depth::Lite.is_short() && Depth::Fast.is_short() && !Depth::Full.is_short());
-    }
-
-    #[test]
-    fn wait_return_edges() {
-        use Status as S;
-        // Крон-мастер после правок тела обязан вернуться в Wait (файр-гейт
-        // пускает только из него) — ребро возврата открыто из рабочих и
-        // финальных статусов (инцидент #384: мастер застрял в In Progress,
-        // расписание умерло). Из Draft Wait не ставится — это рука триажа.
-        for from in [
-            S::Todo,
-            S::Design,
-            S::ReviewPlan,
-            S::InProgress,
-            S::ReviewResult,
-            S::Testing,
-            S::UserReview,
-            S::NeedsAttention,
-        ] {
-            assert!(
-                S::can_transition(from, S::Wait),
-                "{from:?} → Wait обязана быть"
-            );
-        }
-        assert!(
-            !S::can_transition(S::Draft, S::Wait),
-            "Draft → Wait — триаж"
-        );
-        assert!(S::can_transition(S::Wait, S::Wait), "идемпотентность");
+        assert_eq!(Depth::from_name("lite"), Some(Depth::Lite));
+        assert_eq!(Depth::from_name("мусор"), None);
     }
 
     #[test]

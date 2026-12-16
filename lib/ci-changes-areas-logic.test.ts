@@ -127,11 +127,15 @@ describe("ci.yml changes — логика областей исполняетс�
     expect(out).toEqual({ rust: "true", plugins: "false", stand: "false", scripts: "false", ui: "false", designsync: "false" })
   })
 
-  test("pull_request: доки-носители пинов prompt_carrier → rust=true", () => {
-    for (const path of ["agents/developer.md", "AGENTS.md", "TASK-TEMPLATE.md", "opencode.json"]) {
+  test("pull_request: доки-носители пинов prompt_carrier → rust=true; носители lib-contract → ещё plugins=true (#2641)", () => {
+    for (const path of ["agents/developer.md", "AGENTS.md", "TASK-TEMPLATE.md"]) {
       const out = runOne(path, "changed\n", "pull_request")
       expect(out.rust).toBe("true")
+      expect(out.plugins).toBe("true")
     }
+    const oc = runOne("opencode.json", "changed\n", "pull_request")
+    expect(oc.rust).toBe("true")
+    expect(oc.plugins).toBe("false")
   })
 
   test("pull_request: skills/rules-qlty → rust=true и scripts=true", () => {
@@ -158,12 +162,66 @@ describe("ci.yml changes — логика областей исполняетс�
     })
   })
 
-  test("pull_request: правка server/ui/** или Dockerfile → только ui (#2362)", () => {
-    for (const path of ["server/ui/src/lib.rs", "server/Dockerfile"]) {
+  test("pull_request: правка server/ui/** → только ui (#2362); server/Dockerfile → ui+plugins (#2651 C1)", () => {
+    const uiOut = runOne("server/ui/src/lib.rs", "changed\n", "pull_request")
+    expect(uiOut.ui).toBe("true")
+    expect(uiOut.rust).toBe("false")
+    // Негативный пин C1 (#2651): ui-правки без Dockerfile не триггерят plugins.
+    expect(uiOut.plugins).toBe("false")
+    const dockerOut = runOne("server/Dockerfile", "changed\n", "pull_request")
+    expect(dockerOut.ui).toBe("true")
+    expect(dockerOut.rust).toBe("false")
+    // dockerfile-cache-mounts.test.ts читает server/Dockerfile — lib-пины обязаны ехать.
+    expect(dockerOut.plugins).toBe("true")
+  })
+
+  test("pull_request: носители остатка класса lib-пинов → plugins=true (#2651)", () => {
+    // relay-deploy-contract: корень Dockerfile, .gitattributes, relay/entrypoint.sh;
+    // engineer-egui-skill: весь skills/engineer-egui/** (scripts+plugins).
+    const cases: Array<[string, Record<string, string>]> = [
+      ["Dockerfile", { plugins: "true" }],
+      [".gitattributes", { plugins: "true" }],
+      ["server/ops/relay/entrypoint.sh", { plugins: "true" }],
+      // Сам файл-ловушка relay-пина (existsSync=false): его появление в PR
+      // обязано триггерить plugins, иначе красный пин снова виден только на master.
+      ["server/ops/relay/Dockerfile", { plugins: "true" }],
+      ["skills/engineer-egui/SKILL.md", { scripts: "true", plugins: "true" }],
+      ["skills/engineer-egui/assets/demo.png", { scripts: "true", plugins: "true" }],
+    ]
+    for (const [path, expectAreas] of cases) {
       const out = runOne(path, "changed\n", "pull_request")
-      expect(out.ui).toBe("true")
-      expect(out.rust).toBe("false")
+      for (const [area, value] of Object.entries(expectAreas)) {
+        expect(out[area]).toBe(value)
+      }
     }
+  })
+
+  test("pull_request: любой *.sh → plugins=true вторым кейсом поверх первого (#2651)", () => {
+    // relay-deploy-contract обходит всё дерево *.sh на CR-байты.
+    expect(runOne("server/ops/task-env.sh", "changed\n", "pull_request").plugins).toBe("true")
+    const stand = runOne("server/ops/stand/e2e.sh", "changed\n", "pull_request")
+    expect(stand.stand).toBe("true")
+    expect(stand.plugins).toBe("true")
+    // *.sh вне stand/ui/scripts-области даёт только plugins.
+    const plain = runOne("server/ops/check-migration-numbers.sh", "changed\n", "pull_request")
+    expect(plain.plugins).toBe("true")
+    expect(plain.scripts).toBe("false")
+    // Второй case не затеняет scripts/ui-области первого: wiki-backup и ui-скрипты
+    // едут также в свои джобы (tester #2651).
+    const backup = runOne("server/ops/wiki-backup/retention.test.sh", "changed\n", "pull_request")
+    expect(backup.scripts).toBe("true")
+    expect(backup.plugins).toBe("true")
+    const uiSh = runOne("server/ui/snapshot-retry.test.sh", "changed\n", "pull_request")
+    expect(uiSh.ui).toBe("true")
+    expect(uiSh.plugins).toBe("true")
+  })
+
+  test("pull_request: удаление носителя lib-пина всё равно включает его область (tester #2651)", () => {
+    // git diff --name-only несёт удалённый путь — снос AGENTS.md/agents/* обязан
+    // триггерить те же rust+plugins, что и правка (иначе пин краснеет молча).
+    const out = runDeleted("agents/developer.md")
+    expect(out.rust).toBe("true")
+    expect(out.plugins).toBe("true")
   })
 
   test("pull_request: design/sync.py и design/tests/** → только designsync (#2459)", () => {
@@ -186,6 +244,20 @@ describe("ci.yml changes — логика областей исполняетс�
     expect(out).toEqual({ rust: "true", plugins: "true", stand: "true", scripts: "true", ui: "true", designsync: "true" })
   })
 })
+
+/** Один прогон удаления базового файла: свежая песочница, outputs шага. */
+function runDeleted(path: string): Record<string, string> {
+  let out: Record<string, string> = {}
+  withSandbox((dir) => {
+    rmSync(join(dir, path))
+    const add = spawnSync("git", ["add", "-A"], { cwd: dir, stdio: "pipe" })
+    if (add.status !== 0) throw new Error(`git add: ${add.stderr.toString()}`)
+    const c = spawnSync("git", ["commit", "-m", `delete ${path}`], { cwd: dir, stdio: "pipe" })
+    if (c.status !== 0) throw new Error(`git commit: ${c.stderr.toString()}`)
+    out = runStep(dir, "pull_request")
+  })
+  return out
+}
 
 /** Один прогон: свежая песочница, одна правка, outputs шага. */
 function runOne(path: string, content: string, eventName: string): Record<string, string> {

@@ -317,13 +317,14 @@ impl TaskWriteUseCase {
         } else if fresh == Status::NeedsAttention && no_owner_word {
             // #1619: самообучающий отказ доезжает до живого агента, даже
             // если его сессия заспавнена до деплоя новой клаузы промпта.
-            "; Needs attention → source stage requires owner_answer (the verbatim owner reply, fixed in the body/thread first)"
+            "; Needs attention → source stage requires owner_answer (the verbatim owner reply, fixed in the body/thread first); → Review needs no answer"
         } else if fresh == Status::Draft
             && matches!(to, Status::Analys | Status::Todo | Status::InProgress)
             && no_owner_word
         {
-            // #1922: драфт вне пайплайна — отказ называет рецепт подъёма.
-            "; Draft → pipeline stage requires owner_answer (the verbatim owner word, fixed in the body/thread first)"
+            // #2608: драфт поднимается только в Analys/Wait (база, без
+            // слова владельца); Todo/InProgress из Draft закрыты всегда.
+            "; Draft promotes only to Analys or Wait — Todo/InProgress from Draft are outside the canon"
         } else {
             ""
         };

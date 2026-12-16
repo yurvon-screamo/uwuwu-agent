@@ -44,17 +44,9 @@ fn assert_buttons_inside(ui: &UiTest, viewport: egui::Vec2, labels: &[&str]) {
 #[test]
 fn mobile_in_progress_params_actions_inside_and_extreme_clickable() {
     let mut ui = card_ui(MOBILE, "In Progress");
-    assert_buttons_inside(
-        &ui,
-        MOBILE,
-        &[
-            "Ревью плана",
-            "Ревью кода",
-            "Тестирование",
-            "Пауза",
-            "Удалить",
-        ],
-    );
+    assert_buttons_inside(&ui, MOBILE, &["Ревью кода", "Тестирование", "Удалить"]);
+    // Крайняя кнопка ряда — «Удалить»: клик открывает модалку причины.
+    // (#2608: In Progress → Ревью плана и Пауза удалены из матрицы.)
     ui.click_label("Удалить");
     assert!(
         ui.has_label_contains("Причина"),
@@ -68,14 +60,7 @@ fn mobile_wait_params_actions_inside() {
     assert_buttons_inside(
         &ui,
         MOBILE,
-        &[
-            "Аналитика",
-            "К выполнению",
-            "Дизайн",
-            "В работе",
-            "Закрыть",
-            "Удалить",
-        ],
+        &["Аналитика", "К выполнению", "Закрыть", "Удалить"],
     );
 }
 
@@ -89,22 +74,12 @@ fn mobile_needs_attention_without_prev_params_actions_inside() {
 fn mobile_390_in_progress_params_actions_not_overlapping() {
     let ui = card_ui(egui::vec2(390.0, 844.0), "In Progress");
     let viewport = egui::vec2(390.0, 844.0);
-    assert_buttons_inside(
-        &ui,
-        viewport,
-        &[
-            "Ревью плана",
-            "Ревью кода",
-            "Тестирование",
-            "Пауза",
-            "Удалить",
-        ],
-    );
-    let pause = ui.rect_label("Пауза");
+    assert_buttons_inside(&ui, viewport, &["Ревью кода", "Тестирование", "Удалить"]);
+    let testing = ui.rect_label("Тестирование");
     let delete = ui.rect_label("Удалить");
     assert!(
-        !pause.intersects(delete),
-        "кнопки «Пауза» и «Удалить» перекрываются: Пауза {pause:?}, Удалить {delete:?}"
+        !testing.intersects(delete),
+        "кнопки «Тестирование» и «Удалить» перекрываются: {testing:?} / {delete:?}"
     );
 }
 
@@ -114,14 +89,7 @@ fn width_470_wait_params_actions_inside() {
     assert_buttons_inside(
         &ui,
         egui::vec2(470.0, 900.0),
-        &[
-            "Аналитика",
-            "К выполнению",
-            "Дизайн",
-            "В работе",
-            "Закрыть",
-            "Удалить",
-        ],
+        &["Аналитика", "К выполнению", "Закрыть", "Удалить"],
     );
 }
 
@@ -152,13 +120,7 @@ fn mobile_390_deleted_restore_button_inside_and_clickable() {
 #[test]
 fn desktop_in_progress_params_actions_below_topbar_no_overlap() {
     let ui = card_ui(DESKTOP, "In Progress");
-    let labels = [
-        "Ревью плана",
-        "Ревью кода",
-        "Тестирование",
-        "Пауза",
-        "Удалить",
-    ];
+    let labels = ["Ревью кода", "Тестирование", "Удалить"];
     assert_buttons_inside(&ui, DESKTOP, &labels);
     // Панель параметров 35% колонки: ряд действий переносится
     // (flex-wrap эталона) — кнопки не должны перекрываться.
@@ -171,4 +133,20 @@ fn desktop_in_progress_params_actions_below_topbar_no_overlap() {
             );
         }
     }
+    let first_top = ui.rect_label("Ревью кода").top();
+    let delete = ui.rect_label("Удалить");
+    assert_eq!(
+        delete.top(),
+        first_top,
+        "на десктопе влезающий ряд обязан остаться одной строкой"
+    );
+}
+
+/// #2608: кнопки черновика появляются из базы домена (Аналитика —
+/// залитая по primary_action, Пауза — обычная); ряд целиком внутри
+/// вьюпорта на мобильной ширине.
+#[test]
+fn mobile_draft_header_buttons_inside() {
+    let ui = card_ui(MOBILE, "Draft");
+    assert_buttons_inside(&ui, MOBILE, &["Аналитика", "Пауза", "Удалить"]);
 }

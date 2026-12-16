@@ -41,6 +41,39 @@ pub type QuestionMutator = Box<
         + Send,
 >;
 
+/// Исход фактической пробы доставки ветки (#2610): сервер живёт на
+/// Railway и чекаутов исполнителя не видит — факт добывает адаптер на
+/// канале исполнителя (bootstrap-сессия + run_shell скрипта пробы).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchDelivery {
+    /// Ветка не впереди main ни в одной форме (ahead равен нулю).
+    Delivered,
+    /// Ветка впереди main: недоставленные коммиты молчаливое закрытие
+    /// теряют (инстанс #2208).
+    Undelivered {
+        /// Число коммитов впереди (максимум по формам).
+        ahead: u64,
+        /// Форма рефа-победителя: remote/local (как в выводе скрипта).
+        form: String,
+        /// Резолв main скриптом (master/main/…).
+        main: String,
+    },
+    /// Проба недоступна (сессия не создана, shell без вывода, fetch
+    /// упал, ref не найден, вывод не распарсился) — гейт fail-closed.
+    Unknown {
+        /// Названная причина по грамматике скрипта/адаптера.
+        reason: String,
+    },
+}
+
+/// Порт пробы доставки ветки (#2610): одна реализация на доску
+/// (Gateway исполнителя + чекаут из проводки main), носитель только
+/// проводит Arc в адаптеры досок.
+#[async_trait]
+pub trait BranchDeliveryProbe: Send + Sync {
+    async fn probe(&self, board: &str, branch: &str) -> BranchDelivery;
+}
+
 /// Доска задач: чтение строк + мутации носителя (поля+fm синхронны —
 /// инвариант «fm ≡ поля» держит реализация).
 #[async_trait]
@@ -201,6 +234,12 @@ pub trait TaskBoardRepo: Send + Sync {
     async fn latest_comments(&self, number: u64) -> UsecaseResult<Vec<CommentRef>>;
     /// Полная карта задачи: агрегат + тело issue + все комменты.
     async fn read_issue(&self, board: &str, number: u64) -> UsecaseResult<IssueView>;
+    /// Проба доставки ветки (#2610) для доски: носитель, не знающий
+    /// исполнителя (memory-стенд, фейки), отвечает None — гейт зовёт
+    /// это Unknown (fail-closed), а не тихим «доставлено».
+    fn delivery_probe(&self, _board: &str) -> Option<std::sync::Arc<dyn BranchDeliveryProbe>> {
+        None
+    }
     /// Окно ленты комментариев от свежего края (#2331): offset новейших
     /// пропускается, берутся ещё limit; возврат — окно по возрастанию
     /// времени внутри окна + честный total носителя. Дефолт — громкий
@@ -291,6 +330,19 @@ pub trait TaskBoardRepo: Send + Sync {
         _limit: usize,
     ) -> UsecaseResult<BodyEdits> {
         Ok(BodyEdits::default())
+    }
+    /// Самая ранняя записанная правка тела по номерам (#2637): карта
+    /// number → edited_ms старейшей ревизии (создание строки — первая
+    /// ревизия, метка «(earliest recorded)» полной истории). Номер без
+    /// записанных ревизий в карту не попадает (потребитель читает это
+    /// как null). Дефолт — пустая карта (адаптеры без носителя ревизий);
+    /// живой носитель и стенд переопределяют.
+    async fn body_first_edits(
+        &self,
+        _board: &str,
+        _numbers: &[u64],
+    ) -> UsecaseResult<std::collections::BTreeMap<u64, u64>> {
+        Ok(std::collections::BTreeMap::new())
     }
     /// Запись нативного типа issue (PATCH issue {"type": имя}; #1271):
     /// неизвестное имя — HTTP 422 от GitHub (громко через gherr),
@@ -742,6 +794,17 @@ pub trait AgentSessionGateway: Send + Sync {
     async fn mcp_preflight(&self, _directory: &str) -> UsecaseResult<()> {
         Ok(())
     }
+    /// Актуализация снимка MCP-каталога локации под текущую поверхность
+    /// тулов сервера (#2658, ветка A пробы P0): гейтвей сверяет
+    /// watermark локации с surface_hash и при отставании выполняет
+    /// connect-only re-init локации (POST .../mcp/uwuwu/connect —
+    /// на подключённой локации это полный re-init снимка, mid-life
+    /// сессии видят свежий каталог). Ok(true) — переход выполнен,
+    /// watermark записан; Ok(false) — поверхность уже свежая (или
+    /// гейтвей без поверхности). Дефолт Ok(false) — фейки портов.
+    async fn mcp_surface_refresh(&self, _directory: &str) -> UsecaseResult<bool> {
+        Ok(false)
+    }
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()>;
     /// Пин агента слота на живой сессии перед доставкой хода (#1300):
     /// opencode `POST /session/:id/agent` (switchAgent). Живая проба
@@ -1089,6 +1152,15 @@ pub trait CronStateStore: Send + Sync {
     fn cron_row(&self, name: &str) -> CronRow;
     fn set_cron_row(&self, name: &str, row: CronRow);
     fn save(&self) -> UsecaseResult<()>;
+}
+
+/// Watermark поверхности MCP-тулов (#2658): per (база serve,
+/// директория) — последнее значение surface_hash сервера, для
+/// которого локация заведомо переподключена эффективным переходом.
+/// None — локация ни разу не актуализирована (stale по определению).
+pub trait McpSurfaceStore: Send + Sync {
+    fn mcp_surface_get(&self, base: &str, directory: &str) -> Option<String>;
+    fn mcp_surface_set(&self, base: &str, directory: &str, surface_hash: &str);
 }
 
 /// Часы: домен считает минуту UTC; оркестрация — эпоху.

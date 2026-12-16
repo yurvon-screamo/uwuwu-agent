@@ -50,16 +50,29 @@ impl Drop for TmpDir {
 }
 
 pub fn test_dir(prefix: &str) -> TmpDir {
-    let path = std::env::temp_dir().join(format!(
-        "oauth-{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&path).expect("oauth test dir");
-    TmpDir { path }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let mut last = std::path::PathBuf::new();
+    for _ in 0..100 {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        last = std::env::temp_dir().join(format!(
+            "oauth-{prefix}-{}-{}-{seq}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        match std::fs::create_dir(&last) {
+            Ok(()) => return TmpDir { path: last },
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("oauth test dir {}: {e}", last.display()),
+        }
+    }
+    panic!(
+        "oauth test dir: exhausted 100 attempts, last {}",
+        last.display()
+    );
 }
 
 fn tmpdir() -> TmpDir {
@@ -481,4 +494,91 @@ fn query_value(url: &str, name: &str) -> Option<String> {
         .filter_map(|p| p.split_once('='))
         .find(|(k, _)| *k == name)
         .map(|(_, v)| v.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_dir;
+    use std::collections::HashSet;
+    use std::sync::Barrier;
+
+    /// Пин #2657: параллельные test_dir с удержанными каталогами обязаны
+    /// давать различные пути — иначе два стенда делят oauth-tokens.redb.
+    /// Сила пина условна грубым CI-клоком (Low ревью результата #2657):
+    /// на машине с мелким разрешением часов снятие SEQ из имени пин не
+    /// ловит — зелёная мутационная проба ревью. Безусловный страж потребует
+    /// шва часов в test_dir; здесь страж — SEQ+create_dir и серия прогонов.
+    #[test]
+    fn test_dir_paths_are_distinct_under_parallel_load() {
+        let barrier = std::sync::Arc::new(Barrier::new(16));
+        let handles: Vec<_> = (0..16)
+            .map(|_| {
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    let dirs: Vec<_> = (0..100).map(|_| test_dir("pin")).collect();
+                    barrier.wait();
+                    dirs
+                })
+            })
+            .collect();
+        let mut dirs = Vec::new();
+        for h in handles {
+            dirs.extend(h.join().expect("pin thread"));
+        }
+        assert_eq!(dirs.len(), 1600);
+        let paths: Vec<_> = dirs.iter().map(|d| d.path()).collect();
+        let distinct: HashSet<_> = paths.iter().collect();
+        assert_eq!(distinct.len(), paths.len(), "test_dir paths collide");
+        assert!(paths.iter().all(|p| p.exists()), "held dirs must exist");
+    }
+
+    /// Пин #2657 (тестер): путь после Drop не переиспользуется процессом —
+    /// живой хэндлер redb прежнего стенда не встретит свой путь снова.
+    /// Объект — каталог dropped, порог — равенство пути последующих вызовов.
+    #[test]
+    fn test_dir_path_not_reused_after_drop() {
+        let dropped_path = {
+            let dir = test_dir("pin_drop");
+            let path = dir.path().to_path_buf();
+            assert!(path.exists(), "created dir must exist");
+            path
+        };
+        assert!(
+            !dropped_path.exists(),
+            "drop must remove the dir: {}",
+            dropped_path.display()
+        );
+        let dirs: Vec<_> = (0..100).map(|_| test_dir("pin_drop")).collect();
+        assert!(
+            dirs.iter().all(|d| d.path() != dropped_path.as_path()),
+            "test_dir reused dropped path {}",
+            dropped_path.display()
+        );
+        assert!(dirs.iter().all(|d| d.path().exists()));
+    }
+
+    /// Пин #2657 (тестер): параллельные живые стенды открывают разные
+    /// oauth-tokens.redb через build_oauth/TokenPersist::open. Объект —
+    /// redb-файлы этих стендов, порог — попарное неравенство путей.
+    #[tokio::test]
+    async fn parallel_stands_hold_distinct_redb_files() {
+        let mut stands = Vec::new();
+        for _ in 0..8 {
+            stands.push(super::stand().await);
+        }
+        let redb_paths: Vec<_> = stands
+            .iter()
+            .map(|(_, _, _, dir)| dir.path().join("oauth-tokens.redb"))
+            .collect();
+        let distinct: HashSet<_> = redb_paths.iter().collect();
+        assert_eq!(
+            distinct.len(),
+            redb_paths.len(),
+            "live stands share a redb path: {redb_paths:?}"
+        );
+        assert!(
+            redb_paths.iter().all(|p| p.exists()),
+            "each live stand must hold an open redb file: {redb_paths:?}"
+        );
+    }
 }

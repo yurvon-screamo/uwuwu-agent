@@ -240,9 +240,14 @@ pub fn tool_descriptors() -> Value {
         tool(
             "task_list",
             "Returns a JSON array: rows with number, status, priority, type, \
-             title; empty cells are null; OPEN rows only by default — Done and \
-             Deleted are excluded; pass include_closed=true for the full \
-             history list. Filter/aggregate further in script — \
+             title, body_first_edit_at; empty cells are null; OPEN rows only \
+             by default — Done and Deleted are excluded; pass \
+             include_closed=true for the full history list. \
+             body_first_edit_at (#2637): RFC3339 UTC stamp of the earliest \
+             recorded body revision («(earliest recorded)» of task_get \
+             history:true — row creation counts as the first revision), or \
+             null when the row has no recorded body revisions at all. \
+             Filter/aggregate further in script — \
              the full list may exceed the model-facing output window",
             object(json!({
                 "project": string("project name; default uwuwu"),
@@ -346,11 +351,15 @@ pub fn tool_descriptors() -> Value {
              An attachment claim in the body without an http(s) URL next to it is \
              refused: attachment_put → put its eternal URL in the body (blob_put → \
              GET-check remains the legacy fallback), or say \
-             «снимок не сохранён»)",
+             «снимок не сохранён». Exactly one of body/body_blob: both are refused. \
+             For a large body, body_blob names a blob_put object with the UTF-8 \
+             markdown — the server reads it; an empty or whitespace-only blob \
+             object is refused and no row is created)",
             object(json!({
                 "title": string("title (unique on the board)"),
                 "project": string("project; default uwuwu"),
-                "body": string("markdown body (problem statement); a copied task_get header and comments tail are stripped; legacy composed input — split into statement/result by section"),
+                "body": string("markdown body (problem statement); a copied task_get header and comments tail are stripped; legacy composed input — split into statement/result by section; exactly one of body/body_blob"),
+                "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded via blob_put; the server reads it — no manual escaping); exactly one of body/body_blob; an empty or whitespace-only blob object is refused before the row is created"),
                 "statement": string("explicit statement field (#2373): wins over the body split; omit to split body"),
                 "result": string("explicit result field (#2373): wins over the body split; omit to split body"),
                 "type": string(&type_enum_list()),
@@ -359,7 +368,7 @@ pub fn tool_descriptors() -> Value {
                 "automerge": json!({"type":"boolean","description":"automerge: merge the PR on entering Review, the row stays in Review; default true (direct — false)"}),
                 "direct": json!({"type":"boolean","description":"direct task (#1357): row goes straight to In Progress, the agent finalizes to Review itself bypassing factory stages. Set true when the owner's order is «here and now»/«сделай сейчас» — execution outside the full pipeline; unsure whether the order is direct → ask the owner BEFORE create: with the default false a direct order silently lands in Analys and runs the full pipeline. Only on the owner's direct order — verbatim quote of the order in the body; default false"}),
                 "depth": string("full|lite|fast (Полный|Упрощённый|Быстрый): pipeline depth (#2163). full — Design + dev + testing; lite — Design + dev, no testing; fast — dev only (In Progress → Result review → Review, no Design). Empty — the Depth cell is left untouched (reads as full). A non-full depth is mutually exclusive with direct and draft"),
-                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys/Todo/In Progress with owner_answer on task_edit. Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and a non-full depth; default false"})
+                "draft": json!({"type":"boolean","description":"agent draft (#1922): row is created in Draft outside the pipeline — no session, no analyst wave, no watchdog, no CUP slot. The owner promotes it to Analys on task_edit (or parks it in Wait). Closing/deleting a draft keeps the existing contours (task_close or the Draft → Deleted edge) — no owner-word gate. Mutually exclusive with direct and a non-full depth; default false"})
             }))
         ),
         tool(
@@ -371,7 +380,7 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
-                "status": string("canon status: Draft/Analys/Review Analys/Todo/Design/Plan review/In Progress/Result review/Testing/Testing review/Review/Needs attention/Wait"),
+                "status": string("transition matrix #2608 — canon status: Draft/Analys/Review Analys/Todo/Design/Plan review/In Progress/Result review/Testing/Testing review/Review/Needs attention/Wait"),
                 "branch": string("branch name"),
                 "pr": string("PR URL"),
                 "priority": string("high|medium|low"),
@@ -623,7 +632,9 @@ pub fn tool_descriptors() -> Value {
              native; a copied task_get header and comments tail are stripped on write; a card \
              copied into the body middle is refused — put quotes in a code fence; edit large \
              bodies sectionally via task_body_section). Write, not read: without body \
-             or body_blob — loud refusal; explicit empty string clears the body. For a large \
+             or body_blob — loud refusal; explicit empty string clears the body. \
+             A radical shrink (new body under 70% of the current one) refuses — \
+             deliberate shrink repeats with confirm: true. For a large \
              body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
              it, so the agent never escapes a large literal (same channel as task_comment's \
              text_blob). Exactly one of body/body_blob: both are refused. An empty or \
@@ -641,7 +652,9 @@ pub fn tool_descriptors() -> Value {
                               clear deliberately; fm/task_get-header-only input or a comments \
                               tail without body is refused (no effective content)"),
                 "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded \
-                                    via blob_put; the server reads it — no manual escaping)")
+                                    via blob_put; the server reads it — no manual escaping)"),
+                "confirm": json!({"type":"boolean","description":"true — deliberately \
+                                  re-run a write refused by the shrink guard"})
             }))
         ),
         tool(
@@ -845,8 +858,12 @@ pub fn tool_descriptors() -> Value {
             "pr_status",
             "Returns a string: compact one-line JSON PR/CI state for the \
              row (number) from the server probe — no per-session gh \
-             watchers (#2439). Fields: number, project, pr_url, state \
-             (pending|open|merged|closed|missing|foreign|deferred), \
+             watchers (#2439). Fields: number, project, pr_url, \
+             head_sha (PR head sha as probed, always present: string, \
+             or null when the probe carries no head — deferred, \
+             missing, foreign, or a body without sha; the final-head \
+             cross-check #2667 compares it against local HEAD, #2673), \
+             state (pending|open|merged|closed|missing|foreign|deferred), \
              vendor (github|gitea|foreign|none), cached, probed_at \
              (epoch secs), wait_exhausted; open adds mergeable, \
              ci_green (verified green only, #2619), ci_verified, \
@@ -861,8 +878,9 @@ pub fn tool_descriptors() -> Value {
              (integer 0..=300, default 0 = snapshot): re-probe within \
              the budget; deferred with reset beyond the budget returns \
              immediately without wait_exhausted. Probes sit behind a \
-             60s server cache and the shared quota defer gate, so \
-             re-asking is cheap and quota-aware",
+             per-state server cache (pending 5s, terminal 60s) and the \
+             shared quota defer gate, so re-asking is cheap and \
+             quota-aware",
             object(json!({
                 "number": integer("task number (row-id)"),
                 "project": string("project; default uwuwu"),
@@ -958,18 +976,19 @@ impl ToolHub {
             .unwrap_or(false);
         let rows = self
             .tasks
-            .list(project, include_closed)
+            .list_with_first_edit(project, include_closed)
             .await
             .map_err(view_err)?;
         let rows: Vec<Value> = rows
             .iter()
-            .map(|t| {
+            .map(|(t, first_edit_ms)| {
                 json!({
                     "number": t.number(),
                     "status": status_cell(t.status()),
                     "priority": priority_cell(t.priority()),
                     "type": t.kind().map(uwuwu_usecase::task_type_name),
                     "title": t.title(),
+                    "body_first_edit_at": first_edit_ms.map(iso_utc_stamp),
                 })
             })
             .collect();
@@ -985,7 +1004,7 @@ impl ToolHub {
     /// умолчанию; `wait_secs` — опциональный бюджет перепроб (канон
     /// его не предписывает до подтверждения клиентского таймаута MCP).
     /// `Deferred` с reset за бюджетом возвращается немедленно без
-    /// пометки исчерпания; `Pending` переспрашивается по TTL кэша.
+    /// пометки исчерпания; `Pending` переспрашивается по pending TTL кэша (#2623).
     async fn pr_status(&self, project: &str, args: &Value) -> Result<Value, String> {
         use uwuwu_usecase::PrState;
         let number = need_number(args)?;
@@ -1008,9 +1027,15 @@ impl ToolHub {
         let mut wait_exhausted = false;
         let (probe, cached, probed_at) = loop {
             let (result, was_cached, at) = prs.probe_meta(&repo, pr_url, branch).await;
-            let probe = result.map_err(|e| e.to_string())?;
+            let probe = result.map_err(|e| {
+                if e.is_pr_transient() {
+                    format!("pr_status: probe unavailable (transient): {e}")
+                } else {
+                    format!("pr_status: probe refused (definitive): {e}")
+                }
+            })?;
             let Some(sleep_for) =
-                deferred_or_pending_wait(probe.state.clone(), wait_secs, prs.ttl())
+                deferred_or_pending_wait(probe.state.clone(), wait_secs, prs.pending_ttl())
             else {
                 break (probe, was_cached, at);
             };
@@ -1734,7 +1759,10 @@ impl ToolHub {
             }
             _ => !direct,
         };
-        let (split_statement, split_result) = uwuwu_domain::split_body(&arg_str(args, "body"));
+        let body_text = resolve_text(&self.blobs, args, "body", "body_blob")
+            .await?
+            .unwrap_or_default();
+        let (split_statement, split_result) = uwuwu_domain::split_body(&body_text);
         let spec = uwuwu_usecase::NewTask {
             title: arg_str(args, "title"),
             statement: if args.get("statement").is_some() {
@@ -1806,7 +1834,7 @@ impl ToolHub {
             .map(str::to_string);
         let status = str_arg(args, "status");
         if owner_answer.is_some() && status.is_none() {
-            return Err("owner_answer requires a status transition (Needs attention → source stage or Draft → pipeline stage)".into());
+            return Err("owner_answer requires a status transition (reason window: Needs attention → source stage, Review → In Progress, or Deleted)".into());
         }
         // глубина на существующей строке (#2163, было fact_track #1989):
         // значение меняется правкой, без пересоздания (строгость разбора —
@@ -2004,9 +2032,22 @@ impl ToolHub {
         // «параметр отсутствует» ≠ «явно пустая строка» (#1572): Option-разбор
         // на границе; отказ с длиной носителя и рецептом строит юзкейс
         let body = resolve_text(&self.blobs, args, "body", "body_blob").await?;
+        // confirm (#2624): осознанное проведение радикального сжатия
+        // мимо гарда; без него гард отвечает отказом с длинами было/стало
+        let confirm = args
+            .get("confirm")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let receipt = self
             .writer
-            .set_body(project, number, body.as_deref())
+            .set_body(
+                project,
+                number,
+                uwuwu_usecase::BodyWrite {
+                    body: body.as_deref(),
+                    confirm,
+                },
+            )
             .await
             .map_err(|e| e.to_string())?;
         // явная очистка названа актом (ревью #1572 Low): секционный путь
@@ -2024,6 +2065,9 @@ impl ToolHub {
         };
         if !receipt.verified {
             msg.push_str(delivery_unverified_marker());
+        }
+        if receipt.confirmed {
+            msg.push_str("; shrink passed with confirm: true");
         }
         ok_text(msg)
     }
@@ -2465,7 +2509,7 @@ fn edit_receipt_text(number: u64, receipt: &uwuwu_usecase::EditReceipt) -> Strin
         }
     };
     if receipt.owner_answer_ignored {
-        text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Draft → pipeline stage)");
+        text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Review → In Progress, not Deleted)");
     }
     text
 }
@@ -2809,7 +2853,7 @@ fn parse_wait_secs(args: &Value) -> Result<u64, String> {
 }
 
 /// Сколько спать до перепробы внутри бюджета `pr_status` (#2439):
-/// Pending — TTL кэша; Deferred с reset — до reset; Deferred с
+/// Pending — pending TTL кэша (#2623); Deferred с reset — до reset; Deferred с
 /// retry-after — эти секунды. Snapshot (wait_secs=0) — никогда.
 fn deferred_or_pending_wait(
     state: uwuwu_usecase::PrState,
@@ -2899,6 +2943,10 @@ fn render_pr_status(
         "number": number,
         "project": project,
         "pr_url": probe.url,
+        // #2673: голова PR как в пробе (string) или null, когда проба её
+        // не несёт; поле присутствует всегда — финальная сверка #2667
+        // идёт через снимок, не через shell gh/gt.
+        "head_sha": probe.head_sha,
         "state": state_name,
         "vendor": vendor,
         "cached": cached,
@@ -3335,6 +3383,32 @@ mod tests {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
         assert_eq!(names.len(), 36, "контракт поверхности: {names:?}");
+        // Кросс-пин синхронизации со стенд-тестом каталога (#2643):
+        // mcp_2270_stand_e2e в e2e-matrix.txt — tier full, на PR
+        // бегают только smoke, поэтому пина счётчика на проводе
+        // PR-CI не видит: добавление secret_confirm (#2621) подняло
+        // каталог до 36 и красный всплыл только на master-push.
+        // Юнит-пин обязан держать значение стенда равным поверхности.
+        // Берём последнее вхождение литерала: assert — последний
+        // носитель, комментарии о пине обычно раньше него (Low #2643).
+        let stand_path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcp_2270_stand_e2e.rs");
+        let stand_src = std::fs::read_to_string(stand_path)
+            .unwrap_or_else(|e| panic!("стенд-тест каталога читается ({stand_path}): {e}"));
+        let pin_tail = stand_src
+            .rsplit("tools.len(), ")
+            .next()
+            .expect("пин счётчика каталога в стенде");
+        let stand_len: usize = pin_tail
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .expect("пин счётчика стенда — число");
+        assert_eq!(
+            stand_len,
+            names.len(),
+            "пин каталога в mcp_2270_stand_e2e.rs отстаёт от поверхности"
+        );
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
@@ -3542,6 +3616,12 @@ mod tests {
         assert_eq!(v["ci_green"], json!(false), "{text}");
         assert_eq!(v["ci_verified"], json!(false), "{text}");
         assert_eq!(v["mergeable"], json!(true));
+        // #2673 (Low-2 ревью плана): живое Open без sha в пробе — null,
+        // поле присутствует всегда (contains_key, не только is_null:
+        // отсутствующий ключ serde_json тоже читает как Null) и не
+        // выдумывается.
+        assert!(v.as_object().unwrap().contains_key("head_sha"), "{text}");
+        assert!(v["head_sha"].is_null(), "{text}");
 
         // Верифицированный зелёный (прочитан combined status) — единственная
         // форма, в которой проводной ci_green=true вообще бывает.
@@ -3553,12 +3633,13 @@ mod tests {
                 base_fresh: true,
             },
             url: Some("https://git.example.invalid/o/r/pulls/7".into()),
-            head_sha: None,
+            head_sha: Some("deadbeefcafe".into()),
         };
         let text = render_pr_status(7, "p", &verified, vendor, meta(false, false));
         let v: Value = serde_json::from_str(&text).expect("компактный JSON");
         assert_eq!(v["ci_green"], json!(true), "{text}");
         assert_eq!(v["ci_verified"], json!(true), "{text}");
+        assert_eq!(v["head_sha"], json!("deadbeefcafe"), "{text}");
 
         // Верифицированный красный — ci_green=false при ci_verified=true:
         // различим с forge-held именно полем ci_verified.
@@ -3576,6 +3657,55 @@ mod tests {
         let v: Value = serde_json::from_str(&text).expect("компактный JSON");
         assert_eq!(v["ci_green"], json!(false), "{text}");
         assert_eq!(v["ci_verified"], json!(true), "{text}");
+
+        // #2673: head_sha — всегда в базовом объекте, значение пробы как
+        // есть в любом состоянии; None — null (Deferred/Missing/Foreign).
+        let sha = Some("0123456789abcdef".to_string());
+        for (state, expect) in [
+            (PrState::Pending, json!("0123456789abcdef")),
+            (PrState::Merged, json!("0123456789abcdef")),
+            (
+                PrState::Closed { head_ref: None },
+                json!("0123456789abcdef"),
+            ),
+            (PrState::Missing, Value::Null),
+            (PrState::Foreign, Value::Null),
+            (
+                PrState::Deferred {
+                    reset_epoch: None,
+                    retry_after_secs: None,
+                },
+                Value::Null,
+            ),
+        ] {
+            let head = if expect.is_null() { None } else { sha.clone() };
+            let probe = PrProbe {
+                state,
+                url: None,
+                head_sha: head,
+            };
+            let text = render_pr_status(7, "p", &probe, "github", meta(false, false));
+            let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+            assert!(v.as_object().unwrap().contains_key("head_sha"), "{text}");
+            assert_eq!(v["head_sha"], expect, "{text}");
+        }
+
+        // #2673/NFT-1: дескриптор в том же коммите обещает поле.
+        let list = tool_descriptors();
+        let desc = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "pr_status")
+            .expect("pr_status в каталоге")["description"]
+            .as_str()
+            .expect("description pr_status");
+        assert!(desc.contains("head_sha (PR head sha as probed"), "{desc}");
+        assert!(desc.contains("always present"), "{desc}");
+        assert!(
+            desc.contains("or null when the probe carries no head"),
+            "{desc}"
+        );
     }
 
     #[test]

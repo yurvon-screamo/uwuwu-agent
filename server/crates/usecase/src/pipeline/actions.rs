@@ -62,6 +62,12 @@ pub enum AutomergeOutcome {
         url: Option<String>,
         head_ref: Option<String>,
     },
+    /// Мерж уже идёт в форже (#2631): merge-API ответил классом
+    /// already-in-progress, перепроба ещё видит PR открытым (или
+    /// отказала инфраструктурно) — строка остаётся в Review без
+    /// bounce, эпизодную публикацию делает вызывающий (delivery.rs),
+    /// следующим тиком мерж предлагается снова.
+    MergeInProgress { url: String },
 }
 
 /// Собственный ли закрытый PR строки (#2613, вариант В): голова PR равна
@@ -1343,6 +1349,43 @@ impl TickUseCase {
                                 Ok(AutomergeOutcome::ClosedTerminal {
                                     url: p.url.clone().or_else(|| Some(url.to_string())),
                                     head_ref,
+                                })
+                            }
+                            // #2631 (инстанс #2359): ошибка мержа — класс
+                            // already-in-progress, а перепроба ещё видит PR
+                            // открытым любой формы: мерж реально идёт,
+                            // GitHub просто ещё не показал его смерженным.
+                            // Ожидание без bounce: эпизодный след ставит
+                            // delivery.rs, следующим тиком мерж
+                            // предлагается снова; форма Open на этом тике
+                            // не раскладывается (конфликт/красный CI/stale
+                            // разложит обычная проба следующего тика).
+                            Ok(p)
+                                if e.is_pr_merge_in_progress()
+                                    && matches!(p.state, PrState::Open { .. }) =>
+                            {
+                                tracing::info!(
+                                    event = "automerge.merge_in_progress",
+                                    number = task.number(),
+                                    "Automerge: мерж уже идёт в форже, перепроба ещё видит PR открытым — ожидание без bounce (#2631)"
+                                );
+                                Ok(AutomergeOutcome::MergeInProgress {
+                                    url: p.url.clone().unwrap_or_else(|| url.to_string()),
+                                })
+                            }
+                            // #2631, граница 3 плана (прецедент #2466):
+                            // перепроба отказала инфраструктурно — состояние
+                            // PR неизвестно, ложный bounce не положен.
+                            Err(reprobe_err)
+                                if e.is_pr_merge_in_progress() && reprobe_err.is_pr_transient() =>
+                            {
+                                tracing::info!(
+                                    event = "automerge.merge_in_progress",
+                                    number = task.number(),
+                                    "Automerge: мерж уже идёт в форже, перепроба инфраструктурно отказала — ожидание без bounce (#2631)"
+                                );
+                                Ok(AutomergeOutcome::MergeInProgress {
+                                    url: url.to_string(),
                                 })
                             }
                             _ => {

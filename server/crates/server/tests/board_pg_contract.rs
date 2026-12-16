@@ -157,17 +157,18 @@ async fn board_crud_sessions_comments_body_goals() {
         .expect("events");
     assert!(row.get::<_, i64>(0) >= 5);
 
-    // Ремонтный набор (ревью раунд 2): override синхронизирует closed_at,
-    // двойное удаление и restore живой строки — громкие гарды, журнал с актором.
-    let st = board
-        .override_status(n, Status::InProgress, "owner")
+    // Ремонтный набор (ревью раунд 2): портовая запись синхронизирует
+    // closed_at, двойное удаление и restore живой строки — громкие
+    // гарды, журнал с актором. (#2608: override_status удалён,
+    // подготовка состояния — портовая запись фикстуры.)
+    board
+        .set_status("Задачи uwuwu", n, Status::InProgress)
         .await
-        .expect("override reopen");
-    assert_eq!(st, board::inner::Repair::Done);
+        .expect("set_status reopen");
     assert_eq!(
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::InProgress),
-        "closed_at сброшен override: row_status больше не врёт Done"
+        "closed_at сброшен записью: row_status больше не врёт Done"
     );
     let del1 = board.soft_delete(n, "owner").await.expect("soft delete");
     assert_eq!(del1, board::inner::Repair::Done);
@@ -407,10 +408,10 @@ async fn board_mutations_wake_tick_but_goals_and_tick_actor_do_not() {
     assert_eq!(wake.wait(zero).await, TickWait::Woken, "close_issue_ext");
 
     board
-        .override_status(n, Status::InProgress, "owner")
+        .set_status("Задачи uwuwu", n, Status::InProgress)
         .await
-        .expect("override");
-    assert_eq!(wake.wait(zero).await, TickWait::Woken, "override_status");
+        .expect("set_status");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "set_status");
 
     board.soft_delete(n, "owner").await.expect("soft_delete");
     assert_eq!(wake.wait(zero).await, TickWait::Woken, "soft_delete");
@@ -680,6 +681,28 @@ async fn closed_at_tracks_done_transitions() {
     assert_eq!(
         board.row_status("Задачи uwuwu", n).await.expect("status"),
         Some(Status::Done)
+    );
+    // #2608 ревью Low: невалидный prev_status (пустая строка легаси)
+    // восстанавливается в Todo — исполнитель пишет вычисленный
+    // статус, а не сырой COALESCE(prev_status).
+    {
+        let client = pool.get().await.expect("client");
+        client
+            .execute(
+                "UPDATE tasks SET status = 'Deleted', prev_status = '', closed_at = NULL WHERE number = $1",
+                &[&(n as i64)],
+            )
+            .await
+            .expect("arrange deleted empty prev");
+    }
+    board
+        .restore_row_repair(n, "owner")
+        .await
+        .expect("restore при пустом prev");
+    assert_eq!(
+        board.row_status("Задачи uwuwu", n).await.expect("status"),
+        Some(Status::Todo),
+        "пустой prev восстанавливается в Todo, а не в пустой статус"
     );
     cleanup(pool, dbname, admin).await;
 }
@@ -1192,5 +1215,57 @@ async fn filled_upgrade_to_v14_backfills_done_without_date() {
         "бэкфилл берёт дату из updated_at"
     );
     assert_eq!(row.get::<_, String>("statement"), "Тело done-строки");
+    cleanup(pool, dbname, admin).await;
+}
+
+/// #2637: body_first_edits на живом носителе — минимум по id выдачи
+/// истории (не по created_at и не по максимуму), номер без ревизий
+/// отсутствует в карте. Ревизии с расходящимися id/created_at вставляются
+/// напрямую: первая по id несёт более поздний created_at.
+#[tokio::test]
+async fn body_first_edits_picks_earliest_by_id() {
+    let Some((board, pool, dbname, admin)) = pg_board("first-edit").await else {
+        return;
+    };
+    let client = pool.get().await.expect("client");
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Первая правка тела 2637",
+            "тело",
+            None,
+        )
+        .await
+        .expect("create");
+    client
+        .execute(
+            "DELETE FROM task_body_revisions WHERE number = $1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("clear revisions");
+    // id меньше у строки с created_at 2026-01-02; минимум по id — она,
+    // хотя по времени раньше строка 2026-01-01 со старшим id.
+    for at in ["2026-01-02 00:00:00+00", "2026-01-01 00:00:00+00"] {
+        client
+            .execute(
+                &format!(
+                    "INSERT INTO task_body_revisions (number, editor, content, created_at) \
+                     VALUES ($1, '', 'тело', '{at}')"
+                ),
+                &[&(n as i64)],
+            )
+            .await
+            .expect("seed revision");
+    }
+    drop(client);
+    let map = board
+        .body_first_edits("Задачи uwuwu", &[n, 4242424242])
+        .await
+        .expect("first edits");
+    // 2026-01-02T00:00:00Z в мс; номер без ревизий в карту не попал.
+    assert_eq!(map.len(), 1, "карта только по номерам с ревизиями: {map:?}");
+    assert_eq!(map.get(&n), Some(&1_767_312_000_000u64), "минимум по id");
     cleanup(pool, dbname, admin).await;
 }

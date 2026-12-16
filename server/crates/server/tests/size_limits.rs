@@ -855,7 +855,7 @@ mod unit {
     const DRIVER_BASE: &str = "[files]\n\"a.rs\" = 300\n\"b.rs\" = 400\n\n[[functions]]\nfile = \"a.rs\"\nname = \"f\"\nordinal = 1\nlines = 150\n";
 
     #[test]
-    fn driver_disjoint_identity_and_delete() {
+    fn driver_disjoint_identity_delete_and_delta_sum() {
         if skip_if_no_bash() {
             return;
         }
@@ -877,6 +877,37 @@ mod unit {
         let (ok, merged) = run_driver_expect(&live, &live, &live);
         assert!(ok, "identity-мерж живого снимка чист");
         assert_eq!(merged, live, "рендер драйвера равен формату пина");
+
+        // uwuwu#2655: ключ есть во всех трёх сторонах, обе стороны изменили
+        // его по-разному — сумма дельт base + (ours-base) + (theirs-base).
+        let ours = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 301");
+        let theirs = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 302");
+        let (ok, merged) = run_driver_expect(DRIVER_BASE, &ours, &theirs);
+        assert!(ok, "same-key сумма дельт чиста: {merged}");
+        assert!(merged.contains("\"a.rs\" = 303"), "{merged}");
+
+        // Та же строка по функции (lines 150 -> 151 и 160 -> 161).
+        let ours_fn = DRIVER_BASE.replace("lines = 150", "lines = 151");
+        let theirs_fn = DRIVER_BASE.replace("lines = 150", "lines = 160");
+        let (ok, merged) = run_driver_expect(DRIVER_BASE, &ours_fn, &theirs_fn);
+        assert!(ok, "same-key функция сумма дельт чиста: {merged}");
+        assert!(merged.contains("lines = 161"), "{merged}");
+
+        // Отрицательная дельта одной стороны при положительной сумме:
+        // a.rs 300 -> 290 (-10) и -> 320 (+20) = 310.
+        let shrunk = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 290");
+        let grown = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 320");
+        let (ok, merged) = run_driver_expect(DRIVER_BASE, &shrunk, &grown);
+        assert!(ok, "сжатие+рост положительная сумма чиста: {merged}");
+        assert!(merged.contains("\"a.rs\" = 310"), "{merged}");
+
+        // Обе стороны установили одно значение, отличное от базы (o = t):
+        // прежняя ветка драйвера — значение o, сумма дельт не применяется.
+        let both = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 350");
+        let (ok, merged) = run_driver_expect(DRIVER_BASE, &both, &both);
+        assert!(ok, "o = t чистый мерж: {merged}");
+        assert!(merged.contains("\"a.rs\" = 350"), "{merged}");
+        assert!(!merged.contains("\"a.rs\" = 400"), "{merged}");
     }
 
     #[test]
@@ -884,12 +915,31 @@ mod unit {
         if skip_if_no_bash() {
             return;
         }
-        // Один ключ обеими сторонами по-разному — конфликт, %A не тронут.
+        // uwuwu#2655: сумма дельт ноль (300 -> 200 и -> 100) — конфликт,
+        // %A не тронут (отрицательное/нулевое значение не рендерится).
+        let ours = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 200");
+        let theirs = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 100");
+        let (ok, merged) = run_driver_expect(DRIVER_BASE, &ours, &theirs);
+        assert!(!ok, "нулевая сумма дельт обязана отказать");
+        assert_eq!(merged, ours, "%A при конфликте не переписан");
+
+        // Отрицательная сумма (300 -> 150 и -> 100 = -50) — тот же отказ.
+        let ours_neg = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 150");
+        let (ok, merged_neg) = run_driver_expect(DRIVER_BASE, &ours_neg, &theirs);
+        assert!(!ok, "отрицательная сумма дельт обязана отказать");
+        assert_eq!(merged_neg, ours_neg, "%A при конфликте не переписан");
+
+        // Наш текущий ours 301 для оставшихся строк матрицы ниже.
         let ours = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 301");
         let theirs = DRIVER_BASE.replace("\"a.rs\" = 300", "\"a.rs\" = 302");
-        let (ok, merged) = run_driver_expect(DRIVER_BASE, &ours, &theirs);
-        assert!(!ok, "same-key конфликт обязан отказать");
-        assert_eq!(merged, ours, "%A при конфликте не переписан");
+
+        // Пустой предок: обе стороны добавили один ключ с разными
+        // значениями — суммы дельт нет (нет базы), конфликт.
+        let (ok, _) = run_driver_expect("", DRIVER_BASE, &theirs);
+        assert!(
+            !ok,
+            "add/add одного ключа с разными значениями обязан отказать"
+        );
 
         // Удаление против изменения того же ключа — конфликт.
         let deleted = DRIVER_BASE.replace("\"a.rs\" = 300\n", "");

@@ -86,6 +86,10 @@ only, so an unfixable hole in the sources is a verdict, not a speculation.
 - **Merge related rows**: several bugs/improvements/refactorings around one feature —
   one task; a single implementation pass is more effective. A new request may also be
   merged into an existing row sitting in Todo or Wait. Never touch a row already taken
-  into work or one closed in this process.
+  into work or one closed in this process. A Draft row is never promoted by triage:
+  merging a draft into a pipeline row or creating a pipeline row is the triage move
+  (ADR-011), not an edge — Draft → Analys is the owner's card button only. The server
+  deliberately does not require the owner's word on that edge (#2608); the ban on agents
+  raising Draft is a methodology convention, and this text says so honestly.
 - A title — specificity («fix a bug» does not pass); empty request bodies —
   that is your job, not a reason to reject.

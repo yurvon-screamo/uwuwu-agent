@@ -76,6 +76,8 @@ mod prompt;
 mod routes;
 #[path = "mock_opencode/routes_drive.rs"]
 mod routes_drive;
+#[path = "mock_opencode/routes_mcp.rs"]
+mod routes_mcp;
 #[path = "mock_opencode/routes_session.rs"]
 mod routes_session;
 #[path = "mock_opencode/sessions.rs"]

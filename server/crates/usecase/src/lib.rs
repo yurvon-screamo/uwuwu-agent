@@ -10,6 +10,7 @@ mod attachments_gc;
 mod attachments_link;
 mod attachments_write;
 pub mod blobs;
+pub mod branch_probe;
 pub mod compact;
 pub mod cron_journal;
 mod crons;
@@ -79,7 +80,10 @@ pub use docs_insert::{
 pub use docs_write::{DocsWriteError, DocsWriteUseCase, ExpectedSha, WriteOutcome, WriteRequest};
 pub use error::{humanize_retry_secs, UsecaseError, UsecaseResult, ViewError};
 pub use goals::{gist_of, Goal, GoalsRepo, GoalsView};
-pub use model_aliases::{ModelAlias, ModelAliases};
+pub use model_aliases::{
+    ModelAlias, ModelAliases, TEST_FIXTURE_COMMON_MODEL, TEST_FIXTURE_FLASH_MODEL,
+    TEST_FIXTURE_SMART_MODEL,
+};
 pub use naming::{
     agent_name, channel_enum_list, channel_name, channel_of_actor_kind, complexity_name,
     depth_from_carrier, depth_name, parse_agent, parse_channel, parse_channel_strict,
@@ -97,16 +101,16 @@ pub use pipeline::{
 };
 pub use ports::{
     comment_oauth_author, scoped_comment_oauth_author, AgentSessionGateway, AppendOutcome,
-    AssistantReply, BodyEdit, BodyEdits, Clock, CommentAuthor, CommentChannel, CommentRef,
-    CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute, DeviceRouteSource,
-    DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest, IssueDigest,
-    IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead, MasterCiMark,
-    MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup, PostCheck,
-    PostedComment, PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef,
-    SessionInfo, SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream,
-    TaskDreamerStore, TickStateStore, WikiRepo,
+    AssistantReply, BodyEdit, BodyEdits, BranchDelivery, BranchDeliveryProbe, Clock, CommentAuthor,
+    CommentChannel, CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
+    DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
+    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead,
+    MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup,
+    McpSurfaceStore, PostCheck, PostedComment, PrGateway, PrProbe, PrState, QuestionMutator,
+    QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionOwner, SessionSpec, StatusDelivery,
+    TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
 };
-pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL};
+pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL, PR_PENDING_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};
 pub use secrets::{redact_values, SecretStore, SecretsUseCase};
@@ -121,7 +125,7 @@ pub use tasks::views::{
     COMMENTS_WINDOW_CAP,
 };
 pub use tasks::write::{
-    BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction, SectionEditReport,
-    SectionWrite, TaskPatch, TaskWriteUseCase, TaskWriter,
+    BodyWrite, BodyWriteReceipt, CreateReceipt, EditReceipt, NewTask, SectionAction,
+    SectionEditReport, SectionWrite, TaskPatch, TaskWriteUseCase, TaskWriter,
 };
 pub use tasks::{atx_heading_level, body_hash};

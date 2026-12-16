@@ -412,13 +412,16 @@ async fn non_analys_transition_is_not_gated() {
         .expect("вне Analys гейта нет");
 }
 
-/// Снос (Analys → Deleted) мимо гейта: дедуп не обязан заполнять поля дублю.
+/// Снос (Analys → Deleted) мимо гейта полей, но с причиной (#2608):
+/// дедуп не обязан заполнять поля дублю; пустая причина — канон-отказ.
 #[tokio::test]
 async fn analys_delete_is_not_gated() {
     let (u, _, _) = case(Status::Analys, &[]);
-    u.edit("uwuwu", 1, status_patch(Status::Deleted))
+    let mut patch = status_patch(Status::Deleted);
+    patch.owner_answer = Some("дубль #2604".into());
+    u.edit("uwuwu", 1, patch)
         .await
-        .expect("Deleted — без проверки полей");
+        .expect("Deleted с причиной — без проверки полей");
 }
 
 /// Идемпотентная переустановка Analys → Analys (from == to) под гейтом:

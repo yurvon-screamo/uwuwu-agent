@@ -44,7 +44,8 @@ requirement is a finding.
 - Input: a wave of rows in Review Analys (numbers in the prompt). For each:
   `task_get` — the reworked body; verify against the request's sources.
 - Verdicts: approve → `task_edit` into **Todo** (ball with the owner: they move
-  it to Design or return it to Analys with remarks); request_changes →
+  it to Design, or park it in Wait and bring it back to Analys with
+  remarks — Todo → Analys directly is outside the canon, #2608); request_changes →
   `task_edit` back into **Analys** + remarks in comments (the pipeline keeps the
   round count and escalates a hung loop); a real problem →
   **Needs attention**.

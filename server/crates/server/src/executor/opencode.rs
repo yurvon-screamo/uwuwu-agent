@@ -25,8 +25,8 @@ pub struct OpencodeClient {
     /// внутри одного тика: не шлём второй GET и не создаём лишнее окно 404
     /// между liveness и сменой. Смена модели запись инвалидирует.
     session_docs: std::sync::Mutex<std::collections::HashMap<String, (Instant, Value)>>,
+    surface_store: Option<std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>>,
 }
-
 /// Возраст документа liveness-пробы, в течение которого он годится для
 /// сверки модели в том же тике (poll_sec конфига — минуты).
 const SESSION_DOC_TTL: Duration = Duration::from_secs(2);
@@ -34,11 +34,11 @@ mod export;
 mod gateway;
 mod liveness;
 mod mcp;
+mod mcp_surface;
 mod parse;
 mod prompt;
 mod sessions;
 mod switch;
-
 #[cfg(test)]
 pub(crate) use liveness::liveness_of_status;
 pub(crate) use liveness::{html_gate_response, transport_error_kind, transport_error_source};
@@ -52,7 +52,6 @@ pub(crate) use parse::{
 pub(crate) use sessions::create_session_body;
 #[cfg(test)]
 pub(crate) use switch::switch_model_body;
-
 impl OpencodeClient {
     /// gate_cookie — значение Cookie-хедера целиком (oc_gate=...):
     /// потребляется в дефолтные хедеры клиента, полем не хранится.
@@ -74,6 +73,7 @@ impl OpencodeClient {
                 .expect("reqwest client"),
             model_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
             session_docs: std::sync::Mutex::new(std::collections::HashMap::new()),
+            surface_store: None,
         }
     }
 

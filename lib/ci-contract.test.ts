@@ -73,8 +73,26 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
     // Пины читают AGENTS.md, TASK-TEMPLATE.md, opencode.json, agents/*.md
     // и skills/rules-qlty/SKILL.md — на docs-PR без этой ветки rust-джоба
     // скипается и пины в CI не бегают (хвост #1359 из ревью #1948).
-    expect(changes).toContain("AGENTS.md|agents/*|TASK-TEMPLATE.md|opencode.json) rust=true")
+    // AGENTS.md/agents/*/TASK-TEMPLATE.md читают также lib/*-contract тесты
+    // (plugins-джоба) — без plugins-области PR #828 смержился с красным
+    // master-push (#2641).
+    expect(changes).toContain("AGENTS.md|agents/*|TASK-TEMPLATE.md) rust=true; plugins=true")
+    expect(changes).toContain("opencode.json) rust=true")
     expect(changes).toContain("skills/rules-qlty/SKILL.md) rust=true; scripts=true")
+  })
+
+  test("остаток класса lib-носителей включает plugins-область (#2651)", () => {
+    // relay-deploy-contract читает корневой Dockerfile, .gitattributes,
+    // server/ops/relay/* и обходит всё дерево *.sh; engineer-egui-skill —
+    // skills/engineer-egui/**; dockerfile-cache-mounts — server/Dockerfile.
+    // server/ui/* остаётся только ui (негативный пин — логика-тест, C1 ревью №1).
+    expect(changes).toContain("server/Dockerfile) ui=true; plugins=true")
+    expect(changes).toContain("server/ui/*) ui=true")
+    expect(changes).not.toContain("server/ui/*|server/Dockerfile) ui=true")
+    expect(changes).toContain("Dockerfile|.gitattributes) plugins=true")
+    expect(changes).toContain("server/ops/relay/*) plugins=true")
+    expect(changes).toContain("skills/engineer-egui/*) scripts=true; plugins=true")
+    expect(changes).toContain("*.sh) plugins=true")
   })
 
   test("агрегатор «CI» держит прежний needs — required-контекст ADR-063", () => {

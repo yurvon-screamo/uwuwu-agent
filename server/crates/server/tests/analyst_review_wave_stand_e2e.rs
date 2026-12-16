@@ -32,7 +32,20 @@ const PROJECT: &str = "stand";
 /// Доска стенда: дефолт конфига — «Задачи {project}» (config.rs); сид-тег
 /// обязан совпадать с именем доски, иначе строка невидима (#2434).
 const BOARD: &str = "Задачи stand";
-const MODEL: &str = "test/common-model#high"; // analyst-reviewer → common, memory-фикстура (#2475)
+
+/// Ожидаемая модель аналитик-ревьюера в сырой форме `provider/id[#variant]`
+/// (#2629): выводится из `models_fixture()` — того же источника, что
+/// fallback-карта бинаря; литерала в стенде нет, флип фикстуры флипает
+/// ожидание. `Display`/`raw` у `SpawnModel` нет — форматтер локальный,
+/// прод-API домена ради теста не расширяем.
+fn expected_model_raw() -> String {
+    let model = uwuwu_usecase::spawn_models::models_fixture()
+        .for_agent(uwuwu_domain::Agent::AnalystReviewer);
+    match &model.variant {
+        Some(variant) => format!("{}/{}#{variant}", model.model.provider(), model.model.id()),
+        None => format!("{}/{}", model.model.provider(), model.model.id()),
+    }
+}
 
 /// Env мока волны (режим agent): общий харнес ставит plain/500 и
 /// MOCK_MCP_TOKEN выданным токеном сам — тест токен не трогает (#2273).
@@ -200,9 +213,10 @@ async fn review_wave_rides_master_session_then_respawns_after_loss() {
         Some(master.as_str()),
         "привязка указывает на спавн-сессию"
     );
+    let expected_model = expected_model_raw();
     assert_eq!(
         bound["model"].as_str(),
-        Some(MODEL),
+        Some(expected_model.as_str()),
         "модель рождения — карта сервера (срез 4)"
     );
     assert!(

@@ -11,6 +11,10 @@ impl AgentSessionGateway for OpencodeClient {
         self.mcp_preflight_op(directory).await
     }
 
+    async fn mcp_surface_refresh(&self, directory: &str) -> UsecaseResult<bool> {
+        self.mcp_surface_refresh_op(directory).await
+    }
+
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()> {
         self.prompt_op(session, text).await
     }
