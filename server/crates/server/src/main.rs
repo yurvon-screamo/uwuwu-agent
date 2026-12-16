@@ -240,29 +240,11 @@ async fn mcp_surface_boot_pass(sessions: &uwuwu_usecase::SessionRouter) {
         let Some(gateway) = sessions.gateway_by_executor(name) else {
             continue;
         };
-        let mut seen: Vec<&str> = Vec::new();
-        for info in infos {
-            let dir = info.directory.as_str();
-            if dir.is_empty() || seen.contains(&dir) {
-                continue;
-            }
-            seen.push(dir);
-            if started.elapsed() >= DEADLINE {
-                deferred.push(format!("{name}:{dir}"));
-                continue;
-            }
-            match gateway.mcp_surface_refresh(dir).await {
-                Ok(true) => applied += 1,
-                Ok(false) => fresh += 1,
-                Err(e) => tracing::warn!(
-                    event = "mcp_surface.boot_pass_location_failed",
-                    executor = %name,
-                    directory = dir,
-                    error = %e,
-                    "переход локации не выполнен — доберёт префлайт при спавне"
-                ),
-            }
-        }
+        let (done, already, mut postponed) =
+            mcp_surface_boot_pass_executor(&gateway, name, infos, started, DEADLINE).await;
+        applied += done;
+        fresh += already;
+        deferred.append(&mut postponed);
     }
     tracing::info!(
         event = "mcp_surface.boot_pass_done",
@@ -279,6 +261,45 @@ async fn mcp_surface_boot_pass(sessions: &uwuwu_usecase::SessionRouter) {
             "локации за дедлайном boot-pass — доберёт префлайт при первом спавне"
         );
     }
+}
+
+/// Один исполнитель boot-pass (#2658): distinct-директории его
+/// журнала в порядке журнала; за дедлайном — в отложенные.
+/// Возвращает (переходов выполнено, уже свежих, отложенных).
+async fn mcp_surface_boot_pass_executor(
+    gateway: &uwuwu_usecase::Gateway,
+    name: &str,
+    infos: &[uwuwu_usecase::SessionInfo],
+    started: std::time::Instant,
+    deadline: Duration,
+) -> (usize, usize, Vec<String>) {
+    let mut applied = 0usize;
+    let mut fresh = 0usize;
+    let mut deferred: Vec<String> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for info in infos {
+        let dir = info.directory.as_str();
+        if dir.is_empty() || seen.contains(&dir) {
+            continue;
+        }
+        seen.push(dir);
+        if started.elapsed() >= deadline {
+            deferred.push(format!("{name}:{dir}"));
+            continue;
+        }
+        match gateway.mcp_surface_refresh(dir).await {
+            Ok(true) => applied += 1,
+            Ok(false) => fresh += 1,
+            Err(e) => tracing::warn!(
+                event = "mcp_surface.boot_pass_location_failed",
+                executor = %name,
+                directory = dir,
+                error = %e,
+                "переход локации не выполнен — доберёт префлайт при спавне"
+            ),
+        }
+    }
+    (applied, fresh, deferred)
 }
 
 /// Композиция роутера «проект → устройство» (#1203, #2475):
