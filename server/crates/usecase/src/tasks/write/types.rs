@@ -111,7 +111,7 @@ pub struct SectionEditReport {
     pub section_now: usize,
     /// запись прошла через confirm гарда сжатия (осознанное сокращение).
     pub confirmed: bool,
-    /// FNV-1a 64 тела после записи (как записано в GitHub).
+    /// FNV-1a 64 тела после записи (как записано на носителе).
     pub body_hash: String,
     /// тело перечитано с носителя после записи (честная квитанция #1331).
     pub verified: bool,

@@ -128,7 +128,7 @@ impl PostgresBoard {
                     .find(|(p, _)| p == &project)
                     .map(|(_, b)| b.clone());
                 match board {
-                    Some(board) => probe.probe(&board, &branch).await,
+                    Some(board) => probe.probe(&board, &branch, number).await,
                     None => BranchDelivery::Unknown {
                         reason: format!("no board mapped for project «{project}»"),
                     },
