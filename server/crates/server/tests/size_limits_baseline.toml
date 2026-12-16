@@ -14,7 +14,7 @@
 "server/crates/server/src/api/mcp.rs" = 1011
 "server/crates/server/src/api/oauth/admin.rs" = 424
 "server/crates/server/src/api/oauth/admin_tests.rs" = 460
-"server/crates/server/src/api/oauth/support.rs" = 534
+"server/crates/server/src/api/oauth/support.rs" = 584
 "server/crates/server/src/api/oauth/tests_flow.rs" = 714
 "server/crates/server/src/api/public_docs_tests.rs" = 270
 "server/crates/server/src/api/questions_tests.rs" = 511

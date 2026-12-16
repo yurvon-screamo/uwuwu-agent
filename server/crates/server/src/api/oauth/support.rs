@@ -531,4 +531,54 @@ mod tests {
         assert_eq!(distinct.len(), paths.len(), "test_dir paths collide");
         assert!(paths.iter().all(|p| p.exists()), "held dirs must exist");
     }
+
+    /// Пин #2657 (тестер): путь после Drop не переиспользуется процессом —
+    /// живой хэндлер redb прежнего стенда не встретит свой путь снова.
+    /// Объект — каталог dropped, порог — равенство пути последующих вызовов.
+    #[test]
+    fn test_dir_path_not_reused_after_drop() {
+        let dropped_path = {
+            let dir = test_dir("pin_drop");
+            let path = dir.path().to_path_buf();
+            assert!(path.exists(), "created dir must exist");
+            path
+        };
+        assert!(
+            !dropped_path.exists(),
+            "drop must remove the dir: {}",
+            dropped_path.display()
+        );
+        let dirs: Vec<_> = (0..100).map(|_| test_dir("pin_drop")).collect();
+        assert!(
+            dirs.iter().all(|d| d.path() != dropped_path.as_path()),
+            "test_dir reused dropped path {}",
+            dropped_path.display()
+        );
+        assert!(dirs.iter().all(|d| d.path().exists()));
+    }
+
+    /// Пин #2657 (тестер): параллельные живые стенды открывают разные
+    /// oauth-tokens.redb через build_oauth/TokenPersist::open. Объект —
+    /// redb-файлы этих стендов, порог — попарное неравенство путей.
+    #[tokio::test]
+    async fn parallel_stands_hold_distinct_redb_files() {
+        let mut stands = Vec::new();
+        for _ in 0..8 {
+            stands.push(super::stand().await);
+        }
+        let redb_paths: Vec<_> = stands
+            .iter()
+            .map(|(_, _, _, dir)| dir.path().join("oauth-tokens.redb"))
+            .collect();
+        let distinct: HashSet<_> = redb_paths.iter().collect();
+        assert_eq!(
+            distinct.len(),
+            redb_paths.len(),
+            "live stands share a redb path: {redb_paths:?}"
+        );
+        assert!(
+            redb_paths.iter().all(|p| p.exists()),
+            "each live stand must hold an open redb file: {redb_paths:?}"
+        );
+    }
 }
