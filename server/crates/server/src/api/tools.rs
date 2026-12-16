@@ -623,7 +623,9 @@ pub fn tool_descriptors() -> Value {
              native; a copied task_get header and comments tail are stripped on write; a card \
              copied into the body middle is refused — put quotes in a code fence; edit large \
              bodies sectionally via task_body_section). Write, not read: without body \
-             or body_blob — loud refusal; explicit empty string clears the body. For a large \
+             or body_blob — loud refusal; explicit empty string clears the body. \
+             A radical shrink (new body under 70% of the current one) refuses — \
+             deliberate shrink repeats with confirm: true. For a large \
              body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
              it, so the agent never escapes a large literal (same channel as task_comment's \
              text_blob). Exactly one of body/body_blob: both are refused. An empty or \
@@ -641,7 +643,9 @@ pub fn tool_descriptors() -> Value {
                               clear deliberately; fm/task_get-header-only input or a comments \
                               tail without body is refused (no effective content)"),
                 "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded \
-                                    via blob_put; the server reads it — no manual escaping)")
+                                    via blob_put; the server reads it — no manual escaping)"),
+                "confirm": json!({"type":"boolean","description":"true — deliberately \
+                                  re-run a write refused by the shrink guard"})
             }))
         ),
         tool(
@@ -2004,9 +2008,22 @@ impl ToolHub {
         // «параметр отсутствует» ≠ «явно пустая строка» (#1572): Option-разбор
         // на границе; отказ с длиной носителя и рецептом строит юзкейс
         let body = resolve_text(&self.blobs, args, "body", "body_blob").await?;
+        // confirm (#2624): осознанное проведение радикального сжатия
+        // мимо гарда; без него гард отвечает отказом с длинами было/стало
+        let confirm = args
+            .get("confirm")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let receipt = self
             .writer
-            .set_body(project, number, body.as_deref())
+            .set_body(
+                project,
+                number,
+                uwuwu_usecase::BodyWrite {
+                    body: body.as_deref(),
+                    confirm,
+                },
+            )
             .await
             .map_err(|e| e.to_string())?;
         // явная очистка названа актом (ревью #1572 Low): секционный путь
@@ -2024,6 +2041,9 @@ impl ToolHub {
         };
         if !receipt.verified {
             msg.push_str(delivery_unverified_marker());
+        }
+        if receipt.confirmed {
+            msg.push_str("; shrink passed with confirm: true");
         }
         ok_text(msg)
     }
