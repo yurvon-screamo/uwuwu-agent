@@ -126,11 +126,12 @@ async fn boot_pass_dedups_directories_skips_empty_and_counts() {
 async fn boot_pass_defers_all_locations_past_deadline_without_calls() {
     let fake = FakeGateway::new(&[("/a", Behavior::Transitioned)]);
     let gw: uwuwu_usecase::Gateway = fake.clone();
-    let started = Instant::now();
-    std::thread::sleep(Duration::from_millis(3));
+    // Старт детерминированно в прошлом: elapsed (70 с) > дедлайна (60 с)
+    // без сна и без гонки с реальным временем.
+    let started = Instant::now() - Duration::from_secs(70);
     let infos = vec![info("/a"), info("/b")];
     let (applied, fresh, deferred) =
-        mcp_surface_boot_pass_executor(&gw, "fake-exec", &infos, started, Duration::from_millis(1))
+        mcp_surface_boot_pass_executor(&gw, "fake-exec", &infos, started, Duration::from_secs(60))
             .await;
     assert_eq!(
         fake.calls(),
@@ -175,12 +176,14 @@ async fn boot_pass_location_error_continues_with_next_location() {
 async fn boot_pass_hanging_location_is_deferred_within_remaining_budget() {
     let fake = FakeGateway::new(&[("/hang", Behavior::Hang)]);
     let gw: uwuwu_usecase::Gateway = fake.clone();
-    let started = Instant::now();
+    // Wall-clock assert не нужен: без timeout остатка refresh завершился бы
+    // Ok(true) после 400 мс сна фейка — applied=1 и пустой deferred. Исход
+    // deferred сам доказывает срабатывание по бюджету, без тайминг-пина.
     let (applied, fresh, deferred) = mcp_surface_boot_pass_executor(
         &gw,
         "fake-exec",
         &[info("/hang")],
-        started,
+        Instant::now(),
         Duration::from_millis(80),
     )
     .await;
@@ -190,9 +193,4 @@ async fn boot_pass_hanging_location_is_deferred_within_remaining_budget() {
         "висящий serve уходит в отложенные по остатку дедлайна"
     );
     assert_eq!((applied, fresh), (0, 0));
-    assert!(
-        started.elapsed() < Duration::from_millis(350),
-        "бюджет boot-pass не превышен висящим refresh: {:?}",
-        started.elapsed()
-    );
 }

@@ -114,8 +114,9 @@ async fn ensure_connect_ok_but_poll_terminal_writes_no_watermark() {
 
 #[tokio::test]
 async fn ensure_other_directory_watermark_does_not_satisfy_location() {
-    // Watermark ключуется per (base, directory): свежая запись другой
-    // локации не освобождает эту от перехода.
+    // Watermark ключуется per (base, directory): запись другой локации
+    // (sentinel — отличим от текущего хэша) не освобождает эту от перехода
+    // и не перезаписывается переходом этой.
     let (base, _hits) = stub(vec![
         ("HTTP/1.1 204 No Content", String::new()),
         ("HTTP/1.1 200 OK", CONNECTED.into()),
@@ -123,19 +124,19 @@ async fn ensure_other_directory_watermark_does_not_satisfy_location() {
     let store = Arc::new(FakeStore {
         map: Mutex::new(HashMap::new()),
     });
-    store.mcp_surface_set(&base, "/tmp/other", &surface_hash());
+    store.mcp_surface_set(&base, "/tmp/other", "35:old");
     let client = client(base.clone(), store.clone());
     assert!(
         client
             .mcp_surface_ensure("/tmp/wd")
             .await
             .expect("переход для своей локации"),
-        "чужая локация свежая — своя всё равно stale"
+        "чужая локация записана — своя всё равно stale"
     );
     assert_eq!(
         store.mcp_surface_get(&base, "/tmp/other"),
-        Some(surface_hash()),
-        "запись соседней локации не тронута"
+        Some("35:old".to_string()),
+        "запись соседней локации не тронута (sentinel не перезаписан)"
     );
 }
 
