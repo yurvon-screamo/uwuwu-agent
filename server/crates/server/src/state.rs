@@ -13,6 +13,7 @@ use uwuwu_usecase::CronRow;
 use uwuwu_usecase::CronRunTrack;
 use uwuwu_usecase::CronStateStore;
 use uwuwu_usecase::DreamerMark;
+use uwuwu_usecase::McpSurfaceStore;
 use uwuwu_usecase::QuestionRecord;
 use uwuwu_usecase::TaskDream;
 use uwuwu_usecase::TaskDreamerStore;
@@ -188,6 +189,11 @@ pub(crate) struct StateFile {
     /// «board:repo» → эпизод (sha, вердикт, задача).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     master_ci: BTreeMap<String, uwuwu_usecase::MasterCiMark>,
+    /// Watermark поверхности MCP-тулов (#2658): «base\tdirectory» →
+    /// surface_hash, для которого локация переподключена эффективным
+    /// переходом. Старые state без поля читаются пустой картой.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    mcp_surface: BTreeMap<String, String>,
 }
 
 /// Машинный учёт крона на носителе (срез #1480): SERDE-форма CronRow
@@ -507,6 +513,7 @@ impl StateFile {
         enc_map("question_caps", &self.question_caps, &mut out)?;
         enc_map("question_seq", &self.question_seq, &mut out)?;
         enc_map("addressed", &self.addressed, &mut out)?;
+        enc_map("mcp_surface", &self.mcp_surface, &mut out)?;
         if self.dreamer_sessions_seeded {
             out.push((
                 "dreamer_sessions_seeded".to_string(),
@@ -571,6 +578,7 @@ impl StateFile {
                 "question_caps" => state.question_caps = dec_map(section, rows),
                 "question_seq" => state.question_seq = dec_map(section, rows),
                 "addressed" => state.addressed = dec_map(section, rows),
+                "mcp_surface" => state.mcp_surface = dec_map(section, rows),
                 "dreamer_sessions_seeded" => {
                     state.dreamer_sessions_seeded = rows.iter().any(|(_, j)| j == "true");
                 }
@@ -582,6 +590,46 @@ impl StateFile {
             }
         }
         state
+    }
+}
+
+fn mcp_surface_key(base: &str, directory: &str) -> String {
+    format!("{base}\t{directory}")
+}
+
+/// Watermark поверхности MCP-тулов (#2658): запись — в StateFile и
+/// немедленный персист (save_now): потеря watermark при краше между
+/// тиками стоила бы повторного connect на следующем boot/спавне —
+/// дёшево, но событие обязано быть переживающим рестарт фактом.
+impl McpSurfaceStore for StateStore {
+    fn mcp_surface_get(&self, base: &str, directory: &str) -> Option<String> {
+        let key = mcp_surface_key(base, directory);
+        self.state
+            .lock()
+            .expect("state lock")
+            .mcp_surface
+            .get(&key)
+            .cloned()
+    }
+
+    fn mcp_surface_set(&self, base: &str, directory: &str, surface_hash: &str) {
+        let key = mcp_surface_key(base, directory);
+        {
+            let mut guard = self.state.lock().expect("state lock");
+            if guard.mcp_surface.get(&key).map(String::as_str) == Some(surface_hash) {
+                return;
+            }
+            guard.mcp_surface.insert(key, surface_hash.to_string());
+        }
+        if let Err(e) = self.save_now() {
+            tracing::warn!(
+                event = "mcp_surface.save_failed",
+                base,
+                directory,
+                error = %e,
+                "watermark поверхности не персистился — повторный переход при случае"
+            );
+        }
     }
 }
 

@@ -58,7 +58,7 @@ pub(crate) fn classify_mcp_http(
 /// query легален, сохранять его читаемо), остальное — `%XX` от UTF-8
 /// байтов. `location[directory]` из-за скобок и разделителей пути
 /// руками не собрать надёжно.
-fn query_encode(value: &str) -> String {
+pub(super) fn query_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {
         match b {
@@ -73,6 +73,20 @@ fn query_encode(value: &str) -> String {
 
 impl OpencodeClient {
     pub(super) async fn mcp_preflight_op(&self, directory: &str) -> UsecaseResult<()> {
+        self.poll_mcp_connected(directory).await?;
+        // Актуализация снимка под текущую поверхность (#2658, ветка A):
+        // connected-запись serve не различает свежесть каталога —
+        // watermark локации сверяется с surface_hash сервера, stale →
+        // connect-only re-init ДО создания сессии (без стора — пропуск,
+        // прежняя status-only семантика #2519).
+        self.mcp_surface_ensure(directory).await?;
+        Ok(())
+    }
+
+    /// Опрос статуса `uwuwu` до connected в существующем бюджете
+    /// (#2519): терминальный статус и исчерпанный бюджет —
+    /// McpPreflight-hold; не-2xx — громкий Session (таблица решения 2).
+    pub(super) async fn poll_mcp_connected(&self, directory: &str) -> UsecaseResult<()> {
         let started = Instant::now();
         loop {
             let url = format!("/mcp?location%5Bdirectory%5D={}", query_encode(directory));

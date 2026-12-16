@@ -33,7 +33,8 @@ pub(super) fn gate_post_reject() -> Response {
 }
 
 use super::routes_drive::{routes_command_shell, routes_prompt, routes_special};
-use super::routes_session::{routes_mcp, routes_message, routes_switch};
+use super::routes_mcp::routes_mcp;
+use super::routes_session::{routes_message, routes_switch};
 
 pub(super) fn build_router(ctx: RouteCtx) -> Router {
     Router::new()

@@ -794,6 +794,17 @@ pub trait AgentSessionGateway: Send + Sync {
     async fn mcp_preflight(&self, _directory: &str) -> UsecaseResult<()> {
         Ok(())
     }
+    /// Актуализация снимка MCP-каталога локации под текущую поверхность
+    /// тулов сервера (#2658, ветка A пробы P0): гейтвей сверяет
+    /// watermark локации с surface_hash и при отставании выполняет
+    /// connect-only re-init локации (POST .../mcp/uwuwu/connect —
+    /// на подключённой локации это полный re-init снимка, mid-life
+    /// сессии видят свежий каталог). Ok(true) — переход выполнен,
+    /// watermark записан; Ok(false) — поверхность уже свежая (или
+    /// гейтвей без поверхности). Дефолт Ok(false) — фейки портов.
+    async fn mcp_surface_refresh(&self, _directory: &str) -> UsecaseResult<bool> {
+        Ok(false)
+    }
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()>;
     /// Пин агента слота на живой сессии перед доставкой хода (#1300):
     /// opencode `POST /session/:id/agent` (switchAgent). Живая проба
@@ -1141,6 +1152,15 @@ pub trait CronStateStore: Send + Sync {
     fn cron_row(&self, name: &str) -> CronRow;
     fn set_cron_row(&self, name: &str, row: CronRow);
     fn save(&self) -> UsecaseResult<()>;
+}
+
+/// Watermark поверхности MCP-тулов (#2658): per (база serve,
+/// директория) — последнее значение surface_hash сервера, для
+/// которого локация заведомо переподключена эффективным переходом.
+/// None — локация ни разу не актуализирована (stale по определению).
+pub trait McpSurfaceStore: Send + Sync {
+    fn mcp_surface_get(&self, base: &str, directory: &str) -> Option<String>;
+    fn mcp_surface_set(&self, base: &str, directory: &str, surface_hash: &str);
 }
 
 /// Часы: домен считает минуту UTC; оркестрация — эпоху.

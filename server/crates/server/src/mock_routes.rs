@@ -32,6 +32,12 @@ pub const MOCK_ROUTES: &[(&str, &str)] = &[
     // переключения статуса посреди сценария
     ("GET", "/api/mcp"),
     ("POST", "/api/mcp/status"),
+    // Актуализация снимка MCP (#2658): клиентский connect-переход +
+    // disconnect мока и контрольный список переходов (пин-проба
+    // гоняет все три живьём)
+    ("POST", "/api/experimental/mcp/{id}/connect"),
+    ("POST", "/api/experimental/mcp/{id}/disconnect"),
+    ("GET", "/api/mcp/transitions"),
     ("GET", "/api/experimental/session/{id}/export"),
 ];
 
