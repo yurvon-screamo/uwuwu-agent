@@ -123,3 +123,8 @@ impl AgentSessionGateway for FakeGateway {
         Ok(String::new())
     }
 }
+
+/// Пин экранирования ветки (#2610): объявлен здесь, а не в
+/// branch_probe_tests.rs, — тот файл на лимите канона 200 строк.
+#[path = "quoting_tests.rs"]
+pub(super) mod quoting_tests;
