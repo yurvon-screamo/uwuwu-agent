@@ -162,12 +162,47 @@ describe("ci.yml changes — логика областей исполняетс�
     })
   })
 
-  test("pull_request: правка server/ui/** или Dockerfile → только ui (#2362)", () => {
-    for (const path of ["server/ui/src/lib.rs", "server/Dockerfile"]) {
+  test("pull_request: правка server/ui/** → только ui (#2362); server/Dockerfile → ui+plugins (#2651 C1)", () => {
+    const uiOut = runOne("server/ui/src/lib.rs", "changed\n", "pull_request")
+    expect(uiOut.ui).toBe("true")
+    expect(uiOut.rust).toBe("false")
+    // Негативный пин C1 (#2651): ui-правки без Dockerfile не триггерят plugins.
+    expect(uiOut.plugins).toBe("false")
+    const dockerOut = runOne("server/Dockerfile", "changed\n", "pull_request")
+    expect(dockerOut.ui).toBe("true")
+    expect(dockerOut.rust).toBe("false")
+    // dockerfile-cache-mounts.test.ts читает server/Dockerfile — lib-пины обязаны ехать.
+    expect(dockerOut.plugins).toBe("true")
+  })
+
+  test("pull_request: носители остатка класса lib-пинов → plugins=true (#2651)", () => {
+    // relay-deploy-contract: корень Dockerfile, .gitattributes, relay/entrypoint.sh;
+    // engineer-egui-skill: весь skills/engineer-egui/** (scripts+plugins).
+    const cases: Array<[string, Record<string, string>]> = [
+      ["Dockerfile", { plugins: "true" }],
+      [".gitattributes", { plugins: "true" }],
+      ["server/ops/relay/entrypoint.sh", { plugins: "true" }],
+      ["skills/engineer-egui/SKILL.md", { scripts: "true", plugins: "true" }],
+      ["skills/engineer-egui/assets/demo.png", { scripts: "true", plugins: "true" }],
+    ]
+    for (const [path, expectAreas] of cases) {
       const out = runOne(path, "changed\n", "pull_request")
-      expect(out.ui).toBe("true")
-      expect(out.rust).toBe("false")
+      for (const [area, value] of Object.entries(expectAreas)) {
+        expect(out[area]).toBe(value)
+      }
     }
+  })
+
+  test("pull_request: любой *.sh → plugins=true вторым кейсом поверх первого (#2651)", () => {
+    // relay-deploy-contract обходит всё дерево *.sh на CR-байты.
+    expect(runOne("server/ops/task-env.sh", "changed\n", "pull_request").plugins).toBe("true")
+    const stand = runOne("server/ops/stand/e2e.sh", "changed\n", "pull_request")
+    expect(stand.stand).toBe("true")
+    expect(stand.plugins).toBe("true")
+    // *.sh вне stand/ui/scripts-области даёт только plugins.
+    const plain = runOne("server/ops/check-migration-numbers.sh", "changed\n", "pull_request")
+    expect(plain.plugins).toBe("true")
+    expect(plain.scripts).toBe("false")
   })
 
   test("pull_request: design/sync.py и design/tests/** → только designsync (#2459)", () => {
