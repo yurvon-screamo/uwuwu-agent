@@ -173,7 +173,8 @@ impl App {
             }
         }
         // Done: возврат в работу — обычная кнопка, не залитая (#2608).
-        if from == Status::Done && Btn::new("▷  Вернуть в работу").ghost().show(ui) {
+        if from == Status::Done && Btn::new("▷  Вернуть в работу").ghost().show(ui)
+        {
             self.reopen_modal(card);
         }
     }

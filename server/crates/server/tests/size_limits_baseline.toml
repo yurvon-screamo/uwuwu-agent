@@ -191,7 +191,7 @@
 "server/ui/src/app_wiki_edit.rs" = 480
 "server/ui/src/app_wiki_view.rs" = 256
 "server/ui/src/attach.rs" = 688
-"server/ui/src/card.rs" = 1126
+"server/ui/src/card.rs" = 1127
 "server/ui/src/comments.rs" = 466
 "server/ui/src/connections_view.rs" = 742
 "server/ui/src/icons.rs" = 792
