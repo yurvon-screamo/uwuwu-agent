@@ -44,8 +44,9 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    `ci_verified=false` means the forge holds the required checks and the factory did not read them
    (ADR-112) — `ci_green=false` then, not equal to GitHub-green — state that caveat verbatim in
    the report. A `pass` verdict likewise rests only on runs on the branch's final head, after the
-   last commit, with the snapshot's head (`headRefOid`) matching the local `HEAD` and that head's
-   check-runs confirming it (#2667). `gh`/`gt` `--required --watch` watchers are
+   last commit, cross-checked against the PR head from `gh pr view` (`headRefOid`; the `gt pr view`
+   head sha on Forgejo/Gitea — the `pr_status` snapshot emits no head field) matching the local
+   `HEAD`, with that head's check-runs confirming it (#2667). `gh`/`gt` `--required --watch` watchers are
    the fallback only where the surface cannot answer (foreign vendor form, Gitea without token, project
    without repo in the server config), with the reason in the report. The report in the body matches the checklist
    canon (`~/uwuwu-agent/TASK-TEMPLATE.md` — the agent's master-checkout file, not in the wiki);
