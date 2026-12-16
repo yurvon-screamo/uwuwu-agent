@@ -1,5 +1,6 @@
-//! Пины пробы доставки (#2610, S1): адаптер на фейковом шлюзе —
-//! достижимость Delivered через прод-канал, Unknown-ветки, self-reap.
+//! Пины пробы доставки (#2610, S1; примитивная цепочка #2708):
+//! адаптер на фейковом шлюзе — достижимость Delivered через
+//! прод-канал, Unknown-ветки, self-reap, env-фолбэк.
 use super::*;
 #[path = "branch_probe_tests/fake.rs"]
 mod fake;
@@ -7,6 +8,7 @@ use fake::{FakeGateway, FixedClock, ShellOutcome};
 
 const NOW: u64 = 1_000_000;
 const DEADLINE: u64 = 10_000;
+const HEX: &str = "0123456789abcdef0123456789abcdef01234567\n";
 
 fn make_probe(fake: Arc<FakeGateway>) -> GatewayBranchProbe {
     let mut boards = HashMap::new();
@@ -15,6 +17,7 @@ fn make_probe(fake: Arc<FakeGateway>) -> GatewayBranchProbe {
         BoardProbeCtx {
             project: "uwuwu".to_string(),
             checkout: "/srv/checkout".to_string(),
+            env_root: "/srv/env".to_string(),
         },
     );
     let gateway_for: Arc<dyn Fn(&str) -> Gateway + Send + Sync> =
@@ -28,13 +31,19 @@ fn make_probe(fake: Arc<FakeGateway>) -> GatewayBranchProbe {
     )
 }
 
+/// Очередь успешной цепочки до ветки: fetch молчит, HEAD=master,
+/// main верифицирован.
+fn queue_to_main(fake: &FakeGateway) {
+    fake.queue_outputs(&["", "refs/remotes/origin/master\n", HEX]);
+}
+
 #[tokio::test]
 async fn delivered_through_production_channel() {
-    let fake = Arc::new(FakeGateway::new(ShellOutcome::Output(
-        "BRANCH-PROBE main=master form=remote ahead=0\n".into(),
-    )));
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
     let probe = make_probe(fake.clone());
-    let out = probe.probe("Задачи uwuwu", "work/task-1").await;
+    let out = probe.probe("Задачи uwuwu", "work/task-1", 1).await;
     assert_eq!(out, BranchDelivery::Delivered, "ahead=0 — доставлено");
     let created = fake.created.lock().expect("lock");
     assert_eq!(created.len(), 1, "bootstrap-сессия создана");
@@ -47,39 +56,17 @@ async fn delivered_through_production_channel() {
         "своя сессия снесена: {deleted:?}"
     );
     let commands = fake.commands.lock().expect("lock");
+    assert_eq!(commands[0], "git fetch origin --quiet", "первая — fetch");
     assert!(
-        commands[0].contains("probe 'work/task-1'"),
-        "ветка — аргумент скрипта bash -c (#2705): {}",
-        &commands[0][..commands[0].len().min(120)]
+        commands
+            .iter()
+            .any(|c| c.contains("refs/remotes/origin/master..refs/remotes/origin/work/task-1")),
+        "remote ahead считается: {commands:?}"
     );
     assert!(
-        commands[0].contains("BRANCH-PROBE main="),
-        "текст скрипта едет как есть"
+        commands.iter().all(|c| !c.contains('\'')),
+        "команды без кавычек (fish/bash/PowerShell, #2708): {commands:?}"
     );
-}
-
-#[tokio::test]
-async fn undelivered_and_error_grammar() {
-    let fake = Arc::new(FakeGateway::new(ShellOutcome::Output(
-        "noise line\nBRANCH-PROBE main=master form=local ahead=2\n".into(),
-    )));
-    let out = make_probe(fake).probe("Задачи uwuwu", "work/task-1").await;
-    assert_eq!(
-        out,
-        BranchDelivery::Undelivered {
-            ahead: 2,
-            form: "local".to_string(),
-            main: "master".to_string(),
-        }
-    );
-
-    let fake = Arc::new(FakeGateway::new(ShellOutcome::Output(
-        "BRANCH-PROBE error=fetch\n".into(),
-    )));
-    match make_probe(fake).probe("Задачи uwuwu", "work/task-1").await {
-        BranchDelivery::Unknown { reason } => assert_eq!(reason, "fetch"),
-        other => panic!("error=fetch обязан в Unknown, получено {other:?}"),
-    }
 }
 
 #[tokio::test]
@@ -88,7 +75,7 @@ async fn unknown_branches_fail_closed() {
     let mut fake = FakeGateway::new(ShellOutcome::None);
     fake.create_fails = true;
     match make_probe(Arc::new(fake))
-        .probe("Задачи uwuwu", "work/task-1")
+        .probe("Задачи uwuwu", "work/task-1", 1)
         .await
     {
         BranchDelivery::Unknown { reason } => {
@@ -99,10 +86,10 @@ async fn unknown_branches_fail_closed() {
         }
         other => panic!("create-fail — Unknown, получено {other:?}"),
     }
-    // shell упал
+    // shell упал транспортом на первой команде
     let fake = Arc::new(FakeGateway::new(ShellOutcome::Err("transport".into())));
     match make_probe(fake.clone())
-        .probe("Задачи uwuwu", "work/task-1")
+        .probe("Задачи uwuwu", "work/task-1", 1)
         .await
     {
         BranchDelivery::Unknown { reason } => {
@@ -119,24 +106,19 @@ async fn unknown_branches_fail_closed() {
     }
     // shell без вывода (дедлайн)
     let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
-    match make_probe(fake).probe("Задачи uwuwu", "work/task-1").await {
+    match make_probe(fake)
+        .probe("Задачи uwuwu", "work/task-1", 1)
+        .await
+    {
         BranchDelivery::Unknown { reason } => {
             assert!(reason.contains("no output"), "причина названа: {reason}")
         }
         other => panic!("пустой shell — Unknown, получено {other:?}"),
     }
-    // вывод не парсится
-    let fake = Arc::new(FakeGateway::new(ShellOutcome::Output("hello\n".into())));
-    match make_probe(fake).probe("Задачи uwuwu", "work/task-1").await {
-        BranchDelivery::Unknown { reason } => {
-            assert_eq!(reason, "unparseable probe output")
-        }
-        other => panic!("мусорный вывод — Unknown, получено {other:?}"),
-    }
     // нет контекста доски
     let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
     match make_probe(fake.clone())
-        .probe("Чужая доска", "work/task-1")
+        .probe("Чужая доска", "work/task-1", 1)
         .await
     {
         BranchDelivery::Unknown { reason } => {
@@ -154,9 +136,9 @@ async fn unknown_branches_fail_closed() {
 async fn self_reap_deletes_only_stale_idle_probe_sessions() {
     let title = branch_probe_title("Задачи uwuwu");
     let stale_after = DEADLINE + REAP_MARGIN_MS;
-    let mut fake = FakeGateway::new(ShellOutcome::Output(
-        "BRANCH-PROBE main=master form=remote ahead=0\n".into(),
-    ));
+    let mut fake = FakeGateway::new(ShellOutcome::None);
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
     fake.list = vec![
         FakeGateway::session("busy-1", &title, NOW - 500_000, true),
         FakeGateway::session("fresh-1", &title, NOW - 1_000, false),
@@ -179,7 +161,7 @@ async fn self_reap_deletes_only_stale_idle_probe_sessions() {
 
     let fake = Arc::new(fake);
     let out = make_probe(fake.clone())
-        .probe("Задачи uwuwu", "work/task-1")
+        .probe("Задачи uwuwu", "work/task-1", 1)
         .await;
     assert_eq!(out, BranchDelivery::Delivered);
     let deleted = fake.deleted.lock().expect("lock");

@@ -1,0 +1,68 @@
+//! Дополнительные пины пробы (#2708): undelivered/fetch и
+//! env-фолбэк. Вынесены из branch_probe_tests.rs под канон 200.
+
+use super::super::fake::{FakeGateway, ShellOutcome};
+use super::super::{make_probe, queue_to_main, HEX};
+use crate::ports::{BranchDelivery, BranchDeliveryProbe};
+use std::sync::Arc;
+
+#[tokio::test]
+async fn undelivered_and_fetch_failure() {
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "2\n", "fatal: malformed object name\n"]);
+    let out = make_probe(fake)
+        .probe("Задачи uwuwu", "work/task-1", 1)
+        .await;
+    assert_eq!(
+        out,
+        BranchDelivery::Undelivered {
+            ahead: 2,
+            form: "remote".to_string(),
+            main: "master".to_string(),
+        }
+    );
+
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    fake.queue_outputs(&["fatal: unable to connect\n"]);
+    match make_probe(fake)
+        .probe("Задачи uwuwu", "work/task-1", 1)
+        .await
+    {
+        BranchDelivery::Unknown { reason } => assert_eq!(reason, "fetch"),
+        other => panic!("fetch-fail обязан в Unknown(fetch), получено {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn env_fallback_when_branch_absent_from_board_checkout() {
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    // Попытка в чекауте доски: рефы ветки нет ни в одной форме.
+    queue_to_main(&fake);
+    fake.queue_outputs(&[
+        "fatal: Needed a single revision\n",
+        "fatal: Needed a single revision\n",
+    ]);
+    // Env-репо задачи: ветка есть, ahead=3 по remote.
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "3\n", "fatal: Needed a single revision\n"]);
+    let out = make_probe(fake.clone())
+        .probe("Задачи uwuwu", "btb-1871", 42)
+        .await;
+    assert_eq!(
+        out,
+        BranchDelivery::Undelivered {
+            ahead: 3,
+            form: "remote".to_string(),
+            main: "master".to_string(),
+        },
+        "фолбэк в env-репо дал вердикт"
+    );
+    let created = fake.created.lock().expect("lock");
+    let dirs: Vec<&str> = created.iter().map(|s| s.directory.as_str()).collect();
+    assert_eq!(
+        dirs,
+        vec!["/srv/checkout", "/srv/env/42/repo"],
+        "сначала чекаут доски, затем env-репо строки"
+    );
+}

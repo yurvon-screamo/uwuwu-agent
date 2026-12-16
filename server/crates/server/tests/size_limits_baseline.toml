@@ -52,7 +52,7 @@
 "server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 697
 "server/crates/server/src/github/prgate_tests.rs" = 895
-"server/crates/server/src/main.rs" = 1946
+"server/crates/server/src/main.rs" = 1947
 "server/crates/server/src/mockhub.rs" = 2380
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
@@ -217,7 +217,7 @@ lines = 255
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 407
+lines = 408
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
