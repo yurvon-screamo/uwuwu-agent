@@ -87,7 +87,7 @@ fn header_body(ui: &mut egui::Ui, head: PageHead) -> bool {
         // факту рендера, остаток воздуха добирается до неё — заголовок
         // всех экранов стоит на одной высоте.
         ui.add_space(EYEBROW_TOP);
-        // Слот eyebrow точной высоты бюджета (20pt): живой ряд
+        // Слот eyebrow точной высоты бюджета EYEBROW_H (28pt): живой ряд
         // выше (23–34pt по interact_size) сдвигал заголовок против
         // остальных экранов (#2654 S9, пин page_guides).
         const EYEBROW_H: f32 = 28.0;

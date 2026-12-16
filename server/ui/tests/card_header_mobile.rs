@@ -146,7 +146,7 @@ fn desktop_in_progress_params_actions_below_topbar_no_overlap() {
 /// залитая по primary_action, Пауза — обычная); ряд целиком внутри
 /// вьюпорта на мобильной ширине.
 #[test]
-fn mobile_draft_header_buttons_inside() {
+fn mobile_draft_params_buttons_inside() {
     let ui = card_ui(MOBILE, "Draft");
     assert_buttons_inside(&ui, MOBILE, &["Аналитика", "Пауза", "Удалить"]);
 }

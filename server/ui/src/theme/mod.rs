@@ -56,7 +56,7 @@ pub fn alpha(c: Color32, a: u8) -> Color32 {
 pub const HEADING_FAMILY: &str = "GeistSemi";
 
 /// Имя семейства medium-текста (Geist Medium, вес 500, #2654 S1):
-/// эталонные карточки/модалки — `font-medium`, старицы — semibold.
+/// эталонные карточки/модалки — `font-medium`, страницы — semibold.
 /// Отдельный инстанс wght=500 из того же variable-файла (прецедент
 /// SemiBold выше); FONTS.md дополнен в том же срезе.
 pub const MEDIUM_FAMILY: &str = "GeistMedium";
@@ -83,6 +83,10 @@ pub fn medium(text: &str, size: f32, color: Color32) -> egui::RichText {
         ))
         .color(color)
 }
+
+/// Вертикальная набивка кнопок темы: вне лестницы SPACE_* —
+/// поименованная константа роли (правило scale.rs).
+const BUTTON_PADDING_Y: f32 = 7.0;
 
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
@@ -170,7 +174,7 @@ pub fn apply(ctx: &egui::Context) {
     // внутренние поля (у TextEdit inner_margin берётся оттуда же).
     ctx.style_mut_of(egui::Theme::Dark, |style| {
         style.spacing.interact_size.y = CONTROL_H;
-        style.spacing.button_padding = egui::vec2(SPACE_10, 7.0);
+        style.spacing.button_padding = egui::vec2(SPACE_10, BUTTON_PADDING_Y);
         // Скролл — один на все экраны (аудит P1-10): полоса толщиной
         // SCROLL_BAR_WIDTH, ручка в цвете фона — пресет floating красит
         // её светлым fg-штрихом (белая полоса аудита S1 на доске).
