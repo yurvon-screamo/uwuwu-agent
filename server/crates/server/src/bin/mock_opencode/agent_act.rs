@@ -15,11 +15,15 @@ pub(super) async fn agent_actions(
         if let Some(number) = task_number_of(&session.title) {
             tracing::info!(event = "mock.agent_work", id = %session.id,
                 agent = %session.agent, number, status = %status, "агент действует");
+            let mut comment_args = json!({ "number": number, "text": format!("[мок] {verdict}") });
+            if let Some(channel) = verdict_of_stage.channel {
+                comment_args["channel"] = json!(channel);
+            }
             mcp_call(
                 &mcp.base,
                 &mcp.token,
                 "task_comment",
-                mcp.project_of(json!({ "number": number, "text": format!("[мок] {verdict}") })),
+                mcp.project_of(comment_args),
             )
             .await;
             if !status.is_empty() {

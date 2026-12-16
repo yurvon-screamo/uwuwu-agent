@@ -18,6 +18,9 @@ pub(super) struct AgentVerdict {
     pub(super) status: &'static str,
     pub(super) verdict: &'static str,
     pub(super) silent_hold: bool,
+    /// Канал поста вердикта (#2687): None — дефолт сервера (user);
+    /// сценарий test:fail несёт вердикт в канале test, как прод-тестер.
+    pub(super) channel: Option<&'static str>,
 }
 
 pub(super) async fn agent_question(
@@ -74,6 +77,7 @@ pub(super) async fn agent_stage(
     // test:hold — тихий ход (#1607): пост в ленту не пишется, статус не
     // двигается; флаг — мимо безусловного task_comment ниже.
     let mut silent_hold = false;
+    let mut channel: Option<&'static str> = None;
     // wakeup: стадию из промпта не извлечь — действуем по текущему
     // статусу строки (дев дорабатывает, ревью подтверждают)
     if stage == "other" && prompt_text.starts_with("Wakeup") {
@@ -145,6 +149,14 @@ pub(super) async fn agent_stage(
             // Статус не трогаем (дефолт стадии не применяется —
             // silent_hold выходит до task_edit).
             silent_hold = true;
+        } else if stage == "test" && v == "test:fail" {
+            // fail-цикл (#2687): вердикт — в канал test (как прод-тестер:
+            // отчёт раньше статуса), строка — в In Progress. Доставка
+            // wakeup'ом dev-сессии сквозь границу пар — предмет стенда
+            // e2e_tester_fail.sh; на master wakeup не приходит никогда.
+            status = "In Progress";
+            verdict = "Статус: fail (мок, #2687) — возврат на доработку";
+            channel = Some("test");
         } else if stage == "dev" && v == "dev:hold" {
             // строка остаётся в In Progress без единого поста: дев
             // отработал ход, вердикт не двигает статус — стенд
@@ -158,5 +170,6 @@ pub(super) async fn agent_stage(
         status,
         verdict,
         silent_hold,
+        channel,
     }
 }
