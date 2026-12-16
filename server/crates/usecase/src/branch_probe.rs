@@ -19,6 +19,7 @@ use std::sync::Arc;
 use uwuwu_domain::{AgentSlot, SpawnModel};
 
 mod command;
+mod outcome;
 mod parse;
 use command::probe_command;
 use parse::{parse_probe_output, reapable};
@@ -138,11 +139,8 @@ impl GatewayBranchProbe {
             }
         }
     }
-}
 
-#[async_trait]
-impl BranchDeliveryProbe for GatewayBranchProbe {
-    async fn probe(&self, board: &str, branch: &str) -> BranchDelivery {
+    async fn probe_inner(&self, board: &str, branch: &str) -> BranchDelivery {
         let Some(ctx) = self.boards.get(board) else {
             return BranchDelivery::Unknown {
                 reason: format!("no delivery probe context for board «{board}»"),
@@ -182,6 +180,16 @@ impl BranchDeliveryProbe for GatewayBranchProbe {
             },
             Ok(Some(text)) => parse_probe_output(&text),
         }
+    }
+}
+
+#[async_trait]
+impl BranchDeliveryProbe for GatewayBranchProbe {
+    async fn probe(&self, board: &str, branch: &str) -> BranchDelivery {
+        let started = std::time::Instant::now();
+        let outcome = self.probe_inner(board, branch).await;
+        outcome::log_probe_outcome(board, branch, &outcome, started);
+        outcome
     }
 }
 

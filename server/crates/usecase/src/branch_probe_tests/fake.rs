@@ -128,3 +128,7 @@ impl AgentSessionGateway for FakeGateway {
 /// branch_probe_tests.rs, — тот файл на лимите канона 200 строк.
 #[path = "quoting_tests.rs"]
 pub(super) mod quoting_tests;
+
+/// Пин лога исхода пробы (#2709): тот же лимит родителя.
+#[path = "outcome_log_tests.rs"]
+pub(super) mod outcome_log_tests;
