@@ -11,6 +11,55 @@ use crate::wiki::{normalize_path, tree_from_slugs};
 use egui::RichText;
 use std::collections::BTreeSet;
 
+/// Карточка файлового вложения эталона (#2531 S7, #2692 разрез
+/// сложности wiki_viewer_attachments): рамка, иконка файла, имя
+/// и «↓ Скачать» справа. Сюда попадают только att.image == false —
+/// картинки рисует framed_image выше.
+fn wiki_attachment_card(ui: &mut egui::Ui, att: &crate::wiki_links::DerivedAttach) {
+    egui::Frame::new()
+        .fill(theme::SURFACE)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                egui::Frame::new()
+                    .fill(theme::SURFACE_HIGH)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset_all(theme::SPACE_6))
+                    .show(ui, |ui| {
+                        crate::icons::clip_icon(ui, 16.0, theme::SKY);
+                    });
+                widgets::wrap_label(
+                    ui,
+                    RichText::new(widgets::soft_breaks(&att.name)).color(theme::TEXT),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let url = crate::attach::absolute_url(&att.url);
+                    // «Скачать» в рамке-кнопке эталона (#2551 S7),
+                    // как у карточек вложений задачи.
+                    let btn = egui::Button::new(
+                        RichText::new("↓ Скачать")
+                            .size(theme::TEXT_12)
+                            .color(theme::TEXT_DIM),
+                    )
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
+                    if ui
+                        .add(btn)
+                        .accessible_name(format!("Скачать вложение {}", att.name))
+                        .clicked()
+                    {
+                        ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
+                    }
+                });
+            });
+        });
+}
+
 impl App {
     fn wiki_header_actions(&mut self, ui: &mut egui::Ui, ctx: WikiCtx) {
         // Единый хелпер порядка (#2531 S2/S7): ✎ слева, |, 🗑 справа
@@ -141,61 +190,13 @@ impl App {
             // вложения остаются строками со «Скачать».
             if att.image {
                 widgets::framed_image(ui, &att.name, &att.url);
-                continue;
+            } else {
+                wiki_attachment_card(ui, att);
+                ui.add_space(theme::SPACE_8);
             }
-            // Карточка вложения эталона (#2531 S7): рамка, цветная
-            // иконка типа, имя и «↓ Скачать» справа (размера у
-            // производных ссылок нет — строка без него честнее).
-            egui::Frame::new()
-                .fill(theme::SURFACE)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        egui::Frame::new()
-                            .fill(theme::SURFACE_HIGH)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                            .inner_margin(theme::inset_all(theme::SPACE_6))
-                            .show(ui, |ui| {
-                                if att.image {
-                                    crate::icons::image_icon(ui, 16.0, theme::MINT);
-                                } else {
-                                    crate::icons::clip_icon(ui, 16.0, theme::SKY);
-                                }
-                            });
-                        let name_color = if att.image { theme::MINT } else { theme::TEXT };
-                        widgets::wrap_label(
-                            ui,
-                            RichText::new(widgets::soft_breaks(&att.name)).color(name_color),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let url = crate::attach::absolute_url(&att.url);
-                            // «Скачать» в рамке-кнопке эталона (#2551 S7),
-                            // как у карточек вложений задачи.
-                            let btn = egui::Button::new(
-                                RichText::new("↓ Скачать")
-                                    .size(theme::TEXT_12)
-                                    .color(theme::TEXT_DIM),
-                            )
-                            .fill(egui::Color32::TRANSPARENT)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG));
-                            if ui
-                                .add(btn)
-                                .accessible_name(format!("Скачать вложение {}", att.name))
-                                .clicked()
-                            {
-                                ui.ctx().open_url(egui::OpenUrl { url, new_tab: true });
-                            }
-                        });
-                    });
-                });
-            ui.add_space(theme::SPACE_8);
         }
     }
+
     pub(crate) fn wiki_tree_loaded(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, prefix: &str) {
         let st = self.wiki_state(ctx);
         let mut slugs = st.slugs.cloned().unwrap_or_default();

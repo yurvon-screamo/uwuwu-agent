@@ -602,6 +602,38 @@ pub(crate) fn framed_image_editable(
     framed_image_inner(ui, alt, url, true, Some(preview_h))
 }
 
+/// Подпись картинки эталона (#2692 разрез сложности
+/// framed_image_inner): alt или имя файла из URL, percent-decoded.
+fn framed_caption(alt: &str, url: &str) -> String {
+    let raw = if alt.trim().is_empty() {
+        url.rsplit('/').next().unwrap_or(url).to_string()
+    } else {
+        alt.to_string()
+    };
+    percent_decode_display(&raw)
+}
+
+/// Размер картинки по колонке (#2692 разрез сложности): превью —
+/// во всю ширину заданной высоты, иначе натуральный размер с
+/// клампом по ширине, без текстуры — во всю фракцию.
+fn framed_sized_image(
+    img: egui::Image<'_>,
+    avail_w: f32,
+    tex_size: Option<egui::Vec2>,
+    preview_h: Option<f32>,
+) -> egui::Image<'_> {
+    match preview_h {
+        Some(h) => img.fit_to_exact_size(egui::vec2(avail_w, h)),
+        None => match tex_size {
+            Some(s) if s.x > 0.0 && s.y > 0.0 => {
+                let scale = (avail_w / s.x).min(1.0);
+                img.fit_to_exact_size(egui::vec2(s.x * scale, s.y * scale))
+            }
+            _ => img.fit_to_fraction(egui::vec2(1.0, 1.0)),
+        },
+    }
+}
+
 fn framed_image_inner(
     ui: &mut egui::Ui,
     alt: &str,
@@ -609,12 +641,7 @@ fn framed_image_inner(
     editable: bool,
     preview_h: Option<f32>,
 ) -> bool {
-    let caption = if alt.trim().is_empty() {
-        url.rsplit('/').next().unwrap_or(url).to_string()
-    } else {
-        alt.to_string()
-    };
-    let caption = percent_decode_display(&caption);
+    let caption = framed_caption(alt, url);
     let mut removed = false;
     crate::page::card_frame(theme::SURFACE_LOW)
         .inner_margin(theme::inset_all(theme::SPACE_8))
@@ -633,16 +660,7 @@ fn framed_image_inner(
                     .ok()
                     .and_then(|poll| poll.size());
                 let resolution = tex_size.map(|s| format!("{}×{}", s.x as u32, s.y as u32));
-                let img = match preview_h {
-                    Some(h) => img.fit_to_exact_size(egui::vec2(avail_w, h)),
-                    None => match tex_size {
-                        Some(s) if s.x > 0.0 && s.y > 0.0 => {
-                            let scale = (avail_w / s.x).min(1.0);
-                            img.fit_to_exact_size(egui::vec2(s.x * scale, s.y * scale))
-                        }
-                        _ => img.fit_to_fraction(egui::vec2(1.0, 1.0)),
-                    },
-                };
+                let img = framed_sized_image(img, avail_w, tex_size, preview_h);
                 let resp = ui.add(img);
                 resp.clone()
                     .accessible_name(format!("Изображение: {caption}"));

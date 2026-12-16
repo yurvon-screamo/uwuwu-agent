@@ -38,6 +38,101 @@ fn row_icons(ui: &mut egui::Ui, edit_name: &str, del_name: &str) -> RowAction {
     action
 }
 
+/// Мета-строка карточки расписания (#2692 разрез сложности
+/// cron_row): бейдж cron, человеческая подпись, «активно» и
+/// прошлый/следующий запуск. Сегменты — по одному виджету:
+/// вложенный horizontal() съедает всю ширину ряда и wrap
+/// сегменты не переносил (мета уезжала за край на 390, #2654 S9).
+fn cron_meta_row(ui: &mut egui::Ui, c: &CronRow) {
+    ui.horizontal(|ui| {
+        ui.add_space(theme::SPACE_16);
+        let meta_w = (ui.available_width() - theme::SPACE_16).max(80.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(meta_w, ui.available_height()),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                // Высота ряда меты — по кеглю, не interact 34
+                // темы: иначе бейдж и подписи меты получают
+                // высоту строки 28+ (#2654 S9, пин бейджа S0).
+                ui.style_mut().spacing.interact_size.y = theme::TEXT_16;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::SPACE_12;
+                    egui::Frame::new()
+                        .fill(theme::SURFACE_HIGHEST)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
+                        .inner_margin(theme::inset(theme::SPACE_6, theme::SPACE_2))
+                        .show(ui, |ui| {
+                            // Высота строки — по кеглю меты:
+                            // interact_size темы (34) раздувал
+                            // бейдж до 28pt (#2654 S9, пин S0).
+                            ui.style_mut().spacing.interact_size.y = 16.0;
+                            ui.label(
+                                RichText::new(&c.schedule)
+                                    .monospace()
+                                    .size(CRON_META_SIZE)
+                                    .color(theme::MINT),
+                            );
+                        });
+                    if !c.schedule_ru.is_empty() {
+                        ui.label(
+                            RichText::new(format!("({})", c.schedule_ru))
+                                .monospace()
+                                .size(CRON_META_SIZE)
+                                .color(theme::TEXT_DIM),
+                        );
+                    }
+                    if c.active {
+                        ui.label(theme::medium("активно", theme::TEXT_11, theme::MINT));
+                    } else {
+                        ui.label(
+                            RichText::new("неактивно")
+                                .size(theme::TEXT_11)
+                                .color(theme::TEXT_DIM),
+                        );
+                    }
+                    ui.label(
+                        RichText::new(format!(
+                            "Прошлый: {}",
+                            widgets::fmt_dt_short(c.last_fire_ms)
+                        ))
+                        .monospace()
+                        .size(CRON_META_SIZE)
+                        .color(theme::TEXT_DIM),
+                    );
+                    // «Следующий: значение» — один Job-виджет:
+                    // лейбл приглушён, значение яркое, перенос
+                    // сегмент не рвёт.
+                    let next_text = widgets::fmt_dt_short(c.next_fire_ms);
+                    let next_job = {
+                        use egui::text::{ByteIndex, LayoutSection};
+                        let mut job = egui::text::LayoutJob::default();
+                        let fmt = |color| egui::TextFormat {
+                            font_id: egui::FontId::monospace(CRON_META_SIZE),
+                            color,
+                            ..Default::default()
+                        };
+                        for (text, color) in [
+                            ("Следующий: ", theme::TEXT_DIM),
+                            (next_text.as_str(), theme::TEXT),
+                        ] {
+                            let start = job.text.len();
+                            job.text.push_str(text);
+                            job.sections.push(LayoutSection {
+                                leading_space: 0.0,
+                                byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
+                                format: fmt(color),
+                            });
+                        }
+                        job
+                    };
+                    ui.label(next_job);
+                });
+            },
+        );
+    });
+}
+
 impl App {
     pub(crate) fn goals_view(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
@@ -224,100 +319,7 @@ impl App {
                     ui.end_row();
                 });
             ui.add_space(theme::SPACE_8);
-            // Мета-строка эталона (#2654 S5): отступ pl-5 под
-            // заголовком, кегль label-sm (10px mono); бейдж —
-            // px-1.5 py-0.5 компактный; «Прошлый» приглушён,
-            // яркий только «Следующий». Сегменты — по одному
-            // виджету: вложенный horizontal() съедает всю ширину
-            // ряда и wrap сегменты не переносил (мета уезжала за
-            // край на 390, #2654 S9).
-            ui.horizontal(|ui| {
-                ui.add_space(theme::SPACE_16);
-                let meta_w = (ui.available_width() - theme::SPACE_16).max(80.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(meta_w, ui.available_height()),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        // Высота ряда меты — по кеглю, не interact 34
-                        // темы: иначе бейдж и подписи меты получают
-                        // высоту строки 28+ (#2654 S9, пин бейджа S0).
-                        ui.style_mut().spacing.interact_size.y = theme::TEXT_16;
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = theme::SPACE_12;
-                            egui::Frame::new()
-                                .fill(theme::SURFACE_HIGHEST)
-                                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                                .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
-                                .inner_margin(theme::inset(theme::SPACE_6, theme::SPACE_2))
-                                .show(ui, |ui| {
-                                    // Высота строки — по кеглю меты:
-                                    // interact_size темы (34) раздувал
-                                    // бейдж до 28pt (#2654 S9, пин S0).
-                                    ui.style_mut().spacing.interact_size.y = 16.0;
-                                    ui.label(
-                                        RichText::new(&c.schedule)
-                                            .monospace()
-                                            .size(CRON_META_SIZE)
-                                            .color(theme::MINT),
-                                    );
-                                });
-                            if !c.schedule_ru.is_empty() {
-                                ui.label(
-                                    RichText::new(format!("({})", c.schedule_ru))
-                                        .monospace()
-                                        .size(CRON_META_SIZE)
-                                        .color(theme::TEXT_DIM),
-                                );
-                            }
-                            if c.active {
-                                ui.label(theme::medium("активно", theme::TEXT_11, theme::MINT));
-                            } else {
-                                ui.label(
-                                    RichText::new("неактивно")
-                                        .size(theme::TEXT_11)
-                                        .color(theme::TEXT_DIM),
-                                );
-                            }
-                            ui.label(
-                                RichText::new(format!(
-                                    "Прошлый: {}",
-                                    widgets::fmt_dt_short(c.last_fire_ms)
-                                ))
-                                .monospace()
-                                .size(CRON_META_SIZE)
-                                .color(theme::TEXT_DIM),
-                            );
-                            // «Следующий: значение» — один Job-виджет:
-                            // лейбл приглушён, значение яркое, перенос
-                            // сегмент не рвёт.
-                            let next_text = widgets::fmt_dt_short(c.next_fire_ms);
-                            let next_job = {
-                                use egui::text::{ByteIndex, LayoutSection};
-                                let mut job = egui::text::LayoutJob::default();
-                                let fmt = |color| egui::TextFormat {
-                                    font_id: egui::FontId::monospace(CRON_META_SIZE),
-                                    color,
-                                    ..Default::default()
-                                };
-                                for (text, color) in [
-                                    ("Следующий: ", theme::TEXT_DIM),
-                                    (next_text.as_str(), theme::TEXT),
-                                ] {
-                                    let start = job.text.len();
-                                    job.text.push_str(text);
-                                    job.sections.push(LayoutSection {
-                                        leading_space: 0.0,
-                                        byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
-                                        format: fmt(color),
-                                    });
-                                }
-                                job
-                            };
-                            ui.label(next_job);
-                        });
-                    },
-                );
-            });
+            cron_meta_row(ui, c);
         });
         widgets::cyber_hover(
             ui,

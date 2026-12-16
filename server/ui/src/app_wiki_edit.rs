@@ -11,6 +11,64 @@ use crate::wiki::{candidate_slug, normalize_path, WikiEdit};
 use egui::RichText;
 use std::collections::BTreeSet;
 
+/// Строки прогресса вложений редактора (#2692 разрез сложности
+/// wiki_edit_attachments): загрузки и ошибки над производными
+/// вложениями тела.
+fn wiki_edit_attach_progress(ui: &mut egui::Ui, edit: &WikiEdit) {
+    for (_, name, _) in &edit.attach.uploading {
+        ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
+    }
+    for (_, name, _, err) in &edit.attach.failed {
+        ui.label(RichText::new(format!("{name}: {err}")).color(theme::ERROR));
+    }
+}
+
+/// Строка одного вложения редактора (#2692 разрез сложности):
+/// картинка — превью эталона с крестиком снятия, файл — карточка
+/// с рамкой. Возвращает true, когда нажато снятие.
+fn wiki_edit_attachment_row(
+    ui: &mut egui::Ui,
+    att: &crate::wiki_links::DerivedAttach,
+) -> bool {
+    // Картинка эталона редактирования (#2654 S6): превью
+    // во всю ширину (h-40) с крестиком снятия в футере.
+    if att.image {
+        let url = crate::attach::absolute_url(&att.url);
+        return crate::widgets::framed_image_editable(ui, &att.name, &url, 160.0);
+    }
+    // Карточка вложения с рамкой (S9 #2508).
+    let mut removed = false;
+    egui::Frame::new()
+        .fill(theme::SURFACE)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                egui::Frame::new()
+                    .fill(theme::SURFACE_HIGH)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset_all(theme::SPACE_6))
+                    .show(ui, |ui| {
+                        crate::icons::file_icon_colored(ui, 18.0, theme::SKY);
+                    });
+                ui.label(RichText::new(&att.name).color(theme::TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::text_button_named(
+                        ui,
+                        RichText::new("×").color(theme::TEXT_DIM),
+                        &format!("Снять вложение {}", att.name),
+                    ) {
+                        removed = true;
+                    }
+                });
+            });
+        });
+    ui.add_space(theme::SPACE_6);
+    removed
+}
+
 impl App {
     pub(crate) fn wiki_new_doc(&mut self, ctx: WikiCtx, folder: &str, prefix: &str) {
         let taken: BTreeSet<String> = self
@@ -242,63 +300,13 @@ impl App {
             });
         });
         ui.add_space(theme::SPACE_6);
-        for (_, name, _) in &edit.attach.uploading {
-            ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
-        }
-        for (_, name, _, err) in &edit.attach.failed {
-            ui.label(RichText::new(format!("{name}: {err}")).color(theme::ERROR));
-        }
+        wiki_edit_attach_progress(ui, edit);
         let atts = crate::wiki_links::derived_attachments(&edit.body);
         let mut remove: Option<String> = None;
         for att in &atts {
-            // Картинка эталона редактирования (#2654 S6): превью
-            // во всю ширину (h-40) с крестиком снятия в футере;
-            // прежняя строка с миниатюрой 280×180 слева расходилась.
-            if att.image {
-                let url = crate::attach::absolute_url(&att.url);
-                if crate::widgets::framed_image_editable(ui, &att.name, &url, 160.0) {
-                    remove = Some(att.snippet.clone());
-                }
-                continue;
+            if wiki_edit_attachment_row(ui, att) {
+                remove = Some(att.snippet.clone());
             }
-            // Карточка вложения с рамкой (S9 #2508).
-            egui::Frame::new()
-                .fill(theme::SURFACE)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        egui::Frame::new()
-                            .fill(theme::SURFACE_HIGH)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                            .inner_margin(theme::inset_all(theme::SPACE_6))
-                            .show(ui, |ui| {
-                                if att.image {
-                                    let url = crate::attach::absolute_url(&att.url);
-                                    ui.add(
-                                        egui::Image::from_uri(url)
-                                            .max_size(egui::vec2(280.0, 180.0))
-                                            .maintain_aspect_ratio(true),
-                                    );
-                                } else {
-                                    crate::icons::file_icon_colored(ui, 18.0, theme::SKY);
-                                }
-                            });
-                        ui.label(RichText::new(&att.name).color(theme::TEXT));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if widgets::text_button_named(
-                                ui,
-                                RichText::new("×").color(theme::TEXT_DIM),
-                                &format!("Снять вложение {}", att.name),
-                            ) {
-                                remove = Some(att.snippet.clone());
-                            }
-                        });
-                    });
-                });
-            ui.add_space(theme::SPACE_6);
         }
         if atts.is_empty() {
             ui.label(RichText::new("Ничего не прикреплено").color(theme::TEXT_DIM));

@@ -45,25 +45,8 @@ impl App {
                         .iter()
                         .filter(|c| c.channel_name() == f)
                         .count();
-                    let active = self.comment_filter == f;
-                    let text = RichText::new(format!("{} [{}]", tab_label(&f), n))
-                        .color(if active { theme::TEXT } else { theme::TEXT_DIM });
-                    let btn = egui::Button::new(text)
-                        .fill(if active {
-                            theme::SURFACE_HIGHEST
-                        } else {
-                            egui::Color32::TRANSPARENT
-                        })
-                        .stroke(egui::Stroke::new(
-                            1.0,
-                            if active {
-                                theme::BORDER
-                            } else {
-                                egui::Color32::TRANSPARENT
-                            },
-                        ))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER));
-                    if ui.add(btn).clicked() {
+                    let label = format!("{} [{}]", tab_label(&f), n);
+                    if comment_tab_chip(ui, &label, self.comment_filter == f) {
                         self.comment_filter = f.clone();
                     }
                 }
@@ -290,6 +273,32 @@ impl App {
 /// Список вкладок ленты по каналам (#2399): присутствующие каналы
 /// в каноническом порядке; каналы вне списка — следом по алфавиту.
 /// («Все» как вкладки нет с #2524: пустой фильтр = все каналы.)
+/// Плашка вкладки эталона (#2654 S4, #2692 разрез сложности):
+/// активная — highest-заливка с рамкой, неактивная — прозрачная.
+fn comment_tab_chip(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
+    let text = RichText::new(label).color(if active {
+        theme::TEXT
+    } else {
+        theme::TEXT_DIM
+    });
+    let btn = egui::Button::new(text)
+        .fill(if active {
+            theme::SURFACE_HIGHEST
+        } else {
+            egui::Color32::TRANSPARENT
+        })
+        .stroke(egui::Stroke::new(
+            1.0,
+            if active {
+                theme::BORDER
+            } else {
+                egui::Color32::TRANSPARENT
+            },
+        ))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER));
+    ui.add(btn).clicked()
+}
+
 fn comment_tab_kinds(comments: &[crate::api::CommentRow]) -> Vec<String> {
     // #2546: «Главная» (user) — всегда первая вкладка и дефолт,
     // даже если юзерских комментариев ещё нет (счётчик 0).
