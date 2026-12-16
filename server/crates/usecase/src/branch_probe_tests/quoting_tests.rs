@@ -17,7 +17,7 @@ async fn probe_rejects_shell_unsafe_branch_without_shell_call() {
 
     // Act
     let out = probe
-        .probe("Задачи uwuwu", "work/a'b;touch-marker", 1)
+        .probe("Задачи uwuwu", "work/a'b;touch-marker", 1, None)
         .await;
 
     // Assert: Unknown с названной причиной, shell не вызывался.

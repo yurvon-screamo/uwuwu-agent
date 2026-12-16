@@ -105,6 +105,7 @@ impl uwuwu_usecase::BranchDeliveryProbe for ProbeStub {
         board: &str,
         branch: &str,
         _number: u64,
+        _pr_url: Option<&str>,
     ) -> uwuwu_usecase::BranchDelivery {
         self.calls
             .lock()
