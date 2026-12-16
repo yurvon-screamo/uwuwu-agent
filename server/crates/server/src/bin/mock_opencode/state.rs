@@ -76,6 +76,10 @@ pub(super) struct Store {
     /// тот же connected в хендлере). Переключение посреди сценария —
     /// контрольный POST /api/mcp/status (прецедент set_compaction_marker).
     pub(super) mcp_status: Mutex<String>,
+    /// Записанные переходы MCP (#2658): (действие, сервер, директория)
+    /// в порядке вызовов — наблюдаемость стенд-пинов актуализации
+    /// снимка (GET /api/mcp/transitions).
+    pub(super) mcp_transitions: Mutex<Vec<(String, String, String)>>,
 }
 
 pub(super) fn now_ms() -> u64 {

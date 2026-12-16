@@ -178,4 +178,57 @@ pub(super) fn routes_mcp(ctx: &RouteCtx) -> Router {
                 }
             }),
         )
+        // Актуализация снимка (#2658): connect/disconnect по
+        // контракту живого serve (204, location[directory]) +
+        // контрольный список переходов для стенд-пинов.
+        .route(
+            "/api/experimental/mcp/{server}/connect",
+            post({
+                let store = store.clone();
+                move |Path(server): Path<String>, Query(params): Query<HashMap<String, String>>| {
+                    let store = store.clone();
+                    async move {
+                        let directory = params
+                            .get("location[directory]")
+                            .cloned()
+                            .unwrap_or_default();
+                        super::control::mcp_connect(store, server, directory)
+                            .await
+                            .into_response()
+                    }
+                }
+            }),
+        )
+        .route(
+            "/api/experimental/mcp/{server}/disconnect",
+            post({
+                let store = store.clone();
+                move |Path(server): Path<String>, Query(params): Query<HashMap<String, String>>| {
+                    let store = store.clone();
+                    async move {
+                        let directory = params
+                            .get("location[directory]")
+                            .cloned()
+                            .unwrap_or_default();
+                        super::control::mcp_disconnect(store, server, directory)
+                            .await
+                            .into_response()
+                    }
+                }
+            }),
+        )
+        .route(
+            "/api/mcp/transitions",
+            get({
+                let store = store.clone();
+                move || {
+                    let store = store.clone();
+                    async move {
+                        super::control::mcp_transitions_view(store)
+                            .await
+                            .into_response()
+                    }
+                }
+            }),
+        )
 }

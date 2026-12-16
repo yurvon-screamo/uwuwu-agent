@@ -28,6 +28,51 @@ pub(super) async fn set_mcp_status(store: Arc<Store>, body: Value) -> Resp {
     (StatusCode::OK, Json(json!({"data": {"status": status}})))
 }
 
+/// POST /experimental/mcp/{server}/connect (#2658): живой serve на
+/// connected-локации делает полный re-init снимка; мок записывает
+/// переход и ставит статус connected. Ответ — 204 по контракту.
+pub(super) async fn mcp_connect(store: Arc<Store>, server: String, directory: String) -> Response {
+    store
+        .mcp_transitions
+        .lock()
+        .expect("mcp_transitions")
+        .push(("connect".to_string(), server.clone(), directory.clone()));
+    *store.mcp_status.lock().expect("mcp_status") = "connected".to_string();
+    tracing::info!(event = "mock.mcp_connect", %server, %directory,
+        "POST /experimental/mcp/{server}/connect");
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// POST /experimental/mcp/{server}/disconnect (#2658): запись
+/// перехода + статус disabled (живая проба P0b: после disconnect
+/// статус записи disabled, не absent).
+pub(super) async fn mcp_disconnect(store: Arc<Store>, server: String, directory: String) -> Response {
+    store
+        .mcp_transitions
+        .lock()
+        .expect("mcp_transitions")
+        .push(("disconnect".to_string(), server.clone(), directory.clone()));
+    *store.mcp_status.lock().expect("mcp_status") = "disabled".to_string();
+    tracing::info!(event = "mock.mcp_disconnect", %server, %directory,
+        "POST /experimental/mcp/{server}/disconnect");
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// GET /api/mcp/transitions (#2658, контроль): записанные переходы
+/// по порядку — стенд-пины ассертят последовательность и локации.
+pub(super) async fn mcp_transitions_view(store: Arc<Store>) -> Resp {
+    let rows: Vec<Value> = store
+        .mcp_transitions
+        .lock()
+        .expect("mcp_transitions")
+        .iter()
+        .map(|(action, server, directory)| {
+            json!({"action": action, "server": server, "directory": directory})
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({"data": rows})))
+}
+
 /// Abort/interrupt (преемпшен #1259): мок принимает оба пути клиента.
 /// busy-режим: abort снимает ход — сессия получает финальный ответ
 /// («работа остановлена») и перестаёт держать busy-учёт сервера
