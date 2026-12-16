@@ -138,14 +138,26 @@ impl GatewayBranchProbe {
     }
 }
 
-/// Команда run_shell: текст скрипта как есть (heredoc в bash -s,
-/// ветка — $1). Ветка валидирована BranchName выше; кавычка всё
+/// Один одинарный кавычковой аргумент shell: литерал кавычки —
+/// идиома `'\''`. Внутри одинарных кавычек fish/bash/sh не
+/// расширяют ничего; скрипт пробы бэкслешей не содержит (пин —
+/// shell-тест скрипта).
+fn shell_single_quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Команда run_shell: `bash -c '<script>' probe '<branch>'`
+/// (ветка — $1). Heredoc-формы здесь быть не должно (#2705):
+/// shell исполнителя — fish, он отклоняет heredoc-редирект на
+/// парсинге целиком, и проба умирала «unparseable», блокируя
+/// закрытие любой строки с веткой. Одинарные кавычки fish
+/// переваривает. Ветка валидирована BranchName выше; кавычка всё
 /// равно экранируется.
 fn probe_command(branch: &str) -> String {
-    let quoted = branch.replace('\'', "'\\''");
     format!(
-        "bash -s -- '{quoted}' <<'UWUWU_BRANCH_PROBE_EOF'\n{}\nUWUWU_BRANCH_PROBE_EOF",
-        PROBE_SCRIPT.trim_end()
+        "bash -c {} probe {}",
+        shell_single_quoted(PROBE_SCRIPT.trim_end()),
+        shell_single_quoted(branch)
     )
 }
 

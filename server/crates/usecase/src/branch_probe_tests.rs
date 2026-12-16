@@ -48,8 +48,8 @@ async fn delivered_through_production_channel() {
     );
     let commands = fake.commands.lock().expect("lock");
     assert!(
-        commands[0].contains("bash -s -- 'work/task-1'"),
-        "ветка — аргумент скрипта: {}",
+        commands[0].contains("probe 'work/task-1'"),
+        "ветка — аргумент скрипта bash -c (#2705): {}",
         &commands[0][..commands[0].len().min(120)]
     );
     assert!(
