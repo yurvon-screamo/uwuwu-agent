@@ -33,6 +33,14 @@ pub enum UsecaseError {
     /// адаптера) строка не отбивается в работу: эпизодная публикация
     /// в delivery, следующий тик повторит пробу.
     PrTransient(String),
+    /// Merge-API отказал гонкой уже идущего мержа (#2631): GitHub HTTP
+    /// 405 «Merge already in progress». В отличие от `PrTransient`
+    /// (неизвестное состояние пробы) это исход самого merge-вызова:
+    /// диспозицию решает перепроба в automerge — Open/PrTransient без
+    /// bounce (ожидание), прочие исходы — bounce с исходной причиной.
+    /// Display — как у `Pr` («pr: …»): текст bounce при попадании в
+    /// bounce-руку байт-в-байт прежний.
+    PrMergeInProgress(String),
     /// Персистентное состояние тика.
     State(String),
     /// Telegram Bot API (сигнализация [notify], #1150).
@@ -109,6 +117,7 @@ impl fmt::Display for UsecaseError {
             Self::McpPreflight(m) => write!(f, "mcp preflight: {m}"),
             Self::Pr(m) => write!(f, "pr: {m}"),
             Self::PrTransient(m) => write!(f, "pr: {m}"),
+            Self::PrMergeInProgress(m) => write!(f, "pr: {m}"),
             Self::State(m) => write!(f, "state: {m}"),
             Self::Telegram(m) => write!(f, "telegram: {m}"),
             Self::SessionNotFound(m) => write!(f, "session not found (dead-session): {m}"),
@@ -176,6 +185,13 @@ impl UsecaseError {
     /// комментария, строка остаётся в Review до следующего тика.
     pub fn is_pr_transient(&self) -> bool {
         matches!(self, Self::PrTransient(_))
+    }
+
+    /// Гонка уже идущего мержа на merge-API (#2631): класс присвоен
+    /// чистой классификацией на границе GitHub-адаптера (HTTP 405 +
+    /// сообщение), не подстрокой в потребителе.
+    pub fn is_pr_merge_in_progress(&self) -> bool {
+        matches!(self, Self::PrMergeInProgress(_))
     }
 
     /// Hold-отказ префлайта спавна (#2519): ход не стартовал, сессия не
