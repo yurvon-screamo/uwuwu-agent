@@ -39,6 +39,8 @@ pub mod icons;
 pub mod list_screen;
 pub mod load;
 pub mod modals;
+pub mod modals_cron;
+pub mod modals_new_task;
 pub mod page;
 pub mod page_frame;
 pub mod public;

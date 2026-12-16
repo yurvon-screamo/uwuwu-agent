@@ -178,7 +178,7 @@
 "server/crates/usecase/src/tasks/write_tests.rs" = 3014
 "server/ui/src/api.rs" = 1161
 "server/ui/src/app.rs" = 1054
-"server/ui/src/app_board.rs" = 811
+"server/ui/src/app_board.rs" = 788
 "server/ui/src/app_devices.rs" = 703
 "server/ui/src/app_public_view.rs" = 306
 "server/ui/src/app_screens.rs" = 1148
@@ -195,9 +195,10 @@
 "server/ui/src/comments.rs" = 466
 "server/ui/src/connections_view.rs" = 742
 "server/ui/src/icons.rs" = 792
-"server/ui/src/modals.rs" = 1073
+"server/ui/src/modals.rs" = 480
+"server/ui/src/modals_new_task.rs" = 349
 "server/ui/src/web_transport.rs" = 486
-"server/ui/src/widgets.rs" = 2155
+"server/ui/src/widgets.rs" = 2184
 "server/ui/src/wiki.rs" = 247
 
 [[functions]]
@@ -396,13 +397,13 @@ lines = 152
 file = "server/ui/src/app_board.rs"
 name = "board_card"
 ordinal = 1
-lines = 189
+lines = 191
 
 [[functions]]
 file = "server/ui/src/app_board.rs"
 name = "column_header"
 ordinal = 1
-lines = 140
+lines = 115
 
 [[functions]]
 file = "server/ui/src/app_devices.rs"
@@ -484,33 +485,33 @@ lines = 172
 
 [[functions]]
 file = "server/ui/src/modals.rs"
-name = "cron_modal"
-ordinal = 1
-lines = 181
-
-[[functions]]
-file = "server/ui/src/modals.rs"
 name = "goal_modal"
 ordinal = 1
 lines = 120
 
 [[functions]]
 file = "server/ui/src/modals.rs"
+name = "reason_picker"
+ordinal = 1
+lines = 119
+
+[[functions]]
+file = "server/ui/src/modals_cron.rs"
+name = "cron_modal"
+ordinal = 1
+lines = 160
+
+[[functions]]
+file = "server/ui/src/modals_new_task.rs"
 name = "mode_cards"
 ordinal = 1
 lines = 141
 
 [[functions]]
-file = "server/ui/src/modals.rs"
+file = "server/ui/src/modals_new_task.rs"
 name = "new_task_modal"
 ordinal = 1
-lines = 264
-
-[[functions]]
-file = "server/ui/src/modals.rs"
-name = "reason_picker"
-ordinal = 1
-lines = 119
+lines = 194
 
 [[functions]]
 file = "server/ui/src/page_frame.rs"

@@ -956,6 +956,33 @@ pub fn accordion_title_job(title: &str, summary: &str) -> egui::text::LayoutJob 
     job
 }
 
+/// Атом шеврона 13×13 для кнопок-аккордеонов/тогглов (#2654 S9 —
+/// один пейтер вместо трёх дословных копий): `open` — вверх
+/// (свернуть), иначе вниз (развернуть).
+pub fn chevron_atom(open: bool) -> egui::Atom<'static> {
+    egui::Atom::paint(egui::vec2(13.0, 13.0), move |ui, args| {
+        let c = args.rect.center();
+        let w = 4.0;
+        let h = 2.6;
+        let stroke = Stroke::new(1.2, args.fallback_text_color);
+        let dir = if open { 1.0 } else { -1.0 };
+        ui.painter().line_segment(
+            [
+                egui::pos2(c.x - w, c.y + dir * h),
+                egui::pos2(c.x, c.y - dir * h),
+            ],
+            stroke,
+        );
+        ui.painter().line_segment(
+            [
+                egui::pos2(c.x, c.y - dir * h),
+                egui::pos2(c.x + w, c.y + dir * h),
+            ],
+            stroke,
+        );
+    })
+}
+
 pub fn accordion_header(ui: &mut egui::Ui, salt: &str, job: egui::text::LayoutJob) -> bool {
     let id = egui::Id::unique(("accordion", salt));
     let mut open = ui
@@ -963,30 +990,7 @@ pub fn accordion_header(ui: &mut egui::Ui, salt: &str, job: egui::text::LayoutJo
         .data_mut(|d| *d.get_temp_mut_or_default::<bool>(id));
     let mut atoms = egui::Atoms::new(());
     atoms.push_right(job);
-    atoms.push_right(egui::Atom::paint(
-        egui::vec2(13.0, 13.0),
-        move |ui, args| {
-            let c = args.rect.center();
-            let w = 4.0;
-            let h = 2.6;
-            let stroke = Stroke::new(1.2, args.fallback_text_color);
-            let dir = if open { 1.0 } else { -1.0 };
-            ui.painter().line_segment(
-                [
-                    egui::pos2(c.x - w, c.y + dir * h),
-                    egui::pos2(c.x, c.y - dir * h),
-                ],
-                stroke,
-            );
-            ui.painter().line_segment(
-                [
-                    egui::pos2(c.x, c.y - dir * h),
-                    egui::pos2(c.x + w, c.y + dir * h),
-                ],
-                stroke,
-            );
-        },
-    ));
+    atoms.push_right(chevron_atom(open));
     let btn = egui::Button::new(atoms)
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::NONE);

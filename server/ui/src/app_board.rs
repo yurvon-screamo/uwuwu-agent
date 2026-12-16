@@ -279,7 +279,10 @@ impl App {
                     } else {
                         &t.priority
                     };
-                    let (plabel, ppill) = theme::priority_pill(prio_raw);
+                    // Цвет значения приоритета — не пилюльный
+                    // (JS priorityTextClass: средний — обычный текст,
+                    // пилюля же голубая): берём только подпись.
+                    let (plabel, _) = theme::priority_pill(prio_raw);
                     let cx_raw = if t.complexity.is_empty() {
                         "regular"
                     } else {
@@ -305,7 +308,6 @@ impl App {
                         "low" => theme::TEXT_DIM,
                         _ => theme::TEXT,
                     };
-                    let _ = ppill;
                     // Мета-строки аллокациями точной высоты эталона
                     // (#2551-ревью High): шаг 15px без интервалов стека.
                     let meta_row = |ui: &mut egui::Ui,
@@ -446,32 +448,7 @@ impl App {
                                     .size(theme::TEXT_11)
                                     .color(theme::TEXT_DIM),
                             );
-                            atoms.push_right(egui::Atom::paint(
-                                egui::vec2(13.0, 13.0),
-                                move |ui, args| {
-                                    let c = args.rect.center();
-                                    let w = 4.0;
-                                    let h = 2.6;
-                                    let stroke = egui::Stroke::new(1.2, args.fallback_text_color);
-                                    // detail: шеврон вверх (свернуть),
-                                    // иначе вниз (развернуть этапы).
-                                    let dir = if detail { 1.0 } else { -1.0 };
-                                    ui.painter().line_segment(
-                                        [
-                                            egui::pos2(c.x - w, c.y + dir * h),
-                                            egui::pos2(c.x, c.y - dir * h),
-                                        ],
-                                        stroke,
-                                    );
-                                    ui.painter().line_segment(
-                                        [
-                                            egui::pos2(c.x, c.y - dir * h),
-                                            egui::pos2(c.x + w, c.y + dir * h),
-                                        ],
-                                        stroke,
-                                    );
-                                },
-                            ));
+                            atoms.push_right(crate::widgets::chevron_atom(detail));
                             let btn = egui::Button::new(atoms)
                                 .fill(theme::SURFACE)
                                 .stroke(egui::Stroke::new(1.0, theme::BORDER))

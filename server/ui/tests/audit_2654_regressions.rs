@@ -115,21 +115,30 @@ fn device_status_badge_is_compact() {
 }
 
 /// S5 расписание: бейдж cron-выражения компактный (≤26pt), не
-/// высокая серая коробка.
+/// высокая серая коробка. Пин упражняет высоту и положение текста
+/// бейджа относительно строки меты (рамка снаружи текста):
+/// раздутие вертикальных полей рамки сдвигает текст вниз
+/// относительно соседа «активно», раздутие interact — высоту текста.
 #[test]
 fn cron_badge_is_compact() {
     let ui = seeded(common::DESKTOP, "schedule");
     // Узел значения cron — свой контекст строки расписания:
     // самый низкий из носителей текста значения (текст бейджа,
-    // не родительские контейнеры строки).
+    // не родительские контейнеры строки). Отсутствие узла —
+    // красный пин, не молчаливый пропуск.
     let badge = ui
         .harness
         .query_all_by_label_contains("daily")
         .map(|n| n.rect())
-        .min_by(|a, b| a.height().partial_cmp(&b.height()).unwrap());
-    if let Some(badge) = badge {
-        assert!(badge.height() <= 26.0, "бейдж cron выше 26pt: {badge:?}");
-    }
+        .min_by(|a, b| a.height().partial_cmp(&b.height()).unwrap())
+        .expect("текст бейджа cron в строке расписания не найден");
+    assert!(badge.height() <= 26.0, "бейдж cron выше 26pt: {badge:?}");
+    let active = first_rect(&ui, "активно");
+    let dy = (badge.top() - active.top()).abs();
+    assert!(
+        dy <= 6.0,
+        "текст бейджа уехал от строки меты на {dy:.1}pt (поля рамки?): бейдж {badge:?}, активно {active:?}"
+    );
 }
 
 /// S4 карточка задачи: действий по статусу в топбаре эталона нет
@@ -228,26 +237,36 @@ fn new_task_direct_mode_after_expanding_params_submits() {
 }
 
 /// S1 селекты: штатная стрелка egui заменена кастомной иконкой
-/// комбобокса (`.icon(`) — пейтерный оверлей combo_chevron поверх
-/// штатной стрелки давал артефакт «··∨» слева от шеврона.
+/// комбобокса (`.icon(combo_icon)`) на ВСЕХ сайтах ComboBox —
+/// пейтерный оверлей combo_chevron поверх штатной стрелки давал
+/// артефакт «··∨» слева от шеврона. Пин считает оба: оверлейных
+/// вызовов ноль, сайтов с кастомной иконкой ровно четыре
+/// (app enum, devices spawn, card params, fields text_combo);
+/// снятие `.icon(...)` с любого сайта роняет счётчик.
 #[test]
 fn selects_use_custom_combo_icon_not_overlay() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut overlay_sites = 0usize;
-    fn walk(dir: &std::path::Path, overlay: &mut usize) {
+    let mut icon_sites = 0usize;
+    fn walk(dir: &std::path::Path, overlay: &mut usize, icon: &mut usize) {
         for entry in std::fs::read_dir(dir).expect("src читается") {
             let path = entry.expect("запись src").path();
             if path.is_dir() {
-                walk(&path, overlay);
+                walk(&path, overlay, icon);
             } else if path.extension().is_some_and(|e| e == "rs") {
                 let text = std::fs::read_to_string(&path).expect("файл читается");
                 *overlay += text.matches("combo_chevron(ui").count();
+                *icon += text.matches(".icon(crate::widgets::combo_icon)").count();
             }
         }
     }
-    walk(&src, &mut overlay_sites);
+    walk(&src, &mut overlay_sites, &mut icon_sites);
     assert_eq!(
         overlay_sites, 0,
         "оверлей combo_chevron всё ещё рисуется поверх штатной стрелки: {overlay_sites}"
+    );
+    assert_eq!(
+        icon_sites, 4,
+        "кастомная иконка комбобокса не на всех сайтах ComboBox (ожидается 4): {icon_sites}"
     );
 }
