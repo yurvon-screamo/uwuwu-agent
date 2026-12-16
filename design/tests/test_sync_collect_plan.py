@@ -464,20 +464,26 @@ class FinalizeSyncTest(unittest.TestCase):
                 sync.render_index(out, PROJECT, NEW_SYNC, screens))
 
     def test_h_missing_manifest_writes(self):
-        # uwuwu#2627 (tester): no on-disk manifest (old_raw=None) can
-        # never be a byte-identical no-op, even for an equal candidate.
+        # uwuwu#2627 (tester): a missing on-disk manifest can never be
+        # a byte-identical no-op. Part 1 passes the raw manifest but
+        # deletes the file, pinning the manifest_path.exists() guard
+        # itself (test-reviewer Low); part 2 pins old_raw=None.
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            _raw, screens = self.seed(out)
+            raw, screens = self.seed(out)
             (out / "manifest.json").unlink()
             written, applied = self.finalize(
-                out, copy.deepcopy(screens), None)
+                out, copy.deepcopy(screens), raw)
             self.assertTrue(written)
             self.assertEqual(applied, NEW_SYNC)
             on_disk = json.loads(
                 (out / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(on_disk["projectId"], PROJECT)
             self.assertEqual(on_disk["syncedAt"], NEW_SYNC)
+            written, applied = self.finalize(
+                out, copy.deepcopy(screens), None)
+            self.assertTrue(written)
+            self.assertEqual(applied, NEW_SYNC)
 
     def test_i_noop_log_states_reason(self):
         # uwuwu#2627 UC-1 (tester): the no-op branch must say why, with
@@ -491,8 +497,12 @@ class FinalizeSyncTest(unittest.TestCase):
                     out, copy.deepcopy(screens), raw)
             self.assertFalse(written)
             log = buf.getvalue()
-            self.assertIn("no-op", log)
-            self.assertIn(OLD_SYNC, log)
+            lines = [line for line in log.splitlines() if line.strip()]
+            self.assertEqual(len(lines), 1)
+            self.assertIn("no-op", lines[0])
+            self.assertIn(OLD_SYNC, lines[0])
+            self.assertIn("not rewritten", lines[0])
+            self.assertIn("previous etags preserved", lines[0])
 
     def test_j_png_removed_heals_index_without_image_line(self):
         # uwuwu#2627 (tester): INDEX byte-check uses current PNG
