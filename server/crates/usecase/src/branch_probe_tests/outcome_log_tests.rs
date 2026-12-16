@@ -5,88 +5,30 @@
 //! канона 200 строк вплотную. Захват слоя tracing — по образцу
 //! `BlindShrinkCapture` (`tasks/write_tests.rs`). Цепочка команд —
 //! примитивная (#2708): ответы фейка по очереди run_shell.
+//! Детерминизм захвата держится на глобальном роутере `.init_array`
+//! (`pipeline/degraded_list_support.rs`): он ставит
+//! `Interest::always` до старта тестовых потоков; без него первый
+//! заход потока без диспетчера на callsite фиксирует
+//! `Interest::never` (tracing-core, прецеденты `BlindShrinkCapture`
+//! и `EventTrap`).
 
 use super::super::fake::{FakeGateway, ShellOutcome};
 use super::super::{make_probe, queue_to_main, HEX};
+use super::outcome_capture::{Captured, OutcomeCapture};
 use crate::ports::{BranchDelivery, BranchDeliveryProbe};
-use std::sync::{Arc, Mutex};
-
-#[derive(Default, Clone)]
-struct OutcomeCapture(Arc<Mutex<Vec<Captured>>>);
-
-#[derive(Debug, Clone)]
-struct Captured {
-    level: String,
-    fields: Vec<(String, String)>,
-}
-
-impl Captured {
-    fn field(&self, name: &str) -> Option<&str> {
-        self.fields
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
-    }
-
-    /// Строковое поле без кавычек debug-формы: слой видит str- и
-    /// debug-запись в зависимости от типа значения у вызова.
-    fn field_norm(&self, name: &str) -> Option<String> {
-        self.field(name).map(|v| v.trim_matches('"').to_string())
-    }
-}
-
-struct OutcomeVisitor<'a>(&'a mut Vec<(String, String)>);
-
-impl tracing::field::Visit for OutcomeVisitor<'_> {
-    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-        self.0.push((field.name().to_string(), value.to_string()));
-    }
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        self.0
-            .push((field.name().to_string(), format!("{value:?}")));
-    }
-    fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
-        self.0.push((field.name().to_string(), value.to_string()));
-    }
-    fn record_i64(&mut self, field: &tracing::field::Field, value: i64) {
-        self.0.push((field.name().to_string(), value.to_string()));
-    }
-    fn record_bool(&mut self, field: &tracing::field::Field, value: bool) {
-        self.0.push((field.name().to_string(), value.to_string()));
-    }
-    fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
-        self.0.push((field.name().to_string(), value.to_string()));
-    }
-}
-
-impl<S> tracing_subscriber::layer::Layer<S> for OutcomeCapture
-where
-    S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
-{
-    fn on_event(
-        &self,
-        event: &tracing::Event<'_>,
-        _ctx: tracing_subscriber::layer::Context<'_, S>,
-    ) {
-        let mut fields = Vec::new();
-        event.record(&mut OutcomeVisitor(&mut fields));
-        self.0.lock().expect("захват исхода пробы").push(Captured {
-            level: event.metadata().level().to_string(),
-            fields,
-        });
-    }
-}
+use std::sync::Arc;
 
 /// Прогон пробы под захватом: ровно события исхода из слоя.
 async fn probe_with_capture(
     fake: Arc<FakeGateway>,
     board: &str,
+    branch: &str,
 ) -> (BranchDelivery, Vec<Captured>) {
     use tracing_subscriber::prelude::*;
     let capture = OutcomeCapture::default();
     let dispatcher = tracing::Dispatch::new(tracing_subscriber::registry().with(capture.clone()));
     let _guard = tracing::dispatcher::set_default(&dispatcher);
-    let out = make_probe(fake).probe(board, "work/task-1", 2709).await;
+    let out = make_probe(fake).probe(board, branch, 2709).await;
     let events = capture
         .0
         .lock()
@@ -98,22 +40,24 @@ async fn probe_with_capture(
     (out, events)
 }
 
-fn assert_duration(ev: &Captured) {
+fn assert_duration(ev: &Captured) -> u64 {
     let raw = ev
         .field_norm("duration_ms")
         .expect("duration_ms назван в событии исхода");
-    assert!(
-        raw.parse::<u64>().is_ok(),
-        "duration_ms — число миллисекунд: {raw:?}"
-    );
+    raw.parse::<u64>()
+        .unwrap_or_else(|_| panic!("duration_ms — число миллисекунд: {raw:?}"))
 }
 
 #[tokio::test]
 async fn delivered_logs_info_outcome_with_board_branch_duration() {
-    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    let mut fake = FakeGateway::new(ShellOutcome::None);
+    // Задержка шлюза: duration_ms защищён нижней границей, мутант
+    // «константа 0» краснеет (Low ревью раунда 1).
+    fake.shell_delay_ms = 20;
+    let fake = Arc::new(fake);
     queue_to_main(&fake);
     fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
-    let (out, events) = probe_with_capture(fake, "Задачи uwuwu").await;
+    let (out, events) = probe_with_capture(fake, "Задачи uwuwu", "work/task-1").await;
     assert_eq!(out, BranchDelivery::Delivered);
     assert_eq!(events.len(), 1, "ровно одно событие исхода: {events:?}");
     let ev = &events[0];
@@ -122,7 +66,11 @@ async fn delivered_logs_info_outcome_with_board_branch_duration() {
     assert_eq!(ev.field_norm("branch").as_deref(), Some("work/task-1"));
     assert_eq!(ev.field_norm("number").as_deref(), Some("2709"));
     assert_eq!(ev.field_norm("outcome").as_deref(), Some("Delivered"));
-    assert_duration(ev);
+    let duration_ms = assert_duration(ev);
+    assert!(
+        duration_ms >= 20,
+        "duration_ms меряет реальное время пробы (задержка фейка 20 мс × цепочка): {duration_ms}"
+    );
     assert!(ev.field("ahead").is_none(), "Delivered без ahead: {ev:?}");
     assert!(ev.field("reason").is_none(), "Delivered без reason: {ev:?}");
 }
@@ -132,7 +80,7 @@ async fn undelivered_logs_warn_outcome_with_ahead_form_main() {
     let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
     queue_to_main(&fake);
     fake.queue_outputs(&[HEX, "2\n", HEX, "0\n"]);
-    let (out, events) = probe_with_capture(fake, "Задачи uwuwu").await;
+    let (out, events) = probe_with_capture(fake, "Задачи uwuwu", "work/task-1").await;
     assert_eq!(
         out,
         BranchDelivery::Undelivered {
@@ -154,7 +102,7 @@ async fn undelivered_logs_warn_outcome_with_ahead_form_main() {
 #[tokio::test]
 async fn unknown_logs_warn_outcome_with_reason() {
     let fake = Arc::new(FakeGateway::new(ShellOutcome::Err("transport".into())));
-    let (out, events) = probe_with_capture(fake, "Задачи uwuwu").await;
+    let (out, events) = probe_with_capture(fake, "Задачи uwuwu", "work/task-1").await;
     assert!(
         matches!(&out, BranchDelivery::Unknown { reason } if reason.contains("shell failed")),
         "транспорт — Unknown с причиной: {out:?}"
@@ -174,7 +122,7 @@ async fn unknown_logs_warn_outcome_with_reason() {
 #[tokio::test]
 async fn unknown_without_board_context_also_logged() {
     let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
-    let (out, events) = probe_with_capture(fake, "Чужая доска").await;
+    let (out, events) = probe_with_capture(fake, "Чужая доска", "work/task-1").await;
     assert!(
         matches!(out, BranchDelivery::Unknown { .. }),
         "без контекста — Unknown: {out:?}"
@@ -190,4 +138,28 @@ async fn unknown_without_board_context_also_logged() {
         "причина в событии: {reason}"
     );
     assert_duration(ev);
+}
+
+#[tokio::test]
+async fn unsafe_branch_rejection_also_logged() {
+    // Ранний возврат branch_shell_safe (#2708) обязана держать
+    // воронка finish, как прочие возвраты (Low ревью раунда 1).
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    let (out, events) = probe_with_capture(fake.clone(), "Задачи uwuwu", "work/a'b;touch").await;
+    assert!(
+        matches!(&out, BranchDelivery::Unknown { reason } if reason.contains("shell-safe")),
+        "не-shell-safe имя — Unknown: {out:?}"
+    );
+    assert_eq!(events.len(), 1, "ранний возврат тоже в лог: {events:?}");
+    let ev = &events[0];
+    assert_eq!(ev.level, "WARN");
+    assert_eq!(ev.field_norm("branch").as_deref(), Some("work/a'b;touch"));
+    assert_eq!(ev.field_norm("outcome").as_deref(), Some("Unknown"));
+    let reason = ev.field_norm("reason").expect("причина названа");
+    assert!(reason.contains("shell-safe"), "причина в событии: {reason}");
+    assert_duration(ev);
+    assert!(
+        fake.commands.lock().expect("lock").is_empty(),
+        "shell не вызван при отклонённом имени"
+    );
 }
