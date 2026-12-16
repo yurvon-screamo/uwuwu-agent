@@ -41,7 +41,12 @@ class BuildAnalysisQueryCapsTest(unittest.TestCase):
         # Assert: PG17+ fragments, no bare legacy blk columns.
         self.assertIn("pg_stat_checkpointer", query)
         self.assertIn("FROM pg_stat_io", query)
-        self.assertIn("backend_type = 'client backend'", query)
+        # Both pg_stat_io aggregates keep the full filter and key/source pairing.
+        self.assertEqual(query.count("backend_type = 'client backend'"), 2)
+        self.assertEqual(query.count("context = 'normal'"), 2)
+        self.assertEqual(query.count("object = 'relation'"), 2)
+        self.assertIn("'buffers_backend', (SELECT COALESCE(SUM(writes), 0) FROM pg_stat_io", query)
+        self.assertIn("'buffers_backend_fsync', (SELECT COALESCE(SUM(fsyncs), 0) FROM pg_stat_io", query)
         self.assertIn("shared_blk_read_time", query)
         self.assertIn("local_blk_read_time", query)
         self.assertIn("temp_blk_read_time", query)
@@ -64,10 +69,14 @@ class BuildAnalysisQueryCapsTest(unittest.TestCase):
             {"has_checkpointer": False, "blk_style": "none", "vacuum_style": "none"}
         )
 
-        # Assert
+        # Assert: no references to columns a none-style server lacks,
+        # vacuum dead fields are zeroed keys, not column references.
         self.assertNotIn("pg_stat_checkpointer", query)
         self.assertNotIn("shared_blk_read_time", query)
         self.assertIsNone(re.search(r"(?<![a-z_])blk_read_time(?![a-z_])", query))
+        self.assertNotIn("p.max_dead_tuples", query)
+        self.assertNotIn("p.max_dead_tuple_bytes", query)
+        self.assertIn("'max_dead_tuple_bytes', 0", query)
 
 
 class FetchServerCapabilitiesTest(unittest.TestCase):
@@ -92,6 +101,28 @@ class FetchServerCapabilitiesTest(unittest.TestCase):
         self.assertIsNone(caps)
         self.assertIn("capability probe failed", err)
 
+    def test_probe_query_uses_pg_catalog_columns(self):
+        # The probe itself is the mechanism: capture the SQL actually sent.
+        captured = {}
+
+        def fake_run(service, query, timeout=60):
+            captured["query"] = query
+            return 0, '{"has_checkpointer": true, "blk_style": "shared", "vacuum_style": "bytes"}', ""
+
+        with mock.patch.object(ap, "run_psql_query_safe", side_effect=fake_run):
+            caps, err = ap.fetch_server_capabilities("svc")
+        self.assertEqual(err, "")
+        query = captured["query"]
+        self.assertIn("pg_class", query)
+        self.assertIn("pg_attribute", query)
+        self.assertNotIn("information_schema", query)
+        self.assertIn("pg_stat_checkpointer", query)
+        self.assertIn("shared_blk_read_time", query)
+        self.assertIn("max_dead_tuple_bytes", query)
+        self.assertIn("max_dead_tuples", query)
+        # The shipped constant is the same probe.
+        self.assertEqual(query, ap.CAPABILITY_PROBE_QUERY)
+
     def test_probe_noise_around_json_parses(self):
         out = 'ssh banner\n{"has_checkpointer": true, "blk_style": "shared", "vacuum_style": "bytes"}'
         with mock.patch.object(ap, "run_psql_query_safe", return_value=(0, out, "")):
@@ -113,6 +144,8 @@ class ParseBatchedAnalysisTest(unittest.TestCase):
         )
         entry = result.progress_vacuum[0]
         self.assertEqual(entry["max_dead_tuple_bytes"], 10)
+        self.assertEqual(entry["dead_tuple_bytes"], 3)
+        self.assertEqual(entry["num_dead_item_ids"], 2)
         self.assertNotIn("max_dead_tuples", entry)
 
     def test_progress_vacuum_tuple_style_keys_follow_server(self):
@@ -136,6 +169,20 @@ class JsonFromStdoutTest(unittest.TestCase):
 
 
 class SshNoiseStripTest(unittest.TestCase):
+    def test_run_ssh_query_strips_noise_at_boundary(self):
+        # The strip is applied inside run_ssh_query, not only in the helper:
+        # stub the transport one level below and inspect the returned stderr.
+        noise = ("--native flag is deprecated\n"
+                 "Using SSH key from file /home/x/.ssh/id\n"
+                 "real error line")
+        with mock.patch.object(dal, "run_railway_command", return_value=(0, "ok", noise)):
+            code, stdout, stderr = dal.run_ssh_query("svc", "echo ok")
+        self.assertEqual(code, 0)
+        self.assertEqual(stdout, "ok")
+        self.assertNotIn("--native", stderr)
+        self.assertNotIn("SSH key", stderr)
+        self.assertIn("real error line", stderr)
+
     def test_cli_noise_dropped_real_error_kept(self):
         err = ("--native flag is deprecated\n"
                "Using SSH key from file /home/x/.ssh/id\n"
@@ -195,11 +242,14 @@ class PartialReportTest(unittest.TestCase):
 
 class RailwayApiHelperCallTest(unittest.TestCase):
     def test_all_callers_invoke_helper_via_bash(self):
-        for name in ("dal.py", "analyze-postgres.py"):
+        # All 7 call sites (dal x3, analyze-postgres x4) go through bash;
+        # counting them catches a new direct-path call site slipping in.
+        expected = {"dal.py": 3, "analyze-postgres.py": 4}
+        for name, count in expected.items():
             with open(os.path.join(SCRIPT_DIR, name)) as fh:
                 source = fh.read()
             self.assertNotRegex(source, r"\[\s*api_script\s*,")
-            self.assertIn('["bash", api_script', source)
+            self.assertEqual(source.count('["bash", api_script'), count, name)
 
     def test_helper_is_executable_in_checkout(self):
         path = os.path.join(SCRIPT_DIR, "railway-api.sh")
@@ -221,13 +271,26 @@ class RailwayApiHelperCallTest(unittest.TestCase):
 
 
 class SharedBuffersRecommendationTest(unittest.TestCase):
-    def test_no_25_percent_recipe_or_alter_system(self):
+    def _result_with_sb(self, mb):
         result = ap.AnalysisResult(service="svc", db_type="postgres", timestamp="t")
-        result.memory_config = {"shared_buffers": {"mb": 64}}
+        result.memory_config = {"shared_buffers": {"mb": mb}}
         result.cpu_memory = {"memory_gb": 4}
-        recs = json.dumps(ap.generate_recommendations(result))
+        return result
+
+    def test_no_25_percent_recipe_or_alter_system_low_branch(self):
+        recs = json.dumps(ap.generate_recommendations(self._result_with_sb(64)))
         self.assertNotIn("25% of RAM", recs)
         self.assertNotIn("ALTER SYSTEM SET shared_buffers", recs)
+
+    def test_no_25_percent_recipe_or_alter_system_mid_branch(self):
+        recs = json.dumps(ap.generate_recommendations(self._result_with_sb(200)))
+        self.assertNotIn("25% of RAM", recs)
+        self.assertNotIn("ALTER SYSTEM SET shared_buffers", recs)
+
+    def test_no_25_percent_recipe_in_config_table(self):
+        report = ap.format_report(self._result_with_sb(200))
+        self.assertNotIn("25% of RAM", report)
+        self.assertIn("sized to working set (no fixed % on Railway)", report)
 
 
 if __name__ == "__main__":
