@@ -22,7 +22,7 @@
 "server/crates/server/src/api/test_support.rs" = 1039
 "server/crates/server/src/api/tools.rs" = 3807
 "server/crates/server/src/api/tools_pins_tests.rs" = 4901
-"server/crates/server/src/api/tools_tests.rs" = 7581
+"server/crates/server/src/api/tools_tests.rs" = 7614
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
@@ -175,7 +175,7 @@
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 341
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 3808
+"server/crates/usecase/src/tasks/write_tests.rs" = 4026
 
 [[functions]]
 file = "server/crates/server/src/api/oauth/admin.rs"

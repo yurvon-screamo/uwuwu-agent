@@ -117,6 +117,10 @@ impl TaskWriteUseCase {
         let repo = self.board.clone();
         let bd = board.to_string();
         let expected = clean.to_string();
+        // Прод-носитель PostgreSQL отдаёт N(clean)=compose(split(clean)),
+        // а не clean (#2706); дословные носители отдают clean. Оба — доставка.
+        let (statement, result) = uwuwu_domain::split_body(clean);
+        let normalized = uwuwu_domain::compose_body(&statement, &result);
         // future владеет копиями захваченного — ссылки из тела FnMut-
         // замыкания не ускользают (lifetime-гард компилятора)
         match verify_carrier(
@@ -126,7 +130,7 @@ impl TaskWriteUseCase {
                 let bd = bd.clone();
                 async move { repo.read_issue(&bd, number).await }
             },
-            move |v: &crate::ports::IssueView| v.body == expected,
+            move |v: &crate::ports::IssueView| v.body == expected || v.body == normalized,
         )
         .await
         {
@@ -145,7 +149,7 @@ impl TaskWriteUseCase {
                 );
                 Err(UsecaseError::Board(format!(
                     "body #{number}: the write was not confirmed by reading the carrier — \
-                     GitHub returns something other than what was written; do not retry blindly, verify via task_get"
+                     the carrier returns something other than what was written; do not retry blindly, verify via task_get"
                 )))
             }
             Delivery::Blind => {
