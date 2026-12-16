@@ -73,7 +73,11 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
     // Пины читают AGENTS.md, TASK-TEMPLATE.md, opencode.json, agents/*.md
     // и skills/rules-qlty/SKILL.md — на docs-PR без этой ветки rust-джоба
     // скипается и пины в CI не бегают (хвост #1359 из ревью #1948).
-    expect(changes).toContain("AGENTS.md|agents/*|TASK-TEMPLATE.md|opencode.json) rust=true")
+    // AGENTS.md/agents/*/TASK-TEMPLATE.md читают также lib/*-contract тесты
+    // (plugins-джоба) — без plugins-области PR #828 смержился с красным
+    // master-push (#2641).
+    expect(changes).toContain("AGENTS.md|agents/*|TASK-TEMPLATE.md) rust=true; plugins=true")
+    expect(changes).toContain("opencode.json) rust=true")
     expect(changes).toContain("skills/rules-qlty/SKILL.md) rust=true; scripts=true")
   })
 
