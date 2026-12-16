@@ -940,9 +940,9 @@ async fn run(
     };
     // Проба доставки ветки (#2610): доска → (проект, чекаут) из плана,
     // Gateway резолвится роутером по проекту в момент пробы; бюджет
-    // shell — тот же дедлайн, что у env-gc вердиктов. Один Arc едет в
-    // PG-доску (её delivery_probe() отдаёт и основному пути писателя,
-    // и PG-зеркалу override/restore).
+    // shell — отдельный короткий PROBE_DEADLINE_MS (fetch + rev-list,
+    // не env-gc дедлайн вердиктов). Один Arc едет в PG-доску (её
+    // delivery_probe() отдаёт основному пути писателя и PG-restore).
     let delivery_probe: Arc<dyn uwuwu_usecase::BranchDeliveryProbe> = {
         let probe_boards: std::collections::HashMap<
             String,
@@ -968,7 +968,7 @@ async fn run(
             gateway_for,
             spawn_models.for_default(),
             clock.clone(),
-            cfg.pipeline.env_gc_verdict_deadline_ms,
+            uwuwu_usecase::branch_probe::PROBE_DEADLINE_MS,
         ))
     };
     if let Some(pg) = &pg_hub {
