@@ -73,6 +73,9 @@ mod tools_direct_contract_tests;
 #[cfg(test)]
 mod tools_tests;
 
+#[cfg(test)]
+mod pr_status_tester_tests;
+
 pub use http::{router as http_router, AppState};
 pub use mcp::{router as mcp_router, McpState};
 pub use oauth::{build_oauth, OauthGate, OauthVerdict};
