@@ -622,3 +622,25 @@ async fn healing_binds_cross_sha_open_episode_before_gates() {
     assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 0);
     assert_eq!(mark(&state).unwrap().task, Some(77));
 }
+
+/// Префиксная коллизия репозиториев (#2634, Low ревью результата):
+/// открытая строка a/cd НЕ подавляет create для a/c — префикс поиска
+/// включает «):» целиком. Мутация префикса без «):» краснит этот пин.
+#[tokio::test]
+async fn open_episode_of_similar_repo_does_not_suppress() {
+    let rows = vec![Task::new(
+        77,
+        "master красный (a/cd): required CI упал на abc1234".into(),
+        Status::Analys,
+    )];
+    let (u, state, _probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA1.into()), red(), true);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(out.master_red_flagged, 1);
+    let created = writer.created.lock().unwrap();
+    assert_eq!(created.len(), 1);
+    assert_eq!(
+        created[0].title,
+        "master красный (a/c): required CI упал на abc1234"
+    );
+    assert_eq!(mark(&state).unwrap().task, Some(4242));
+}

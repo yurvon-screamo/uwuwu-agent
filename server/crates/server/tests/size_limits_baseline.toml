@@ -140,7 +140,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1891
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201
 "server/crates/usecase/src/pipeline/tick_tests/lost.rs" = 1077
-"server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 624
+"server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 646
 "server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 911
 "server/crates/usecase/src/pipeline/tick_tests/pass_compact.rs" = 324
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 862
