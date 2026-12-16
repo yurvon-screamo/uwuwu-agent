@@ -24,15 +24,26 @@ async fn probe_command_quotes_branch_with_shell_metachars() {
     assert_eq!(out, BranchDelivery::Delivered, "ahead=0 — доставлено");
     let commands = fake.commands.lock().expect("lock");
     assert_eq!(commands.len(), 1, "shell вызван ровно раз");
-    let quoted = "bash -s -- 'work/a'\\''b;touch-marker'";
+    // Форма команды — bash -c с одинарными кавычками (#2705): heredoc
+    // под fish-shell исполнителя не парсится вовсе, проба дохла.
+    let quoted = "probe 'work/a'\\''b;touch-marker'";
     assert!(
         commands[0].contains(quoted),
         "кавычка ветки экранирована как '\\'': {}",
         &commands[0][..commands[0].len().min(140)]
     );
     assert!(
-        !commands[0].contains("bash -s -- 'work/a'b;touch-marker'"),
+        !commands[0].contains("'work/a'b;touch-marker'"),
         "сырой breakout из кавычек недопустим: {}",
         &commands[0][..commands[0].len().min(140)]
+    );
+    assert!(
+        commands[0].starts_with("bash -c '"),
+        "команда — bash -c со скриптом в одинарных кавычках: {}",
+        &commands[0][..commands[0].len().min(140)]
+    );
+    assert!(
+        !commands[0].contains("<<'UWUWU_BRANCH_PROBE_EOF'"),
+        "heredoc в команде пробы недопустим (fish-парсер, #2705)"
     );
 }

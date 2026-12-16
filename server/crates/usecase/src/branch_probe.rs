@@ -18,7 +18,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use uwuwu_domain::{AgentSlot, SpawnModel};
 
+mod command;
 mod parse;
+use command::probe_command;
 use parse::{parse_probe_output, reapable};
 
 /// Текст скрипта пробы: один источник правды адаптера и shell-теста
@@ -136,17 +138,6 @@ impl GatewayBranchProbe {
             }
         }
     }
-}
-
-/// Команда run_shell: текст скрипта как есть (heredoc в bash -s,
-/// ветка — $1). Ветка валидирована BranchName выше; кавычка всё
-/// равно экранируется.
-fn probe_command(branch: &str) -> String {
-    let quoted = branch.replace('\'', "'\\''");
-    format!(
-        "bash -s -- '{quoted}' <<'UWUWU_BRANCH_PROBE_EOF'\n{}\nUWUWU_BRANCH_PROBE_EOF",
-        PROBE_SCRIPT.trim_end()
-    )
 }
 
 #[async_trait]
