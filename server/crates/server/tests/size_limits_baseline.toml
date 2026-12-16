@@ -156,7 +156,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1355
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1403
-"server/crates/usecase/src/ports.rs" = 1641
+"server/crates/usecase/src/ports.rs" = 1647
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660
 "server/crates/usecase/src/router_tests.rs" = 949
@@ -175,7 +175,7 @@
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 341
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 4026
+"server/crates/usecase/src/tasks/write_tests.rs" = 4032
 "server/ui/src/api.rs" = 1161
 "server/ui/src/app.rs" = 1047
 "server/ui/src/app_board.rs" = 788

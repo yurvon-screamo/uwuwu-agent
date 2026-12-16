@@ -66,7 +66,13 @@ struct StubProbe {
 
 #[async_trait]
 impl crate::ports::BranchDeliveryProbe for StubProbe {
-    async fn probe(&self, board: &str, branch: &str, _number: u64) -> crate::ports::BranchDelivery {
+    async fn probe(
+        &self,
+        board: &str,
+        branch: &str,
+        _number: u64,
+        _pr_url: Option<&str>,
+    ) -> crate::ports::BranchDelivery {
         self.calls
             .lock()
             .expect("stub probe calls")

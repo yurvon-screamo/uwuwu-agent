@@ -12,7 +12,7 @@ async fn undelivered_and_fetch_failure() {
     queue_to_main(&fake);
     fake.queue_outputs(&[HEX, "2\n", "fatal: malformed object name\n"]);
     let out = make_probe(fake)
-        .probe("Задачи uwuwu", "work/task-1", 1)
+        .probe("Задачи uwuwu", "work/task-1", 1, None)
         .await;
     assert_eq!(
         out,
@@ -34,7 +34,7 @@ async fn undelivered_and_fetch_failure() {
         "2\n",
     ]);
     let out = make_probe(fake)
-        .probe("Задачи uwuwu", "work/task-1", 1)
+        .probe("Задачи uwuwu", "work/task-1", 1, None)
         .await;
     assert_eq!(
         out,
@@ -55,7 +55,7 @@ async fn undelivered_and_fetch_failure() {
     queue_to_main(&fake);
     fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
     let out = make_probe(fake)
-        .probe("Задачи uwuwu", "work/task-1", 1)
+        .probe("Задачи uwuwu", "work/task-1", 1, None)
         .await;
     assert_eq!(
         out,
@@ -77,7 +77,7 @@ async fn env_fallback_when_branch_absent_from_board_checkout() {
     queue_to_main(&fake);
     fake.queue_outputs(&[HEX, "3\n", "fatal: Needed a single revision\n"]);
     let out = make_probe(fake.clone())
-        .probe("Задачи uwuwu", "btb-1871", 42)
+        .probe("Задачи uwuwu", "btb-1871", 42, None)
         .await;
     assert_eq!(
         out,
@@ -112,10 +112,84 @@ async fn env_fallback_when_board_fetch_fails() {
     queue_to_main(&fake);
     fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
     let out = make_probe(fake.clone())
-        .probe("Задачи uwuwu", "btb-1871", 1871)
+        .probe("Задачи uwuwu", "btb-1871", 1871, None)
         .await;
     assert_eq!(out, BranchDelivery::Delivered, "env-репо довёл пробу");
     let created = fake.created.lock().expect("lock");
     let dirs: Vec<&str> = created.iter().map(|s| s.directory.as_str()).collect();
     assert_eq!(dirs, vec!["/srv/checkout", "/srv/env/1871/repo"]);
+}
+
+#[tokio::test]
+async fn remote_fallback_from_pr_url_when_local_clones_lack_branch() {
+    // Живой случай #1871: ветка только в GitLab-репо из PR-ячейки.
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    for _ in 0..2 {
+        queue_to_main(&fake);
+        fake.queue_outputs(&[
+            "fatal: Needed a single revision\n",
+            "fatal: Needed a single revision\n",
+        ]);
+    }
+    fake.queue_outputs(&[
+        "0123456789abcdef0123456789abcdef01234567\trefs/heads/btb-1871\n",
+        "ref: refs/heads/main\tHEAD\n",
+        "89abcdef0123456789abcdef0123456789abcd\trefs/heads/main\n",
+        "",
+        "0\n",
+    ]);
+    let out = make_probe(fake.clone())
+        .probe(
+            "Задачи uwuwu",
+            "btb-1871",
+            1871,
+            Some("https://gitlab.example/studio/x/lucky-tale-game/-/merge_requests/1"),
+        )
+        .await;
+    assert_eq!(
+        out,
+        BranchDelivery::Delivered,
+        "remote-попытка дала вердикт"
+    );
+    let commands = fake.commands.lock().expect("lock");
+    assert!(
+        commands.iter().any(|c| {
+            c.contains("git ls-remote https://gitlab.example/studio/x/lucky-tale-game ")
+                && c.contains("refs/heads/btb-1871")
+        }),
+        "ls-remote по базовому URL PR: {commands:?}"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.contains("refs/remotes/probe/branch")),
+        "fetch refspec в probe-неймспейс: {commands:?}"
+    );
+    let created = fake.created.lock().expect("lock");
+    assert_eq!(created.len(), 3, "доска + env + remote");
+    assert_eq!(created[2].directory, "/srv/env/1871/repo");
+}
+
+#[test]
+fn repo_url_derivation_from_pr_forms() {
+    use super::super::super::parse::repo_url_from_pr;
+    assert_eq!(
+        repo_url_from_pr("https://gitlab.example/studio/x/y/-/merge_requests/1").as_deref(),
+        Some("https://gitlab.example/studio/x/y")
+    );
+    assert_eq!(
+        repo_url_from_pr("https://github.example/o/r/pulls/7").as_deref(),
+        Some("https://github.example/o/r")
+    );
+    assert_eq!(
+        repo_url_from_pr("https://github.example/o/r/pull/7/").as_deref(),
+        Some("https://github.example/o/r")
+    );
+    assert_eq!(repo_url_from_pr("https://github.example/o/r"), None);
+    assert_eq!(repo_url_from_pr("not a url; rm -rf /"), None);
+    assert_eq!(
+        repo_url_from_pr("https://example.com/o;r/pulls/1"),
+        None,
+        "shell-unsafe URL отклоняется"
+    );
 }
