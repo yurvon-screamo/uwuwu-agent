@@ -276,11 +276,7 @@ impl App {
 /// Плашка вкладки эталона (#2654 S4, #2692 разрез сложности):
 /// активная — highest-заливка с рамкой, неактивная — прозрачная.
 fn comment_tab_chip(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
-    let text = RichText::new(label).color(if active {
-        theme::TEXT
-    } else {
-        theme::TEXT_DIM
-    });
+    let text = RichText::new(label).color(if active { theme::TEXT } else { theme::TEXT_DIM });
     let btn = egui::Button::new(text)
         .fill(if active {
             theme::SURFACE_HIGHEST

@@ -26,10 +26,7 @@ fn wiki_edit_attach_progress(ui: &mut egui::Ui, edit: &WikiEdit) {
 /// Строка одного вложения редактора (#2692 разрез сложности):
 /// картинка — превью эталона с крестиком снятия, файл — карточка
 /// с рамкой. Возвращает true, когда нажато снятие.
-fn wiki_edit_attachment_row(
-    ui: &mut egui::Ui,
-    att: &crate::wiki_links::DerivedAttach,
-) -> bool {
+fn wiki_edit_attachment_row(ui: &mut egui::Ui, att: &crate::wiki_links::DerivedAttach) -> bool {
     // Картинка эталона редактирования (#2654 S6): превью
     // во всю ширину (h-40) с крестиком снятия в футере.
     if att.image {
