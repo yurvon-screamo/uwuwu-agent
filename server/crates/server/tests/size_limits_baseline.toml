@@ -20,9 +20,9 @@
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 940
 "server/crates/server/src/api/test_support.rs" = 1039
-"server/crates/server/src/api/tools.rs" = 3729
+"server/crates/server/src/api/tools.rs" = 3736
 "server/crates/server/src/api/tools_pins_tests.rs" = 4901
-"server/crates/server/src/api/tools_tests.rs" = 7092
+"server/crates/server/src/api/tools_tests.rs" = 7239
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
@@ -129,7 +129,7 @@
 "server/crates/usecase/src/pipeline/stall_action.rs" = 271
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
 "server/crates/usecase/src/pipeline/tick/delivery.rs" = 259
-"server/crates/usecase/src/pipeline/tick/master_ci.rs" = 264
+"server/crates/usecase/src/pipeline/tick/master_ci.rs" = 291
 "server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1456
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 348
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
@@ -140,7 +140,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1891
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201
 "server/crates/usecase/src/pipeline/tick_tests/lost.rs" = 1077
-"server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 487
+"server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 681
 "server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 911
 "server/crates/usecase/src/pipeline/tick_tests/pass_compact.rs" = 324
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 862
@@ -157,7 +157,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1403
 "server/crates/usecase/src/ports.rs" = 1582
-"server/crates/usecase/src/pr_cache.rs" = 351
+"server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660
 "server/crates/usecase/src/router_tests.rs" = 949
 "server/crates/usecase/src/runtime_values_tests.rs" = 248
@@ -193,7 +193,7 @@ lines = 104
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 646
+lines = 647
 
 [[functions]]
 file = "server/crates/server/src/board/fields_store.rs"

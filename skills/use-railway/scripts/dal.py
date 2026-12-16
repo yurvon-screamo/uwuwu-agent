@@ -142,6 +142,28 @@ def _cli_fatal_error(returncode: int, stderr: str) -> Optional[str]:
     return None
 
 
+# Known CLI stderr noise: informational only, never a query failure.
+# Live probe (#2635): the --native deprecation warning and the SSH-key
+# line go exclusively to stderr; when a query fails remotely (empty
+# stdout) they became the recorded batch error, masking the real cause.
+_SSH_NOISE_MARKERS = (
+    "--native flag is deprecated",
+    "Using SSH key from file",
+    "Using SSH key:",
+)
+
+
+def _strip_ssh_noise(stderr: str) -> str:
+    """Drop known informational CLI lines from ssh stderr."""
+    if not stderr:
+        return stderr
+    kept = [
+        line for line in stderr.splitlines()
+        if not any(marker in line for marker in _SSH_NOISE_MARKERS)
+    ]
+    return "\n".join(kept)
+
+
 def run_ssh_query(service: str, command: str, timeout: int = 60,
                   max_attempts: int = 3) -> Tuple[int, str, str]:
     """Run a command via railway ssh, retrying up to max_attempts times.
@@ -162,6 +184,7 @@ def run_ssh_query(service: str, command: str, timeout: int = 60,
     last_code, last_stdout, last_stderr = 1, "", ""
     for attempt in range(1, max_attempts + 1):
         last_code, last_stdout, last_stderr = run_railway_command(args, timeout)
+        last_stderr = _strip_ssh_noise(last_stderr)
         if last_code == 0 and last_stdout.strip():
             return last_code, last_stdout, last_stderr
         fatal = _cli_fatal_error(last_code, last_stderr)
@@ -249,7 +272,7 @@ def get_deployment_status(service: str, service_id: Optional[str] = None) -> str
             }'''
             try:
                 result = subprocess.run(
-                    [api_script, query, json.dumps({"id": service_id})],
+                    ["bash", api_script, query, json.dumps({"id": service_id})],
                     capture_output=True,
                     text=True,
                     timeout=10
@@ -259,7 +282,7 @@ def get_deployment_status(service: str, service_id: Optional[str] = None) -> str
                     edges = data.get("data", {}).get("service", {}).get("deployments", {}).get("edges", [])
                     if edges:
                         return edges[0].get("node", {}).get("status", "UNKNOWN")
-            except (subprocess.TimeoutExpired, json.JSONDecodeError):
+            except (subprocess.TimeoutExpired, json.JSONDecodeError, PermissionError):
                 pass
 
     # Fallback: use CLI (slow, ~15s)
@@ -315,7 +338,7 @@ def get_all_metrics_from_api(environment_id: str, service_id: str, hours: int = 
 
     try:
         result = subprocess.run(
-            [api_script, query, variables],
+            ["bash", api_script, query, variables],
             capture_output=True,
             text=True,
             timeout=30
@@ -359,7 +382,7 @@ def get_all_metrics_from_api(environment_id: str, service_id: str, hours: int = 
             combined["metrics_history"] = _build_metrics_history(raw_series, hours=hours)
 
         return combined
-    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError):
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, FileNotFoundError, PermissionError):
         pass
 
     return None
@@ -643,7 +666,7 @@ def get_recent_logs(service: str, lines: int = LOG_LINES_DEFAULT,
             for attempt_timeout in [15, 30]:
                 try:
                     result = subprocess.run(
-                        [api_script, query],
+                        ["bash", api_script, query],
                         capture_output=True,
                         text=True,
                         timeout=attempt_timeout
@@ -653,7 +676,7 @@ def get_recent_logs(service: str, lines: int = LOG_LINES_DEFAULT,
                         logs_data = data.get("data", {}).get("environmentLogs", [])
                         if logs_data:
                             return [f"{log['timestamp']} {log['message']}" for log in logs_data]
-                except (subprocess.TimeoutExpired, json.JSONDecodeError):
+                except (subprocess.TimeoutExpired, json.JSONDecodeError, PermissionError):
                     pass
 
     # Fallback: use CLI (slow, ~27s)
