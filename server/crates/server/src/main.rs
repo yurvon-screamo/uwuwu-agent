@@ -283,20 +283,21 @@ async fn mcp_surface_boot_pass_executor(
             continue;
         }
         seen.push(dir);
-        if started.elapsed() >= deadline {
+        let Some(remaining) = deadline.checked_sub(started.elapsed()) else {
             deferred.push(format!("{name}:{dir}"));
             continue;
-        }
-        match gateway.mcp_surface_refresh(dir).await {
-            Ok(true) => applied += 1,
-            Ok(false) => fresh += 1,
-            Err(e) => tracing::warn!(
+        };
+        match tokio::time::timeout(remaining, gateway.mcp_surface_refresh(dir)).await {
+            Ok(Ok(true)) => applied += 1,
+            Ok(Ok(false)) => fresh += 1,
+            Ok(Err(e)) => tracing::warn!(
                 event = "mcp_surface.boot_pass_location_failed",
                 executor = %name,
                 directory = dir,
                 error = %e,
                 "переход локации не выполнен — доберёт префлайт при спавне"
             ),
+            Err(_elapsed) => deferred.push(format!("{name}:{dir}")),
         }
     }
     (applied, fresh, deferred)
