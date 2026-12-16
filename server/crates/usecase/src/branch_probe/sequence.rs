@@ -74,6 +74,31 @@ fn parse_count(text: &str) -> Option<u64> {
     text.trim().parse::<u64>().ok()
 }
 
+/// fetch origin --quiet: непустой вывод — в лог; провал судят по
+/// маркерам ошибки (SSH host-key warning и прочий шум stderr
+/// успешному fetch не мешает, stale-refs после провала опасны).
+async fn fetch_origin(gateway: &Gateway, session: &str, deadline_ms: u64) -> Result<(), Attempt> {
+    let text = shell_text(gateway, session, "git fetch origin --quiet", deadline_ms).await?;
+    let trimmed = text.trim();
+    if !trimmed.is_empty() {
+        let snippet: String = trimmed.chars().take(300).collect();
+        tracing::warn!(
+            event = "branch_probe.fetch_output",
+            output = %snippet,
+            "fetch дал непустой вывод — судим по маркерам ошибки"
+        );
+        let low = trimmed.to_lowercase();
+        if low.contains("fatal")
+            || low.contains("error:")
+            || low.contains("not recognized")
+            || low.contains("failed to")
+        {
+            return Err(Attempt::ShellFailed("fetch".to_string()));
+        }
+    }
+    Ok(())
+}
+
 /// Цепочка в одной bootstrap-сессии (cwd = чекаут попытки).
 pub(super) async fn probe_in(
     gateway: &Gateway,
@@ -81,12 +106,8 @@ pub(super) async fn probe_in(
     branch: &str,
     deadline_ms: u64,
 ) -> Attempt {
-    // fetch --quiet: успех молчит; любой непустой вывод — проблема
-    // (fatal/предупреждения): stale-refs молча пропускать нельзя.
-    match shell_text(gateway, session, "git fetch origin --quiet", deadline_ms).await {
-        Ok(text) if text.trim().is_empty() => {}
-        Ok(_) => return Attempt::ShellFailed("fetch".to_string()),
-        Err(e) => return e,
+    if let Err(e) = fetch_origin(gateway, session, deadline_ms).await {
+        return e;
     }
     // main: кандидат origin/HEAD, затем master, затем main.
     let mut candidates: Vec<String> = Vec::new();

@@ -32,6 +32,23 @@ async fn undelivered_and_fetch_failure() {
         BranchDelivery::Unknown { reason } => assert_eq!(reason, "fetch"),
         other => panic!("fetch-fail обязан в Unknown(fetch), получено {other:?}"),
     }
+
+    // fetch с шумом (SSH host-key warning), но без маркеров ошибки —
+    // цепочка продолжается и доходит до вердикта (#2708 follow-up).
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    fake.queue_outputs(&[
+        "Warning: Permanently added 'host' (ED25519) to the list of known hosts.\n",
+    ]);
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
+    let out = make_probe(fake)
+        .probe("Задачи uwuwu", "work/task-1", 1)
+        .await;
+    assert_eq!(
+        out,
+        BranchDelivery::Delivered,
+        "шум fetch не блокирует пробу"
+    );
 }
 
 #[tokio::test]
