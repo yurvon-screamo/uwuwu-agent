@@ -43,7 +43,7 @@ async fn delivered_through_production_channel() {
     queue_to_main(&fake);
     fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
     let probe = make_probe(fake.clone());
-    let out = probe.probe("Задачи uwuwu", "work/task-1", 1).await;
+    let out = probe.probe("Задачи uwuwu", "work/task-1", 1, None).await;
     assert_eq!(out, BranchDelivery::Delivered, "ahead=0 — доставлено");
     let created = fake.created.lock().expect("lock");
     assert_eq!(created.len(), 1, "bootstrap-сессия создана");
@@ -75,7 +75,7 @@ async fn unknown_branches_fail_closed() {
     let mut fake = FakeGateway::new(ShellOutcome::None);
     fake.create_fails = true;
     match make_probe(Arc::new(fake))
-        .probe("Задачи uwuwu", "work/task-1", 1)
+        .probe("Задачи uwuwu", "work/task-1", 1, None)
         .await
     {
         BranchDelivery::Unknown { reason } => {
@@ -89,7 +89,7 @@ async fn unknown_branches_fail_closed() {
     // shell упал транспортом на первой команде
     let fake = Arc::new(FakeGateway::new(ShellOutcome::Err("transport".into())));
     match make_probe(fake.clone())
-        .probe("Задачи uwuwu", "work/task-1", 1)
+        .probe("Задачи uwuwu", "work/task-1", 1, None)
         .await
     {
         BranchDelivery::Unknown { reason } => {
@@ -107,7 +107,7 @@ async fn unknown_branches_fail_closed() {
     // shell без вывода (дедлайн)
     let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
     match make_probe(fake)
-        .probe("Задачи uwuwu", "work/task-1", 1)
+        .probe("Задачи uwuwu", "work/task-1", 1, None)
         .await
     {
         BranchDelivery::Unknown { reason } => {
@@ -118,7 +118,7 @@ async fn unknown_branches_fail_closed() {
     // нет контекста доски
     let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
     match make_probe(fake.clone())
-        .probe("Чужая доска", "work/task-1", 1)
+        .probe("Чужая доска", "work/task-1", 1, None)
         .await
     {
         BranchDelivery::Unknown { reason } => {
@@ -161,7 +161,7 @@ async fn self_reap_deletes_only_stale_idle_probe_sessions() {
 
     let fake = Arc::new(fake);
     let out = make_probe(fake.clone())
-        .probe("Задачи uwuwu", "work/task-1", 1)
+        .probe("Задачи uwuwu", "work/task-1", 1, None)
         .await;
     assert_eq!(out, BranchDelivery::Delivered);
     let deleted = fake.deleted.lock().expect("lock");
