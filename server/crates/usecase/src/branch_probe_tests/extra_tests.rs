@@ -83,3 +83,22 @@ async fn env_fallback_when_branch_absent_from_board_checkout() {
         "сначала чекаут доски, затем env-репо строки"
     );
 }
+
+#[tokio::test]
+async fn env_fallback_when_board_fetch_fails() {
+    // Живой случай #1871: fetch в чекауте доски — 403 по кредам;
+    // env-репо с другим remote ходит и даёт вердикт.
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    fake.queue_outputs(&[
+        "fatal: unable to access 'https://gitlab.example/x.git/': returned error: 403\n",
+    ]);
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
+    let out = make_probe(fake.clone())
+        .probe("Задачи uwuwu", "btb-1871", 1871)
+        .await;
+    assert_eq!(out, BranchDelivery::Delivered, "env-репо довёл пробу");
+    let created = fake.created.lock().expect("lock");
+    let dirs: Vec<&str> = created.iter().map(|s| s.directory.as_str()).collect();
+    assert_eq!(dirs, vec!["/srv/checkout", "/srv/env/1871/repo"]);
+}
