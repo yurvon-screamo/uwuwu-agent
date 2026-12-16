@@ -3670,6 +3670,13 @@ mod tests {
             ),
             (PrState::Missing, Value::Null),
             (PrState::Foreign, Value::Null),
+            (
+                PrState::Deferred {
+                    reset_epoch: None,
+                    retry_after_secs: None,
+                },
+                Value::Null,
+            ),
         ] {
             let head = if expect.is_null() { None } else { sha.clone() };
             let probe = PrProbe {
@@ -3695,6 +3702,10 @@ mod tests {
             .expect("description pr_status");
         assert!(desc.contains("head_sha (PR head sha as probed"), "{desc}");
         assert!(desc.contains("always present"), "{desc}");
+        assert!(
+            desc.contains("or null when the probe carries no head"),
+            "{desc}"
+        );
     }
 
     #[test]
