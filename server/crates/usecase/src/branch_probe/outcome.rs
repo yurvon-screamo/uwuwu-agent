@@ -7,12 +7,15 @@
 use crate::ports::BranchDelivery;
 use std::time::Instant;
 
-/// Исход одной пробы: board, branch, outcome и duration_ms всегда;
-/// Undelivered дополнительно ahead/form/main, Unknown — reason.
-/// duration_ms от входа пробы (бюджет — `PROBE_DEADLINE_MS`).
+/// Исход одной пробы: board, branch, number, outcome и duration_ms
+/// всегда; Undelivered дополнительно ahead/form/main, Unknown —
+/// reason. duration_ms от входа пробы (бюджет —
+/// `PROBE_DEADLINE_MS`). Событие superset прежнего warn-only
+/// `branch_probe.unknown` (#2708): те же board/branch/number/reason.
 pub(super) fn log_probe_outcome(
     board: &str,
     branch: &str,
+    number: u64,
     outcome: &BranchDelivery,
     started: Instant,
 ) {
@@ -22,6 +25,7 @@ pub(super) fn log_probe_outcome(
             event = "branch_probe.outcome",
             board,
             branch,
+            number,
             outcome = "Delivered",
             duration_ms,
             "Исход пробы доставки ветки: доставлено"
@@ -30,6 +34,7 @@ pub(super) fn log_probe_outcome(
             event = "branch_probe.outcome",
             board,
             branch,
+            number,
             outcome = "Undelivered",
             ahead,
             form,
@@ -41,6 +46,7 @@ pub(super) fn log_probe_outcome(
             event = "branch_probe.outcome",
             board,
             branch,
+            number,
             outcome = "Unknown",
             reason,
             duration_ms,

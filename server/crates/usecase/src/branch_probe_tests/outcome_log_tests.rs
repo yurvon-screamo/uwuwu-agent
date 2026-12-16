@@ -1,12 +1,13 @@
 //! Пин лога исхода пробы (#2709): одно событие `branch_probe.outcome`
 //! на каждый исход адаптера — info при Delivered, warn при
-//! Undelivered/Unknown, поля board/branch/outcome/duration_ms всегда.
-//! Отдельный файл: родительский `branch_probe_tests.rs` у канона
-//! 200 строк вплотную (199). Захват слоя tracing — по образцу
-//! `BlindShrinkCapture` (`tasks/write_tests.rs`).
+//! Undelivered/Unknown, поля board/branch/number/outcome/duration_ms
+//! всегда. Отдельный файл: родительский `branch_probe_tests.rs` у
+//! канона 200 строк вплотную. Захват слоя tracing — по образцу
+//! `BlindShrinkCapture` (`tasks/write_tests.rs`). Цепочка команд —
+//! примитивная (#2708): ответы фейка по очереди run_shell.
 
 use super::super::fake::{FakeGateway, ShellOutcome};
-use super::super::make_probe;
+use super::super::{make_probe, queue_to_main, HEX};
 use crate::ports::{BranchDelivery, BranchDeliveryProbe};
 use std::sync::{Arc, Mutex};
 
@@ -85,7 +86,7 @@ async fn probe_with_capture(
     let capture = OutcomeCapture::default();
     let dispatcher = tracing::Dispatch::new(tracing_subscriber::registry().with(capture.clone()));
     let _guard = tracing::dispatcher::set_default(&dispatcher);
-    let out = make_probe(fake).probe(board, "work/task-1").await;
+    let out = make_probe(fake).probe(board, "work/task-1", 2709).await;
     let events = capture
         .0
         .lock()
@@ -109,9 +110,9 @@ fn assert_duration(ev: &Captured) {
 
 #[tokio::test]
 async fn delivered_logs_info_outcome_with_board_branch_duration() {
-    let fake = Arc::new(FakeGateway::new(ShellOutcome::Output(
-        "BRANCH-PROBE main=master form=remote ahead=0\n".into(),
-    )));
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "0\n", HEX, "0\n"]);
     let (out, events) = probe_with_capture(fake, "Задачи uwuwu").await;
     assert_eq!(out, BranchDelivery::Delivered);
     assert_eq!(events.len(), 1, "ровно одно событие исхода: {events:?}");
@@ -119,6 +120,7 @@ async fn delivered_logs_info_outcome_with_board_branch_duration() {
     assert_eq!(ev.level, "INFO", "успех пробы — info: {ev:?}");
     assert_eq!(ev.field_norm("board").as_deref(), Some("Задачи uwuwu"));
     assert_eq!(ev.field_norm("branch").as_deref(), Some("work/task-1"));
+    assert_eq!(ev.field_norm("number").as_deref(), Some("2709"));
     assert_eq!(ev.field_norm("outcome").as_deref(), Some("Delivered"));
     assert_duration(ev);
     assert!(ev.field("ahead").is_none(), "Delivered без ahead: {ev:?}");
@@ -127,15 +129,15 @@ async fn delivered_logs_info_outcome_with_board_branch_duration() {
 
 #[tokio::test]
 async fn undelivered_logs_warn_outcome_with_ahead_form_main() {
-    let fake = Arc::new(FakeGateway::new(ShellOutcome::Output(
-        "BRANCH-PROBE main=master form=local ahead=2\n".into(),
-    )));
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::None));
+    queue_to_main(&fake);
+    fake.queue_outputs(&[HEX, "2\n", HEX, "0\n"]);
     let (out, events) = probe_with_capture(fake, "Задачи uwuwu").await;
     assert_eq!(
         out,
         BranchDelivery::Undelivered {
             ahead: 2,
-            form: "local".to_string(),
+            form: "remote".to_string(),
             main: "master".to_string(),
         }
     );
@@ -144,28 +146,28 @@ async fn undelivered_logs_warn_outcome_with_ahead_form_main() {
     assert_eq!(ev.level, "WARN", "недоставлено — warn: {ev:?}");
     assert_eq!(ev.field_norm("outcome").as_deref(), Some("Undelivered"));
     assert_eq!(ev.field_norm("ahead").as_deref(), Some("2"));
-    assert_eq!(ev.field_norm("form").as_deref(), Some("local"));
+    assert_eq!(ev.field_norm("form").as_deref(), Some("remote"));
     assert_eq!(ev.field_norm("main").as_deref(), Some("master"));
     assert_duration(ev);
 }
 
 #[tokio::test]
 async fn unknown_logs_warn_outcome_with_reason() {
-    let fake = Arc::new(FakeGateway::new(ShellOutcome::Output(
-        "BRANCH-PROBE error=fetch\n".into(),
-    )));
+    let fake = Arc::new(FakeGateway::new(ShellOutcome::Err("transport".into())));
     let (out, events) = probe_with_capture(fake, "Задачи uwuwu").await;
-    assert_eq!(
-        out,
-        BranchDelivery::Unknown {
-            reason: "fetch".to_string()
-        }
+    assert!(
+        matches!(&out, BranchDelivery::Unknown { reason } if reason.contains("shell failed")),
+        "транспорт — Unknown с причиной: {out:?}"
     );
     assert_eq!(events.len(), 1, "ровно одно событие исхода: {events:?}");
     let ev = &events[0];
     assert_eq!(ev.level, "WARN", "Unknown — warn: {ev:?}");
     assert_eq!(ev.field_norm("outcome").as_deref(), Some("Unknown"));
-    assert_eq!(ev.field_norm("reason").as_deref(), Some("fetch"));
+    let reason = ev.field_norm("reason").expect("причина названа");
+    assert!(
+        reason.contains("shell failed"),
+        "причина в событии: {reason}"
+    );
     assert_duration(ev);
 }
 

@@ -1076,6 +1076,7 @@ async fn run(
                     uwuwu_usecase::branch_probe::BoardProbeCtx {
                         project: b.project.clone(),
                         checkout: b.checkout.clone(),
+                        env_root: b.env_root.clone(),
                     },
                 )
             })
