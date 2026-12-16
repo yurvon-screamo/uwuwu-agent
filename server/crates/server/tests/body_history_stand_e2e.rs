@@ -121,6 +121,43 @@ async fn body_history_delta_over_the_wire() {
         "текущее тело в карточке: {card}"
     );
 
+    // #2637: лёгкий носитель на проводе — task_list несёт ту же метку,
+    // что строка «(earliest recorded)» полной истории, одной строкой
+    // в сотни знаков вместо построчного diff.
+    let earliest = card
+        .lines()
+        .find(|l| l.contains("(earliest recorded)"))
+        .expect("метка earliest recorded в истории")
+        .split_whitespace()
+        .next()
+        .expect("метка — первый токен")
+        .to_string();
+    let list = mcp_call(
+        &http,
+        stand.port,
+        &stand.token,
+        "task_list",
+        json!({ "project": "stand" }),
+    )
+    .await;
+    let rows: serde_json::Value = serde_json::from_str(&list)
+        .unwrap_or_else(|e| panic!("task_list не JSON-массив: {e}: {list}"));
+    let row = rows
+        .as_array()
+        .expect("rows — массив")
+        .iter()
+        .find(|r| r["number"] == json!(number))
+        .expect("строка в списке");
+    assert_eq!(
+        row["body_first_edit_at"],
+        json!(earliest),
+        "поле task_list равно метке «(earliest recorded)»: {row}"
+    );
+    assert!(
+        row.to_string().len() < 1000,
+        "строка task_list — сотни знаков, не diff: {row}"
+    );
+
     // Стенд не удаляет каталог сам — тест убирает свой стенд.
     drop(stand);
 }

@@ -3,6 +3,7 @@
 
 use super::{event, ms_of, not_found, PostgresBoard};
 use crate::db;
+use std::collections::BTreeMap;
 use uwuwu_domain::{BranchName, PrUrl};
 use uwuwu_usecase::{BodyEdit, BodyEdits, TaskBoardRepo, UsecaseError, UsecaseResult};
 
@@ -237,5 +238,37 @@ impl PostgresBoard {
             edits: filtered[..shown].to_vec(),
             predecessor,
         })
+    }
+
+    /// Самая ранняя ревизия тела по номерам (#2637): DISTINCT ON
+    /// (number) с ORDER BY number, id ASC — индекс (number, id DESC)
+    /// даёт группировку по номеру, внутри группы сортировка по id
+    /// ASC берёт старейшую выдачу истории; колонка content не читается.
+    pub(crate) async fn w_body_first_edits(
+        &self,
+        _board: &str,
+        numbers: &[u64],
+    ) -> UsecaseResult<BTreeMap<u64, u64>> {
+        if numbers.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let client = crate::db::checkout(&self.pool, "board.repo_write2")
+            .await
+            .map_err(db::map_err)?;
+        let nums: Vec<i64> = numbers.iter().map(|n| *n as i64).collect();
+        let rows = client
+            .query(
+                "SELECT DISTINCT ON (number) number, \
+                 (extract(epoch from created_at)*1000)::bigint AS created_at \
+                 FROM task_body_revisions WHERE number = ANY($1) \
+                 ORDER BY number, id ASC",
+                &[&nums],
+            )
+            .await
+            .map_err(db::map_err)?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<_, i64>("number") as u64, ms_of(r, "created_at")))
+            .collect())
     }
 }
