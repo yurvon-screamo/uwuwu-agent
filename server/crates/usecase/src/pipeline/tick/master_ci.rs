@@ -1,7 +1,8 @@
-//! Watcher красного master (uwuwu#2492 срез 2): красный required CI
-//! на голове master → ровно одна задача на (repo, sha). Дедуп тремя
-//! рубежами: персистентный маркер TickStateStore, поиск детерминированного
-//! тайтла в снапшоте досок тика, уникальность тайтла create.
+//! Watcher красного master (uwuwu#2492 срез 2, #2634): красный required CI
+//! на голове master → ровно одна открытая задача на репозиторий (эпизод).
+//! Дедуп тремя рубежами: персистентный маркер TickStateStore, поиск открытой
+//! строки эпизода по префиксу тайтла в снапшоте досок тика, уникальность
+//! тайтла create.
 
 use super::*;
 use crate::ports::{MasterCiHead, MasterCiMark, MasterCiVerdict, MasterCiVerdictMark};
@@ -14,6 +15,26 @@ const MASTER_BRANCH: &str = "master";
 pub(super) fn master_ci_title(repo: &str, sha: &str) -> String {
     let sha7: String = sha.chars().take(7).collect();
     format!("master красный ({repo}): required CI упал на {sha7}")
+}
+
+/// Открытый эпизод репозитория (#2634, UC-1): минимальная по номеру
+/// не-терминальная watcher-строка репозитория на любой голове. Префикс
+/// с закрывающей скобкой и двоеточием: a/c не матчит тайтл a/cd.
+fn open_episode_task(repo: &str, tasks: &[Task]) -> Option<u64> {
+    let prefix = format!("master красный ({repo}):");
+    tasks
+        .iter()
+        .filter(|t| t.title().starts_with(&prefix) && !t.status().is_terminal())
+        .map(|t| t.number())
+        .min()
+}
+
+/// Ревалидация маркера (#2634, Q2): задача маркера ещё открыта в снапшоте.
+/// Терминальна или отсутствует в полном снапшоте — замыкания нет.
+fn marked_task_open(tasks: &[Task], number: u64) -> bool {
+    tasks
+        .iter()
+        .any(|t| t.number() == number && !t.status().is_terminal())
 }
 
 fn mark_new(sha: &str, verdict: MasterCiVerdictMark, now_ms: u64) -> MasterCiMark {
@@ -127,27 +148,31 @@ impl TickUseCase {
     ) -> bool {
         match m.verdict {
             MasterCiVerdictMark::Green | MasterCiVerdictMark::Uncovered => true,
-            MasterCiVerdictMark::Red if m.task.is_some() => true,
             MasterCiVerdictMark::Pending => now_ms.saturating_sub(m.checked_ms) < reprobe_ms,
-            MasterCiVerdictMark::Red => {
-                // Зонда чеков нет: только поиск по снапшоту и, в окне
-                // перепроба, повторный create.
-                let title = master_ci_title(&bp.repo, &m.sha);
-                if let Some(found) = tasks.iter().find(|t| t.title() == title) {
-                    let mut next = m.clone();
-                    next.task = Some(found.number());
-                    next.checked_ms = now_ms;
-                    self.state
-                        .set_master_ci_mark(&bp.board, &bp.repo, Some(next));
-                    return true;
+            MasterCiVerdictMark::Red => match m.task {
+                // Ревалидация (#2634): замыкание только пока задача
+                // маркера открыта; закрыта/отсутствует — полный зонд.
+                Some(n) => marked_task_open(tasks, n),
+                None => {
+                    // Зонда чеков нет: поиск открытого эпизода первым
+                    // (до гейтов окна перепроба и title_taken), затем
+                    // повторный create в окне перепроба.
+                    if let Some(found) = open_episode_task(&bp.repo, tasks) {
+                        let mut next = m.clone();
+                        next.task = Some(found);
+                        next.checked_ms = now_ms;
+                        self.state
+                            .set_master_ci_mark(&bp.board, &bp.repo, Some(next));
+                        return true;
+                    }
+                    if m.title_taken || now_ms.saturating_sub(m.checked_ms) < reprobe_ms {
+                        return true;
+                    }
+                    self.master_ci_create(bp, &m.sha, &m.failed_required, &m.run_urls, now_ms, out)
+                        .await;
+                    true
                 }
-                if m.title_taken || now_ms.saturating_sub(m.checked_ms) < reprobe_ms {
-                    return true;
-                }
-                self.master_ci_create(bp, &m.sha, &m.failed_required, &m.run_urls, now_ms, out)
-                    .await;
-                true
-            }
+            },
         }
     }
 
@@ -190,10 +215,12 @@ impl TickUseCase {
                 failed_required,
                 run_urls,
             } => {
-                let title = master_ci_title(&bp.repo, head);
-                if let Some(found) = tasks.iter().find(|t| t.title() == title) {
+                // Кросс-sha рубеж (#2634): открытая строка эпизода на
+                // любой голове подавляет create; маркер — на новую
+                // голову с её номером и свежим зондом.
+                if let Some(found) = open_episode_task(&bp.repo, tasks) {
                     let mut m = mark_new(head, MasterCiVerdictMark::Red, now_ms);
-                    m.task = Some(found.number());
+                    m.task = Some(found);
                     m.failed_required = failed_required;
                     m.run_urls = run_urls;
                     self.set_mark(bp, m);
