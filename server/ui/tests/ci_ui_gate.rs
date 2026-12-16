@@ -270,6 +270,37 @@ fn ui_job_triggers_and_commands_are_pinned() {
     );
 }
 
+/// Повтор PPA-выборок шага lavapipe (#2714): транзиентный 503 внешнего
+/// PPA красил required CI на master (run 49826401214 на 3cc4166).
+/// Ровно два curl шага ходят на ppa.launchpadcontent.net, и каждый
+/// обязан нести повторы; громкий отказ без фолбэка на стоковую mesa
+/// (сообщение шага) сохраняется.
+#[test]
+fn lavapipe_ppa_fetches_retry_transient_errors() {
+    let yaml = workflow();
+    let ui = job_block(&yaml, "ui");
+    let step = step_block(ui, "lavapipe (софтверный Vulkan)");
+    let fetches: Vec<&str> = step
+        .lines()
+        .filter(|l| l.contains("curl") && l.contains("ppa.launchpadcontent.net"))
+        .collect();
+    assert_eq!(
+        fetches.len(),
+        2,
+        "шаг lavapipe качает PPA не ровно двумя curl: {}",
+        fetches.len()
+    );
+    for line in &fetches {
+        for flag in ["--retry 5", "--retry-delay 5", "--retry-all-errors"] {
+            assert!(line.contains(flag), "PPA-выборка потеряла {flag}: {line:?}");
+        }
+    }
+    assert!(
+        step.contains("падаем громко, не молча на стоковой mesa"),
+        "громкий отказ шага lavapipe потерян"
+    );
+}
+
 /// Исходник без комментариев: построчные `//` и вложенные `/* */`.
 /// Строковые литералы не интерпретируются — пину достаточно: атрибут
 /// обязан стоять первым элементом файла, литерал первым элементом быть
