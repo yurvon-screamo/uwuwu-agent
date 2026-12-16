@@ -53,6 +53,19 @@ impl ModelAlias {
     }
 }
 
+/// Сырые модели тестовой фикстуры алиасов (#2629): единый источник для
+/// `test_aliases()`, fallback-карты memory-режима в бинаре сервера и
+/// ожиданий стендов. Безусловные, а не под `test-support`: их потребляет
+/// прод-бинырь (`memory_spawn_models` в main.rs), а интеграционные тесты
+/// сервера видят usecase через dev-зависимость с `test-support`.
+/// Гард `stand_tests.sh` сверяет common-константу с литералом фазы 16
+/// `e2e.sh` (shell Rust-константы импортировать не может).
+pub const TEST_FIXTURE_FLASH_MODEL: &str = "test/flash-model#high";
+/// См. `TEST_FIXTURE_FLASH_MODEL`.
+pub const TEST_FIXTURE_COMMON_MODEL: &str = "test/common-model#high";
+/// См. `TEST_FIXTURE_FLASH_MODEL`.
+pub const TEST_FIXTURE_SMART_MODEL: &str = "test/smart-model#max";
+
 /// Raw-модели трёх алиасов — единственный носитель raw-модели (#1684).
 #[derive(Debug, Clone)]
 pub struct ModelAliases {
@@ -77,9 +90,9 @@ impl ModelAliases {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_aliases() -> Self {
         let raw: HashMap<String, String> = [
-            ("flash", "test/flash-model#high"),
-            ("common", "test/common-model#high"),
-            ("smart", "test/smart-model#max"),
+            ("flash", TEST_FIXTURE_FLASH_MODEL),
+            ("common", TEST_FIXTURE_COMMON_MODEL),
+            ("smart", TEST_FIXTURE_SMART_MODEL),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))

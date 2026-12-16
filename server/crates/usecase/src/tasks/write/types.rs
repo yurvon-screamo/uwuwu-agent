@@ -54,6 +54,20 @@ pub struct BodyWriteReceipt {
     pub body_hash: String,
     pub body_size: usize,
     pub verified: bool,
+    /// запись прошла через confirm гарда сжатия полного пути (#2624):
+    /// осознанное сокращение проведено мимо отказа.
+    pub confirmed: bool,
+}
+
+/// Payload полной записи тела (#2624): тело + осознанное преодоление
+/// гарда радикального сжатия полного пути — по образцу `SectionWrite`.
+#[derive(Debug, Clone, Copy)]
+pub struct BodyWrite<'a> {
+    /// новое тело целиком; None — запись без контента (гард пустой
+    /// записи), Some("") — осознанная очистка.
+    pub body: Option<&'a str>,
+    /// осознанное проведение радикального сжатия (#2624, плечо #1409).
+    pub confirm: bool,
 }
 
 /// Квитанция edit (#1437): статусная запись несёт исход подтверждения
