@@ -116,10 +116,15 @@ fi
 # ворктри (common dir) — вливание master в ветку этой row не будет платным
 # bless-циклом за чужой дрейф. Одна реализация установки — установщик
 # (квотинг пути с пробелами там); task-env только зовёт его best-effort:
-# нет установщика в src (ветка ещё не в master) — пропуск, спавн не падает.
+# нет установщика в src (ветка ещё не в master) или он упал — громкая
+# строка-предупреждение в stdout, спавн не падает никогда (uwuwu#2655).
 size_limits_installer="$src/server/ops/install-size-limits-driver.sh"
 if [ -x "$size_limits_installer" ]; then
-  "$size_limits_installer" "$repo" >/dev/null 2>&1 || true
+  if ! "$size_limits_installer" "$repo" >/dev/null 2>&1; then
+    echo "size-limits merge driver: предупреждение: установщик завершился с ошибкой — драйвер не установлен, мерж снимка может дать текстовый конфликт (спавн продолжается)"
+  fi
+else
+  echo "size-limits merge driver: предупреждение: установщик не найден ($size_limits_installer) — драйвер не установлен, мерж снимка может дать текстовый конфликт (спавн продолжается)"
 fi
 
 echo "env ready: $repo (branch $branch)"

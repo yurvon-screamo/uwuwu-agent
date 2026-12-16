@@ -1116,6 +1116,99 @@ fn size_limits_installer_fails_loudly_naming_both_paths_when_no_driver_executabl
 }
 
 #[test]
+fn task_env_warns_loudly_when_size_limits_installer_missing_or_failing() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // uwuwu#2655 срез 4: отсутствующий или падающий установщик драйвера
+    // снимка — громкая строка-предупреждение в stdout внутри блока
+    // установщика, спавн продолжается; успешный установщик строки не даёт.
+    // Финальную строку пиним только подстрокой «env ready» (форма после
+    // соседа #2636 в пин не зашивается).
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+
+    // Установщика нет в носителе (дефолтная фикстура его не несёт).
+    let out = run_task_env(&env_root, &fx.carrier, "2655absent");
+    assert!(
+        out.status.success(),
+        "task-env без установщика не падает: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        stdout.contains("size-limits merge driver: предупреждение"),
+        "предупреждение об отсутствии установщика в stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("env ready"),
+        "спавн дошёл до конца: {stdout}"
+    );
+
+    // Установщик есть, исполняем и завершается ненулевым кодом.
+    let ops_dst = fx.carrier.join("server/ops");
+    std::fs::create_dir_all(&ops_dst).expect("ops-каталог носителя создан");
+    let failing_src = fx.root.join("failing-installer.sh");
+    std::fs::write(&failing_src, "#!/usr/bin/env bash\nexit 1\n")
+        .expect("падающий установщик записан");
+    copy_script(&failing_src, &ops_dst.join("install-size-limits-driver.sh"));
+    git_out(&fx.carrier, &["add", "server/ops"]);
+    git_out(
+        &fx.carrier,
+        &["commit", "-q", "-m", "carrier failing installer"],
+    );
+    git_out(&fx.carrier, &["push", "-q", "origin", "master"]);
+    git_out(&fx.carrier, &["fetch", "-q", "origin"]);
+    let out = run_task_env(&env_root, &fx.carrier, "2655failing");
+    assert!(
+        out.status.success(),
+        "task-env с падающим установщиком не падает: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        stdout.contains("size-limits merge driver: предупреждение"),
+        "предупреждение о падающем установщике в stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("env ready"),
+        "спавн дошёл до конца: {stdout}"
+    );
+
+    // Настоящий установщик носителя успешен — предупреждающей строки нет.
+    let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
+    for name in [
+        "install-size-limits-driver.sh",
+        "size-limits-merge-driver.sh",
+    ] {
+        copy_script(&ops_src.join(name), &ops_dst.join(name));
+    }
+    git_out(&fx.carrier, &["add", "server/ops"]);
+    git_out(
+        &fx.carrier,
+        &["commit", "-q", "-m", "carrier real installer"],
+    );
+    git_out(&fx.carrier, &["push", "-q", "origin", "master"]);
+    git_out(&fx.carrier, &["fetch", "-q", "origin"]);
+    let out = run_task_env(&env_root, &fx.carrier, "2655ok");
+    assert!(
+        out.status.success(),
+        "task-env с настоящим установщиком зелёный: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        !stdout.contains("size-limits merge driver: предупреждение"),
+        "успешная установка без предупреждения: {stdout}"
+    );
+    assert!(
+        stdout.contains("env ready"),
+        "спавн дошёл до конца: {stdout}"
+    );
+    cleanup(fx);
+}
+
+#[test]
 fn task_env_rejects_empty_row_loudly() {
     if skip_if_no_bash() {
         return;
