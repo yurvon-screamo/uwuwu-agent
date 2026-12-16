@@ -3,8 +3,8 @@
 //! таблице плана; ensure — connect до connected, watermark только
 //! после успеха перехода.
 
-use super::{classify_transition_http, surface_hash, surface_hash_of};
 use super::*;
+use super::{classify_transition_http, surface_hash, surface_hash_of};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uwuwu_usecase::McpSurfaceStore;
@@ -88,10 +88,11 @@ fn surface_hash_is_set_based_and_sensitive() {
         surface_hash_of(&names(&["a", "b"])).starts_with("2:"),
         "префикс — счёт тулов для диагностики"
     );
+    let live = surface_hash();
+    let (count, _hex) = live.split_once(':').expect("формат count:hex");
     assert!(
-        surface_hash().starts_with("36:") || surface_hash().split(':').next().unwrap().len() >= 1,
-        "живой реестр не пуст: {}",
-        surface_hash()
+        count.parse::<usize>().expect("count — число") > 0,
+        "живой реестр не пуст: {live}"
     );
 }
 

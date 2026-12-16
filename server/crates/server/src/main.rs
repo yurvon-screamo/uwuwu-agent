@@ -206,7 +206,21 @@ const DEVICE_REFRESH_SECS: u64 = 15;
 async fn mcp_surface_boot_pass(sessions: &uwuwu_usecase::SessionRouter) {
     const DEADLINE: Duration = Duration::from_secs(60);
     let started = std::time::Instant::now();
-    let per_executor = sessions.list_sessions_per_executor().await;
+    // Листинг журнала — внутри того же суммарного окна: мёртвый, но
+    // маршрутизируемый serve не должен держать boot дольше дедлайна.
+    let per_executor = match tokio::time::timeout(DEADLINE, sessions.list_sessions_per_executor())
+        .await
+    {
+        Ok(listing) => listing,
+        Err(_elapsed) => {
+            tracing::warn!(
+                event = "mcp_surface.boot_pass_listing_timeout",
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "листинг сессий не уложился в дедлайн boot-pass — локации доберёт префлайт при спавне"
+            );
+            return;
+        }
+    };
     let mut applied = 0usize;
     let mut fresh = 0usize;
     let mut deferred: Vec<String> = Vec::new();
