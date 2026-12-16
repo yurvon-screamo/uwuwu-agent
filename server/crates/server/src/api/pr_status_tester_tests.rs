@@ -13,9 +13,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Фейк пробы с очередью исходов: попу_front, последний повторяется.
-struct SequencePrs {
-    calls: Arc<AtomicUsize>,
-    outcomes: std::sync::Mutex<Vec<uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe>>>,
+pub(super) struct SequencePrs {
+    pub(super) calls: Arc<AtomicUsize>,
+    pub(super) outcomes:
+        std::sync::Mutex<Vec<uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe>>>,
 }
 
 #[async_trait::async_trait]
@@ -48,7 +49,7 @@ fn pending() -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe> {
     })
 }
 
-fn open_green() -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe> {
+pub(super) fn open_green() -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe> {
     Ok(uwuwu_usecase::PrProbe {
         state: uwuwu_usecase::PrState::Open {
             mergeable: true,
@@ -61,7 +62,7 @@ fn open_green() -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe> {
     })
 }
 
-async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
+pub(super) async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
     let msg = json!({ "params": { "name": name, "arguments": args } });
     match tools.call(&msg).await {
         Ok(v) => Ok(v[0]["text"].as_str().unwrap_or_default().to_string()),
@@ -70,7 +71,7 @@ async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String
 }
 
 /// Хаб с заданным гейтом проб поверх фабрики test_support + одна строка.
-async fn hub_with_prs(prs: Arc<uwuwu_usecase::CachedPrGateway>) -> (Arc<ToolHub>, u64) {
+pub(super) async fn hub_with_prs(prs: Arc<uwuwu_usecase::CachedPrGateway>) -> (Arc<ToolHub>, u64) {
     let (base, _mem) = tool_hub(
         Arc::new(StubWiki),
         blob_usecase(),
