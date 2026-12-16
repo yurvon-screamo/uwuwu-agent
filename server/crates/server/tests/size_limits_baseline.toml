@@ -175,7 +175,7 @@
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 341
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 3808
+"server/crates/usecase/src/tasks/write_tests.rs" = 3928
 
 [[functions]]
 file = "server/crates/server/src/api/oauth/admin.rs"

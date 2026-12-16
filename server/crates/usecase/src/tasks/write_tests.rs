@@ -1713,10 +1713,8 @@ async fn prod_carrier_write_is_verified(input: &str) {
 /// без пустой строки после заголовка — прод-носитель её вставляет.
 #[tokio::test]
 async fn prod_carrier_itog_without_blank_line_is_verified() {
-    prod_carrier_write_is_verified(
-        "## Итог\nтекст итога\n\n## Постановка\n\nтекст постановки\n",
-    )
-    .await;
+    prod_carrier_write_is_verified("## Итог\nтекст итога\n\n## Постановка\n\nтекст постановки\n")
+        .await;
 }
 
 /// Класс целиком (#2706, класс 1): «## Итог» в середине тела —
