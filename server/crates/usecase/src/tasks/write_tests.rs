@@ -1833,6 +1833,124 @@ async fn full_body_explicit_clear_bypasses_shrink_guard_2624() {
     assert!(stored.is_empty(), "носитель очищен: {stored:?}");
 }
 
+/// Мера «стало» полного пути — эффективный `clean` после стрипа
+/// обёрток, не сырой вход (#2624): вход с длинной скопированной
+/// шапкой карточки и крошечным остатком обязан отказать с цифрами
+/// по clean — срез, который делает сам серверный стрип, считается
+/// срезом. Сырая длина входа тут >70% носителя: меряй гард сырьё —
+/// запись прошла бы.
+#[tokio::test]
+async fn full_body_shrink_measures_clean_after_card_strip_2624() {
+    let (u, board) = writecase(Arc::new(FakeFields::default()));
+    let fat = "x".repeat(5000);
+    u.set_body(
+        "uwuwu",
+        1,
+        BodyWrite {
+            body: Some(&fat),
+            confirm: false,
+        },
+    )
+    .await
+    .unwrap();
+    let residual = "y".repeat(50);
+    let wrapped = format!(
+        "--- fm ---\nbranch: {}\npr: https://example.invalid/pr\n\
+         automerge: true\ndirect: false\ndepth: full\ncomplexity: regular\n\
+         type: bug\nbody_hash: h\nbody_bytes: 99999\nstatement_bytes: 1\n\
+         result_bytes: 1\n\n{residual}",
+        "b".repeat(4000)
+    );
+    assert!(
+        wrapped.len() * 10 >= fat.len() * 7,
+        "фикстура разделяет меры: сырьё ({}) не ниже плеча носителя ({})",
+        wrapped.len(),
+        fat.len()
+    );
+    let err = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some(&wrapped),
+                confirm: false,
+            },
+        )
+        .await
+        .expect_err("срез по clean — отказ до записи");
+    let text = err.to_string();
+    assert!(text.contains("radical shrink"), "природа отказа: {text}");
+    assert!(
+        text.contains(&format!("{} → {} bytes", fat.len(), residual.len())),
+        "цифры по clean, не по сырью: {text}"
+    );
+    let stored = board.read_issue("Задачи uwuwu", 1).await.unwrap().body;
+    assert_eq!(stored.len(), fat.len(), "носитель неизменен после отказа");
+}
+
+/// Захват warn-событий слепоты гарда (#2624, Low-фикс ревью): слепота
+/// полного пути обязана оставить громкий след `write.shrink_guard_blind`,
+/// даже когда доставка уходит в Blind-ветку.
+#[derive(Default, Clone)]
+struct BlindShrinkCapture(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+struct BlindShrinkVisitor<'a>(&'a BlindShrinkCapture);
+
+impl tracing::field::Visit for BlindShrinkVisitor<'_> {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "event" {
+            self.0
+                 .0
+                .lock()
+                .expect("захват слепоты гарда")
+                .push(value.to_string());
+        }
+    }
+
+    fn record_debug(&mut self, _field: &tracing::field::Field, _value: &dyn std::fmt::Debug) {}
+}
+
+impl<S> tracing_subscriber::layer::Layer<S> for BlindShrinkCapture
+where
+    S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+{
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        event.record(&mut BlindShrinkVisitor(self));
+    }
+}
+
+#[tokio::test]
+async fn blind_shrink_guard_warns_that_it_did_not_judge_2624() {
+    use tracing_subscriber::prelude::*;
+    let capture = BlindShrinkCapture::default();
+    // локальный dispatcher этого потока, не глобальный subscriber:
+    // в бинаре глобалку уже ставит EventRouter pipeline-тестов
+    let dispatcher = tracing::Dispatch::new(tracing_subscriber::registry().with(capture.clone()));
+    let _guard = tracing::dispatcher::set_default(&dispatcher);
+    let u = writecase_carrier(Arc::new(FakeFields::default()), false, true);
+    let receipt = u
+        .set_body(
+            "uwuwu",
+            1,
+            BodyWrite {
+                body: Some("## Тело\n"),
+                confirm: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!receipt.verified, "Blind-ветка: непроверенная квитанция");
+    let events = capture.0.lock().expect("захват слепоты гарда");
+    assert!(
+        events.iter().any(|e| e == "write.shrink_guard_blind"),
+        "слепота гарда оставлена warn-следом write.shrink_guard_blind: {events:?}"
+    );
+}
+
 /// Гард пустой записи (сценарий 1): set_body(None) — отказ с длиной
 /// текущего тела и рецептом; носитель не тронут.
 #[tokio::test]
