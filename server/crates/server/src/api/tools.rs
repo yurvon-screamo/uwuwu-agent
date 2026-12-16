@@ -858,8 +858,12 @@ pub fn tool_descriptors() -> Value {
             "pr_status",
             "Returns a string: compact one-line JSON PR/CI state for the \
              row (number) from the server probe — no per-session gh \
-             watchers (#2439). Fields: number, project, pr_url, state \
-             (pending|open|merged|closed|missing|foreign|deferred), \
+             watchers (#2439). Fields: number, project, pr_url, \
+             head_sha (PR head sha as probed, always present: string, \
+             or null when the probe carries no head — deferred, \
+             missing, foreign, or a body without sha; the final-head \
+             cross-check #2667 compares it against local HEAD, #2673), \
+             state (pending|open|merged|closed|missing|foreign|deferred), \
              vendor (github|gitea|foreign|none), cached, probed_at \
              (epoch secs), wait_exhausted; open adds mergeable, \
              ci_green (verified green only, #2619), ci_verified, \
@@ -2939,6 +2943,10 @@ fn render_pr_status(
         "number": number,
         "project": project,
         "pr_url": probe.url,
+        // #2673: голова PR как в пробе (string) или null, когда проба её
+        // не несёт; поле присутствует всегда — финальная сверка #2667
+        // идёт через снимок, не через shell gh/gt.
+        "head_sha": probe.head_sha,
         "state": state_name,
         "vendor": vendor,
         "cached": cached,
@@ -3608,6 +3616,12 @@ mod tests {
         assert_eq!(v["ci_green"], json!(false), "{text}");
         assert_eq!(v["ci_verified"], json!(false), "{text}");
         assert_eq!(v["mergeable"], json!(true));
+        // #2673 (Low-2 ревью плана): живое Open без sha в пробе — null,
+        // поле присутствует всегда (contains_key, не только is_null:
+        // отсутствующий ключ serde_json тоже читает как Null) и не
+        // выдумывается.
+        assert!(v.as_object().unwrap().contains_key("head_sha"), "{text}");
+        assert!(v["head_sha"].is_null(), "{text}");
 
         // Верифицированный зелёный (прочитан combined status) — единственная
         // форма, в которой проводной ci_green=true вообще бывает.
@@ -3619,12 +3633,13 @@ mod tests {
                 base_fresh: true,
             },
             url: Some("https://git.example.invalid/o/r/pulls/7".into()),
-            head_sha: None,
+            head_sha: Some("deadbeefcafe".into()),
         };
         let text = render_pr_status(7, "p", &verified, vendor, meta(false, false));
         let v: Value = serde_json::from_str(&text).expect("компактный JSON");
         assert_eq!(v["ci_green"], json!(true), "{text}");
         assert_eq!(v["ci_verified"], json!(true), "{text}");
+        assert_eq!(v["head_sha"], json!("deadbeefcafe"), "{text}");
 
         // Верифицированный красный — ci_green=false при ci_verified=true:
         // различим с forge-held именно полем ci_verified.
@@ -3642,6 +3657,55 @@ mod tests {
         let v: Value = serde_json::from_str(&text).expect("компактный JSON");
         assert_eq!(v["ci_green"], json!(false), "{text}");
         assert_eq!(v["ci_verified"], json!(true), "{text}");
+
+        // #2673: head_sha — всегда в базовом объекте, значение пробы как
+        // есть в любом состоянии; None — null (Deferred/Missing/Foreign).
+        let sha = Some("0123456789abcdef".to_string());
+        for (state, expect) in [
+            (PrState::Pending, json!("0123456789abcdef")),
+            (PrState::Merged, json!("0123456789abcdef")),
+            (
+                PrState::Closed { head_ref: None },
+                json!("0123456789abcdef"),
+            ),
+            (PrState::Missing, Value::Null),
+            (PrState::Foreign, Value::Null),
+            (
+                PrState::Deferred {
+                    reset_epoch: None,
+                    retry_after_secs: None,
+                },
+                Value::Null,
+            ),
+        ] {
+            let head = if expect.is_null() { None } else { sha.clone() };
+            let probe = PrProbe {
+                state,
+                url: None,
+                head_sha: head,
+            };
+            let text = render_pr_status(7, "p", &probe, "github", meta(false, false));
+            let v: Value = serde_json::from_str(&text).expect("компактный JSON");
+            assert!(v.as_object().unwrap().contains_key("head_sha"), "{text}");
+            assert_eq!(v["head_sha"], expect, "{text}");
+        }
+
+        // #2673/NFT-1: дескриптор в том же коммите обещает поле.
+        let list = tool_descriptors();
+        let desc = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "pr_status")
+            .expect("pr_status в каталоге")["description"]
+            .as_str()
+            .expect("description pr_status");
+        assert!(desc.contains("head_sha (PR head sha as probed"), "{desc}");
+        assert!(desc.contains("always present"), "{desc}");
+        assert!(
+            desc.contains("or null when the probe carries no head"),
+            "{desc}"
+        );
     }
 
     #[test]
