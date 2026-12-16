@@ -938,6 +938,42 @@ async fn run(
         }
         None => None,
     };
+    // Проба доставки ветки (#2610): доска → (проект, чекаут) из плана,
+    // Gateway резолвится роутером по проекту в момент пробы; бюджет
+    // shell — отдельный короткий PROBE_DEADLINE_MS (fetch + rev-list,
+    // не env-gc дедлайн вердиктов). Один Arc едет в PG-доску (её
+    // delivery_probe() отдаёт основному пути писателя и PG-restore).
+    let delivery_probe: Arc<dyn uwuwu_usecase::BranchDeliveryProbe> = {
+        let probe_boards: std::collections::HashMap<
+            String,
+            uwuwu_usecase::branch_probe::BoardProbeCtx,
+        > = plan
+            .boards
+            .iter()
+            .map(|b| {
+                (
+                    b.board.clone(),
+                    uwuwu_usecase::branch_probe::BoardProbeCtx {
+                        project: b.project.clone(),
+                        checkout: b.checkout.clone(),
+                    },
+                )
+            })
+            .collect();
+        let router = sessions.clone();
+        let gateway_for: Arc<dyn Fn(&str) -> uwuwu_usecase::Gateway + Send + Sync> =
+            Arc::new(move |project: &str| router.project(project));
+        Arc::new(uwuwu_usecase::branch_probe::GatewayBranchProbe::new(
+            probe_boards,
+            gateway_for,
+            spawn_models.for_default(),
+            clock.clone(),
+            uwuwu_usecase::branch_probe::PROBE_DEADLINE_MS,
+        ))
+    };
+    if let Some(pg) = &pg_hub {
+        pg.set_delivery_probe(delivery_probe.clone());
+    }
     // Писатель один (тот же экземпляр у тулов и у watcher #2492):
     // поднят до TickUseCase — проходу нужен TaskWriter.
     let boards_cfg: Vec<(String, String)> = plan

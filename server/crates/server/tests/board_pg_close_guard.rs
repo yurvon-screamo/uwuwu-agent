@@ -30,6 +30,12 @@ impl Clock for FixedClock {
 
 fn writer(board: &board::PostgresBoard) -> TaskWriteUseCase {
     let shared = Arc::new(same_pool_board(board));
+    // #2610: фикстура гарда #2497 едет с доставленной веткой —
+    // без подключённой пробы ветка-строка fail-closed в Unknown,
+    // и пин «заполненная ветка проводит» краснел бы о гейте, а не о #2497.
+    shared.set_delivery_probe(board::ProbeStub::new(
+        uwuwu_usecase::BranchDelivery::Delivered,
+    ));
     TaskWriteUseCase {
         board: shared.clone(),
         fields: shared,
@@ -121,7 +127,9 @@ async fn close_guard_covers_override_done() {
     w.close(n, false)
         .await
         .expect("повторное close в Done не судится");
-    // Заполненная ветка проводит закрытие без результата.
+    // Заполненная ветка проводит закрытие без результата (#2497);
+    // гейт доставки (#2610) ветку пропускает по Delivered-пробе
+    // фикстуры writer() (без пробы — fail-closed Unknown).
     let m = board
         .create_issue("Задачи uwuwu", "uwuwu", "Гард Done ветка", "Тело.", None)
         .await

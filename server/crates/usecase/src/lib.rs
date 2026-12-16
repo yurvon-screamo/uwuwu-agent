@@ -10,6 +10,7 @@ mod attachments_gc;
 mod attachments_link;
 mod attachments_write;
 pub mod blobs;
+pub mod branch_probe;
 pub mod compact;
 pub mod cron_journal;
 mod crons;
@@ -100,11 +101,11 @@ pub use pipeline::{
 };
 pub use ports::{
     comment_oauth_author, scoped_comment_oauth_author, AgentSessionGateway, AppendOutcome,
-    AssistantReply, BodyEdit, BodyEdits, Clock, CommentAuthor, CommentChannel, CommentRef,
-    CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute, DeviceRouteSource,
-    DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest, IssueDigest,
-    IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead, MasterCiMark,
-    MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup, PostCheck,
+    AssistantReply, BodyEdit, BodyEdits, BranchDelivery, BranchDeliveryProbe, Clock, CommentAuthor,
+    CommentChannel, CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
+    DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
+    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead,
+    MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup, PostCheck,
     PostedComment, PrGateway, PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef,
     SessionInfo, SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream,
     TaskDreamerStore, TickStateStore, WikiRepo,
