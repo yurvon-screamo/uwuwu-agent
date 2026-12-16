@@ -1261,6 +1261,12 @@ fn task_env_reuse_from_foreign_repo_refuses_without_touching_env() {
         !stdout.contains("env ready"),
         "отказ не рапортует готовность: {stdout}"
     );
+    // uwuwu#2655 срез 4: путь отказа reuse завершается до блока установщика
+    // драйвера — предупреждения о драйвере нет по построению.
+    assert!(
+        !stdout.contains("size-limits merge driver: предупреждение"),
+        "отказ reuse без предупреждения драйвера: {stdout}"
+    );
     for needle in [
         bare_a.to_str().expect("utf8"),
         bare_b.to_str().expect("utf8"),
