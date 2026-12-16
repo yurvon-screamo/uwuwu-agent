@@ -81,11 +81,30 @@ pub(super) async fn probe_in(
     branch: &str,
     deadline_ms: u64,
 ) -> Attempt {
-    // fetch --quiet: успех молчит; любой непустой вывод — проблема
-    // (fatal/предупреждения): stale-refs молча пропускать нельзя.
+    // fetch --quiet: успех почти молчит, но не всегда — SSH host-key
+    // warning и прочий шум stderr успешному fetch не мешает, а
+    // stale-refs после настоящего провала молча пропускать нельзя.
+    // Критерий провала — маркеры ошибки в выводе; сам вывод — в лог.
     match shell_text(gateway, session, "git fetch origin --quiet", deadline_ms).await {
-        Ok(text) if text.trim().is_empty() => {}
-        Ok(_) => return Attempt::ShellFailed("fetch".to_string()),
+        Ok(text) => {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                let snippet: String = trimmed.chars().take(300).collect();
+                tracing::warn!(
+                    event = "branch_probe.fetch_output",
+                    output = %snippet,
+                    "fetch дал непустой вывод — судим по маркерам ошибки"
+                );
+                let low = trimmed.to_lowercase();
+                if low.contains("fatal")
+                    || low.contains("error:")
+                    || low.contains("not recognized")
+                    || low.contains("failed to")
+                {
+                    return Attempt::ShellFailed("fetch".to_string());
+                }
+            }
+        }
         Err(e) => return e,
     }
     // main: кандидат origin/HEAD, затем master, затем main.
