@@ -213,7 +213,7 @@ Long-running queries (> 30s) warrant investigation. Cross-reference with lock wa
 
 | Parameter | Default | Target | What It Does |
 |-----------|---------|--------|--------------|
-| `innodb_buffer_pool_size` | 128MB | 70-80% RAM | InnoDB's main cache. Equivalent to PostgreSQL's shared_buffers but should be much larger (70-80% vs 25%). |
+| `innodb_buffer_pool_size` | 128MB | 70-80% RAM | InnoDB's main cache. Roughly equivalent to PostgreSQL's shared_buffers, but on MySQL the buffer pool typically covers most of RAM (PostgreSQL's shared_buffers has no fixed % target on Railway — see analyze-db-postgres.md). |
 | `max_connections` | 151 | Based on load | Each connection uses memory. Over-provisioning wastes RAM. |
 | `tmp_table_size` / `max_heap_table_size` | 16MB | 64-256MB | Max size for in-memory temp tables. Larger = fewer disk temp tables. Both must be set together. |
 | `sort_buffer_size` | 256KB | 1-4MB | Per-connection sort buffer. Too large wastes memory (multiplied by connections). |

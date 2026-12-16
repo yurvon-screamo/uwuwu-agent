@@ -169,8 +169,16 @@ async fn limit_pause_holds_row_then_releases_when_window_drains() {
     let bad = Arc::new(AtomicU8::new(0)); // 401-ответы мока: нарушение контракта
     let quota_port = spawn_quota_mock(pct.clone(), bad.clone()).await;
     let quota_url = format!("http://127.0.0.1:{quota_port}");
+    // provider пробы = провайдер модели этапа developer (flash) из
+    // models_fixture() (#2629, гейт #2271): единого источника с fallback
+    // бинаря, литерала в стенде нет.
+    let dev_provider = uwuwu_usecase::spawn_models::models_fixture()
+        .for_agent(uwuwu_domain::Agent::Developer)
+        .model
+        .provider()
+        .to_string();
     let quota_config = format!(
-        "[quota]\nbase_url = \"{quota_url}\"\npath = \"{QUOTA_PATH}\"\napi_key_env = \"{KEY_ENV_STR}\"\nprovider = \"test\"\n\n" // provider = модели этапа developer/flash (#2271, #2475)
+        "[quota]\nbase_url = \"{quota_url}\"\npath = \"{QUOTA_PATH}\"\napi_key_env = \"{KEY_ENV_STR}\"\nprovider = \"{dev_provider}\"\n\n"
     );
     let stand = spawn_stand(
         &dir,

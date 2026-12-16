@@ -51,6 +51,27 @@ fn mark(state: &Arc<MemState>) -> Option<MasterCiMark> {
     state.master_ci_mark("B", "a/c")
 }
 
+fn ticker_title(sha7: &str) -> String {
+    format!("master красный (a/c): required CI упал на {sha7}")
+}
+
+/// Маркер Red на sha (checked_ms = FixedClock 2000 — внутри окна перепроба).
+fn preset_mark(state: &Arc<MemState>, sha: &str, task: Option<u64>, title_taken: bool) {
+    state.set_master_ci_mark(
+        "B",
+        "a/c",
+        Some(MasterCiMark {
+            sha: sha.into(),
+            verdict: MasterCiVerdictMark::Red,
+            task,
+            title_taken,
+            failed_required: vec!["CI".into()],
+            run_urls: vec!["https://example/run/1".into()],
+            checked_ms: 2000,
+        }),
+    );
+}
+
 #[tokio::test]
 async fn green_no_create_and_no_reprobe_same_sha() {
     let (u, state, probe, writer, plan) = setup(
@@ -91,7 +112,7 @@ async fn pending_no_create() {
 
 #[tokio::test]
 async fn red_creates_exactly_one_task_with_contract_fields() {
-    let (u, state, probe, writer, plan) =
+    let (u, state, _probe, writer, plan) =
         setup(vec![], MasterCiHead::Sha(SHA1.into()), red(), true);
     let out = u.run(&plan).await.expect("тик");
     assert_eq!(out.master_red_flagged, 1);
@@ -114,11 +135,21 @@ async fn red_creates_exactly_one_task_with_contract_fields() {
         );
     }
     assert_eq!(mark(&state).unwrap().task, Some(4242));
-    // Второй тик на том же sha: ни create, ни повторного зонда чеков.
-    u.run(&plan).await.expect("второй тик");
-    assert_eq!(writer.created.lock().unwrap().len(), 1);
-    assert_eq!(writer.attempts.load(Ordering::SeqCst), 1);
-    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+    // Второй тик на том же sha: созданная строка уже в снапшоте доски —
+    // ревалидация (#2634) видит открытую задачу маркера: ни create, ни
+    // повторного зонда чеков.
+    let (mut u3, _b3, _s3, _p3) = usecase_with_state(
+        vec![Task::new(4242, ticker_title("abc1234"), Status::Analys)],
+        PrState::Missing,
+        state.clone(),
+    );
+    let probe3 = Arc::new(FakeMasterCi::new(MasterCiHead::Sha(SHA1.into()), red()));
+    let writer3 = Arc::new(FakeWriter::new());
+    u3.master_ci = Some(probe3.clone());
+    u3.writer = Some(writer3.clone() as Arc<dyn TaskWriter>);
+    u3.run(&plan).await.expect("второй тик");
+    assert_eq!(writer3.attempts.load(Ordering::SeqCst), 0);
+    assert_eq!(probe3.probe_calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -135,6 +166,9 @@ async fn red_found_in_snapshot_creates_nothing() {
     assert_eq!(mark(&state).unwrap().task, Some(77));
 }
 
+/// Граница «эпизода не было» (#2634): первый тик Green, снапшот пуст —
+/// открытой строки нет, поэтому новая голова заводит новый эпизод.
+/// Сценарий с открытой строкой на старой голове — отдельный пин UC-1 ниже.
 #[tokio::test]
 async fn sha_change_reprobes_and_creates_new_episode() {
     let (u, _state, probe, writer, plan) = setup(
@@ -484,4 +518,164 @@ async fn full_probe_error_leaves_no_mark_and_next_tick_recovers() {
     u.run(&plan).await.expect("тик восстановления");
     assert_eq!(writer.created.lock().unwrap().len(), 1);
     assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+}
+
+/// UC-1 (#2634): открытая строка эпизода на старой голове подавляет
+/// create на новой голове; маркер переписывается на новую голову с
+/// номером МИНИМАЛЬНОЙ открытой строки (91 стоит первым, но выбран 77).
+#[tokio::test]
+async fn cross_sha_open_episode_suppresses_duplicate() {
+    let rows = vec![
+        Task::new(91, ticker_title("def5678"), Status::Analys),
+        Task::new(77, ticker_title("abc1234"), Status::Analys),
+    ];
+    let (u, state, probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA2.into()), red(), true);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(out.master_red_flagged, 0);
+    assert_eq!(writer.attempts.load(Ordering::SeqCst), 0);
+    let m = mark(&state).unwrap();
+    assert_eq!(m.sha, SHA2);
+    assert_eq!(m.verdict, MasterCiVerdictMark::Red);
+    assert_eq!(m.task, Some(77), "минимальная открытая строка эпизода");
+    assert!(!m.title_taken);
+    assert_eq!(m.failed_required, vec!["CI".to_string()]);
+    // Same-sha замыкание дальше работает: второй тик без зонда и create.
+    u.run(&plan).await.expect("второй тик");
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(writer.attempts.load(Ordering::SeqCst), 0);
+}
+
+/// NFT-1 (#2634): строка эпизода закрыта Done, новая голова красная —
+/// ровно одна новая строка на новую голову.
+#[tokio::test]
+async fn closed_episode_on_new_head_creates_new_row() {
+    let rows = vec![Task::new(77, ticker_title("abc1234"), Status::Done)];
+    let (u, state, _probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA2.into()), red(), true);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(out.master_red_flagged, 1);
+    let created = writer.created.lock().unwrap();
+    assert_eq!(created.len(), 1);
+    assert!(created[0].title.contains("def5678"));
+    assert_eq!(mark(&state).unwrap().task, Some(4242));
+}
+
+/// Маркер-ловушка, ветка A (#2634): маркер подавления на SHA2 указывает
+/// на строку SHA1; строка закрыта Done на той же голове SHA2 — полный
+/// зонд, тайтл SHA2 свободен, новый эпизод создаётся сразу.
+#[tokio::test]
+async fn same_sha_closed_suppressed_episode_reprobes_and_creates() {
+    let rows = vec![Task::new(77, ticker_title("abc1234"), Status::Done)];
+    let (u, state, probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA2.into()), red(), true);
+    preset_mark(&state, SHA2, Some(77), false);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(out.master_red_flagged, 1);
+    assert_eq!(writer.created.lock().unwrap().len(), 1);
+    assert_eq!(mark(&state).unwrap().task, Some(4242));
+}
+
+/// Маркер-ловушка, ветка B (#2634): строка создана на самой SHA2 и
+/// закрыта Done — полный зонд, create упирается в уникальный тайтл,
+/// маркер Red + title_taken (принятый остаток третьего рубежа).
+#[tokio::test]
+async fn same_sha_closed_current_head_episode_title_taken() {
+    let rows = vec![Task::new(78, ticker_title("def5678"), Status::Done)];
+    let (u, state, probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA2.into()), red(), true);
+    preset_mark(&state, SHA2, Some(78), false);
+    *writer.create_error.lock().unwrap() = Some(
+        "title «master красный (a/c): required CI упал на def5678» is already taken by issue #78 — duplicates forbidden".into(),
+    );
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(writer.attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(out.master_red_flagged, 0);
+    let m = mark(&state).unwrap();
+    assert_eq!(m.verdict, MasterCiVerdictMark::Red);
+    assert!(m.title_taken);
+    assert_eq!(m.task, None);
+}
+
+/// Ревалидация (#2634): задачи маркера в полном снапшоте нет — замыкания
+/// нет, полный зонд и create.
+#[tokio::test]
+async fn same_sha_marked_task_absent_from_snapshot_reprobes() {
+    let (u, state, probe, writer, plan) =
+        setup(vec![], MasterCiHead::Sha(SHA2.into()), red(), true);
+    preset_mark(&state, SHA2, Some(99), false);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(out.master_red_flagged, 1);
+    assert_eq!(writer.created.lock().unwrap().len(), 1);
+    assert_eq!(mark(&state).unwrap().task, Some(4242));
+}
+
+/// Healing-ветка (#2634): поиск открытого эпизода стоит первым — до
+/// гейтов окна перепроба и title_taken (маркер внутри окна, title_taken).
+#[tokio::test]
+async fn healing_binds_cross_sha_open_episode_before_gates() {
+    let rows = vec![Task::new(77, ticker_title("abc1234"), Status::Analys)];
+    let (u, state, probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA2.into()), red(), true);
+    preset_mark(&state, SHA2, None, true);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(out.master_red_flagged, 0);
+    assert_eq!(writer.attempts.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(mark(&state).unwrap().task, Some(77));
+}
+
+/// Префиксная коллизия репозиториев (#2634, Low ревью результата):
+/// открытая строка a/cd НЕ подавляет create для a/c — префикс поиска
+/// включает «):» целиком. Мутация префикса без «):» краснит этот пин.
+#[tokio::test]
+async fn open_episode_of_similar_repo_does_not_suppress() {
+    let rows = vec![Task::new(
+        77,
+        "master красный (a/cd): required CI упал на abc1234".into(),
+        Status::Analys,
+    )];
+    let (u, state, _probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA1.into()), red(), true);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(out.master_red_flagged, 1);
+    let created = writer.created.lock().unwrap();
+    assert_eq!(created.len(), 1);
+    assert_eq!(
+        created[0].title,
+        "master красный (a/c): required CI упал на abc1234"
+    );
+    assert_eq!(mark(&state).unwrap().task, Some(4242));
+}
+
+/// Легаси-дубли (#2634, критерий приёмки тестера): минимальная открытая
+/// строка эпизода (77) закрыта Done, но следующая открытая (91) ещё
+/// держит эпизод на той же голове — ревалидация уходит в полный зонд,
+/// подавление перепривязывает маркер на 91, дубля нет.
+#[tokio::test]
+async fn same_sha_closed_min_episode_next_open_holds_suppression() {
+    let rows = vec![
+        Task::new(77, ticker_title("abc1234"), Status::Done),
+        Task::new(91, ticker_title("def5678"), Status::Analys),
+    ];
+    let (u, state, probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA2.into()), red(), true);
+    preset_mark(&state, SHA2, Some(77), false);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(out.master_red_flagged, 0);
+    assert_eq!(writer.attempts.load(Ordering::SeqCst), 0);
+    let m = mark(&state).unwrap();
+    assert_eq!(m.sha, SHA2);
+    assert_eq!(m.task, Some(91), "следующая открытая строка держит эпизод");
+}
+
+/// NFT-1 граница Deleted (#2634): строка эпизода в Deleted — терминальна
+/// так же, как Done; новая голова красная заводит новую строку.
+#[tokio::test]
+async fn deleted_episode_on_new_head_creates_new_row() {
+    let rows = vec![Task::new(77, ticker_title("abc1234"), Status::Deleted)];
+    let (u, state, _probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA2.into()), red(), true);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(out.master_red_flagged, 1);
+    let created = writer.created.lock().unwrap();
+    assert_eq!(created.len(), 1);
+    assert!(created[0].title.contains("def5678"));
+    assert_eq!(mark(&state).unwrap().task, Some(4242));
 }

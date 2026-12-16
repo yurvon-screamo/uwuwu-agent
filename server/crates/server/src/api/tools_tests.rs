@@ -146,7 +146,7 @@ async fn section_edit_rejects_stale_base_hash_without_write() {
     call(
         &tools,
         "task_body",
-        json!({ "number": number, "body": "## Постановка\n\nТело подменили.\n" }),
+        json!({ "number": number, "body": "## Постановка\n\nТело подменили.\n", "confirm": true }),
     )
     .await
     .expect("full replace");
@@ -4796,6 +4796,145 @@ async fn task_body_with_explicit_empty_string_clears_carrier() {
     assert!(stored.trim().is_empty(), "носитель очищен явно: {stored:?}");
 }
 
+/// Полный путь до запинки (#2624, профиль #2522): task_body телом
+/// в разы меньше текущего носителя без confirm — отказ с цифрами
+/// было→стало, носитель цел; с confirm: true проходит и помечен.
+#[tokio::test]
+async fn task_body_radical_shrink_refuses_without_confirm_and_passes_with_it() {
+    let (tools, memory) = hub();
+    let (number, _) = create_task(&tools, "t: full-shrink", &big_body()).await;
+    let was = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body
+        .len();
+    let cut = "## Постановка\n\nсрезанный обрубок\n";
+    let err = call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body": cut }),
+    )
+    .await
+    .expect_err("радикальный срез полной записью отказывает");
+    assert!(err.contains("radical shrink"), "природа отказа: {err}");
+    assert!(
+        err.contains(&format!("{was} → {} bytes", cut.len())),
+        "длины было→стало: {err}"
+    );
+    assert!(err.contains("confirm: true"), "рецепт: {err}");
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+    assert_eq!(stored.len(), was, "носитель цел после отказа");
+    let receipt = call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body": cut, "confirm": true }),
+    )
+    .await
+    .expect("осознанное сокращение с confirm проходит");
+    assert!(
+        receipt.contains("shrink passed with confirm: true"),
+        "квитанция помечает confirm: {receipt}"
+    );
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+    assert_eq!(stored, cut, "осознанное сокращение приземлилось");
+}
+
+/// Blob-канал под тем же гардом (#2624, шаг плана 4): судится clean
+/// после резолва блоба — источник не важен. Срезанный blob без
+/// confirm отказывает, носитель цел; с confirm проходит и помечен.
+#[tokio::test]
+async fn task_body_blob_shrink_refuses_without_confirm_and_passes_with_it_2624() {
+    let (tools, memory) = hub();
+    let (number, _) = create_task(&tools, "t: blob-shrink", &big_body()).await;
+    let was = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body
+        .len();
+    let cut = "## Постановка\n\nобрубок из блоба\n";
+    let key = put_text_blob(&tools, number, cut).await;
+    let err = call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body_blob": key, "project": "uwuwu" }),
+    )
+    .await
+    .expect_err("радикальный срез из блоба отказывает");
+    assert!(err.contains("radical shrink"), "природа отказа: {err}");
+    assert!(
+        err.contains(&format!("{was} → {} bytes", cut.len())),
+        "длины было→стало по резолвленному clean: {err}"
+    );
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+    assert_eq!(stored.len(), was, "носитель цел после отказа");
+    let receipt = call(
+        &tools,
+        "task_body",
+        json!({ "number": number, "body_blob": key, "confirm": true, "project": "uwuwu" }),
+    )
+    .await
+    .expect("осознанный срез из блоба с confirm проходит");
+    assert!(
+        receipt.contains("shrink passed with confirm: true"),
+        "квитанция помечает confirm: {receipt}"
+    );
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+    assert_eq!(stored, cut, "осознанный срез из блоба приземлился");
+}
+
+/// Нестрогий confirm не превращается в молчаливый confirm (#2624):
+/// строка/число вместо boolean в хендлере — тот же путь без
+/// подтверждения: отказ гарда, носитель цел.
+#[tokio::test]
+async fn task_body_non_boolean_confirm_does_not_bypass_shrink_guard_2624() {
+    let (tools, memory) = hub();
+    let (number, _) = create_task(&tools, "t: confirm-type", &big_body()).await;
+    let was = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body
+        .len();
+    let cut = "## Постановка\n\nобрубок без confirm\n";
+    for bad in [json!("true"), json!(1), json!("yes")] {
+        let err = call(
+            &tools,
+            "task_body",
+            json!({ "number": number, "body": cut, "confirm": bad }),
+        )
+        .await
+        .expect_err("нестрогий confirm гард не обходит");
+        assert!(
+            err.contains("radical shrink"),
+            "нестрогий confirm={bad} — отказ гарда: {err}"
+        );
+    }
+    let stored = memory
+        .read_issue("Задачи uwuwu", number)
+        .await
+        .expect("read")
+        .body;
+    assert_eq!(stored.len(), was, "носитель цел после всех попыток");
+}
+
 /// Сценарий 2 (#1572, инстансы 23–24.11 дословно): task_body_section с
 /// контентом в чужих параметрах find/replace (в схеме их нет) — громкий
 /// отказ с перечнем чужих ключей; секция цела. Факт-механика: чужие ключи
@@ -6535,7 +6674,7 @@ impl uwuwu_usecase::PrGateway for PendingPrs {
 
 #[tokio::test]
 async fn pr_status_pending_wait_exhausts_without_final_sleep() {
-    // Ревью-раунд 1 Low-2: wait_secs=1 меньше TTL кэша (60 с) —
+    // Ревью-раунд 1 Low-2: wait_secs=1 меньше pending TTL кэша (5 с, #2623) —
     // следующий сон в бюджет не влезает: возврат немедленный с
     // wait_exhausted=true, а не сон до дедлайна с протухшим
     // probed_at. Старая форма спала остаток (~1 с) перед возвратом.
@@ -6589,6 +6728,153 @@ async fn pr_status_pending_wait_exhausts_without_final_sleep() {
     assert!(text.contains("\"state\":\"pending\""), "{text}");
     assert!(text.contains("\"wait_exhausted\":true"), "{text}");
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+/// #2623 срез 1: wait-цикл спит pending TTL, а не терминальный —
+/// с pending TTL 50 мс и бюджетом 1 с Pending-проба обязана
+/// перепробить внутри бюджета; возврат сна на ttl() (60 с) краснит пин.
+#[tokio::test]
+async fn pr_status_pending_wait_reprobes_on_pending_ttl() {
+    let (base, _mem) = hub();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let tools = Arc::new(ToolHub {
+        tasks: base.tasks.clone(),
+        docs: base.docs.clone(),
+        grep: base.grep.clone(),
+        person: base.person.clone(),
+        writer: base.writer.clone(),
+        wiki: base.wiki.clone(),
+        sessions: base.sessions.clone(),
+        search: base.search.clone(),
+        crons: base.crons.clone(),
+        blobs: base.blobs.clone(),
+        attachments: base.attachments.clone(),
+        secrets: base.secrets.clone(),
+        goals: base.goals.clone(),
+        questions: base.questions.clone(),
+        prs: Some(Arc::new(uwuwu_usecase::CachedPrGateway::with_ttls(
+            Arc::new(PendingPrs {
+                calls: calls.clone(),
+            }),
+            std::time::Duration::from_secs(60),
+            std::time::Duration::from_millis(50),
+        ))),
+        project_repos: [("uwuwu".to_string(), "o/r".to_string())]
+            .into_iter()
+            .collect(),
+    });
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({ "title": "t: pr_status pending ttl wait pin", "project": "uwuwu" }),
+    )
+    .await
+    .expect("task_create отвечает");
+    let number = receipt_number(&receipt);
+    let text = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu", "wait_secs": 1 }),
+    )
+    .await
+    .expect("pr_status отвечает");
+    assert!(text.contains("\"state\":\"pending\""), "{text}");
+    assert!(
+        calls.load(std::sync::atomic::Ordering::Relaxed) >= 2,
+        "wait-цикл перепробил внутри бюджета на pending TTL"
+    );
+}
+
+/// Фейк пробы с отказом для пинов класса отказа `pr_status` (#2623 срез 2).
+struct FailingPrs {
+    err: uwuwu_usecase::UsecaseError,
+}
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::PrGateway for FailingPrs {
+    async fn probe(
+        &self,
+        _repo: &str,
+        _pr: Option<&str>,
+        _branch: Option<&str>,
+    ) -> uwuwu_usecase::UsecaseResult<uwuwu_usecase::PrProbe> {
+        Err(self.err.clone())
+    }
+
+    async fn merge(&self, _repo: &str, _pr: &str) -> uwuwu_usecase::UsecaseResult<()> {
+        Ok(())
+    }
+}
+
+async fn hub_with_failing_prs(err: uwuwu_usecase::UsecaseError) -> (Arc<ToolHub>, u64) {
+    let (base, _mem) = hub();
+    let tools = Arc::new(ToolHub {
+        tasks: base.tasks.clone(),
+        docs: base.docs.clone(),
+        grep: base.grep.clone(),
+        person: base.person.clone(),
+        writer: base.writer.clone(),
+        wiki: base.wiki.clone(),
+        sessions: base.sessions.clone(),
+        search: base.search.clone(),
+        crons: base.crons.clone(),
+        blobs: base.blobs.clone(),
+        attachments: base.attachments.clone(),
+        secrets: base.secrets.clone(),
+        goals: base.goals.clone(),
+        questions: base.questions.clone(),
+        prs: Some(Arc::new(uwuwu_usecase::CachedPrGateway::new(Arc::new(
+            FailingPrs { err },
+        )))),
+        project_repos: [("uwuwu".to_string(), "o/r".to_string())]
+            .into_iter()
+            .collect(),
+    });
+    let receipt = call(
+        &tools,
+        "task_create",
+        json!({ "title": "t: pr_status err class pin", "project": "uwuwu" }),
+    )
+    .await
+    .expect("task_create отвечает");
+    (tools, receipt_number(&receipt))
+}
+
+#[tokio::test]
+async fn pr_status_transient_probe_error_carries_class() {
+    // #2623 срез 2 (NFT-1): transient-отказ несёт точную подстроку
+    // класса и текст источника; JSON-вердикта состояния нет.
+    let (tools, number) = hub_with_failing_prs(uwuwu_usecase::UsecaseError::PrTransient(
+        "gh pr view: HTTP 502".into(),
+    ))
+    .await;
+    let err = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu" }),
+    )
+    .await
+    .expect_err("отказ пробы — громкий отказ, не вердикт");
+    assert!(err.contains("probe unavailable (transient)"), "{err}");
+    assert!(err.contains("HTTP 502"), "{err}");
+    assert!(!err.contains("\"state\""), "{err}");
+}
+
+#[tokio::test]
+async fn pr_status_definitive_probe_error_carries_class() {
+    // #2623 срез 2 (NFT-1): definitive-отказ несёт точную подстроку
+    // класса и текст источника.
+    let (tools, number) =
+        hub_with_failing_prs(uwuwu_usecase::UsecaseError::Pr("no such PR".into())).await;
+    let err = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu" }),
+    )
+    .await
+    .expect_err("отказ пробы — громкий отказ, не вердикт");
+    assert!(err.contains("probe refused (definitive)"), "{err}");
+    assert!(err.contains("no such PR"), "{err}");
 }
 
 #[tokio::test]

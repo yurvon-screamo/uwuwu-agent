@@ -623,7 +623,9 @@ pub fn tool_descriptors() -> Value {
              native; a copied task_get header and comments tail are stripped on write; a card \
              copied into the body middle is refused — put quotes in a code fence; edit large \
              bodies sectionally via task_body_section). Write, not read: without body \
-             or body_blob — loud refusal; explicit empty string clears the body. For a large \
+             or body_blob — loud refusal; explicit empty string clears the body. \
+             A radical shrink (new body under 70% of the current one) refuses — \
+             deliberate shrink repeats with confirm: true. For a large \
              body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
              it, so the agent never escapes a large literal (same channel as task_comment's \
              text_blob). Exactly one of body/body_blob: both are refused. An empty or \
@@ -641,7 +643,9 @@ pub fn tool_descriptors() -> Value {
                               clear deliberately; fm/task_get-header-only input or a comments \
                               tail without body is refused (no effective content)"),
                 "body_blob": string("blob key holding the full body as UTF-8 bytes (uploaded \
-                                    via blob_put; the server reads it — no manual escaping)")
+                                    via blob_put; the server reads it — no manual escaping)"),
+                "confirm": json!({"type":"boolean","description":"true — deliberately \
+                                  re-run a write refused by the shrink guard"})
             }))
         ),
         tool(
@@ -861,8 +865,9 @@ pub fn tool_descriptors() -> Value {
              (integer 0..=300, default 0 = snapshot): re-probe within \
              the budget; deferred with reset beyond the budget returns \
              immediately without wait_exhausted. Probes sit behind a \
-             60s server cache and the shared quota defer gate, so \
-             re-asking is cheap and quota-aware",
+             per-state server cache (pending 5s, terminal 60s) and the \
+             shared quota defer gate, so re-asking is cheap and \
+             quota-aware",
             object(json!({
                 "number": integer("task number (row-id)"),
                 "project": string("project; default uwuwu"),
@@ -985,7 +990,7 @@ impl ToolHub {
     /// умолчанию; `wait_secs` — опциональный бюджет перепроб (канон
     /// его не предписывает до подтверждения клиентского таймаута MCP).
     /// `Deferred` с reset за бюджетом возвращается немедленно без
-    /// пометки исчерпания; `Pending` переспрашивается по TTL кэша.
+    /// пометки исчерпания; `Pending` переспрашивается по pending TTL кэша (#2623).
     async fn pr_status(&self, project: &str, args: &Value) -> Result<Value, String> {
         use uwuwu_usecase::PrState;
         let number = need_number(args)?;
@@ -1008,9 +1013,15 @@ impl ToolHub {
         let mut wait_exhausted = false;
         let (probe, cached, probed_at) = loop {
             let (result, was_cached, at) = prs.probe_meta(&repo, pr_url, branch).await;
-            let probe = result.map_err(|e| e.to_string())?;
+            let probe = result.map_err(|e| {
+                if e.is_pr_transient() {
+                    format!("pr_status: probe unavailable (transient): {e}")
+                } else {
+                    format!("pr_status: probe refused (definitive): {e}")
+                }
+            })?;
             let Some(sleep_for) =
-                deferred_or_pending_wait(probe.state.clone(), wait_secs, prs.ttl())
+                deferred_or_pending_wait(probe.state.clone(), wait_secs, prs.pending_ttl())
             else {
                 break (probe, was_cached, at);
             };
@@ -2004,9 +2015,22 @@ impl ToolHub {
         // «параметр отсутствует» ≠ «явно пустая строка» (#1572): Option-разбор
         // на границе; отказ с длиной носителя и рецептом строит юзкейс
         let body = resolve_text(&self.blobs, args, "body", "body_blob").await?;
+        // confirm (#2624): осознанное проведение радикального сжатия
+        // мимо гарда; без него гард отвечает отказом с длинами было/стало
+        let confirm = args
+            .get("confirm")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let receipt = self
             .writer
-            .set_body(project, number, body.as_deref())
+            .set_body(
+                project,
+                number,
+                uwuwu_usecase::BodyWrite {
+                    body: body.as_deref(),
+                    confirm,
+                },
+            )
             .await
             .map_err(|e| e.to_string())?;
         // явная очистка названа актом (ревью #1572 Low): секционный путь
@@ -2024,6 +2048,9 @@ impl ToolHub {
         };
         if !receipt.verified {
             msg.push_str(delivery_unverified_marker());
+        }
+        if receipt.confirmed {
+            msg.push_str("; shrink passed with confirm: true");
         }
         ok_text(msg)
     }
@@ -2809,7 +2836,7 @@ fn parse_wait_secs(args: &Value) -> Result<u64, String> {
 }
 
 /// Сколько спать до перепробы внутри бюджета `pr_status` (#2439):
-/// Pending — TTL кэша; Deferred с reset — до reset; Deferred с
+/// Pending — pending TTL кэша (#2623); Deferred с reset — до reset; Deferred с
 /// retry-after — эти секунды. Snapshot (wait_secs=0) — никогда.
 fn deferred_or_pending_wait(
     state: uwuwu_usecase::PrState,
@@ -3335,6 +3362,32 @@ mod tests {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
         assert_eq!(names.len(), 36, "контракт поверхности: {names:?}");
+        // Кросс-пин синхронизации со стенд-тестом каталога (#2643):
+        // mcp_2270_stand_e2e в e2e-matrix.txt — tier full, на PR
+        // бегают только smoke, поэтому пина счётчика на проводе
+        // PR-CI не видит: добавление secret_confirm (#2621) подняло
+        // каталог до 36 и красный всплыл только на master-push.
+        // Юнит-пин обязан держать значение стенда равным поверхности.
+        // Берём последнее вхождение литерала: assert — последний
+        // носитель, комментарии о пине обычно раньше него (Low #2643).
+        let stand_path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcp_2270_stand_e2e.rs");
+        let stand_src = std::fs::read_to_string(stand_path)
+            .unwrap_or_else(|e| panic!("стенд-тест каталога читается ({stand_path}): {e}"));
+        let pin_tail = stand_src
+            .rsplit("tools.len(), ")
+            .next()
+            .expect("пин счётчика каталога в стенде");
+        let stand_len: usize = pin_tail
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .expect("пин счётчика стенда — число");
+        assert_eq!(
+            stand_len,
+            names.len(),
+            "пин каталога в mcp_2270_stand_e2e.rs отстаёт от поверхности"
+        );
     }
 
     /// Пин консистентности Common-2 (ревью #1572): allow-list гарда
