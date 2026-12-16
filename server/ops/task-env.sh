@@ -6,6 +6,10 @@
 # best-effort освежается ff-pull под гардами (#2321, срез 3А) — одна строка
 # исхода в stdout, отказ гарда спавн не роняет никогда.
 # Схема канона: ~/agents-env/<row>/{repo,scratch,logs}, ветка work/task-<row>.
+# Идентичность репозитория (#2636): reuse допустим, только когда cwd-чекаут
+# и env — один репозиторий (общий git-common-dir или равный нормализованный
+# origin); иначе громкий отказ до fetch, env не тронут. Финальная строка
+# называет источник (путь чекаута + origin без userinfo).
 set -euo pipefail
 
 row="${1:?usage: task-env <row-id>}"
@@ -22,6 +26,55 @@ mkdir -p "$env_dir/scratch" "$env_dir/logs"
 # Канонический путь каталога (симлинки разрешены) — гард src != repo ниже.
 canon_dir() {
   (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"
+}
+
+# Userinfo в URL маскируется для показа и сравнения (#2636, случай 10):
+# разные токены одного хоста/пути не плодят ложных отказов, секрет в
+# stdout/stderr не печатается.
+mask_userinfo() {
+  printf '%s' "$1" | sed -E 's|://[^/@]+@|://***@|'
+}
+
+# Нормализованная форма origin для сравнения: маска userinfo, без префикса
+# file://, без хвостовых «/» и «.git».
+normalize_origin() {
+  local o
+  o=$(mask_userinfo "$1")
+  o="${o#file://}"
+  while true; do
+    case "$o" in
+      */) o="${o%/}" ;;
+      *.git) o="${o%.git}" ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$o"
+}
+
+# Канонический родитель git-common-dir каталога (носитель мастер-чекаута).
+common_parent() {
+  local common
+  common=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null || true)
+  if [ -z "$common" ]; then
+    printf '%s' "$1"
+    return 0
+  fi
+  case "$common" in
+    /*) ;;
+    *) common="$1/$common" ;;
+  esac
+  canon_dir "$(dirname "$common")"
+}
+
+# Строка стороны для отказного stderr и финального echo: путь + origin.
+describe_repo() {
+  local disp
+  disp=$(mask_userinfo "$2")
+  if [ -n "$disp" ]; then
+    printf '%s (origin %s)' "$1" "$disp"
+  else
+    printf '%s (origin none)' "$1"
+  fi
 }
 
 # Best-effort refresh мастер-чекаута (#2321): ff-only pull под гардами.
@@ -79,8 +132,6 @@ refresh_master() {
 
 # .git — файл у ворктри, каталог у чекаута: проверяем наличие git-носителя.
 if [ -e "$repo/.git" ] && git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  # переиспользование: подтянуть рефсы, не трогая рабочее состояние
-  git -C "$repo" fetch -q origin || true
   # src мастер-чекаута — родитель общего git-каталога ворктри
   common=$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null || true)
   case "$common" in
@@ -88,10 +139,46 @@ if [ -e "$repo/.git" ] && git -C "$repo" rev-parse --is-inside-work-tree >/dev/n
     *) common="$repo/$common" ;;
   esac
   src=$(dirname "$common")
+  # Гард идентичности (#2636) — ДО fetch и refresh: env нужен cwd-чекауту
+  # проекта строки, а не молчаливый reuse чужого репозитория. Один
+  # репозиторий = общий родитель git-common-dir ИЛИ равные непустые
+  # нормализованные origin; пустые origin равенства не доказывают.
+  env_path=$(canon_dir "$src")
+  env_origin_raw=$(git -C "$repo" config --get remote.origin.url 2>/dev/null || true)
+  env_origin=$(normalize_origin "$env_origin_raw")
+  cwd_top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+  if [ -z "$cwd_top" ]; then
+    echo "task-env: отказ reuse: cwd не внутри git-чекаута проекта — контракт: cwd = чекаут проекта" >&2
+    echo "  env-источник: $(describe_repo "$env_path" "$env_origin_raw")" >&2
+    exit 1
+  fi
+  cwd_path=$(common_parent "$cwd_top")
+  cwd_origin_raw=$(git -C "$cwd_top" config --get remote.origin.url 2>/dev/null || true)
+  cwd_origin=$(normalize_origin "$cwd_origin_raw")
+  same_repo=false
+  if [ "$env_path" = "$cwd_path" ]; then
+    same_repo=true
+  fi
+  if [ "$same_repo" = false ] && [ -n "$env_origin" ] && [ "$env_origin" = "$cwd_origin" ]; then
+    same_repo=true
+  fi
+  if [ "$same_repo" = false ]; then
+    echo "task-env: отказ reuse: cwd и существующий env — разные репозитории (env не тронут)" >&2
+    echo "  env: $(describe_repo "$env_path" "$env_origin_raw")" >&2
+    echo "  cwd: $(describe_repo "$cwd_path" "$cwd_origin_raw")" >&2
+    echo "  подсказка: запустите task-env из чекаута проекта строки" >&2
+    exit 1
+  fi
+  # переиспользование: подтянуть рефсы, не трогая рабочее состояние
+  git -C "$repo" fetch -q origin || true
+  source_dir="$src"
+  source_origin_raw="$env_origin_raw"
   reuse=true
 else
   # worktree от текущего мастер-чекаута (cwd команды = чекаут проекта)
   src="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+  source_dir="$src"
+  source_origin_raw=$(git -C "$src" config --get remote.origin.url 2>/dev/null || true)
   # гигиена stale-регистраций (env снесён, регистрация осталась)
   git -C "$src" worktree prune 2>/dev/null || true
   git -C "$src" fetch -q origin
@@ -122,4 +209,4 @@ if [ -x "$size_limits_installer" ]; then
   "$size_limits_installer" "$repo" >/dev/null 2>&1 || true
 fi
 
-echo "env ready: $repo (branch $branch)"
+echo "env ready: $repo (branch $branch) [source: $(describe_repo "$(canon_dir "$source_dir")" "$source_origin_raw")]"

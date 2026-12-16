@@ -108,11 +108,13 @@ async fn task_list_include_closed_rows_carry_body_first_edit_at() {
             .cloned()
     };
 
+    // Тела растут от версии к версии: shrink-гард мастера (#2624)
+    // отказывает радикальной усадке коротких замен.
     let open_n = create("t2637: open row first edit", "открытая v1").await;
     call(
         &tools,
         "task_body",
-        json!({ "project": "uwuwu", "number": open_n, "body": "открытая v2" }),
+        json!({ "project": "uwuwu", "number": open_n, "body": "открытая v1\n\nоткрытая v2 — тело выросло второй редакцией строки\n" }),
     )
     .await
     .expect("body v2 open");
@@ -120,7 +122,7 @@ async fn task_list_include_closed_rows_carry_body_first_edit_at() {
     call(
         &tools,
         "task_body",
-        json!({ "project": "uwuwu", "number": closed_n, "body": "закрытая v2" }),
+        json!({ "project": "uwuwu", "number": closed_n, "body": "закрытая v1\n\nзакрытая v2 — тело выросло второй редакцией строки\n" }),
     )
     .await
     .expect("body v2 closed");
@@ -147,7 +149,7 @@ async fn task_list_include_closed_rows_carry_body_first_edit_at() {
     call(
         &tools,
         "task_body",
-        json!({ "project": "uwuwu", "number": closed_n, "body": "## Итог\n\nготово" }),
+        json!({ "project": "uwuwu", "number": closed_n, "body": "## Итог\n\nготово\n\nзакрытая v1\n\nзакрытая v2 — тело выросло второй редакцией строки\nстрока продолжения объёма итогового тела закрытой строки\n" }),
     )
     .await
     .expect("result");

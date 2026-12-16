@@ -20,9 +20,9 @@
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 940
 "server/crates/server/src/api/test_support.rs" = 1039
-"server/crates/server/src/api/tools.rs" = 3709
+"server/crates/server/src/api/tools.rs" = 3729
 "server/crates/server/src/api/tools_pins_tests.rs" = 4901
-"server/crates/server/src/api/tools_tests.rs" = 6948
+"server/crates/server/src/api/tools_tests.rs" = 7092
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
@@ -52,7 +52,7 @@
 "server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 674
 "server/crates/server/src/github/prgate_tests.rs" = 821
-"server/crates/server/src/main.rs" = 1777
+"server/crates/server/src/main.rs" = 1779
 "server/crates/server/src/mockhub.rs" = 2380
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
@@ -62,9 +62,9 @@
 "server/crates/server/src/secrets.rs" = 658
 "server/crates/server/src/state.rs" = 2839
 "server/crates/server/src/state_pg.rs" = 237
-"server/crates/server/src/task_env_sh_tests.rs" = 1135
+"server/crates/server/src/task_env_sh_tests.rs" = 1441
 "server/crates/server/src/wiki/postgres_wiki.rs" = 381
-"server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 270
+"server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 284
 "server/crates/server/tests/board_pg_close_guard.rs" = 244
 "server/crates/server/tests/board_pg_contract.rs" = 1271
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
@@ -82,7 +82,7 @@
 "server/crates/server/tests/mock_route_coverage.rs" = 336
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
 "server/crates/server/tests/question_stand_e2e.rs" = 545
-"server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 360
+"server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 368
 "server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 494
 "server/crates/server/tests/search/support.rs" = 218
 "server/crates/server/tests/semantic_comments.rs" = 485
@@ -171,11 +171,11 @@
 "server/crates/usecase/src/tasks/questions.rs" = 784
 "server/crates/usecase/src/tasks/views.rs" = 511
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
-"server/crates/usecase/src/tasks/write.rs" = 312
+"server/crates/usecase/src/tasks/write.rs" = 314
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 341
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 3014
+"server/crates/usecase/src/tasks/write_tests.rs" = 3598
 
 [[functions]]
 file = "server/crates/server/src/api/oauth/admin.rs"
@@ -193,7 +193,7 @@ lines = 104
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 642
+lines = 646
 
 [[functions]]
 file = "server/crates/server/src/board/fields_store.rs"
