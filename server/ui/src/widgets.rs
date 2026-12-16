@@ -931,6 +931,31 @@ pub fn count_chip(ui: &mut egui::Ui, text: &str, fg: Color32) {
 /// в памяти Ui по соли, возврат каллбэком ниже не нужен: вызывающий
 /// рисует тело при возвращённом `true` тем же кадром клика.
 /// Сброс при закрытии модалки — [`accordion_reset`].
+/// Заголовок аккордеона эталона: «ПАРАМЕТРЫ» + сводка значений
+/// приглушённым моно-текстом (LayoutJob — паттерн project_label).
+pub fn accordion_title_job(title: &str, summary: &str) -> egui::text::LayoutJob {
+    use egui::text::{ByteIndex, LayoutSection};
+    let fmt = |color| egui::TextFormat {
+        font_id: egui::FontId::monospace(theme::TEXT_11),
+        color,
+        ..Default::default()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    for (text, color) in [
+        (format!("{title}  "), theme::TEXT_DIM),
+        (summary.to_string(), theme::TEXT_DIM),
+    ] {
+        let start = job.text.len();
+        job.text.push_str(&text);
+        job.sections.push(LayoutSection {
+            leading_space: 0.0,
+            byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
+            format: fmt(color),
+        });
+    }
+    job
+}
+
 pub fn accordion_header(ui: &mut egui::Ui, salt: &str, job: egui::text::LayoutJob) -> bool {
     let id = egui::Id::unique(("accordion", salt));
     let mut open = ui

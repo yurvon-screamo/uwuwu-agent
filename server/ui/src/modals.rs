@@ -121,30 +121,7 @@ impl App {
                     },
                     mode_label,
                 );
-                // Шапка аккордеона эталона: ПАРАМЕТРЫ + сводка
-                // (LayoutJob — паттерн project_label).
-                let head_job = {
-                    use egui::text::{ByteIndex, LayoutSection};
-                    let fmt = |color| egui::TextFormat {
-                        font_id: egui::FontId::monospace(theme::TEXT_11),
-                        color,
-                        ..Default::default()
-                    };
-                    let mut job = egui::text::LayoutJob::default();
-                    for (text, color) in [
-                        ("ПАРАМЕТРЫ  ", theme::TEXT_DIM),
-                        (summary.as_str(), theme::TEXT_DIM),
-                    ] {
-                        let start = job.text.len();
-                        job.text.push_str(text);
-                        job.sections.push(LayoutSection {
-                            leading_space: 0.0,
-                            byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
-                            format: fmt(color),
-                        });
-                    }
-                    job
-                };
+                let head_job = widgets::accordion_title_job("ПАРАМЕТРЫ", &summary);
                 // Аккордеон без анимации CollapsingHeader (#2654 S3):
                 // анимация раскрытия не укладывалась в кадры
                 // харнесса/cucumber (клики по карточкам мимо clip).
@@ -498,28 +475,7 @@ impl App {
                     "{} · {} · {}",
                     self.cron_modal.name, self.cron_modal.project, self.cron_modal.agent
                 );
-                let head_job = {
-                    use egui::text::{ByteIndex, LayoutSection};
-                    let fmt = |color| egui::TextFormat {
-                        font_id: egui::FontId::monospace(theme::TEXT_11),
-                        color,
-                        ..Default::default()
-                    };
-                    let mut job = egui::text::LayoutJob::default();
-                    for (text, color) in [
-                        ("ПАРАМЕТРЫ  ", theme::TEXT_DIM),
-                        (summary.as_str(), theme::TEXT_DIM),
-                    ] {
-                        let start = job.text.len();
-                        job.text.push_str(text);
-                        job.sections.push(LayoutSection {
-                            leading_space: 0.0,
-                            byte_range: ByteIndex(start)..ByteIndex(start + text.len()),
-                            format: fmt(color),
-                        });
-                    }
-                    job
-                };
+                let head_job = widgets::accordion_title_job("ПАРАМЕТРЫ", &summary);
                 if widgets::accordion_header(ui, "cron_params", head_job) {
                     ui.add_space(theme::SPACE_8);
                     ui.columns(3, |cols| {
