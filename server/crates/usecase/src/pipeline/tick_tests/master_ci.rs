@@ -644,3 +644,38 @@ async fn open_episode_of_similar_repo_does_not_suppress() {
     );
     assert_eq!(mark(&state).unwrap().task, Some(4242));
 }
+
+/// Легаси-дубли (#2634, критерий приёмки тестера): минимальная открытая
+/// строка эпизода (77) закрыта Done, но следующая открытая (91) ещё
+/// держит эпизод на той же голове — ревалидация уходит в полный зонд,
+/// подавление перепривязывает маркер на 91, дубля нет.
+#[tokio::test]
+async fn same_sha_closed_min_episode_next_open_holds_suppression() {
+    let rows = vec![
+        Task::new(77, ticker_title("abc1234"), Status::Done),
+        Task::new(91, ticker_title("def5678"), Status::Analys),
+    ];
+    let (u, state, probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA2.into()), red(), true);
+    preset_mark(&state, SHA2, Some(77), false);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(probe.probe_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(out.master_red_flagged, 0);
+    assert_eq!(writer.attempts.load(Ordering::SeqCst), 0);
+    let m = mark(&state).unwrap();
+    assert_eq!(m.sha, SHA2);
+    assert_eq!(m.task, Some(91), "следующая открытая строка держит эпизод");
+}
+
+/// NFT-1 граница Deleted (#2634): строка эпизода в Deleted — терминальна
+/// так же, как Done; новая голова красная заводит новую строку.
+#[tokio::test]
+async fn deleted_episode_on_new_head_creates_new_row() {
+    let rows = vec![Task::new(77, ticker_title("abc1234"), Status::Deleted)];
+    let (u, state, _probe, writer, plan) = setup(rows, MasterCiHead::Sha(SHA2.into()), red(), true);
+    let out = u.run(&plan).await.expect("тик");
+    assert_eq!(out.master_red_flagged, 1);
+    let created = writer.created.lock().unwrap();
+    assert_eq!(created.len(), 1);
+    assert!(created[0].title.contains("def5678"));
+    assert_eq!(mark(&state).unwrap().task, Some(4242));
+}
