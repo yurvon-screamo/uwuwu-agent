@@ -19,4 +19,5 @@
 ![uwuwu — Задача #1831](../../../../../design/screens/38a5a34f182140f9b2c8da7ce9acce08/index.png)
 ![uwuwu — Задача #1831 (Мобильный)](../../../../../design/screens/task_mobile/index.png)
 ![uwuwu — Задача (Планшет)](../../../../../design/screens/task_tablet/index.png)
+![uwuwu — Задача (Статус Done)](../../../../../design/screens/task_status_done/index.png)
 <!-- /references:generated -->
