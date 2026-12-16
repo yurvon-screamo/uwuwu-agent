@@ -9,6 +9,9 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY ui ./ui
 COPY ops/thp_off.c ops/thp_off.c
+# uwuwu#2675/#2610: branch_probe.rs встраивает скрипт через include_str! —
+# без этой строки сборка образа падала на компиляции uwuwu-usecase.
+COPY ops/branch-delivery-probe.sh ops/
 # uwuwu#1798: config.toml нужен только в финальном образе (/app/config.toml),
 # стадия build от него не зависит — сырой слой чтения удалён.
 # BuildKit cache mounts: registry + target переживают билды — инкрементальная
