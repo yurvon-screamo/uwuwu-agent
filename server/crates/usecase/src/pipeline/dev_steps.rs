@@ -107,9 +107,13 @@ impl TickUseCase {
         else {
             return Ok(Some(WakeAct::None));
         };
+        let after_tester_fail = self
+            .state
+            .tester_fail_state(&board.board, task.number())
+            .is_some();
         let prompt = format!(
             "{}\n\nImplementation phase. The plan is in the task body.\n{}",
-            spawn_prompt(board, task, Slot::Dev, session),
+            spawn_prompt(board, task, Slot::Dev, session, after_tester_fail),
             tail.text
         );
         if let Err(e) = self

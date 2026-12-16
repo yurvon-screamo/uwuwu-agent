@@ -70,7 +70,7 @@ fn spawn_every_slot_carries_its_own_marker_and_existing_def_pointer() {
     // Act + Assert — по каждому слоту отдельно, чтобы падение указало на слот.
     for (i, slot) in all_slots().into_iter().enumerate() {
         let task = Task::new(100 + i as u64, "t".into(), Status::Design);
-        let prompt = spawn_prompt(&board, &task, slot, "ses_pin");
+        let prompt = spawn_prompt(&board, &task, slot, "ses_pin", false);
         let marker = STAGE_PROMPTS
             .iter()
             .find(|(s, _)| *s == slot)
@@ -104,6 +104,24 @@ fn spawn_every_slot_carries_its_own_marker_and_existing_def_pointer() {
     }
 }
 
+/// #2687 срез 4: указатель на вердикт тестера — только при признаке
+/// after_tester_fail; без него спавн-промпт дева прежний.
+#[test]
+fn spawn_prompt_tester_fail_hint_only_after_tester_fail() {
+    let board = board();
+    let task = Task::new(300, "t".into(), Status::InProgress);
+    let with_hint = spawn_prompt(&board, &task, Slot::Dev, "ses_pin", true);
+    assert!(
+        with_hint.contains("Tester-fail cycle") && with_hint.contains("comments_channel: \"test\""),
+        "указатель на вердикт тестера в канале test: {with_hint}"
+    );
+    let without = spawn_prompt(&board, &task, Slot::Dev, "ses_pin", false);
+    assert!(
+        !without.contains("Tester-fail cycle"),
+        "без fail-состояния указателя нет: {without}"
+    );
+}
+
 #[test]
 fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
     // UC-11 (контракт хода) и UC-05 (персона/доки проекта) остаются в Rust
@@ -114,7 +132,7 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
     let board = board();
     for (i, slot) in all_slots().into_iter().enumerate() {
         let task = Task::new(200 + i as u64, "t".into(), Status::Design);
-        let prompt = spawn_prompt(&board, &task, slot, "ses_pin");
+        let prompt = spawn_prompt(&board, &task, slot, "ses_pin", false);
 
         for clause in [
             "SLEEPS after the reply",

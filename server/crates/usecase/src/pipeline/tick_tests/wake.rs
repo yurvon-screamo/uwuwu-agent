@@ -49,9 +49,10 @@ async fn wakeup_prompt_routes_to_project_executor() {
     );
 }
 
-/// #2399 ревью: wakeup-доставка фильтрует промпт-хвост по видимым
-/// каналам слота: своя пара (Dev) и пользовательский видны, чужой
-/// парный (Test) в промпт не едет; пробуждение при этом происходит.
+/// #2399 + #2687 (B2): wakeup-доставка фильтрует промпт-хвост по правилу
+/// `wakeup_delivers_to`: своя пара (Dev) и пользовательский видны, канал
+/// Analys срезан, а Test доставляется слоту Dev с меткой канала —
+/// единственное межпарное исключение fail-цикла.
 #[tokio::test]
 async fn wakeup_prompt_filters_foreign_pair_channel() {
     let state = Arc::new(MemState(Mutex::default()));
@@ -88,6 +89,12 @@ async fn wakeup_prompt_filters_foreign_pair_channel() {
                 5000,
                 "вопрос владельца",
             ),
+            mk(
+                "c-analys",
+                crate::ports::CommentChannel::Analys,
+                6000,
+                "чужая пара аналитики",
+            ),
         ],
         Some(1000),
         true,
@@ -103,8 +110,72 @@ async fn wakeup_prompt_filters_foreign_pair_channel() {
     assert!(wake.contains("пара разработки"), "{wake}");
     assert!(wake.contains("вопрос владельца"), "{wake}");
     assert!(
-        !wake.contains("чужая пара тестов"),
-        "чужой парный канал в промпт слота не едет: {wake}"
+        wake.contains("чужая пара тестов") && wake.contains("канал test"),
+        "канал Test доставляется Dev с меткой (#2687 B2): {wake}"
+    );
+    assert!(
+        !wake.contains("чужая пара аналитики"),
+        "канал Analys в промпт слота не едет: {wake}"
+    );
+}
+
+/// #2687: вердикт тестера fail (канал Test) будит dev-сессию на переходе
+/// Testing → In Progress — геометрия инстанса foilcap#2583: дев idle с
+/// прошлого раунда, seen стоит на старом комменте, хвост — один вердикт
+/// тестера. До фикса фильтр видимых каналов срезает его, WakeAct::None.
+#[tokio::test]
+async fn tester_fail_comment_wakes_dev_session() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_spawn("B", 445, Slot::Dev, 2000);
+    state.set_last_comment_id_for("B", 445, Slot::Dev, "ses_dev_445", "old-seen");
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(445, "ses_dev_445")],
+        vec![
+            CommentRef {
+                actor_kind: "agent".into(),
+                actor_ref: None,
+                channel: crate::ports::CommentChannel::Dev,
+                id: "old-seen".into(),
+                database_id: None,
+                created_ms: 1500,
+                body: "старый отчёт дева".into(),
+            },
+            CommentRef {
+                actor_kind: "agent".into(),
+                actor_ref: None,
+                channel: crate::ports::CommentChannel::Test,
+                id: "tester-fail-445".into(),
+                database_id: None,
+                created_ms: 4000,
+                body: "Статус: fail\nтело вердикта тестера".into(),
+            },
+        ],
+        Some(1000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.wakeups, 1,
+        "вердикт тестера будит dev-сессию через границу пар (#2687 B2)"
+    );
+    let prompts = sessions.prompts.lock().unwrap();
+    let wake = prompts
+        .iter()
+        .find(|p| p.contains("Wakeup"))
+        .expect("wakeup-промпт доставлен");
+    assert!(
+        wake.contains("Статус: fail"),
+        "тело вердикта в промпте: {wake}"
+    );
+    assert!(
+        wake.contains("канал test"),
+        "межпарный коммент помечен каналом: {wake}"
+    );
+    assert_eq!(
+        state.last_seen_id().as_deref(),
+        Some("tester-fail-445"),
+        "seen встал на вердикт"
     );
 }
 
