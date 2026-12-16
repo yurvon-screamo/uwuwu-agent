@@ -161,12 +161,11 @@ impl TickUseCase {
                 bootstrap: false,
             })
             .await?;
-        let after_tester_fail = slot == Slot::Dev
-            && self
-                .state
-                .tester_fail_state(&board.board, task.number())
-                .is_some();
-        let prompt = spawn_prompt(board, task, slot, &work, after_tester_fail);
+        let hint = after_tester_fail(
+            slot,
+            self.state.tester_fail_state(&board.board, task.number()),
+        );
+        let prompt = spawn_prompt(board, task, slot, &work, hint);
         if let Err(e) = sessions.prompt(&work, &prompt).await {
             // Сирота (#1163): сессия создана без промпта — работать ей не
             // дано, гасим (симметрично bootstrap-зачистке вызывающего).
@@ -240,18 +239,12 @@ impl TickUseCase {
         if let Some(agent) = Agent::of_slot(slot) {
             sessions.switch_agent(session, agent).await?;
         }
-        // Ревью-слот по гарду выше: признак слота Dev недостижим, но формула
-        // одна на все точки спавна (#2687).
-        let after_tester_fail = slot == Slot::Dev
-            && self
-                .state
-                .tester_fail_state(&board.board, task.number())
-                .is_some();
+        let hint = after_tester_fail(
+            slot,
+            self.state.tester_fail_state(&board.board, task.number()),
+        );
         sessions
-            .prompt(
-                session,
-                &spawn_prompt(board, task, slot, session, after_tester_fail),
-            )
+            .prompt(session, &spawn_prompt(board, task, slot, session, hint))
             .await?;
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
@@ -683,17 +676,9 @@ impl TickUseCase {
                     );
                     return Ok(WakeAct::Deferred);
                 }
-                // Межпарно доставленные комменты (#2687) помечаются каналом:
-                // тело чужой пары без метки читается как свой контекст.
                 let body = foreign
                     .iter()
-                    .map(|c| {
-                        if c.channel.visible_to_slot(slot) {
-                            c.body.clone()
-                        } else {
-                            format!("[канал {}]\n{}", naming::channel_name(c.channel), c.body)
-                        }
-                    })
+                    .map(|c| wakeup_comment_text(c, slot))
                     .collect::<Vec<_>>()
                     .join("\n\n---\n\n");
                 // Пин агента слота перед ходом (#1300): именованным слотам —
@@ -1490,6 +1475,17 @@ pub(crate) fn wakeup_delivers_to(channel: CommentChannel, slot: Slot) -> bool {
     channel.visible_to_slot(slot) || (slot == Slot::Dev && channel == CommentChannel::Test)
 }
 
+/// Текст коммента в wakeup-промпте (#2687): межпарно доставленный коммент
+/// помечается каналом — тело чужой пары без метки читается как свой
+/// контекст.
+fn wakeup_comment_text(c: &CommentRef, slot: Slot) -> String {
+    if c.channel.visible_to_slot(slot) {
+        c.body.clone()
+    } else {
+        format!("[channel {}]\n{}", naming::channel_name(c.channel), c.body)
+    }
+}
+
 /// Хвост непрочитанных: всё после последнего доставленного (seen). За один
 /// непрерывный ход агента копятся несколько комментов (вердикт ревьювера +
 /// ответ владельца) — доставка только последнего поглощала промежуточные
@@ -1578,6 +1574,25 @@ pub(crate) fn tester_reentry_prompt(number: u64) -> String {
 
 /// Сессия известна фабрике до промпта — id уходит примером `task_claim`
 /// литералом: внутри Code Mode у агента нет `process.env` (#2116).
+/// Признак среза спавна (#2687): указатель на вердикт тестера — только
+/// деву при fail-состоянии строки. Единственная формула на все прод-точки
+/// спавна (спавн, раунд-промпт, граница дева, шаги дева).
+pub(crate) fn after_tester_fail(slot: Slot, fail_state: Option<(String, u32)>) -> bool {
+    slot == Slot::Dev && fail_state.is_some()
+}
+
+/// Текст указателя среза спавна (#2687): респавн дева на fail-цикле —
+/// вердикт тестера лежит в канале test, спавн-промпт ведёт в свои каналы.
+fn tester_fail_hint(after_tester_fail: bool) -> &'static str {
+    if after_tester_fail {
+        "Tester-fail cycle: the row is in a test cycle — read the last tester \
+         verdict in the \"test\" channel (task_get(…, comments_channel: \"test\")) \
+         before working.\n"
+    } else {
+        ""
+    }
+}
+
 pub(crate) fn spawn_prompt(
     board: &BoardPlan,
     task: &Task,
@@ -1606,16 +1621,7 @@ pub(crate) fn spawn_prompt(
     let own_channel = CommentChannel::of_slot(slot)
         .map(crate::naming::channel_name)
         .unwrap_or_default();
-    // #2687 срез 4: респавн дева на fail-цикле — вердикт тестера лежит в
-    // канале test, спавн-промпт ведёт только в свои каналы. Признак ставит
-    // вызывающий: true только для Slot::Dev при tester_fail_state строки.
-    let tester_fail_hint = if after_tester_fail {
-        "\nTester-fail cycle: строка проходит тест-цикл — прочитай последний \
-         вердикт тестера в канале test (task_get(…, comments_channel: \"test\")) \
-         перед работой.\n"
-    } else {
-        ""
-    };
+    let tester_fail_hint = tester_fail_hint(after_tester_fail);
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
         Slot::Dev => "code/CI/PR/report ready → set the status to «Result review»",

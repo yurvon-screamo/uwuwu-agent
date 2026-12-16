@@ -66,6 +66,25 @@ pub(super) async fn agent_question(
     false
 }
 
+/// Текущий статус строки из task_get для wakeup-хода: (статус перехода,
+/// текст вердикта) по `action_for_status`.
+async fn wakeup_status(
+    session: &MockSession,
+    mcp: &McpCtx,
+) -> Option<(&'static str, &'static str)> {
+    let number = task_number_of(&session.title)?;
+    let reply = mcp_call(
+        &mcp.base,
+        &mcp.token,
+        "task_get",
+        mcp.project_of(json!({ "number": number })),
+    )
+    .await;
+    let line = reply.lines().next()?;
+    let cur = line.split("— ").nth(1)?;
+    Some(action_for_status(cur))
+}
+
 pub(super) async fn agent_stage(
     store: &Store,
     session: &MockSession,
@@ -81,21 +100,9 @@ pub(super) async fn agent_stage(
     // wakeup: стадию из промпта не извлечь — действуем по текущему
     // статусу строки (дев дорабатывает, ревью подтверждают)
     if stage == "other" && prompt_text.starts_with("Wakeup") {
-        if let Some(number) = task_number_of(&session.title) {
-            let reply = mcp_call(
-                &mcp.base,
-                &mcp.token,
-                "task_get",
-                mcp.project_of(json!({ "number": number })),
-            )
-            .await;
-            if let Some(line) = reply.lines().next() {
-                if let Some(cur) = line.split("— ").nth(1) {
-                    let (s, v) = action_for_status(cur);
-                    status = s;
-                    verdict = v;
-                }
-            }
+        if let Some((s, v)) = wakeup_status(session, mcp).await {
+            status = s;
+            verdict = v;
         }
     }
     // сценарный вердикт ревью-стадии (MOCK_VERDICTS): request_changes

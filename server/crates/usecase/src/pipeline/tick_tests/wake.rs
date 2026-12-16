@@ -110,7 +110,7 @@ async fn wakeup_prompt_filters_foreign_pair_channel() {
     assert!(wake.contains("пара разработки"), "{wake}");
     assert!(wake.contains("вопрос владельца"), "{wake}");
     assert!(
-        wake.contains("чужая пара тестов") && wake.contains("канал test"),
+        wake.contains("чужая пара тестов") && wake.contains("channel test"),
         "канал Test доставляется Dev с меткой (#2687 B2): {wake}"
     );
     assert!(
@@ -169,7 +169,7 @@ async fn tester_fail_comment_wakes_dev_session() {
         "тело вердикта в промпте: {wake}"
     );
     assert!(
-        wake.contains("канал test"),
+        wake.contains("channel test"),
         "межпарный коммент помечен каналом: {wake}"
     );
     assert_eq!(

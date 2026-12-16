@@ -27,6 +27,7 @@ mod compaction;
 mod cup;
 mod degraded;
 mod dev_boundary;
+mod fail_cycle;
 mod fixtures;
 mod harness;
 mod kit;
