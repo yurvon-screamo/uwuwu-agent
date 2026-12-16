@@ -134,7 +134,7 @@ grep '"event":"mock.prompt"' "$LOG_MOCK" 2>/dev/null | grep "\"id\":\"$DEV_SESS\
   | grep -q "Статус: fail" \
   || fail "wakeup с вердиктом тестера не доставлен dev-сессии $DEV_SESS за 90с (#2687: канал Test срезан на master)"
 grep '"event":"mock.prompt"' "$LOG_MOCK" 2>/dev/null | grep "\"id\":\"$DEV_SESS\"" \
-  | grep -q "\[канал test\]" \
+  | grep -q "\[channel test\]" \
   || fail "wakeup-промпт дева без метки канала test"
 grep -q '"event":"wakeup.delivered","number":2066' "$LOG_SRV" \
   || fail "события wakeup.delivered по строке нет в логе сервера"
