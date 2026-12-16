@@ -1385,6 +1385,43 @@ fn task_env_userinfo_origin_masked_and_token_difference_passes() {
 }
 
 #[test]
+fn task_env_reuse_from_env_worktree_itself_passes_without_origin() {
+    if skip_if_no_bash() {
+        return;
+    }
+    // Случай 2 таблицы идентичности (#2636, пин тестера): cwd — сам env-ворктри
+    // этой строки. Origin снят (конфиг общий на мастер и ворктри), поэтому
+    // пройти reuse может только по общему родителю git-common-dir.
+    let fx = fixture();
+    let env_root = fx.root.join("env");
+    let first = run_task_env(&env_root, &fx.carrier, "2636fx");
+    let stderr_first = String::from_utf8_lossy(&first.stderr);
+    assert!(
+        first.status.success(),
+        "первый вызов создал env: {stderr_first}"
+    );
+    let repo = env_root.join("2636fx").join("repo");
+    git_out(&repo, &["remote", "remove", "origin"]);
+
+    let out = run_task_env(&env_root, &repo, "2636fx");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "reuse из самого env-ворктри проходит по common-dir без origin: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        stdout.contains(fx.carrier.to_str().expect("utf8")),
+        "финальная строка называет мастер-источник: {stdout}"
+    );
+    assert!(
+        stdout.contains("origin none"),
+        "снятый origin честно назван none: {stdout}"
+    );
+    cleanup(fx);
+}
+
+#[test]
 fn task_env_rejects_empty_row_loudly() {
     if skip_if_no_bash() {
         return;
