@@ -97,8 +97,12 @@ impl App {
                             title,
                             glitch: true,
                             count_text: None,
+                            count_chip_zero: false,
                             action: None,
                             eyebrow: None,
+                            separator: true,
+                            inline_action_mobile: false,
+                            action_mobile_hidden: false,
                         },
                     );
                     let w = ui.available_width();

@@ -177,27 +177,28 @@
 "server/crates/usecase/src/tasks/write/guards.rs" = 360
 "server/crates/usecase/src/tasks/write_tests.rs" = 3014
 "server/ui/src/api.rs" = 1161
-"server/ui/src/app.rs" = 1056
-"server/ui/src/app_board.rs" = 750
-"server/ui/src/app_devices.rs" = 697
-"server/ui/src/app_public_view.rs" = 239
-"server/ui/src/app_screens.rs" = 1111
-"server/ui/src/app_secrets.rs" = 214
-"server/ui/src/app_secrets_modals.rs" = 250
+"server/ui/src/app.rs" = 1054
+"server/ui/src/app_board.rs" = 788
+"server/ui/src/app_devices.rs" = 703
+"server/ui/src/app_public_view.rs" = 306
+"server/ui/src/app_screens.rs" = 1148
+"server/ui/src/app_secrets.rs" = 238
+"server/ui/src/app_secrets_modals.rs" = 252
 "server/ui/src/app_secrets_rows.rs" = 230
 "server/ui/src/app_seeds.rs" = 444
-"server/ui/src/app_topbar.rs" = 444
-"server/ui/src/app_views.rs" = 340
-"server/ui/src/app_wiki_edit.rs" = 478
-"server/ui/src/app_wiki_view.rs" = 243
-"server/ui/src/attach.rs" = 740
-"server/ui/src/card.rs" = 892
-"server/ui/src/comments.rs" = 489
-"server/ui/src/connections_view.rs" = 695
-"server/ui/src/icons.rs" = 772
-"server/ui/src/modals.rs" = 898
+"server/ui/src/app_topbar.rs" = 466
+"server/ui/src/app_views.rs" = 413
+"server/ui/src/app_wiki_edit.rs" = 480
+"server/ui/src/app_wiki_view.rs" = 256
+"server/ui/src/attach.rs" = 688
+"server/ui/src/card.rs" = 883
+"server/ui/src/comments.rs" = 466
+"server/ui/src/connections_view.rs" = 742
+"server/ui/src/icons.rs" = 792
+"server/ui/src/modals.rs" = 480
+"server/ui/src/modals_new_task.rs" = 349
 "server/ui/src/web_transport.rs" = 486
-"server/ui/src/widgets.rs" = 2059
+"server/ui/src/widgets.rs" = 2184
 "server/ui/src/wiki.rs" = 247
 
 [[functions]]
@@ -396,13 +397,13 @@ lines = 152
 file = "server/ui/src/app_board.rs"
 name = "board_card"
 ordinal = 1
-lines = 185
+lines = 191
 
 [[functions]]
 file = "server/ui/src/app_board.rs"
 name = "column_header"
 ordinal = 1
-lines = 103
+lines = 115
 
 [[functions]]
 file = "server/ui/src/app_devices.rs"
@@ -420,7 +421,13 @@ lines = 105
 file = "server/ui/src/app_public_view.rs"
 name = "public_list_pane"
 ordinal = 1
-lines = 106
+lines = 117
+
+[[functions]]
+file = "server/ui/src/app_screens.rs"
+name = "login_form"
+ordinal = 1
+lines = 115
 
 [[functions]]
 file = "server/ui/src/app_screens.rs"
@@ -432,52 +439,82 @@ lines = 102
 file = "server/ui/src/app_screens.rs"
 name = "project_card"
 ordinal = 1
-lines = 293
+lines = 305
 
 [[functions]]
 file = "server/ui/src/app_secrets_modals.rs"
 name = "secret_modal"
 ordinal = 1
-lines = 157
+lines = 161
+
+[[functions]]
+file = "server/ui/src/app_views.rs"
+name = "cron_row"
+ordinal = 1
+lines = 156
 
 [[functions]]
 file = "server/ui/src/attach.rs"
 name = "attach_field_widget"
 ordinal = 1
-lines = 121
+lines = 118
+
+[[functions]]
+file = "server/ui/src/card.rs"
+name = "card_params"
+ordinal = 1
+lines = 104
 
 [[functions]]
 file = "server/ui/src/comments.rs"
 name = "comment_form"
 ordinal = 1
-lines = 116
+lines = 108
 
 [[functions]]
 file = "server/ui/src/connections_view.rs"
 name = "connection_register_modal"
 ordinal = 1
-lines = 125
+lines = 128
 
 [[functions]]
 file = "server/ui/src/connections_view.rs"
 name = "connection_row"
 ordinal = 1
-lines = 136
+lines = 172
 
 [[functions]]
 file = "server/ui/src/modals.rs"
-name = "mode_cards"
+name = "goal_modal"
 ordinal = 1
-lines = 141
-
-[[functions]]
-file = "server/ui/src/modals.rs"
-name = "new_task_modal"
-ordinal = 1
-lines = 146
+lines = 120
 
 [[functions]]
 file = "server/ui/src/modals.rs"
 name = "reason_picker"
 ordinal = 1
 lines = 119
+
+[[functions]]
+file = "server/ui/src/modals_cron.rs"
+name = "cron_modal"
+ordinal = 1
+lines = 160
+
+[[functions]]
+file = "server/ui/src/modals_new_task.rs"
+name = "mode_cards"
+ordinal = 1
+lines = 141
+
+[[functions]]
+file = "server/ui/src/modals_new_task.rs"
+name = "new_task_modal"
+ordinal = 1
+lines = 194
+
+[[functions]]
+file = "server/ui/src/page_frame.rs"
+name = "header_body"
+ordinal = 1
+lines = 112

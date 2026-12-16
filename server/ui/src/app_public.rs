@@ -10,12 +10,10 @@ use crate::theme;
 use egui::RichText;
 
 impl App {
-    /// Вход на экран публичной документации (#2446): список читается
-    /// один раз, повторный вход состояние не сбрасывает.
-    pub(crate) fn open_public_docs(&mut self) {
-        self.screen = Screen::PublicDocs;
-        self.ensure_public_loaded(false);
-    }
+    // Перехода на экран из продакшн-UI больше нет: ссылка
+    // «Документация» на входе удалена по эталону login (#2654 S2);
+    // экран остаётся для сидов/прямого входа, загрузку ведёт
+    // ensure_public_loaded из его же вью.
 
     /// Загрузка публичного списка, если ещё не загружен; ошибка
     /// липкая — повтор только явный (`force` по «Повторить»).
@@ -160,27 +158,34 @@ impl App {
     /// лупа внутри рамки поля эталона (#2551 S7).
     pub(crate) fn public_search(&mut self, ui: &mut egui::Ui, width: f32) {
         let w = width.min(ui.available_width());
-        egui::Frame::new()
-            .fill(theme::FIELD_BG)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(theme::RADIUS_TAG))
-            .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_5))
-            .show(ui, |ui| {
-                // Текст по центру рамки (#2551-ревью Low): высота
-                // инпута не выше строки лупы, ряд центрирует обоих.
-                ui.style_mut().spacing.interact_size.y = 20.0;
-                ui.horizontal(|ui| {
-                    crate::icons::search_icon(ui, 15.0, theme::TEXT_DIM);
-                    ui.add_space(theme::SPACE_2);
-                    let edit = egui::TextEdit::singleline(&mut self.public.query)
-                        .frame(egui::Frame::NONE)
-                        .hint_text(
-                            egui::RichText::new("Поиск по разделам...").color(theme::TEXT_DIM),
-                        )
-                        .desired_width((w - 42.0).max(60.0));
-                    let resp = ui.add(edit);
-                    resp.accessible_name("Поиск по документации");
-                });
-            });
+        // Точная ширина аллокации + LTR (#2654 S6): поле живёт в
+        // RTL-шапке — лупа слева от текста, ширина поля задана.
+        ui.allocate_ui_with_layout(
+            egui::vec2(w, 30.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                egui::Frame::new()
+                    .fill(theme::FIELD_BG)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset(theme::SPACE_8, theme::SPACE_5))
+                    .show(ui, |ui| {
+                        ui.style_mut().spacing.interact_size.y = 20.0;
+                        ui.horizontal(|ui| {
+                            crate::icons::search_icon(ui, 15.0, theme::TEXT_DIM);
+                            ui.add_space(theme::SPACE_2);
+                            let edit = egui::TextEdit::singleline(&mut self.public.query)
+                                .frame(egui::Frame::NONE)
+                                .hint_text(
+                                    egui::RichText::new("Поиск по разделам...")
+                                        .color(theme::TEXT_DIM),
+                                )
+                                .desired_width((w - 42.0).max(60.0));
+                            let resp = ui.add(edit);
+                            resp.accessible_name("Поиск по документации");
+                        });
+                    });
+            },
+        );
     }
 }

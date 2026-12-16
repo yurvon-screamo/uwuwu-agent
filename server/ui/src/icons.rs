@@ -58,7 +58,7 @@ pub fn eye_button(ui: &mut egui::Ui, shown: bool) -> bool {
 /// Тот же глаз с доступным именем вызывающего (#2551 S6: глаз
 /// внутри поля «Значение» модалки секрета).
 pub fn eye_button_named(ui: &mut egui::Ui, shown: bool, name: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), Sense::click());
     let resp = resp.accessible_name(name);
     resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
     let color = if resp.hovered() {
@@ -71,7 +71,11 @@ pub fn eye_button_named(ui: &mut egui::Ui, shown: bool, name: &str) -> bool {
 }
 
 /// Рисунок глаза-миндаля в прямоугольнике (eye_button и
-/// reveal_toggle_button делят одну форму, #2551 S6).
+/// reveal_toggle_button делят одну форму, #2551 S6). Семантика
+/// эталона (#2654, JS secrets/login): иконка — целевое действие —
+/// скрыто показывает открытый глаз (`visibility`), раскрыто —
+/// перечёркнутый (`visibility_off`); параметр `shown` = «значение
+/// сейчас видно», диагональ рисуется при `shown`.
 fn eye_glyph(p: &egui::Painter, rect: egui::Rect, shown: bool, color: Color32) {
     let stroke = Stroke::new(1.3, color);
     let c = rect.center();
@@ -108,7 +112,7 @@ fn eye_glyph(p: &egui::Painter, rect: egui::Rect, shown: bool, color: Color32) {
         stroke,
     );
     p.circle_stroke(c, 2.6, stroke);
-    if !shown {
+    if shown {
         p.line_segment(
             [
                 Pos2::new(c.x - w - 1.0, c.y + h + 1.0),
@@ -446,6 +450,12 @@ pub fn device_icon(ui: &mut egui::Ui, size: f32) {
     device_icon_colored(ui, size, theme::TEXT_DIM);
 }
 
+/// Мятная стойка пустого состояния устройств эталона
+/// (`text-primary` dns, #2654 S7).
+pub fn device_icon_mint(ui: &mut egui::Ui, size: f32) {
+    device_icon_colored(ui, size, theme::MINT);
+}
+
 /// Онлайн-устройство красится мятным (#2531 S8, эталон devices).
 pub fn device_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
@@ -453,16 +463,26 @@ pub fn device_icon_colored(ui: &mut egui::Ui, size: f32, color: Color32) {
     let p = ui.painter();
     let unit = size / 24.0;
     let at = |x: f32, y: f32| Pos2::new(rect.left() + x * unit, rect.top() + y * unit);
-    // Без субпиксельных кружков-точек: они растеризуются по-разному
-    // между GPU и lavapipe CI (#2415 ревью раунда: дифф снимка
-    // devices-mobile только на точках иконки).
-    // Две секции стойки эталона (#2551 S6).
+    // Две секции стойки эталона (#2551 S6) с точками-индикаторами
+    // (#2654 S7): точки — осевые квадраты 2×2 по сетке unit, без
+    // субпиксельных кружков (их растеризация расходилась между
+    // GPU и lavapipe CI, #2415).
     for top in [4.0, 13.0] {
         p.rect_stroke(
             egui::Rect::from_min_max(at(3.0, top), at(21.0, top + 6.0)),
             egui::CornerRadius::same(theme::RADIUS_HAIR),
             stroke,
             egui::StrokeKind::Inside,
+        );
+        p.rect_filled(
+            egui::Rect::from_min_max(at(6.0, top + 2.0), at(8.0, top + 4.0)),
+            egui::CornerRadius::ZERO,
+            color,
+        );
+        p.rect_filled(
+            egui::Rect::from_min_max(at(16.0, top + 2.0), at(18.0, top + 4.0)),
+            egui::CornerRadius::ZERO,
+            color,
         );
     }
 }

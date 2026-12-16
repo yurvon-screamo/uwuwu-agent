@@ -68,7 +68,11 @@ impl App {
                 title: "Устройства",
                 glitch: true,
                 count: |n| widgets::plural(n, "устройство", "устройства", "устройств"),
+                chip_zero: true,
                 action: Some(("+ Подключить", "Подключить устройство")),
+                action_always: false,
+                inline_action_mobile: false,
+                action_mobile_hidden: false,
             },
             &devices,
             |ui, rows| {
@@ -104,11 +108,12 @@ impl App {
         // Пустое состояние эталона (#2531 S8): иконка стойки в квадратном
         // боксе и «+ Подключить».
         let empty = crate::empty::Empty::new("Нет подключённых устройств")
-            .painted(crate::icons::device_icon)
+            .painted(crate::icons::device_icon_mint)
             .subtitle(
                 "Подключите локальную машину или удалённый сервер, \
                  чтобы отслеживать их статус в контуре.",
             )
+            .subtitle_max_w(448.0)
             .action("+ Подключить устройство", "Подключить устройство");
         if crate::empty::empty_state(ui, empty) {
             self.open_new_device();
@@ -300,6 +305,7 @@ impl App {
             ui,
             &format!("Редактировать устройство: {}", d.name),
             &format!("Отключить устройство: {}", d.name),
+            true,
         );
         if edit {
             *action = DeviceAction::Edit;
@@ -380,7 +386,7 @@ impl App {
             ctx,
             title,
             &mut self.device_modal.open,
-            560.0,
+            512.0,
             |ui, _out| {
                 field(ui, "Имя устройства", |ui, lab| {
                     ui.add(
@@ -495,7 +501,7 @@ impl App {
             ctx,
             "⚠ Отключить устройство?",
             &mut self.device_disconnect.open,
-            560.0,
+            448.0,
             |ui, _out| {
                 // Большой ⚠ по центру тела нет (#2531 S8): одна
                 // красная иконка в заголовке (modal_header).
@@ -609,13 +615,13 @@ impl App {
                         ui.label(RichText::new(agent.clone()).color(theme::TEXT_DIM));
                         let resp = egui::ComboBox::from_id_salt(format!("spawn-asn-{agent}"))
                             .selected_text(alias.clone())
+                            .icon(crate::widgets::combo_icon)
                             .show_ui(ui, |ui| {
                                 for option in ["flash", "common", "smart"] {
                                     ui.selectable_value(alias, option.to_string(), option);
                                 }
                             })
                             .response;
-                        crate::widgets::combo_chevron(ui, resp.rect);
                         resp.accessible_name(format!("Назначение: {agent}"));
                     });
                 }

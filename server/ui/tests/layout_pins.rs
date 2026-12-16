@@ -66,7 +66,9 @@ fn literal_after_cmp(line: &str) -> Option<f32> {
 fn cards_go_through_card_frame() {
     let mut found = Vec::new();
     for path in rs_files(&src_dir()) {
-        if path.ends_with("page_frame.rs") {
+        // card_frame определён в page_frame.rs; после разреза S9
+        // тело — в page_frame/panels.rs (тот же вайтлист по месту).
+        if path.ends_with("page_frame.rs") || path.ends_with("page_frame/panels.rs") {
             continue;
         }
         let code = code_only(&std::fs::read_to_string(&path).expect("исходник читается"));

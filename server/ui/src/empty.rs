@@ -33,6 +33,8 @@ pub struct Empty<'a> {
     action: Option<(&'a str, &'a str)>,
     /// Воздух карточки по вертикали; по горизонтали — 24.
     pad_y: f32,
+    /// Ширина подписи эталона (devices_empty max-w-md, #2654 S7).
+    subtitle_max_w: Option<f32>,
 }
 
 impl<'a> Empty<'a> {
@@ -43,6 +45,7 @@ impl<'a> Empty<'a> {
             subtitle: String::new(),
             action: None,
             pad_y: theme::SPACE_24,
+            subtitle_max_w: None,
         }
     }
 
@@ -60,6 +63,12 @@ impl<'a> Empty<'a> {
 
     pub fn subtitle(mut self, subtitle: &str) -> Self {
         self.subtitle = subtitle.into();
+        self
+    }
+
+    /// Ограничение ширины подписи (перенос в две строки по центру).
+    pub fn subtitle_max_w(mut self, w: f32) -> Self {
+        self.subtitle_max_w = Some(w);
         self
     }
 
@@ -127,7 +136,17 @@ pub fn empty_state(ui: &mut egui::Ui, empty: Empty) -> bool {
                 ui.label(theme::heading(&empty.title, theme::TEXT_16, theme::TEXT));
                 if !empty.subtitle.is_empty() {
                     ui.add_space(theme::SPACE_6);
-                    ui.label(RichText::new(&empty.subtitle).color(theme::TEXT_DIM));
+                    match empty.subtitle_max_w {
+                        Some(max_w) => {
+                            ui.scope(|ui| {
+                                ui.set_max_width(max_w);
+                                ui.label(RichText::new(&empty.subtitle).color(theme::TEXT_DIM));
+                            });
+                        }
+                        None => {
+                            ui.label(RichText::new(&empty.subtitle).color(theme::TEXT_DIM));
+                        }
+                    }
                 }
                 if let Some((text, name)) = empty.action {
                     ui.add_space(theme::SPACE_16);

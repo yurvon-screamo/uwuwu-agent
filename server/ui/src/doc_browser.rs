@@ -17,7 +17,9 @@ const MIN_BODY_H: f32 = 160.0;
 const MIN_PANE_H: f32 = 120.0;
 const MIN_READ_W: f32 = 160.0;
 /// Доля высоты тела под список в телефонном стеке.
-const STACKED_LIST_SHARE: f32 = 0.35;
+/// 0.45 (#2654 S6): при 0.35 активная строка с подстроками вложений
+/// срезалась нижним краем панели на experience-mobile.
+const STACKED_LIST_SHARE: f32 = 0.45;
 
 /// Панель браузера — какая из двух карточек рисуется.
 #[derive(Clone, Copy, PartialEq)]
@@ -76,7 +78,16 @@ impl DocBrowser {
         pane: DocPane,
     ) {
         ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
-            crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| panes(ui, pane));
+            // Панель списка — без горизонтальных полей (#2654 S6):
+            // активная строка дерева/разделов тянется от края до
+            // края панели, как в эталонах docs/public_docs.
+            let frame = if pane == DocPane::List {
+                crate::page::card_frame(theme::SURFACE_LOW)
+                    .inner_margin(theme::inset(0.0, theme::SPACE_16))
+            } else {
+                crate::page::card_frame(theme::SURFACE_LOW)
+            };
+            frame.show(ui, |ui| panes(ui, pane));
         });
     }
 }

@@ -200,7 +200,7 @@ impl App {
     /// Действия узкой строки эталона (secrets_mobile): только
     /// иконки — глаз, копия, карандаш, корзина.
     fn secret_actions_icons(&self, ui: &mut egui::Ui, row: &SecretRow, action: &mut SecretAction) {
-        ui.spacing_mut().item_spacing.x = theme::SPACE_2;
+        ui.spacing_mut().item_spacing.x = theme::SPACE_4;
         let shown = self.revealed.contains_key(&row.key);
         if crate::icons::icon_button(ui, true, &format!("Удалить секрет: {}", row.key))
         {

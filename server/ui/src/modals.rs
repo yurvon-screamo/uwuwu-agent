@@ -1,13 +1,9 @@
 //! Модалки (#2370): единым chrome `modal_window`, поля — `labelled_by`.
 
-use super::app::{
-    App, ComboCfg, SaveKind, TaskMode, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS,
-    PRIORITY_OPTIONS,
-};
-use crate::fields::{enum_field, field, text_combo, text_field, EnumFieldCfg, TextFieldCfg};
+use super::app::{App, SaveKind};
+use crate::fields::{enum_field, field, text_field, EnumFieldCfg, TextFieldCfg};
 use crate::theme;
 use crate::widgets;
-use egui::RichText;
 
 impl App {
     pub(crate) fn modals(&mut self, ctx: &egui::Context) {
@@ -25,153 +21,6 @@ impl App {
         self.secret_delete_modal(ctx);
     }
 
-    fn new_task_modal(&mut self, ctx: &egui::Context) {
-        if !self.new_task.open {
-            return;
-        }
-        // Прямой/черновик режимы несовместимы с не-полной глубиной (#2372).
-        if self.new_task.mode != TaskMode::Normal {
-            self.new_task.depth = "full".into();
-        }
-        let depth_on = self.new_task.mode == TaskMode::Normal;
-        // Занятость attach-поля блокирует сабмит (ревью Common-1):
-        // иначе ids ещё пуст, а модалка уже закрылась с потерей вложения.
-        let can_create =
-            !self.new_task.title.trim().is_empty() && !self.new_task.attach_statement.is_busy();
-        let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::NewStatement);
-        let outcome = widgets::modal_window(
-            ctx,
-            "Новая задача",
-            &mut self.new_task.open,
-            640.0,
-            |ui, _out| {
-                text_field(
-                    ui,
-                    TextFieldCfg {
-                        label: "Название",
-                        mono: false,
-                        enabled: true,
-                        hint: "Название новой задачи",
-                    },
-                    &mut self.new_task.title,
-                );
-                // Сетка макета (E1 #2425): Тип+Глубина+Приоритет /
-                // Сложность+Автомерж.
-                ui.columns(3, |cols| {
-                    enum_field(
-                        &mut cols[0],
-                        EnumFieldCfg {
-                            label: "Тип",
-                            id: "new_task_kind",
-                            opts: &KIND_OPTIONS,
-                            enabled: true,
-                        },
-                        &mut self.new_task.kind,
-                    );
-                    enum_field(
-                        &mut cols[1],
-                        EnumFieldCfg {
-                            label: "Глубина",
-                            id: "new_task_depth",
-                            opts: &DEPTH_OPTIONS,
-                            enabled: depth_on,
-                        },
-                        &mut self.new_task.depth,
-                    );
-                    enum_field(
-                        &mut cols[2],
-                        EnumFieldCfg {
-                            label: "Приоритет",
-                            id: "new_task_priority",
-                            opts: &PRIORITY_OPTIONS,
-                            enabled: true,
-                        },
-                        &mut self.new_task.priority,
-                    );
-                });
-                ui.columns(2, |cols| {
-                    enum_field(
-                        &mut cols[0],
-                        EnumFieldCfg {
-                            label: "Сложность",
-                            id: "new_task_complexity",
-                            opts: &COMPLEXITY_OPTIONS,
-                            enabled: true,
-                        },
-                        &mut self.new_task.complexity,
-                    );
-                    // Автомерж — чекбокс в прямоугольном контейнере
-                    // эталона (#2531 S1/S6): рамка на всю ширину
-                    // колонки, мятная заливка при выборе.
-                    cols[1].add_space(theme::SPACE_18);
-                    widgets::checkbox_row(
-                        &mut cols[1],
-                        &mut self.new_task.automerge,
-                        "Автомерж после прохождения гейтов",
-                        "Автомерж после прохождения гейтов",
-                    );
-                });
-                // Режим постановки — взаимоисключающие радио-карточки (S6 #2508).
-                widgets::field_label(ui, "Режим постановки");
-                ui.add_space(theme::SPACE_4);
-                mode_cards(ui, &mut self.new_task.mode);
-                ui.add_space(theme::SPACE_12);
-                // Порядок эталона (#2531 S6): ПОСТАНОВКА (моноширинно),
-                // под ней «ВЛОЖЕНИЯ К ПОСТАНОВКЕ» со скрепкой-пикером
-                // справа и чипами вложений — заголовок внутри виджета.
-                field(ui, "Постановка", |ui, _lab| {
-                    crate::attach::attach_field_widget(
-                        ui,
-                        &mut self.new_task.statement,
-                        &mut self.new_task.attach_statement,
-                        &mut self.attach_focus,
-                        crate::attach::AttachTarget::NewStatement,
-                        &attach_ctx,
-                        crate::attach::AttachFieldCfg {
-                            hint: "Опишите задачу: контекст, цель, критерии готовности",
-                            rows: 5,
-                            height: Some(180.0),
-                            mono: true,
-                            attach_button: true,
-                            header: Some("ВЛОЖЕНИЯ К ПОСТАНОВКЕ"),
-                        },
-                    );
-                });
-                // Поля «Итог» при создании нет (S6 #2508): создаётся
-                // пустым, заполняется на карточке задачи.
-            },
-            |ui, out| {
-                widgets::modal_footer(
-                    ui,
-                    out,
-                    widgets::FooterCfg {
-                        primary_text: "Создать задачу",
-                        primary_name: Some("Создать"),
-                        primary_enabled: can_create,
-                        danger_primary: false,
-                        danger_outline: false,
-                        show_cancel: true,
-                    },
-                    |_| {},
-                );
-            },
-        );
-        if outcome.primary && can_create {
-            self.save_pending = Some(SaveKind::NewTask);
-            let mut payload = serde_json::json!({ "title": self.new_task.title, "statement": self.new_task.statement, "result": self.new_task.result, "kind": self.new_task.kind, "priority": self.new_task.priority, "complexity": self.new_task.complexity, "depth": self.new_task.depth, "automerge": self.new_task.automerge, "direct": self.new_task.mode == TaskMode::Direct, "draft": self.new_task.mode == TaskMode::Draft });
-            let ids = self.new_task.attach_statement.ids();
-            if !ids.is_empty() {
-                payload["attachment_ids"] = serde_json::json!(ids);
-            }
-            self.api.spawn_send(
-                self.tx(),
-                "POST".into(),
-                format!("/api/projects/{}/tasks", self.project),
-                payload,
-            );
-        }
-    }
-
     fn goal_modal(&mut self, ctx: &egui::Context) {
         if !self.goal_modal.open {
             return;
@@ -185,28 +34,51 @@ impl App {
             ctx,
             title,
             &mut self.goal_modal.open,
-            640.0,
+            672.0,
             |ui, _out| {
-                enum_field(
-                    ui,
-                    EnumFieldCfg {
-                        label: "Статус",
-                        id: "goal_status",
-                        opts: &[("open", "В работе"), ("closed", "Достигнута")],
-                        enabled: true,
-                    },
-                    &mut self.goal_modal.status,
-                );
-                text_field(
-                    ui,
-                    TextFieldCfg {
-                        label: "Название",
-                        mono: false,
-                        enabled: true,
-                        hint: "Название цели",
-                    },
-                    &mut self.goal_modal.title,
-                );
+                // Ряд эталона goal_modal (#2654 S5): НАЗВАНИЕ широкое
+                // + СТАТУС узкое (180px) в одну строку; прежде статус
+                // шёл отдельной строкой над названием на всю ширину.
+                ui.horizontal_top(|ui| {
+                    let avail = ui.available_width();
+                    let status_w = 180.0f32.min(avail * 0.4);
+                    // Высота строки поля (label+control+space12 ≈ 65):
+                    // аллокации с высотой 0 режутся клипом скролла тела.
+                    let row_h = 68.0f32;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2((avail - status_w - theme::SPACE_12).max(80.0), row_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            text_field(
+                                ui,
+                                TextFieldCfg {
+                                    label: "Название",
+                                    mono: false,
+                                    enabled: true,
+                                    hint: "Название цели",
+                                },
+                                &mut self.goal_modal.title,
+                            );
+                        },
+                    );
+                    ui.add_space(theme::SPACE_12);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(status_w, row_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            enum_field(
+                                ui,
+                                EnumFieldCfg {
+                                    label: "Статус",
+                                    id: "goal_status",
+                                    opts: &[("open", "В работе"), ("closed", "Достигнута")],
+                                    enabled: true,
+                                },
+                                &mut self.goal_modal.status,
+                            );
+                        },
+                    );
+                });
                 field(ui, "Описание", |ui, _lab| {
                     crate::attach::attach_field_widget(
                         ui,
@@ -216,12 +88,13 @@ impl App {
                         crate::attach::AttachTarget::GoalBody,
                         &attach_ctx,
                         crate::attach::AttachFieldCfg {
+                            // Высота эталона rows=8 (#2654 S5): прежде
+                            // поле было вдвое ниже.
                             hint: "Описание цели",
-                            rows: 3,
-                            height: Some(92.0),
+                            rows: 8,
+                            height: Some(170.0),
                             mono: false,
                             attach_button: false,
-                            header: None,
                         },
                     );
                 });
@@ -269,163 +142,8 @@ impl App {
         }
     }
 
-    fn cron_modal(&mut self, ctx: &egui::Context) {
-        if !self.cron_modal.open {
-            return;
-        }
-        let editing = self.cron_modal.editing;
-        let attach_busy = self.cron_modal.attach.is_busy();
-        let title =
-            crate::fields::modal_title(editing, "Новая задача расписания", "Редактировать задачу");
-        let mut delete_clicked = false;
-        let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::CronBody);
-        let outcome = widgets::modal_window(
-            ctx,
-            title,
-            &mut self.cron_modal.open,
-            640.0,
-            |ui, _out| {
-                // Порядок и виджеты макета (E3 #2421): Название+Имя,
-                // Проект+Агент комбобоксами, Крон, Инструкция моноширинно.
-                // Имя при редактировании неизменяемо (ключ записи) —
-                // поле показывается задизейбленным, как в эталоне.
-                Self::cron_title_name(
-                    ui,
-                    &mut self.cron_modal.title,
-                    &mut self.cron_modal.name,
-                    self.cron_modal.editing,
-                );
-                Self::cron_project_agent(
-                    ui,
-                    &mut self.cron_modal.project,
-                    &mut self.cron_modal.agent,
-                    self.projects.get().map(Vec::as_slice).unwrap_or(&[]),
-                );
-                field(ui, "Крон", |ui, lab| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.cron_modal.schedule)
-                            .font(egui::FontId::monospace(theme::TEXT_13))
-                            .hint_text(
-                                egui::RichText::new("cron-expr, интервал 30m, daily 09:00")
-                                    .color(crate::theme::TEXT_DIM),
-                            )
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(lab);
-                });
-                field(ui, "Инструкция", |ui, _lab| {
-                    crate::attach::attach_field_widget(
-                        ui,
-                        &mut self.cron_modal.body,
-                        &mut self.cron_modal.attach,
-                        &mut self.attach_focus,
-                        crate::attach::AttachTarget::CronBody,
-                        &attach_ctx,
-                        crate::attach::AttachFieldCfg {
-                            hint: "Инструкция для агента по расписанию",
-                            rows: 4,
-                            height: Some(120.0),
-                            mono: true,
-                            attach_button: false,
-                            header: None,
-                        },
-                    );
-                });
-            },
-            |ui, out| {
-                widgets::modal_footer(
-                    ui,
-                    out,
-                    widgets::FooterCfg {
-                        primary_text: "Сохранить",
-                        primary_name: None,
-                        primary_enabled: !attach_busy,
-                        danger_primary: false,
-                        danger_outline: false,
-                        show_cancel: true,
-                    },
-                    |ui| {
-                        if crate::icons::danger_delete_button(ui, editing, "Удалить") {
-                            delete_clicked = true;
-                        }
-                    },
-                );
-            },
-        );
-        self.submit_cron(delete_clicked, outcome.primary);
-    }
-
-    /// Пара полей крона «Название + Имя»: имя при редактировании
-    /// неизменяемо (ключ записи) — поле задизейблено, как в эталоне.
-    fn cron_title_name(ui: &mut egui::Ui, title: &mut String, name: &mut String, editing: bool) {
-        ui.columns(2, |cols| {
-            text_field(
-                &mut cols[0],
-                TextFieldCfg {
-                    label: "Название",
-                    mono: false,
-                    enabled: true,
-                    hint: "Название задачи",
-                },
-                title,
-            );
-            text_field(
-                &mut cols[1],
-                TextFieldCfg {
-                    label: "Имя",
-                    mono: true,
-                    enabled: !editing,
-                    hint: "cron-имя",
-                },
-                name,
-            );
-        });
-    }
-
-    /// Пара комбобоксов крона «Проект + Агент» (E3 #2425): проект — из
-    /// API-списка, агент — доменный `Agent::ALL`/`Agent::name` без копии
-    /// литералов в UI; значение вне списка text_combo подмешает первым.
-    fn cron_project_agent(
-        ui: &mut egui::Ui,
-        project: &mut String,
-        agent: &mut String,
-        projects: &[crate::api::ProjectRow],
-    ) {
-        ui.columns(2, |cols| {
-            field(&mut cols[0], "Проект", |ui, lab| {
-                let w = ui.available_width();
-                text_combo(
-                    ui,
-                    ComboCfg {
-                        id: "cron_project",
-                        width: w,
-                        label_id: Some(lab),
-                    },
-                    project,
-                    projects.iter().map(|p| p.name.clone()).collect(),
-                );
-            });
-            field(&mut cols[1], "Агент", |ui, lab| {
-                let w = ui.available_width();
-                text_combo(
-                    ui,
-                    ComboCfg {
-                        id: "cron_agent",
-                        width: w,
-                        label_id: Some(lab),
-                    },
-                    agent,
-                    uwuwu_domain::Agent::ALL
-                        .iter()
-                        .map(|a| a.name().to_string())
-                        .collect(),
-                );
-            });
-        });
-    }
-
     /// Исход модалки крона: удаление записи или сохранение (PATCH/POST).
-    fn submit_cron(&mut self, delete_clicked: bool, primary: bool) {
+    pub(crate) fn submit_cron(&mut self, delete_clicked: bool, primary: bool) {
         if delete_clicked {
             self.api.spawn_send(
                 self.tx(),
@@ -483,7 +201,7 @@ impl App {
             ctx,
             title,
             &mut self.reason_modal.open,
-            560.0,
+            448.0,
             |ui, _out| {
                 if self.reason_modal.action == "status:" {
                     Self::reason_picker(ui, &mut self.reason_modal.target);
@@ -515,7 +233,6 @@ impl App {
                                 height: Some(110.0),
                                 mono: false,
                                 attach_button: false,
-                                header: None,
                             },
                         );
                     },
@@ -688,16 +405,23 @@ impl App {
             crate::page::card_frame(crate::theme::SURFACE_LOW)
                 .inner_margin(theme::inset_all(theme::SPACE_10))
                 .show(ui, |ui| {
+                    // Одна компактная строка превью эталона
+                    // (#2654 S4): «#N» и название в ряд, название
+                    // обрезается, а не переносится вторым этажом.
                     ui.set_width(ui.available_width());
-                    ui.label(
-                        egui::RichText::new(format!("#{number}"))
-                            .monospace()
-                            .color(crate::theme::TEXT_DIM),
-                    );
-                    crate::widgets::wrap_label(
-                        ui,
-                        egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("#{number}"))
+                                .monospace()
+                                .color(crate::theme::TEXT_DIM),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
+                            )
+                            .truncate(),
+                        );
+                    });
                 });
             ui.add_space(theme::SPACE_12);
         }
@@ -752,147 +476,5 @@ impl App {
             }
             self.api.spawn_send(self.tx(), "POST".into(), path, payload);
         }
-    }
-}
-
-/// Радио-карточки режима постановки (S6 #2508): выбранная —
-/// мятная точка и рамка, доступные имена прежних чекбоксов
-/// сохранены для сценарных шагов модалки.
-fn mode_cards(ui: &mut egui::Ui, mode: &mut TaskMode) {
-    // Карточки эталона (#2531 S6): одна строка «радио + подпись»,
-    // подзаголовков нет (прежние моноширинные подписи раздували
-    // карточки и ломали выравнивание). Видимая подпись — эталонная;
-    // доступное имя прежнее для сценарных шагов.
-    let cards: [(TaskMode, &str, &str, &str); 3] = [
-        (
-            TaskMode::Normal,
-            "Обычная",
-            "полный пайплайн",
-            "Обычная задача",
-        ),
-        (
-            TaskMode::Direct,
-            "Прямая (сразу в работу)",
-            "сразу в работу",
-            "Прямая задача (сразу в работе)",
-        ),
-        (
-            TaskMode::Draft,
-            "Черновик",
-            "вне пайплайна до подъёма владельцем",
-            "Черновик (вне пайплайна до подъёма владельцем)",
-        ),
-    ];
-    // На узкой модалке карточки стеком: три в ряд шире клампа окна.
-    let narrow = ui.available_width() < crate::page::MIN_MODAL_ROW;
-    let mut render = |ui: &mut egui::Ui,
-                      value: &TaskMode,
-                      title: &str,
-                      subtitle: &str,
-                      accessible: &str,
-                      row_h: f32|
-     -> f32 {
-        let selected = *mode == *value;
-        let stroke_c = if selected { theme::MINT } else { theme::BORDER };
-        let _ = subtitle;
-        ui.set_width(ui.available_width());
-        let frame = crate::page::card_frame(theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, stroke_c))
-            .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_10))
-            .show(ui, |ui| {
-                // Ширина фрейма — ширина ячейки грида (Low 2 ревью):
-                // без set_width фрейм сжимался по контенту и трети
-                // выходили разной ширины.
-                ui.set_width(ui.available_width());
-                // Равная высота ряда эталона: min_height фрейма по
-                // общей высоте ряда, замеренной по факту переноса
-                // подписей (galley с wrap, см. mode_cards ниже).
-                ui.set_min_height((row_h - 20.0).max(0.0));
-                // Ряд не тянется глобальной высотой контролов (34):
-                // эталонная карточка — одна строка текста.
-                ui.style_mut().spacing.interact_size.y = 16.0;
-                ui.horizontal(|ui| {
-                    // Радио пейтером (#2551 S4): кольцо с внутренней
-                    // точкой у выбранного, как у радио эталона.
-                    let (dot_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                    let ring_c = if selected {
-                        theme::MINT
-                    } else {
-                        theme::TEXT_DIM
-                    };
-                    ui.painter().circle_stroke(
-                        dot_rect.center(),
-                        6.0,
-                        egui::Stroke::new(1.3, ring_c),
-                    );
-                    if selected {
-                        ui.painter()
-                            .circle_filled(dot_rect.center(), 2.6, theme::MINT);
-                    }
-                    ui.add_space(theme::SPACE_2);
-                    // Подпись в одну строку эталона («Прямая (сразу в
-                    // работу)» не переносится, #2551 S4): truncate
-                    // вместо wrap; клик берёт весь фрейм ниже.
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(title).size(theme::TEXT_12).color(theme::TEXT),
-                        )
-                        .truncate(),
-                    );
-                });
-            });
-        let frame_resp = frame
-            .response
-            .interact(egui::Sense::click())
-            .accessible_name(accessible);
-        if frame_resp.clicked() {
-            *mode = *value;
-        }
-        frame.response.rect.height()
-    };
-    if narrow {
-        for (value, title, subtitle, accessible) in &cards {
-            render(ui, value, title, subtitle, accessible, 0.0);
-            ui.add_space(theme::SPACE_6);
-        }
-    } else {
-        // Ряд с зазорами эталона (#2531 Low 2): ui.columns(3) без
-        // межколоночного интервала слипал рамки в одну плашку.
-        // horizontal_top: обычный horizontal центрировал аллокации
-        // высоты 0 по высоте ряда — карточки вставали лесенкой
-        // (баг тестера раунда 1). Общая высота ряда — по факту
-        // переноса подписей: galley с wrap по доступной ширине
-        // одна строка с truncate в рендере), детерминированно в любом харнессе.
-        ui.horizontal_top(|ui| {
-            let cell = (ui.available_width() - 16.0) / 3.0;
-            // Высота по ФАКТУ переноса (Common ревью раунда 3): galley
-            // подписи с wrap по той же доступной ширине — число строк
-            // целочисленным делением ширины не моделируется egui-wrap.
-            // Замер — Одна строка, как рендер с truncate (#2551-ревью Low):
-            // прежний wrap-замер раздувал ряд под две строки подписи.
-            let text_h = |t: &str| {
-                ui.ctx().fonts_mut(|f| {
-                    f.layout_no_wrap(
-                        t.to_string(),
-                        egui::FontId::proportional(theme::TEXT_12),
-                        egui::Color32::WHITE,
-                    )
-                    .size()
-                    .y
-                })
-            };
-            let max_text_h = cards.iter().map(|c| text_h(c.1)).fold(0.0f32, f32::max);
-            // Поля фрейма (20 = 2×10) + высота строки (радио 16 / текст).
-            let row_h = 20.0 + max_text_h.max(16.0);
-            for (value, title, subtitle, accessible) in &cards {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(cell, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| render(ui, value, title, subtitle, accessible, row_h),
-                );
-                ui.add_space(theme::SPACE_8);
-            }
-        });
     }
 }

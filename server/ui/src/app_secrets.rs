@@ -8,6 +8,7 @@ use crate::app_secrets_rows::SecretAction;
 use crate::list_screen::{list_screen, ListHead};
 use crate::load::Load;
 use crate::page::page_scroll;
+use crate::theme;
 use crate::widgets;
 
 impl App {
@@ -36,7 +37,14 @@ impl App {
                 title: "Секреты",
                 glitch: false,
                 count: |n| widgets::plural(n, "секрет", "секрета", "секретов"),
+                chip_zero: false,
                 action: Some(("+ Новый секрет", "Новый секрет")),
+                // Эталон secrets_empty (#2654 S8): кнопка в шапке
+                // и при пустом списке; на мобильной — компактная
+                // кнопка топбара приложения, из шапки страницы скрыта.
+                action_always: true,
+                inline_action_mobile: false,
+                action_mobile_hidden: true,
             },
             &secrets,
             |ui, rows| {
@@ -52,9 +60,25 @@ impl App {
         }
     }
 
-    /// Пустое состояние эталона (#2551 S6): компактная плашка без иконки.
+    /// Пустое состояние эталона (#2654 S8): плашка во всю ширину
+    /// с py-12 (прежняя компактная плашка empty_plaque вдвое ниже);
+    /// кнопка создания живёт в шапке (`action_always`).
     fn secrets_empty(&self, ui: &mut egui::Ui) {
-        crate::empty::empty_state(ui, crate::empty::Empty::new("В проекте пока нет секретов"));
+        crate::page::card_frame(theme::SURFACE_LOW)
+            .inner_margin(theme::inset(
+                theme::SPACE_16,
+                theme::SPACE_32 + theme::SPACE_16,
+            ))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new("В проекте пока нет секретов")
+                            .size(theme::TEXT_12)
+                            .color(theme::TEXT_DIM),
+                    );
+                });
+            });
     }
 
     fn secrets_list(&mut self, ui: &mut egui::Ui, secrets: &[SecretRow]) {

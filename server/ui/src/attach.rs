@@ -377,55 +377,6 @@ pub(crate) struct AttachFieldCfg {
     /// комментарий); в модалках цели/крона/причины кнопка — лишний
     /// шум, а paste в открытую модалку работает и без неё.
     pub attach_button: bool,
-    /// Заголовок блока вложений между полем и чипами (#2531 S6):
-    /// «ВЛОЖЕНИЯ К ПОСТАНОВКЕ» эталона новой задачи; None — без него.
-    pub header: Option<&'static str>,
-}
-
-/// Шапка блока вложений (подпись + кнопка со скрепкой справа).
-fn attach_header_row(
-    ui: &mut egui::Ui,
-    head: &str,
-    attach_button: bool,
-    focus: &mut Option<AttachTarget>,
-    target: AttachTarget,
-    _ctx: &AttachCtx,
-) {
-    // Заголовок блока вложений эталона (#2531 S6): подпись слева,
-    // кнопка прикрепления со скрепкой справа — между полем и чипами.
-    ui.add_space(theme::SPACE_8);
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(head)
-                .monospace()
-                .size(theme::TEXT_11)
-                .color(theme::TEXT_DIM),
-        );
-        if attach_button {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let btn = egui::Button::new(
-                    egui::RichText::new("    Прикрепить файл или картинку").color(theme::TEXT_DIM),
-                )
-                .fill(egui::Color32::TRANSPARENT)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-                .min_size(egui::vec2(0.0, 30.0));
-                let resp = ui.add(btn);
-                crate::icons::clip_icon_at(
-                    ui.painter(),
-                    egui::Rect::from_min_size(resp.rect.min, egui::vec2(16.0, 16.0))
-                        .translate(egui::vec2(6.0, 7.0)),
-                    16.0,
-                    theme::TEXT_DIM,
-                );
-                if resp.clicked() {
-                    *focus = Some(target);
-                    #[cfg(target_arch = "wasm32")]
-                    crate::web_transport::open_file_picker(_ctx.tx.clone());
-                }
-            });
-        }
-    });
 }
 
 pub(crate) fn attach_field_widget(
@@ -443,7 +394,6 @@ pub(crate) fn attach_field_widget(
         height,
         mono,
         attach_button,
-        header,
     } = cfg;
     let mut edit = egui::TextEdit::multiline(text)
         // Приглушённая подсказка (#2443): строковый hint совпадал по
@@ -472,16 +422,12 @@ pub(crate) fn attach_field_widget(
     if resp.has_focus() {
         *focus = Some(target);
     }
-    // Заголовок блока вложений эталона — отдельным хелпером (Low 3 ревью).
-    if let Some(head) = header {
-        attach_header_row(ui, head, attach_button, focus, target, ctx);
-    }
     let mut retry: Option<usize> = None;
     let mut remove_ready: Option<usize> = None;
     // Ряд чипов вложений — только когда есть что показать или
     // кнопка без шапки (#2551 S5): пустой ряд давал фантомную
     // пустоту под полями модалок (цель/крона/причины).
-    let chips_row = (attach_button && header.is_none())
+    let chips_row = attach_button
         || !state.uploading.is_empty()
         || !state.ready.is_empty()
         || !state.failed.is_empty();
@@ -489,8 +435,10 @@ pub(crate) fn attach_field_widget(
         ui.add_space(theme::SPACE_4);
         ui.horizontal_wrapped(|ui| {
             if attach_button
-                && header.is_none()
-                && Btn::new("Прикрепить файл или картинку").ghost().show(ui)
+                && Btn::new("Прикрепить файл или картинку")
+                    .ghost()
+                    .icon(crate::button::Icon::Attach)
+                    .show(ui)
             {
                 // Кнопка заявляет своё поле целью paste-маршрутизации:
                 // файл из пикера прилетит именно сюда, а не в дефолт (Common-1).
