@@ -30,6 +30,9 @@ pub(super) enum ShellOutcome {
 
 pub(super) struct FakeGateway {
     pub(super) create_fails: bool,
+    /// Задержка каждого run_shell (мс): пин duration_ms (#2709, Low
+    /// ревью раунда 1) — значение длительности защищено снизу.
+    pub(super) shell_delay_ms: u64,
     pub(super) shell: ShellOutcome,
     /// Очередь ответов по вызовам run_shell (#2708): примитивная
     /// цепочка пробы — серия команд; очередь непуста — ответы
@@ -45,6 +48,7 @@ impl FakeGateway {
     pub(super) fn new(shell: ShellOutcome) -> Self {
         Self {
             create_fails: false,
+            shell_delay_ms: 0,
             shell,
             shell_queue: Mutex::new(std::collections::VecDeque::new()),
             list: Vec::new(),
@@ -104,6 +108,9 @@ impl AgentSessionGateway for FakeGateway {
         command: &str,
         _b: u64,
     ) -> crate::error::UsecaseResult<Option<String>> {
+        if self.shell_delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(self.shell_delay_ms)).await;
+        }
         self.commands
             .lock()
             .expect("lock")
@@ -150,3 +157,11 @@ pub(super) mod quoting_tests;
 /// Дополнительные пины (#2708) — см. extra_tests.rs.
 #[path = "extra_tests.rs"]
 pub(super) mod extra_tests;
+
+/// Пин лога исхода пробы (#2709): тот же лимит родителя.
+#[path = "outcome_log_tests.rs"]
+pub(super) mod outcome_log_tests;
+
+/// Захват tracing-событий пина исхода пробы (#2709, Low раунда 1).
+#[path = "outcome_capture.rs"]
+pub(super) mod outcome_capture;

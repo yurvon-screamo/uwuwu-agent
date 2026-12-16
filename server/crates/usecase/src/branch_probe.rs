@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use uwuwu_domain::{AgentSlot, SpawnModel};
 
+mod outcome;
 mod parse;
 mod sequence;
 mod sessions;
@@ -129,17 +130,9 @@ impl GatewayBranchProbe {
 #[async_trait]
 impl BranchDeliveryProbe for GatewayBranchProbe {
     async fn probe(&self, board: &str, branch: &str, number: u64) -> BranchDelivery {
+        let started = std::time::Instant::now();
         let finish = |outcome: BranchDelivery| -> BranchDelivery {
-            if let BranchDelivery::Unknown { reason } = &outcome {
-                tracing::warn!(
-                    event = "branch_probe.unknown",
-                    board,
-                    branch,
-                    number,
-                    reason = %reason,
-                    "Проба доставки недоступна — закрытие строки откажет fail-closed"
-                );
-            }
+            outcome::log_probe_outcome(board, branch, number, &outcome, started);
             outcome
         };
         let Some(ctx) = self.boards.get(board) else {
