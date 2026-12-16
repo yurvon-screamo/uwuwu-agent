@@ -25,12 +25,8 @@ pub struct OpencodeClient {
     /// внутри одного тика: не шлём второй GET и не создаём лишнее окно 404
     /// между liveness и сменой. Смена модели запись инвалидирует.
     session_docs: std::sync::Mutex<std::collections::HashMap<String, (Instant, Value)>>,
-    /// Watermark поверхности MCP (#2658): None — легаси-режим без
-    /// актуализации снимков (юнит-клиенты старого образца); прод-
-    /// фабрика кладёт StateStore.
     surface_store: Option<std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>>,
 }
-
 /// Возраст документа liveness-пробы, в течение которого он годится для
 /// сверки модели в том же тике (poll_sec конфига — минуты).
 const SESSION_DOC_TTL: Duration = Duration::from_secs(2);
@@ -43,7 +39,6 @@ mod parse;
 mod prompt;
 mod sessions;
 mod switch;
-
 #[cfg(test)]
 pub(crate) use liveness::liveness_of_status;
 pub(crate) use liveness::{html_gate_response, transport_error_kind, transport_error_source};
@@ -57,7 +52,6 @@ pub(crate) use parse::{
 pub(crate) use sessions::create_session_body;
 #[cfg(test)]
 pub(crate) use switch::switch_model_body;
-
 impl OpencodeClient {
     /// gate_cookie — значение Cookie-хедера целиком (oc_gate=...):
     /// потребляется в дефолтные хедеры клиента, полем не хранится.
@@ -81,16 +75,6 @@ impl OpencodeClient {
             session_docs: std::sync::Mutex::new(std::collections::HashMap::new()),
             surface_store: None,
         }
-    }
-
-    /// Watermark-стор поверхности MCP (#2658): фабрика сервера кладёт
-    /// StateStore; без него preflight — прежний status-only (#2519).
-    pub fn with_surface_store(
-        mut self,
-        store: std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>,
-    ) -> Self {
-        self.surface_store = Some(store);
-        self
     }
 
     /// call: маршруты клиента. Бюджет (Option<u64>) — per-request таймаут
@@ -214,7 +198,3 @@ mod tests;
 #[cfg(test)]
 #[path = "gate_timeout_pin_tests.rs"]
 mod gate_timeout_pin;
-
-#[cfg(test)]
-#[path = "opencode/mcp_surface_tests.rs"]
-mod mcp_surface_tests;

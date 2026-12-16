@@ -194,6 +194,79 @@ impl uwuwu_usecase::DeviceRouteSource for MemoryDeviceRoute {
 /// правка устройства в UI вступает в силу без рестарта за ≤15 с.
 const DEVICE_REFRESH_SECS: u64 = 15;
 
+/// Boot-pass актуализации снимка MCP (#2658, ветка A; санкция S1
+/// владельца 16.12.2026): по distinct-директориям живого журнала
+/// сессий каждого исполнителя — connect-refresh локаций со
+/// stale-watermark. Бюджет: суммарный дедлайн 60 c от старта,
+/// per-location — поллинг префлайта (10 c); локации за дедлайном
+/// откладываются событием со списком и гарантированно добираются
+/// префлайтом при первом спавне. Ошибки листинга/локации boot не
+/// блокируют (warn + дальше): свежий снимок — не условие старта,
+/// а условие спавна.
+async fn mcp_surface_boot_pass(sessions: &uwuwu_usecase::SessionRouter) {
+    const DEADLINE: Duration = Duration::from_secs(60);
+    let started = std::time::Instant::now();
+    let per_executor = sessions.list_sessions_per_executor().await;
+    let mut applied = 0usize;
+    let mut fresh = 0usize;
+    let mut deferred: Vec<String> = Vec::new();
+    for (name, listing) in &per_executor {
+        let infos = match listing {
+            Ok(infos) => infos,
+            Err(e) => {
+                tracing::warn!(
+                    event = "mcp_surface.boot_pass_listing_failed",
+                    executor = %name,
+                    error = %e,
+                    "листинг сессий исполнителя недостижим — boot-pass пропускает исполнителя"
+                );
+                continue;
+            }
+        };
+        let Some(gateway) = sessions.gateway_by_executor(name) else {
+            continue;
+        };
+        let mut seen: Vec<&str> = Vec::new();
+        for info in infos {
+            let dir = info.directory.as_str();
+            if dir.is_empty() || seen.contains(&dir) {
+                continue;
+            }
+            seen.push(dir);
+            if started.elapsed() >= DEADLINE {
+                deferred.push(format!("{name}:{dir}"));
+                continue;
+            }
+            match gateway.mcp_surface_refresh(dir).await {
+                Ok(true) => applied += 1,
+                Ok(false) => fresh += 1,
+                Err(e) => tracing::warn!(
+                    event = "mcp_surface.boot_pass_location_failed",
+                    executor = %name,
+                    directory = dir,
+                    error = %e,
+                    "переход локации не выполнен — доберёт префлайт при спавне"
+                ),
+            }
+        }
+    }
+    tracing::info!(
+        event = "mcp_surface.boot_pass_done",
+        applied,
+        fresh,
+        deferred = deferred.len(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "boot-pass поверхности MCP завершён"
+    );
+    if !deferred.is_empty() {
+        tracing::warn!(
+            event = "mcp_surface.boot_pass_deferred",
+            deferred = ?deferred,
+            "локации за дедлайном boot-pass — доберёт префлайт при первом спавне"
+        );
+    }
+}
+
 /// Композиция роутера «проект → устройство» (#1203, #2475):
 /// маршруты — реестр устройств (PG: фоновый поллинг; memory: одна
 /// стендовая запись), конфиг маршрутов не несёт. Basic-пароль и
@@ -203,6 +276,7 @@ async fn build_sessions(
     secrets: &config::Secrets,
     clock: Arc<dyn uwuwu_usecase::Clock>,
     pg_hub: Option<Arc<board::PostgresBoard>>,
+    surface_store: Arc<dyn uwuwu_usecase::McpSurfaceStore>,
 ) -> Result<Arc<uwuwu_usecase::SessionRouter>, String> {
     let spawn_cap = spawn_cap_from(
         std::env::var("UWUWU_SPAWNS_MAX_PER_HOUR").ok(),
@@ -216,12 +290,14 @@ async fn build_sessions(
     let gate_cookie = secrets.opencode_gate_cookie.clone();
     let factory: uwuwu_usecase::GatewayFactory =
         Arc::new(move |_name: &str, url: &str| -> uwuwu_usecase::Gateway {
-            let raw: Arc<dyn uwuwu_usecase::AgentSessionGateway> =
-                Arc::new(executor::OpencodeClient::new(
+            let raw: Arc<dyn uwuwu_usecase::AgentSessionGateway> = Arc::new(
+                executor::OpencodeClient::new(
                     url.to_string(),
                     password.clone(),
                     gate_cookie.clone(),
-                ));
+                )
+                .with_surface_store(surface_store.clone()),
+            );
             Arc::new(executor::BudgetedSessions::with_shared(
                 raw,
                 shared_budget.clone(),
@@ -878,7 +954,25 @@ async fn run(
     let wake = wiring.wake;
     // Исполнители и роутер «проект → executor» (#1203)
     let clock = Arc::new(clock::SystemClock);
-    let sessions = build_sessions(&secrets, clock.clone(), pg_hub.clone()).await?;
+    let state_path = cfg.state_path(&config_path);
+    // Бэкенд состояния (#2347 С4): прод (database_url задан) — PostgreSQL
+    // server_state с boot-миграцией файла; memory-стенды — прежний JSON.
+    // Строится ДО build_sessions: фабрика клиентов получает watermark-
+    // стор поверхности MCP (#2658) тем же StateStore.
+    let state_store = if secrets.database_url.is_empty() {
+        state::StateStore::load(state_path, clock.clone())
+    } else {
+        state::StateStore::load_pg(&secrets.database_url, state_path, clock.clone())
+            .map_err(|e| format!("state pg load: {e}"))?
+    };
+    let state = Arc::new(state_store);
+    let sessions = build_sessions(
+        &secrets,
+        clock.clone(),
+        pg_hub.clone(),
+        state.clone() as Arc<dyn uwuwu_usecase::McpSurfaceStore>,
+    )
+    .await?;
     // PR-гейт: диспетчер по хосту PR-URL — GitHub + Gitea (#1269);
     // кэш проб (#2439) шарится между тиком автомержа и MCP-тулом
     // pr_status — одна проба на TTL-окно на весь флот.
@@ -891,16 +985,6 @@ async fn run(
     ));
     let prs_cached = Arc::new(uwuwu_usecase::CachedPrGateway::new(routed));
     let prs: Arc<dyn uwuwu_usecase::PrGateway> = prs_cached.clone();
-    let state_path = cfg.state_path(&config_path);
-    // Бэкенд состояния (#2347 С4): прод (database_url задан) — PostgreSQL
-    // server_state с boot-миграцией файла; memory-стенды — прежний JSON.
-    let state_store = if secrets.database_url.is_empty() {
-        state::StateStore::load(state_path, clock.clone())
-    } else {
-        state::StateStore::load_pg(&secrets.database_url, state_path, clock.clone())
-            .map_err(|e| format!("state pg load: {e}"))?
-    };
-    let state = Arc::new(state_store);
     // Два слоя карты моделей (#1684, #2475 спавн-settings в реестре):
     // алиасы несут raw, агенты ссылаются на алиас. PG-режим — из
     // spawn_settings; memory — стендовая фикстура. Ошибка любого
@@ -1198,6 +1282,9 @@ async fn run(
     }
 
     let http_task = tokio::spawn(serve(cfg.port(), app));
+    // Boot-pass поверхности MCP (#2658): строго до первого тика
+    // спавнов; бюджет и отложенные локации — в mcp_surface_boot_pass.
+    mcp_surface_boot_pass(&sessions).await;
     let tick_task = tokio::spawn(tick_loop(TickLoopArgs {
         poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
         plan,

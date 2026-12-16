@@ -3,7 +3,7 @@
 //! таблице плана; ensure — connect до connected, watermark только
 //! после успеха перехода.
 
-use super::mcp_surface::{classify_transition_http, surface_hash, surface_hash_of};
+use super::{classify_transition_http, surface_hash, surface_hash_of};
 use super::*;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

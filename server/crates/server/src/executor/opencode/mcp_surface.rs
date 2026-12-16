@@ -62,6 +62,16 @@ pub(super) fn classify_transition_http(
 }
 
 impl OpencodeClient {
+    /// Watermark-стор поверхности MCP (#2658): фабрика сервера кладёт
+    /// StateStore; без него preflight — прежний status-only (#2519).
+    pub fn with_surface_store(
+        mut self,
+        store: std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>,
+    ) -> Self {
+        self.surface_store = Some(store);
+        self
+    }
+
     /// Сверка watermark локации с текущей поверхностью (#2658):
     /// stale/отсутствует → connect-переход → опрос connected в
     /// бюджете поллинга → запись watermark. Транспортный отказ
@@ -111,3 +121,7 @@ impl OpencodeClient {
         self.mcp_surface_ensure(directory).await
     }
 }
+
+#[cfg(test)]
+#[path = "mcp_surface_tests.rs"]
+mod tests;

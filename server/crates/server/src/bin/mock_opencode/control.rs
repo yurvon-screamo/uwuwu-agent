@@ -46,7 +46,11 @@ pub(super) async fn mcp_connect(store: Arc<Store>, server: String, directory: St
 /// POST /experimental/mcp/{server}/disconnect (#2658): запись
 /// перехода + статус disabled (живая проба P0b: после disconnect
 /// статус записи disabled, не absent).
-pub(super) async fn mcp_disconnect(store: Arc<Store>, server: String, directory: String) -> Response {
+pub(super) async fn mcp_disconnect(
+    store: Arc<Store>,
+    server: String,
+    directory: String,
+) -> Response {
     store
         .mcp_transitions
         .lock()
