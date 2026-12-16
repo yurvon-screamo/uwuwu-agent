@@ -1555,24 +1555,28 @@ env_root = "/tmp/env"
         );
     }
 
-    /// uwuwu#2558: пин активации watcher красного master в проде —
+    /// uwuwu#2558 (+ #2650): пин активации watcher красного master в проде —
     /// механика #2492 без флага молча инертна (дефолт false), и именно
     /// так она жила до этой задачи. Снятие флага — осознанный откат:
     /// правьте этот пин тем же PR. В примере у uwuwu прежний дефолт.
+    /// #2650 расширяет ожидание на origa (push-валидация origa#2527).
+    /// Откат флага origa красит этот пин и пин плана тика (#2650, NFT-1).
     #[test]
     fn committed_config_carries_master_ci_watch_2558() {
         let prod = parse_test_config(&committed_config()).expect("прод-конфиг валиден");
-        let p = prod
-            .project
-            .iter()
-            .find(|p| p.name == "uwuwu")
-            .expect("проект uwuwu в прод-конфиге");
-        assert!(
-            p.master_ci_watch,
-            "watcher красного master активирован в проде (#2558): \
-             без флага механика #2492 молча инертна; снять флаг — \
-             осознанный откат правкой этого пина тем же PR"
-        );
+        for name in ["uwuwu", "origa"] {
+            let p = prod
+                .project
+                .iter()
+                .find(|p| p.name == name)
+                .expect("проект в прод-конфиге");
+            assert!(
+                p.master_ci_watch,
+                "watcher красного master активирован в проде ({name}, #2558/#2650): \
+                 без флага механика #2492 молча инертна; снять флаг — \
+                 осознанный откат правкой этого пина тем же PR"
+            );
+        }
         let ex = parse_test_config(example()).expect("пример валиден");
         let p = ex
             .project
@@ -1581,15 +1585,15 @@ env_root = "/tmp/env"
             .expect("проект uwuwu в примере");
         assert!(
             !p.master_ci_watch,
-            "в примере прежний дефолт false — включён только прод (#2558)"
+            "в примере прежний дефолт false — включён только прод (#2558/#2650)"
         );
     }
 
-    /// uwuwu#2558 (tester): коммитнутый прод-конфиг доходит до плана тика —
-    /// `master_ci_applies` включён ровно у доски uwuwu, у остальных досок
-    /// плана выключен (прочие проекты ключ не получают, #2559 отдельно).
+    /// uwuwu#2558 (tester), #2650: коммитнутый прод-конфиг доходит до плана
+    /// тика — `master_ci_applies` включён ровно у досок uwuwu и origa,
+    /// у прочих досок плана выключен (прочие ключ не получают, #2559 отдельно).
     #[test]
-    fn committed_prod_tick_plan_applies_master_ci_watch_only_to_uwuwu_2558() {
+    fn committed_prod_tick_plan_applies_master_ci_watch_to_uwuwu_and_origa_2650() {
         // Arrange
         let prod = parse_test_config(&committed_config()).expect("прод-конфиг валиден");
 
@@ -1597,21 +1601,17 @@ env_root = "/tmp/env"
         let plan = prod.to_tick_plan().expect("план тика строится");
 
         // Assert
-        let uwuwu = plan
+        let mut watched: Vec<&str> = plan
             .boards
             .iter()
-            .find(|b| b.project == "uwuwu")
-            .expect("доска uwuwu в плане тика");
-        assert!(
-            uwuwu.master_ci_applies,
-            "план тика применяет watcher к доске uwuwu (#2558)"
-        );
-        assert!(
-            plan.boards
-                .iter()
-                .filter(|b| b.project != "uwuwu")
-                .all(|b| !b.master_ci_applies),
-            "прочие доски прод-конфига watcher не получают (#2558, #2559 отдельно)"
+            .filter(|b| b.master_ci_applies)
+            .map(|b| b.project.as_str())
+            .collect();
+        watched.sort_unstable();
+        assert_eq!(
+            watched,
+            vec!["origa", "uwuwu"],
+            "план тика применяет watcher ровно к доскам uwuwu и origa (#2558/#2650)"
         );
     }
 
