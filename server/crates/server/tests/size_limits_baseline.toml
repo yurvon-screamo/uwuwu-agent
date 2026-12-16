@@ -179,7 +179,7 @@
 "server/ui/src/api.rs" = 1161
 "server/ui/src/app.rs" = 1047
 "server/ui/src/app_board.rs" = 788
-"server/ui/src/app_devices.rs" = 703
+"server/ui/src/app_devices.rs" = 700
 "server/ui/src/app_public_view.rs" = 306
 "server/ui/src/app_screens.rs" = 1148
 "server/ui/src/app_secrets.rs" = 238
@@ -187,18 +187,18 @@
 "server/ui/src/app_secrets_rows.rs" = 230
 "server/ui/src/app_seeds.rs" = 444
 "server/ui/src/app_topbar.rs" = 466
-"server/ui/src/app_views.rs" = 413
-"server/ui/src/app_wiki_edit.rs" = 480
-"server/ui/src/app_wiki_view.rs" = 256
+"server/ui/src/app_views.rs" = 415
+"server/ui/src/app_wiki_edit.rs" = 485
+"server/ui/src/app_wiki_view.rs" = 257
 "server/ui/src/attach.rs" = 688
-"server/ui/src/card.rs" = 1127
-"server/ui/src/comments.rs" = 466
+"server/ui/src/card.rs" = 1128
+"server/ui/src/comments.rs" = 471
 "server/ui/src/connections_view.rs" = 742
 "server/ui/src/icons.rs" = 792
 "server/ui/src/modals.rs" = 509
 "server/ui/src/modals_new_task.rs" = 349
 "server/ui/src/web_transport.rs" = 486
-"server/ui/src/widgets.rs" = 2184
+"server/ui/src/widgets.rs" = 2202
 "server/ui/src/wiki.rs" = 247
 
 [[functions]]
@@ -446,12 +446,6 @@ file = "server/ui/src/app_secrets_modals.rs"
 name = "secret_modal"
 ordinal = 1
 lines = 161
-
-[[functions]]
-file = "server/ui/src/app_views.rs"
-name = "cron_row"
-ordinal = 1
-lines = 156
 
 [[functions]]
 file = "server/ui/src/attach.rs"
