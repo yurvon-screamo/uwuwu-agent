@@ -64,6 +64,7 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,

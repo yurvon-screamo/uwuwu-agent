@@ -33,6 +33,12 @@ impl TickUseCase {
         match outcome {
             Ok(()) => {
                 *active_now += 1;
+                // #2745: одноразовость на окно — отбор жертв эту сессию
+                // больше не тронет, ход на фолбэке идёт до конца.
+                self.peak_continued_sessions
+                    .lock()
+                    .expect("peak continued sessions")
+                    .insert(victim.session.clone());
                 self.clear_rate_limit_streak(&victim.board, victim.number, victim.slot);
                 self.state.clear_lost_session(&victim.board, victim.number);
                 tracing::info!(
