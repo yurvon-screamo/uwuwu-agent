@@ -2,8 +2,7 @@
 
 use super::http_timeout;
 use super::prgate_checks::{
-    analysis_failed, classify_required_checks, decode_response, graphql_contexts,
-    REQUIRED_CHECKS_QUERY,
+    classify_contexts, decode_response, graphql_contexts, CiClassification, REQUIRED_CHECKS_QUERY,
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -213,18 +212,26 @@ fn merge_state_allows(state: &str) -> bool {
 /// в ожидании: блок по алерту при успешно завершённом анализе (гейт
 /// ruleset выше порога) и прочие правила refs (деплойменты и т.п.) —
 /// причина видна в merge-боксе PR, строка ждёт в Review фикса на ветке.
+///
+/// `ci_verified` (#2725): проводной `ci_green` — только верифицированный,
+/// а им зелень считается при прочитанных контекстах (`has_contexts`) и
+/// `mergeable=true`; красный вердикт верифицирован при любом mergeable.
+/// Зелёный вердикт на конфликтной голове и вердикт по пустому rollup
+/// (голова без единого рана) неверифицированы: на проводе это читается
+/// как «неизвестно», а не как зелень и не как красный.
 fn compose_pr_state(
     mergeable: bool,
     merge_state: &str,
-    verdict: Option<bool>,
+    ci: &CiClassification,
     base_fresh: bool,
-    analysis_failed: bool,
 ) -> PrState {
+    let verdict = ci.verdict;
+    let verified = verdict.is_some() && ci.has_contexts && (mergeable || verdict == Some(false));
     if !mergeable {
         return PrState::Open {
             mergeable: false,
             ci_green: verdict.unwrap_or(false),
-            ci_verified: verdict.is_some(),
+            ci_verified: verified,
             base_fresh,
         };
     }
@@ -232,7 +239,7 @@ fn compose_pr_state(
         Some(false) => PrState::Open {
             mergeable: true,
             ci_green: false,
-            ci_verified: true,
+            ci_verified: verified,
             base_fresh,
         },
         // Текстовый мерж подтверждён GitHub против текущего конца базы —
@@ -240,21 +247,21 @@ fn compose_pr_state(
         Some(true) if merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: true,
-            ci_verified: true,
+            ci_verified: verified,
             base_fresh: true,
         },
         // GitHub держит PR, а анализ уже упал: ждать нечего — красный.
-        Some(true) if analysis_failed && !merge_state_allows(merge_state) => PrState::Open {
+        Some(true) if ci.analysis_failed && !merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: false,
-            ci_verified: true,
+            ci_verified: verified,
             base_fresh: true,
         },
         // Strict-база ушла: потребитель скажет «обнови ветку» по свежести.
         Some(true) if merge_state == "behind" => PrState::Open {
             mergeable: true,
             ci_green: true,
-            ci_verified: true,
+            ci_verified: verified,
             base_fresh: false,
         },
         _ => PrState::Pending,
@@ -405,7 +412,7 @@ impl GhPrGateway {
         repo: &str,
         number: u64,
         pr_node_id: &str,
-    ) -> UsecaseResult<(Option<bool>, bool)> {
+    ) -> UsecaseResult<CiClassification> {
         let body = self
             .graphql(
                 REQUIRED_CHECKS_QUERY,
@@ -419,9 +426,13 @@ impl GhPrGateway {
             .await?;
         let Some(nodes) = graphql_contexts(&body)? else {
             // больше страницы чеков — вердикт неполный, лучше pending
-            return Ok((None, false));
+            return Ok(CiClassification {
+                verdict: None,
+                analysis_failed: false,
+                has_contexts: false,
+            });
         };
-        Ok((classify_required_checks(&nodes), analysis_failed(&nodes)))
+        Ok(classify_contexts(&nodes))
     }
 
     /// Свежесть базы по снимку рана против текущего конца ветки (#2189):
@@ -502,12 +513,12 @@ impl GhPrGateway {
         // 405 и bounce, пока GitHub держит PR (gate ещё не отрепорчен,
         // ruleset code_scanning, устаревшая база).
         let state = pr["mergeable_state"].as_str().unwrap_or("unknown");
-        let (verdict, failed) = self.ci_verdict(owner, repo, number, pr_node_id).await?;
+        let ci = self.ci_verdict(owner, repo, number, pr_node_id).await?;
         // Свежесть снимка базы считаем только при «мерж напрашивается»
         // (#2189): конфликт и красный/ожидающий CI закрывают вердикт без GET.
         // При лагe снимка и разрешающем state мерж идёт по текстовому
         // подтверждению GitHub (#2468), снимок нужен лишь для лога.
-        let imminent = mergeable && verdict == Some(true) && merge_state_allows(state);
+        let imminent = mergeable && ci.verdict == Some(true) && merge_state_allows(state);
         let base_fresh = if imminent {
             self.base_fresh(owner, repo, &pr).await?
         } else {
@@ -522,7 +533,7 @@ impl GhPrGateway {
             );
         }
         Ok(Some((
-            compose_pr_state(mergeable, state, verdict, base_fresh, failed),
+            compose_pr_state(mergeable, state, &ci, base_fresh),
             pr_head_sha(&pr),
         )))
     }

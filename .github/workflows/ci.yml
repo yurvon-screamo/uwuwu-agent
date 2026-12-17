@@ -86,7 +86,8 @@ jobs:
                 # master-push (#2641: PR #828 смержился при skipping plugins).
                 AGENTS.md|agents/*|TASK-TEMPLATE.md) rust=true; plugins=true ;;
                 opencode.json) rust=true ;;
-                skills/rules-qlty/SKILL.md) rust=true; scripts=true ;;
+                # plugins: тот же файл читает adr-naming-canon.test.ts (#2760).
+                skills/rules-qlty/SKILL.md) rust=true; scripts=true; plugins=true ;;
                 # engineer-egui-skill.test.ts читает весь skills/engineer-egui/** —
                 # точная ветка ВЫШЕ generic skills/* (#2651).
                 skills/engineer-egui/*) scripts=true; plugins=true ;;
@@ -97,6 +98,10 @@ jobs:
                 server/ops/wiki-backup/*) scripts=true ;;
                 # Проба доставки ветки (#2610): shell-тест в scripts-shell.
                 server/ops/branch-delivery-probe.*) scripts=true ;;
+                # adr-naming-canon.test.ts читает skills/**/*.md (#2760):
+                # паттерн *.md в case накрывает вложенные .md на любой глубине;
+                # не-md файлы скиллов остаются scripts-only (принцип C1 #2651).
+                skills/*.md) scripts=true; plugins=true ;;
                 scripts/*|skills/*) scripts=true ;;
                 # server/Dockerfile читает dockerfile-cache-mounts.test.ts —
                 # отдельной веткой ui+plugins; server/ui/* остаётся только ui,
