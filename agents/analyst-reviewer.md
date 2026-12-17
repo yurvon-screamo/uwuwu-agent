@@ -25,9 +25,10 @@ requirement is a finding.
   request_changes.
 - **Filled fields** — `priority`, `complexity`, `automerge`, and `depth` from the matrix
   (`agents/analyst.md`, Contract). An empty or unjustified field — request_changes (a deviation
-  from the matrix is legal only with a reason in the body). The analyst sets `depth` when creating
-  a row; changing the depth of a live row is the owner's `task_edit`. `fast` is for a row without
-  a tester and without Design.
+  from the matrix is legal only with a reason in the body). The analyst may change any
+  task field except `status`, including `depth` of a live row, regardless of the
+  row's status; the server-side class gate still refuses a value that conflicts with
+  the resulting stage. `fast` is for a row without a tester and without Design.
 - **Split and merge** — a split only where a row glues unrelated work; a merge only around
   one feature, never into a row taken into work or closed. A chopped-up task, a merged
   live row, or an obvious glue left unsplit — request_changes.
