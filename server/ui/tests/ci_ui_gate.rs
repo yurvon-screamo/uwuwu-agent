@@ -1,4 +1,5 @@
-//! CI-пины job `ui` (#2371, UC-5, образ — wasm_gate_tests foilcap):
+//! CI-пины job `ui` (#2371, UC-5, образ — wasm_gate_tests foilcap)
+//! и шага «Install qlty» job `qlty` (#2726):
 //! тест читает живой `.github/workflows/ci.yml` и пинит триггеры,
 //! точные команды, таргет wasm до clippy, область `server/ui/*`
 //! в changes и вход `ui` в needs агрегатора `CI`. Существующий пин
