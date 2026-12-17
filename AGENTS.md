@@ -36,7 +36,7 @@ Take a task to the end; the body is a living document.
 | --- | --- |
 | Owner | In Progress only from Todo on a fast/direct row (fast-track — Analys has no direct edge), Design, Wait (from Draft/Todo only), Done (close); Draft → Analys by the card button; Needs attention → source stage with `owner_answer` |
 | Analyst → analytics reviewer | Review Analys → Todo/Analys/Needs attention; Design — owner or plan reviewer |
-| Developer | Plan review, Result review; Testing from In Progress when branch/PR/self-check are ready; Review for a direct row; UserReview from In Progress after a Low-only round on a lite/fast row (Low fixes pushed, self-check passed — never on the first pass before Result review) |
+| Developer | Plan review, Result review; Testing from In Progress when branch/PR/self-check are ready; Review for a direct row; Review from In Progress after a Low-only round on a lite/fast row (Low fixes pushed, self-check passed — never on the first pass before Result review) |
 | Plan reviewer | approve → In Progress; request_changes → Design |
 | Result reviewer | In Progress (request_changes, Low-only approve), Testing (clean approve), Review (lite/fast approve) |
 | Tester | Testing review (pass with commits), Review (pass without), In Progress (fail) |
