@@ -500,6 +500,18 @@ where
     S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
 {
     fn on_event(&self, event: &tracing::Event<'_>, ctx: Context<'_, S>) {
+        let mut visitor = StateVisitor::default();
+        event.record(&mut visitor);
+        // semantic.doc_failed в этом бинарнике эмитит только тест
+        // изоляции (#2773) — принимаем без спана, чтобы его тики не
+        // текли в index_state-счёт соседнего теста через общий спан.
+        if visitor.is_doc_failed {
+            self.1
+                .lock()
+                .expect("lock")
+                .push(visitor.slug.unwrap_or_default());
+            return;
+        }
         // Зеркало `mod search;` тянет соседние тесты того же бинарника —
         // их события не должны попадать в счёт этого теста.
         if !ctx
@@ -508,19 +520,11 @@ where
         {
             return;
         }
-        let mut visitor = StateVisitor::default();
-        event.record(&mut visitor);
         if visitor.is_state {
             self.0
                 .lock()
                 .expect("lock")
                 .push((visitor.docs.unwrap_or(0), visitor.chunks.unwrap_or(0)));
-        }
-        if visitor.is_doc_failed {
-            self.1
-                .lock()
-                .expect("lock")
-                .push(visitor.slug.unwrap_or_default());
         }
     }
 }
@@ -840,8 +844,6 @@ async fn failing_doc_does_not_block_others_and_recovers() {
         .await
         .expect("open");
 
-    let span = tracing::info_span!("semantic-contract-index-state");
-    let _entered = span.enter();
     assert_eq!(
         backend
             .sync_index(10)
@@ -850,7 +852,6 @@ async fn failing_doc_does_not_block_others_and_recovers() {
         2,
         "здоровые доки проиндексированы тем же проходом"
     );
-    drop(_entered);
 
     let client = pg.pool.get().await.expect("client");
     for (slug, want) in [(good_b, 1i64), (good_c, 1), (bad, 0)] {
