@@ -739,7 +739,8 @@ impl TickUseCase {
             // застынет ниже коммента» заменена честным idle-критерием)
             let idle = !fresh && self.session_idle(board, session).await;
             if fresh || idle {
-                let foreign = self.slice_self_echo(task.number(), &tail, activity, spawned_at);
+                let foreign =
+                    self.slice_self_echo(task.number(), &tail, activity, spawned_at, slot);
                 // Адресованные комменты (#2007: вопрос/ответ роли) держателя
                 // не будят — он не адресат. Читаются карточкой; курсор за
                 // них уходит, иначе они всплывут следующим тиком.
@@ -842,11 +843,31 @@ impl TickUseCase {
                         ),
                     )
                     .await?;
+                // #2682: телеметрия доставки называет, что именно уехало, —
+                // id и штампы авторов (различение эха от чужого в S5).
+                let delivered_ids = foreign
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let delivered_actors = foreign
+                    .iter()
+                    .map(|c| {
+                        format!(
+                            "{}:{}",
+                            c.actor_kind,
+                            c.actor_ref.as_deref().unwrap_or_default()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
                 tracing::info!(
                     event = "wakeup.delivered",
                     number = task.number(),
                     tail = tail.len(),
                     idle,
+                    comment_ids = %delivered_ids,
+                    actors = %delivered_actors,
                     "Wakeup delivered"
                 );
                 self.state.set_last_comment_id_for(
@@ -870,43 +891,66 @@ impl TickUseCase {
         }
     }
 
-    /// Срез хвоста для держащей сессии (#1204, #1533, #2016): коммент,
-    /// изданный до рождения сессии, покрыт спавн-промптом и не приходит
-    /// wakeup'ом — независимо от реестра серверных постов. Реестровый пост
-    /// не свежее активности сессии — своё эхо, ход после поста двигает
-    /// активность (инвариант ADR-050). Чужие вердикты и свежие юзерские
-    /// комменты будят. Ни активность, ни рождение недоступны — без среза:
-    /// лишняя эхо-будка лучше потерянного коммента (fail-open).
+    /// Срез хвоста для держащей сессии (#1204, #1533, #2016, #2682):
+    /// коммент, изданный до рождения сессии, покрыт спавн-промптом и не
+    /// приходит wakeup'ом — независимо от реестра серверных постов.
+    /// Реестровый пост не свежее активности сессии — своё эхо, ход после
+    /// поста двигает активность (инвариант ADR-050). Тождество роли
+    /// автора держателю (#2682): штамп равен actor_kind слота (дев-семья
+    /// Design/Dev срезает оба штампа пары) — свой пост в любом окне,
+    /// включая fresh-окно тика ADR-122; доступность активности не нужна,
+    /// тождество роли достоверно. Чужие вердикты и свежие юзерские
+    /// комменты будят.
     fn slice_self_echo<'a>(
         &self,
         number: u64,
         tail: &'a [CommentRef],
         activity: Option<u64>,
         spawned_at: Option<u64>,
+        slot: Slot,
     ) -> Vec<&'a CommentRef> {
-        if activity.is_none() && spawned_at.is_none() {
-            return tail.iter().collect();
+        let own_kinds: &[&str] = match slot {
+            Slot::Design | Slot::Dev => &["design", "developer"],
+            s => &[s.actor_kind()],
+        };
+        let mut foreign: Vec<&CommentRef> = Vec::with_capacity(tail.len());
+        let mut sliced: Vec<&CommentRef> = Vec::new();
+        for c in tail {
+            // Рождение читателя (#2016, Low-4): коммент, изданный до
+            // спавна сессии, покрыт спавн-промптом (task_get в нём) —
+            // не приходит wakeup'ом, даже если это не реестровый пост.
+            let born_before = spawned_at.is_some_and(|at| c.created_ms <= at);
+            // Своя роль (#2682): автор — та же роль (семья у дев-пары).
+            let own_role = own_kinds.contains(&c.actor_kind.as_str());
+            // Own-эхо по реестру: пост, изданный в ходе этой сессии.
+            let own_registry = self.state.own_comment(&c.id)
+                && activity.is_some_and(|at| c.created_ms <= at);
+            if born_before || own_role || own_registry {
+                sliced.push(c);
+            } else {
+                foreign.push(c);
+            }
         }
-        let foreign: Vec<&CommentRef> = tail
-            .iter()
-            .filter(|c| {
-                // Рождение читателя (#2016, Low-4): коммент, изданный до
-                // спавна сессии, покрыт спавн-промптом (task_get в нём) —
-                // не приходит wakeup'ом, даже если это не реестровый пост.
-                if spawned_at.is_some_and(|at| c.created_ms <= at) {
-                    return false;
-                }
-                // Own-эхо: реестровый пост, изданный в ходе этой сессии.
-                !(self.state.own_comment(&c.id) && activity.is_some_and(|at| c.created_ms <= at))
-            })
-            .collect();
-        let own = tail.len() - foreign.len();
-        if own > 0 {
+        if !sliced.is_empty() {
+            let sliced_ids = sliced.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(",");
+            let sliced_actors = sliced
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{}:{}",
+                        c.actor_kind,
+                        c.actor_ref.as_deref().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
             tracing::info!(
                 event = "wakeup.self_echo_sliced",
                 number,
-                own,
+                own = sliced.len(),
                 foreign = foreign.len(),
+                comment_ids = %sliced_ids,
+                actors = %sliced_actors,
                 "Self-echo sliced: own comments do not wake the holder"
             );
         }
