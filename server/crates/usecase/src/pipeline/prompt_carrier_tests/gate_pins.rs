@@ -21,7 +21,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
         (
             "plan-reviewer",
             &[
-                "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `lite`/`fast` row whose scope grew into a structural rewrite goes to the owner as a question before approval (the depth of a live row is the owner's word).",
+                "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `lite`/`fast` row whose scope grew into a structural rewrite goes to the owner as a question before approval (the grown-scope decision is the owner's word — `AGENTS.md:60` gives the analyst the right to change any field except `status`, including `depth` of a live row, regardless of status, within the server-side class gate).",
                 "A UI plan with manual geometry is High (the class “violations of the project's architecture”).",
             ],
         ),
@@ -52,6 +52,10 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
         let doc = agent_doc(agent);
         assert_clauses(&doc, agent, clauses);
     }
+    assert!(
+        !agent_doc("plan-reviewer").contains("the depth of a live row is the owner's word"),
+        "plan-reviewer: старая формула про `depth` живой строки не должна жить (#2756)"
+    );
 }
 
 /// #1734/#2163: точка остановки укороченной глубины при выросшем скопе —
@@ -101,7 +105,7 @@ fn depth_route_clauses_are_pinned_in_agents_md() {
             "A `lite`/`fast` row has the test contour closed: a clean approve → Review, Testing refused.",
             // владелец полей живой строки (#2756): аналитик меняет поля,
             // кроме статуса, на любой стадии — в пределах классового гейта
-            "`complexity`, `priority` и `depth` живой строки меняют владелец и аналитик — аналитик вправе менять поля карточки, кроме статуса, включая `depth`, независимо от статуса строки — в пределах серверного классового гейта на результирующую пару «значение поля × стадия»",
+            "`complexity`, `priority`, `depth` и остальные поля карточки, кроме статуса, живой строки меняют владелец и аналитик независимо от статуса строки — в пределах серверного классового гейта на результирующую пару «значение поля × стадия»",
         ],
     );
     assert!(
