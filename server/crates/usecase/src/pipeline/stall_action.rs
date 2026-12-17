@@ -1,5 +1,6 @@
 //! Действие сталл-раунда: мягкий пинг/автопинг, эскалация владельцу.
 
+use super::stall_event::{event_lead, SoftPingEvent};
 use super::stall_gates::StallAct;
 use super::tick::{BoardPlan, CupGate, TickUseCase};
 use crate::error::UsecaseResult;
@@ -15,13 +16,20 @@ pub(crate) fn soft_ping_prompt(
     status: Status,
     slot: Slot,
     no_holder_turn: bool,
+    event: Option<&SoftPingEvent>,
 ) -> String {
     // #2016: после окна ожидания пинг всё равно уходит, но не обвиняет
     // держателя в незавершённом ходе, которого в этом раунде не было.
-    let lead = if no_holder_turn {
-        "the status changed before this stage's first turn — read the task feed before the transition"
-    } else {
-        "the turn has finished without the status transition"
+    // #2687: названное событие заменяет общий lead целиком — фраза
+    // «before this stage's first turn» в ветке с событием не печатается
+    // (она вводила держателя в заблуждение на повторном заходе стадии);
+    // общий lead остаётся только без события.
+    let lead = match event {
+        Some(event) => event_lead(event),
+        None if no_holder_turn => {
+            "the status changed before this stage's first turn — read the task feed before the transition".to_string()
+        }
+        None => "the turn has finished without the status transition".to_string(),
     };
     // #2148: имя текущего статуса и явное «не закрывающий» — повтор того же
     // статуса больше не выглядит исполнением контракта хода. Таблицы
@@ -228,9 +236,21 @@ impl TickUseCase {
             if let Some(agent) = Agent::of_slot(slot) {
                 gw.switch_agent(session, agent).await?;
             }
+            // Событие и HEAD — только на фактической отправке, после гейтов:
+            // удержанный пинг чтения не тратит (#2687).
+            let event = self
+                .ping_event_of(board, task, slot, session, last_activity)
+                .await;
             gw.prompt(
                 session,
-                &soft_ping_prompt(board, task.number(), task.status(), slot, no_holder_turn),
+                &soft_ping_prompt(
+                    board,
+                    task.number(),
+                    task.status(),
+                    slot,
+                    no_holder_turn,
+                    event.as_ref(),
+                ),
             )
             .await?;
             self.state

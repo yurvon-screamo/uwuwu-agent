@@ -67,7 +67,7 @@ set -uo pipefail
 
 STAND_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER_DIR="$STAND_DIR/../.."
-SCRIPTS=(e2e.sh e2e_crons.sh e2e_peak.sh e2e_cup.sh)
+SCRIPTS=(e2e.sh e2e_crons.sh e2e_peak.sh e2e_cup.sh e2e_tester_fail.sh)
 
 PASS=0; FAIL=0; SKIP=0
 ok()   { PASS=$((PASS+1)); echo "ok: $1"; }

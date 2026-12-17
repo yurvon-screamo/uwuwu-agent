@@ -404,7 +404,7 @@ fn stage_prompts_spawned_per_slot() {
     };
     let task = Task::new(7, "t".into(), Status::Design);
     for (slot, marker) in crate::pipeline::actions::STAGE_PROMPTS {
-        let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, *slot, "ses_pin");
+        let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, *slot, "ses_pin", false);
         assert!(
                 prompt.contains(marker),
                 "spawn_prompt слота {slot:?} потерял маркер «{marker}» — мок-стенд перестанет классифицировать стадию"
@@ -425,7 +425,8 @@ async fn spawn_prompt_demands_finish_transaction() {
         master_ci_applies: false,
     };
     let task = Task::new(7, "t".into(), Status::Design);
-    let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, Slot::Design, "ses_pin");
+    let prompt =
+        crate::pipeline::actions::spawn_prompt(&board, &task, Slot::Design, "ses_pin", false);
     assert!(
         prompt.contains("SLEEPS after the reply"),
         "промпт объясняет сон сессии"
@@ -478,6 +479,7 @@ async fn spawn_prompt_test_stage_marker_contract() {
         &Task::new(8, "t".into(), Status::Testing),
         Slot::Test,
         "ses_pin",
+        false,
     );
     assert!(
         !tester_prompt.contains("stage=test-reviewer"),
@@ -494,6 +496,7 @@ async fn spawn_prompt_test_stage_marker_contract() {
         &Task::new(9, "t".into(), Status::ReviewTesting),
         Slot::TestReview,
         "ses_pin",
+        false,
     );
     assert!(
         test_review_prompt.contains("stage=test-reviewer"),

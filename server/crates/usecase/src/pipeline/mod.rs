@@ -30,6 +30,7 @@ mod questions;
 mod spawn_carrier_tests;
 mod stage_transition;
 mod stall_action;
+mod stall_event;
 mod stall_gates;
 mod stall_pass;
 pub mod tick;

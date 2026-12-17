@@ -110,23 +110,23 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 413
 "server/crates/usecase/src/naming.rs" = 658
-"server/crates/usecase/src/pipeline/actions.rs" = 1845
+"server/crates/usecase/src/pipeline/actions.rs" = 1902
 "server/crates/usecase/src/pipeline/analyst.rs" = 434
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 345
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 250
-"server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
+"server/crates/usecase/src/pipeline/dev_boundary.rs" = 249
 "server/crates/usecase/src/pipeline/dreamer.rs" = 934
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 398
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1476
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 507
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 374
-"server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 282
+"server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 291
 "server/crates/usecase/src/pipeline/questions.rs" = 639
-"server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 300
-"server/crates/usecase/src/pipeline/stall_action.rs" = 271
+"server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 318
+"server/crates/usecase/src/pipeline/stall_action.rs" = 291
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
 "server/crates/usecase/src/pipeline/tick/delivery.rs" = 290
 "server/crates/usecase/src/pipeline/tick/master_ci.rs" = 291
@@ -134,7 +134,8 @@
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 348
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1277
-"server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1862
+"server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1983
+"server/crates/usecase/src/pipeline/tick_tests/fail_cycle.rs" = 663
 "server/crates/usecase/src/pipeline/tick_tests/fixtures.rs" = 412
 "server/crates/usecase/src/pipeline/tick_tests/harness.rs" = 509
 "server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1903
@@ -152,10 +153,10 @@
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1172
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1087
 "server/crates/usecase/src/pipeline/tick_tests/run.rs" = 832
-"server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 849
+"server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 852
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1379
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
-"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1419
+"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1430
 "server/crates/usecase/src/ports.rs" = 1647
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660
@@ -289,7 +290,7 @@ lines = 117
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "wakeup_if_fresh"
 ordinal = 1
-lines = 452
+lines = 453
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/analyst.rs"
@@ -349,7 +350,7 @@ lines = 101
 file = "server/crates/usecase/src/pipeline/stall_action.rs"
 name = "stall_ping_round"
 ordinal = 1
-lines = 126
+lines = 138
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/stall_pass.rs"

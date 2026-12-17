@@ -6,7 +6,7 @@ impl TickUseCase {
     /// HEAD ветки из пробы PR — единственная точка чтения (#2526).
     /// Err пробы ≡ неизвестный HEAD: warn + None, дальше гейт ведёт
     /// себя fail-open одинаково на записи и на сверке.
-    async fn head_sha_of(&self, board: &BoardPlan, task: &Task) -> Option<String> {
+    pub(crate) async fn head_sha_of(&self, board: &BoardPlan, task: &Task) -> Option<String> {
         match self
             .prs
             .probe(

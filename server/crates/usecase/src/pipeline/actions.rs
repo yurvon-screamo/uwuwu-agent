@@ -227,7 +227,11 @@ impl TickUseCase {
             stage.create_fallback,
         )
         .await?;
-        let prompt = spawn_prompt(board, task, slot, &work);
+        let hint = after_tester_fail(
+            slot,
+            self.state.tester_fail_state(&board.board, task.number()),
+        );
+        let prompt = spawn_prompt(board, task, slot, &work, hint);
         if let Err(e) = sessions.prompt(&work, &prompt).await {
             // Сирота (#1163): сессия создана без промпта — работать ей не
             // дано, гасим (симметрично bootstrap-зачистке вызывающего).
@@ -301,8 +305,12 @@ impl TickUseCase {
         if let Some(agent) = Agent::of_slot(slot) {
             sessions.switch_agent(session, agent).await?;
         }
+        let hint = after_tester_fail(
+            slot,
+            self.state.tester_fail_state(&board.board, task.number()),
+        );
         sessions
-            .prompt(session, &spawn_prompt(board, task, slot, session))
+            .prompt(session, &spawn_prompt(board, task, slot, session, hint))
             .await?;
         self.state
             .clear_round_reentry_pending(&board.board, task.number());
@@ -722,10 +730,11 @@ impl TickUseCase {
                             .state
                             .addressed_comment(&board.board, task.number(), &c.id)
                     })
-                    // Каналы (#2399): в промпт слота едут только видимые
-                    // ему каналы (своя пара + пользовательский + системный);
-                    // курсор и решение о пробуждении — по полному хвосту.
-                    .filter(|c| c.channel.visible_to_slot(slot))
+                    // Каналы (#2399, #2687 B2): в промпт слота едут видимые
+                    // ему каналы + межпарное исключение доставки
+                    // (wakeup_delivers_to); курсор и решение о пробуждении —
+                    // по полному хвосту.
+                    .filter(|c| wakeup_delivers_to(c.channel, slot))
                     .collect();
                 if foreign.is_empty() {
                     let all_addressed = tail.iter().all(|c| {
@@ -794,7 +803,7 @@ impl TickUseCase {
                 }
                 let body = foreign
                     .iter()
-                    .map(|c| c.body.as_str())
+                    .map(|c| wakeup_comment_text(c, slot))
                     .collect::<Vec<_>>()
                     .join("\n\n---\n\n");
                 // Пин агента слота перед ходом (#1300): именованным слотам —
@@ -849,7 +858,7 @@ impl TickUseCase {
     /// активность (инвариант ADR-050). Чужие вердикты и свежие юзерские
     /// комменты будят. Ни активность, ни рождение недоступны — без среза:
     /// лишняя эхо-будка лучше потерянного коммента (fail-open).
-    fn slice_self_echo<'a>(
+    pub(crate) fn slice_self_echo<'a>(
         &self,
         number: u64,
         tail: &'a [CommentRef],
@@ -1664,6 +1673,27 @@ impl TickUseCase {
     }
 }
 
+/// Правило доставки wakeup'а и события мягкого пинга (#2687, B2): видимый
+/// слоту канал — всегда; единственное межпарное исключение — вердикт
+/// тестера (канал Test) слоту Dev на fail-цикле Testing → In Progress.
+/// Доменное `visible_to_slot` (US-30, чтение спавн-контекста) не тронуто:
+/// исключение живёт только в точке доставки. Обратное направление (#2695)
+/// расширит эту функцию, а не заведёт второе правило.
+pub(crate) fn wakeup_delivers_to(channel: CommentChannel, slot: Slot) -> bool {
+    channel.visible_to_slot(slot) || (slot == Slot::Dev && channel == CommentChannel::Test)
+}
+
+/// Текст коммента в wakeup-промпте (#2687): межпарно доставленный коммент
+/// помечается каналом — тело чужой пары без метки читается как свой
+/// контекст.
+fn wakeup_comment_text(c: &CommentRef, slot: Slot) -> String {
+    if c.channel.visible_to_slot(slot) {
+        c.body.clone()
+    } else {
+        format!("[channel {}]\n{}", naming::channel_name(c.channel), c.body)
+    }
+}
+
 /// Хвост непрочитанных: всё после последнего доставленного (seen). За один
 /// непрерывный ход агента копятся несколько комментов (вердикт ревьювера +
 /// ответ владельца) — доставка только последнего поглощала промежуточные
@@ -1750,9 +1780,34 @@ pub(crate) fn tester_reentry_prompt(number: u64) -> String {
     )
 }
 
+/// Признак среза спавна (#2687): указатель на вердикт тестера — только
+/// деву при fail-состоянии строки. Единственная формула на все прод-точки
+/// спавна (спавн, раунд-промпт, граница дева, шаги дева).
+pub(crate) fn after_tester_fail(slot: Slot, fail_state: Option<(String, u32)>) -> bool {
+    slot == Slot::Dev && fail_state.is_some()
+}
+
+/// Текст указателя среза спавна (#2687): респавн дева на fail-цикле —
+/// вердикт тестера лежит в канале test, спавн-промпт ведёт в свои каналы.
+fn tester_fail_hint(after_tester_fail: bool) -> &'static str {
+    if after_tester_fail {
+        "Tester-fail cycle: the row is in a test cycle — read the last tester \
+         verdict in the \"test\" channel (task_get(…, comments_channel: \"test\")) \
+         before working.\n"
+    } else {
+        ""
+    }
+}
+
 /// Сессия известна фабрике до промпта — id уходит примером `task_claim`
 /// литералом: внутри Code Mode у агента нет `process.env` (#2116).
-pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: &str) -> String {
+pub(crate) fn spawn_prompt(
+    board: &BoardPlan,
+    task: &Task,
+    slot: Slot,
+    session: &str,
+    after_tester_fail: bool,
+) -> String {
     let stage = STAGE_PROMPTS
         .iter()
         .find(|(s, _)| *s == slot)
@@ -1774,6 +1829,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
     let own_channel = CommentChannel::of_slot(slot)
         .map(crate::naming::channel_name)
         .unwrap_or_default();
+    let hint_text = tester_fail_hint(after_tester_fail);
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
         Slot::Dev => "code/CI/PR/report ready → set the status to «Result review»",
@@ -1799,6 +1855,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          (the dev-family session cell resolves to Dev, so Design passes «design» explicitly);\n\
          questions/reports to the owner go to channel: \"user\". Read context with\n\
          task_get(…, comments_channel: \"{own_channel}\") for your pair and comments_channel: \"user\" for the owner thread.\n\
+         {hint_text}\
          \n\
          ⚠ Turn contract: your session SLEEPS after the reply — the pipeline will not\n\
          continue until you close the transaction. Do not end the turn without one of:\n\

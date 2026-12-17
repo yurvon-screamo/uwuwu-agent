@@ -126,9 +126,13 @@ impl TickUseCase {
                 return Ok(Some(WakeAct::None));
             }
         };
+        let hint = super::actions::after_tester_fail(
+            Slot::Dev,
+            self.state.tester_fail_state(&board.board, task.number()),
+        );
         let prompt = format!(
             "{}\n\nImplementation phase. The plan is in the task body.\n{}",
-            spawn_prompt(board, task, Slot::Dev, session),
+            spawn_prompt(board, task, Slot::Dev, session, hint),
             tail.text
         );
         if let Err(e) = gw.prompt(session, &prompt).await {
