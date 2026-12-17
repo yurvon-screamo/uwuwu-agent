@@ -42,7 +42,16 @@ function carriers(): Array<{ rel: string; text: string }> {
   return out
 }
 
-const NUMBERING = /ADR-NNN|next free number|следующий номер|новый номер/i
+// Английские паттерны — дословно. Русские привязаны к контексту ADR
+// (та же строка): голое «новый номер» в репо обозначает номера записей
+// US/UC/NFT, а не ADR, и как предписание нейминга не красится.
+const NUMBERING_EN = /ADR-NNN|next free number/i
+const NUMBERING_RU = /(?:следующий|новый|свободный)\s+номер/i
+
+function hasNumberingPrescription(text: string): boolean {
+  if (NUMBERING_EN.test(text)) return true
+  return text.split("\n").some((line) => /ADR/i.test(line) && NUMBERING_RU.test(line))
+}
 
 describe("dreamer.md — пункт ADR несёт слаг-канон (#2760)", () => {
   const body = flat(read("agents/dreamer.md"))
@@ -61,9 +70,9 @@ describe("dreamer.md — пункт ADR несёт слаг-канон (#2760)",
 })
 
 describe("методички — нет предписания нумерации новых ADR (#2760)", () => {
-  test("ни один носитель класса не несёт ADR-NNN / next free number", () => {
+  test("ни один носитель не несёт ADR-NNN / next free number / номерной паттерн с ADR", () => {
     const offenders = carriers()
-      .filter((c) => NUMBERING.test(c.text))
+      .filter((c) => hasNumberingPrescription(c.text))
       .map((c) => c.rel)
     expect(offenders).toEqual([])
   })
