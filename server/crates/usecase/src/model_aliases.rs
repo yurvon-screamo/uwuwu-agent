@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use uwuwu_domain::SpawnModel;
 
 /// Уровень модели. Порядок объявления — лестница flash < common < smart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelAlias {
     Flash,
     Common,
@@ -67,11 +67,15 @@ pub const TEST_FIXTURE_COMMON_MODEL: &str = "test/common-model#high";
 pub const TEST_FIXTURE_SMART_MODEL: &str = "test/smart-model#max";
 
 /// Raw-модели трёх алиасов — единственный носитель raw-модели (#1684).
+/// Фолбэк-модель алиаса (#2738): когда основная недоступна (пик-окно
+/// провайдера, HTTP 429), спавн уходит на неё. Отсутствует — алиас
+/// без фолбэка, прежнее поведение.
 #[derive(Debug, Clone)]
 pub struct ModelAliases {
     flash: SpawnModel,
     common: SpawnModel,
     smart: SpawnModel,
+    fallbacks: HashMap<ModelAlias, SpawnModel>,
 }
 
 impl ModelAliases {
@@ -80,7 +84,14 @@ impl ModelAliases {
             flash,
             common,
             smart,
+            fallbacks: HashMap::new(),
         }
+    }
+
+    /// Фолбэк алиаса (#2738), если задан и отличен от основной модели.
+    pub fn fallback(&self, alias: ModelAlias) -> Option<&SpawnModel> {
+        let fb = self.fallbacks.get(&alias)?;
+        (fb != self.get(alias)).then_some(fb)
     }
 
     /// Тестовый фикстур алиасов (uwuwu#2312): синтетическая тройка,
@@ -108,9 +119,19 @@ impl ModelAliases {
         }
     }
 
-    /// `[spawn_settings.aliases]` → три алиаса. Неполный или лишний раздел
-    /// отклоняется: тихой подмены одной из моделей быть не должно.
+    /// `[spawn_settings.aliases]` → три алиаса без фолбэков.
     pub fn from_map(raw: &HashMap<String, String>) -> Result<Self, String> {
+        Self::from_maps(raw, &HashMap::new())
+    }
+
+    /// Основная + фолбэк карты (#2738). Неполный или лишний раздел
+    /// отклоняется: тихой подмены одной из моделей быть не должно.
+    /// Фолбэк обязан быть известным алиасом; фолбэк, равный основной,
+    /// нормализуется в отсутствие (резолв сравнениями не занимается).
+    pub fn from_maps(
+        raw: &HashMap<String, String>,
+        fallbacks_raw: &HashMap<String, String>,
+    ) -> Result<Self, String> {
         let mut unknown: Vec<&str> = raw
             .keys()
             .map(String::as_str)
@@ -140,59 +161,20 @@ impl ModelAliases {
             SpawnModel::parse(value)
                 .map_err(|error| format!("[spawn_settings.aliases].{}: {error}", alias.as_str()))
         };
-        Ok(Self::new(
+        let mut aliases = Self::new(
             value_of(ModelAlias::Flash)?,
             value_of(ModelAlias::Common)?,
             value_of(ModelAlias::Smart)?,
-        ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn alias_shift_clamps_at_flash_and_smart() {
-        assert_eq!(ModelAlias::Flash.shift(-1), ModelAlias::Flash);
-        assert_eq!(ModelAlias::Flash.shift(1), ModelAlias::Common);
-        assert_eq!(ModelAlias::Common.shift(1), ModelAlias::Smart);
-        assert_eq!(ModelAlias::Common.shift(-1), ModelAlias::Flash);
-        assert_eq!(ModelAlias::Smart.shift(1), ModelAlias::Smart);
-        assert_eq!(ModelAlias::Smart.shift(-1), ModelAlias::Common);
-        assert_eq!(ModelAlias::Common.shift(0), ModelAlias::Common);
-    }
-
-    /// Пин контракта фикстура (uwuwu#2312): три синтетические модели
-    /// попарно различны — при равных строках перестановка алиасов
-    /// тестам невидима; провайдер `test` никогда не под пиком.
-    #[test]
-    fn test_fixture_models_are_pairwise_distinct_and_off_peak() {
-        // Arrange + Act
-        let fixture = ModelAliases::test_aliases();
-
-        // Assert
-        assert_ne!(
-            fixture.get(ModelAlias::Flash),
-            fixture.get(ModelAlias::Common),
-            "flash и common фикстура обязаны различаться строкой"
         );
-        assert_ne!(
-            fixture.get(ModelAlias::Flash),
-            fixture.get(ModelAlias::Smart),
-            "flash и smart фикстура обязаны различаться строкой"
-        );
-        assert_ne!(
-            fixture.get(ModelAlias::Common),
-            fixture.get(ModelAlias::Smart),
-            "common и smart фикстура обязаны различаться строкой"
-        );
-        for alias in ModelAlias::ALL {
-            assert_eq!(
-                fixture.get(alias).model.provider(),
-                "test",
-                "фикстура вне пика zai-coding-plan"
-            );
+        for (key, value) in fallbacks_raw {
+            let alias = ModelAlias::parse(key)
+                .map_err(|error| format!("[spawn_settings.fallbacks].{key}: {error}"))?;
+            let fb = SpawnModel::parse(value)
+                .map_err(|error| format!("[spawn_settings.fallbacks].{key}: {error}"))?;
+            if fb != *aliases.get(alias) {
+                aliases.fallbacks.insert(alias, fb);
+            }
         }
+        Ok(aliases)
     }
 }

@@ -48,10 +48,19 @@ impl PostgresBoard {
             .collect())
     }
 
-    /// Карты моделей спавна (синглтон spawn_settings, #2475).
+    /// Карты моделей спавна (синглтон spawn_settings, #2475):
+    /// основные модели, фолбэк-модели алиасов (#2738), назначения.
+    /// Значение алиаса в JSON — строка (без фолбэка) или объект
+    /// {main, fallback} — обе формы читаются.
     pub async fn get_spawn_settings(
         &self,
-    ) -> UsecaseResult<Option<(HashMap<String, String>, HashMap<String, String>)>> {
+    ) -> UsecaseResult<
+        Option<(
+            HashMap<String, String>,
+            HashMap<String, String>,
+            HashMap<String, String>,
+        )>,
+    > {
         let client = crate::db::checkout(self.pool(), "board.fields_device_bindings")
             .await
             .map_err(db::map_err)?;
@@ -63,25 +72,68 @@ impl PostgresBoard {
             .await
             .map_err(db::map_err)?;
         let Some(row) = row else { return Ok(None) };
-        let aliases: HashMap<String, String> =
+        let raw: serde_json::Value =
             serde_json::from_str(row.get("aliases_json")).map_err(|e| db::err(e.to_string()))?;
+        let obj = raw
+            .as_object()
+            .ok_or_else(|| db::err("spawn_settings.aliases_json: не объект".to_string()))?;
+        let mut aliases: HashMap<String, String> = HashMap::new();
+        let mut fallbacks: HashMap<String, String> = HashMap::new();
+        for (key, value) in obj {
+            match value {
+                serde_json::Value::String(main) => {
+                    aliases.insert(key.clone(), main.clone());
+                }
+                serde_json::Value::Object(spec) => {
+                    let main = spec.get("main").and_then(|v| v.as_str()).ok_or_else(|| {
+                        db::err(format!("spawn_settings.aliases.{key}: нет main"))
+                    })?;
+                    aliases.insert(key.clone(), main.to_string());
+                    if let Some(fb) = spec.get("fallback").and_then(|v| v.as_str()) {
+                        fallbacks.insert(key.clone(), fb.to_string());
+                    }
+                }
+                _ => {
+                    return Err(db::err(format!(
+                        "spawn_settings.aliases.{key}: значение не строка/объект"
+                    )));
+                }
+            }
+        }
         let assignments: HashMap<String, String> =
             serde_json::from_str(row.get("assignments_json"))
                 .map_err(|e| db::err(e.to_string()))?;
-        Ok(Some((aliases, assignments)))
+        Ok(Some((aliases, fallbacks, assignments)))
     }
 
     /// Запись карт моделей спавна; валидация полноты — у вызывающего
-    /// (`SpawnModels::from_config`), здесь только носитель.
+    /// (`SpawnModels::from_config_with_fallbacks`), здесь только носитель.
+    /// Алиас с фолбэком пишется объектом {main, fallback}, без — строкой.
     pub async fn update_spawn_settings(
         &self,
         aliases: &HashMap<String, String>,
+        fallbacks: &HashMap<String, String>,
         assignments: &HashMap<String, String>,
     ) -> UsecaseResult<()> {
         let client = crate::db::checkout(self.pool(), "board.fields_device_bindings")
             .await
             .map_err(db::map_err)?;
-        let aliases_json = serde_json::to_string(aliases).map_err(|e| db::err(e.to_string()))?;
+        let mut encoded = serde_json::Map::new();
+        for (key, main) in aliases {
+            match fallbacks.get(key) {
+                Some(fb) => {
+                    encoded.insert(
+                        key.clone(),
+                        serde_json::json!({ "main": main, "fallback": fb }),
+                    );
+                }
+                None => {
+                    encoded.insert(key.clone(), serde_json::Value::String(main.clone()));
+                }
+            }
+        }
+        let aliases_json = serde_json::to_string(&serde_json::Value::Object(encoded))
+            .map_err(|e| db::err(e.to_string()))?;
         let assignments_json =
             serde_json::to_string(assignments).map_err(|e| db::err(e.to_string()))?;
         client

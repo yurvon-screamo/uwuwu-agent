@@ -182,6 +182,10 @@ pub(crate) struct SpawnSettingsModal {
     pub(crate) flash: String,
     pub(crate) common: String,
     pub(crate) smart: String,
+    /// Фолбэк-модели алиасов (#2738): пусто — без фолбэка.
+    pub(crate) flash_fallback: String,
+    pub(crate) common_fallback: String,
+    pub(crate) smart_fallback: String,
     /// (агент, выбранный алиас): порядок ключей фиксирован для снимков.
     pub(crate) assignments: Vec<(String, String)>,
     pub(crate) error: Option<String>,
@@ -381,6 +385,9 @@ impl App {
                 flash: String::new(),
                 common: String::new(),
                 smart: String::new(),
+                flash_fallback: String::new(),
+                common_fallback: String::new(),
+                smart_fallback: String::new(),
                 assignments: Vec::new(),
                 error: None,
             },
@@ -600,9 +607,25 @@ impl App {
     /// spawn_settings; назначения — в фиксированном порядке ключей.
     pub(crate) fn on_spawn_settings_list(&mut self, data: SpawnSettings) {
         let m = &mut self.spawn_settings_modal;
-        m.flash = data.aliases.get("flash").cloned().unwrap_or_default();
-        m.common = data.aliases.get("common").cloned().unwrap_or_default();
-        m.smart = data.aliases.get("smart").cloned().unwrap_or_default();
+        let main_of = |key: &str| {
+            data.aliases
+                .get(key)
+                .map(|a| a.main().to_string())
+                .unwrap_or_default()
+        };
+        let fallback_of = |key: &str| {
+            data.aliases
+                .get(key)
+                .and_then(|a| a.fallback())
+                .unwrap_or_default()
+                .to_string()
+        };
+        m.flash = main_of("flash");
+        m.common = main_of("common");
+        m.smart = main_of("smart");
+        m.flash_fallback = fallback_of("flash");
+        m.common_fallback = fallback_of("common");
+        m.smart_fallback = fallback_of("smart");
         m.assignments = SPAWN_ASSIGNMENT_KEYS
             .iter()
             .map(|key| {

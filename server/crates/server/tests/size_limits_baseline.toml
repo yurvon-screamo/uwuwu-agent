@@ -52,7 +52,7 @@
 "server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 697
 "server/crates/server/src/github/prgate_tests.rs" = 895
-"server/crates/server/src/main.rs" = 1947
+"server/crates/server/src/main.rs" = 1948
 "server/crates/server/src/mockhub.rs" = 2380
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
@@ -106,18 +106,18 @@
 "server/crates/usecase/src/docs_grep.rs" = 612
 "server/crates/usecase/src/docs_write.rs" = 209
 "server/crates/usecase/src/docs_write_tests.rs" = 284
-"server/crates/usecase/src/error.rs" = 276
+"server/crates/usecase/src/error.rs" = 289
 "server/crates/usecase/src/fm_guard.rs" = 534
-"server/crates/usecase/src/model_alias_map_tests.rs" = 320
+"server/crates/usecase/src/model_alias_map_tests.rs" = 413
 "server/crates/usecase/src/naming.rs" = 658
-"server/crates/usecase/src/pipeline/actions.rs" = 1637
-"server/crates/usecase/src/pipeline/analyst.rs" = 424
-"server/crates/usecase/src/pipeline/analyst_review.rs" = 339
+"server/crates/usecase/src/pipeline/actions.rs" = 1735
+"server/crates/usecase/src/pipeline/analyst.rs" = 434
+"server/crates/usecase/src/pipeline/analyst_review.rs" = 345
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 250
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
-"server/crates/usecase/src/pipeline/dreamer.rs" = 899
+"server/crates/usecase/src/pipeline/dreamer.rs" = 913
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 398
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1476
@@ -146,7 +146,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 862
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 621
 "server/crates/usecase/src/pipeline/tick_tests/pass_reviewer.rs" = 770
-"server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1611
+"server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1664
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 969
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1116
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1166
@@ -163,7 +163,7 @@
 "server/crates/usecase/src/runtime_values_tests.rs" = 248
 "server/crates/usecase/src/secrets.rs" = 384
 "server/crates/usecase/src/spawn_model_tests.rs" = 593
-"server/crates/usecase/src/spawn_models.rs" = 238
+"server/crates/usecase/src/spawn_models.rs" = 348
 "server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 469
 "server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2497
 "server/crates/usecase/src/tasks/md_section.rs" = 556
@@ -176,10 +176,10 @@
 "server/crates/usecase/src/tasks/write/comment.rs" = 341
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
 "server/crates/usecase/src/tasks/write_tests.rs" = 4032
-"server/ui/src/api.rs" = 1161
-"server/ui/src/app.rs" = 1047
+"server/ui/src/api.rs" = 1192
+"server/ui/src/app.rs" = 1070
 "server/ui/src/app_board.rs" = 788
-"server/ui/src/app_devices.rs" = 700
+"server/ui/src/app_devices.rs" = 747
 "server/ui/src/app_public_view.rs" = 306
 "server/ui/src/app_screens.rs" = 1148
 "server/ui/src/app_secrets.rs" = 238
@@ -241,7 +241,7 @@ lines = 255
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 408
+lines = 409
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
@@ -275,27 +275,33 @@ lines = 316
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/actions.rs"
+name = "respawn_dead_stage"
+ordinal = 1
+lines = 108
+
+[[functions]]
+file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "session_lost_pass"
 ordinal = 1
-lines = 107
+lines = 117
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "wakeup_if_fresh"
 ordinal = 1
-lines = 393
+lines = 403
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/analyst.rs"
 name = "tick"
 ordinal = 1
-lines = 273
+lines = 283
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/analyst_review.rs"
 name = "tick"
 ordinal = 1
-lines = 207
+lines = 213
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/compact_pass.rs"
@@ -307,7 +313,7 @@ lines = 143
 file = "server/crates/usecase/src/pipeline/dreamer.rs"
 name = "tick"
 ordinal = 1
-lines = 106
+lines = 108
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/env_gc.rs"
@@ -352,6 +358,12 @@ ordinal = 1
 lines = 206
 
 [[functions]]
+file = "server/crates/usecase/src/pipeline/tick/spawn.rs"
+name = "spawn_branch"
+ordinal = 1
+lines = 112
+
+[[functions]]
 file = "server/crates/usecase/src/router.rs"
 name = "build_snapshot"
 ordinal = 1
@@ -391,7 +403,7 @@ lines = 150
 file = "server/ui/src/app.rs"
 name = "new"
 ordinal = 1
-lines = 152
+lines = 155
 
 [[functions]]
 file = "server/ui/src/app_board.rs"
@@ -415,7 +427,7 @@ lines = 125
 file = "server/ui/src/app_devices.rs"
 name = "spawn_settings_modal"
 ordinal = 1
-lines = 105
+lines = 152
 
 [[functions]]
 file = "server/ui/src/app_public_view.rs"

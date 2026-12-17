@@ -1027,15 +1027,16 @@ async fn run(
     // слоя — отказ старта, не тихий фоллбэк.
     let spawn_models = Arc::new(match &pg_hub {
         Some(pg) => {
-            let (aliases, assignments) = pg
+            let (aliases, fallbacks, assignments) = pg
                 .get_spawn_settings()
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| {
                     "spawn_settings: строка не найдена (миграция V13 не применена?)".to_string()
                 })?;
-            uwuwu_usecase::SpawnModels::from_config(
+            uwuwu_usecase::SpawnModels::from_config_with_fallbacks(
                 &aliases,
+                &fallbacks,
                 &assignments,
                 &cfg.pipeline.peak_provider,
             )
