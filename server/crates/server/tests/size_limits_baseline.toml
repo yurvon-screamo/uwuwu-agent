@@ -151,7 +151,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 621
 "server/crates/usecase/src/pipeline/tick_tests/pass_reviewer.rs" = 772
 "server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1949
-"server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 965
+"server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 983
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1116
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1144
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1093
