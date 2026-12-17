@@ -417,7 +417,7 @@ fn classify_contexts_pins_empty_rollup_unverified() {
         "status": "COMPLETED",
         "conclusion": "FAILURE"
     })];
-    assert_eq!(classify_contexts(&failed_analysis).analysis_failed, true);
+    assert!(classify_contexts(&failed_analysis).analysis_failed);
 }
 
 #[test]
