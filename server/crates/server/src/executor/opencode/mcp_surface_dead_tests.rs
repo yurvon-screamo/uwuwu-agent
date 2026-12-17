@@ -366,9 +366,10 @@ async fn fresh_outcome_clears_dead_mark_without_http() {
 /// `UWUWU_LIVE_SERVE_BASE=http://127.0.0.1:18991
 ///  UWUWU_LIVE_SERVE_PASSWORD=… cargo test -p uwuwu-server \
 ///   live_throwaway -- --ignored --nocapture`
-/// Cold: запись есть (needs_auth без прод-авторизации на стенде) →
-/// connect №2 → поллинг терминален — hold, отметки нет. Dead:
-/// GET 404 при доказанной базе → SkippedDead + отметка.
+/// Cold: запись есть → connect №2 → либо переход с watermark
+/// (`connected` на стенде), либо терминальный поллинг — hold без
+/// watermark; отметки нет в обоих исходах. Dead: GET 404 при
+/// доказанной базе → SkippedDead + отметка.
 #[tokio::test]
 #[ignore = "live throwaway serve via UWUWU_LIVE_SERVE_BASE/PASSWORD"]
 async fn live_throwaway_cold_and_dead_through_real_client() {
@@ -380,16 +381,39 @@ async fn live_throwaway_cold_and_dead_through_real_client() {
         OpencodeClient::new(base.clone(), password, None).with_surface_store(store.clone());
     let cold = std::env::temp_dir().join(format!("uwuwu-live-cold-{}", std::process::id()));
     std::fs::create_dir_all(&cold).expect("cold dir");
-    let err = client
-        .mcp_surface_ensure(cold.to_str().expect("utf8"), true)
-        .await
-        .expect_err("cold без прод-авторизации стенда — терминальный поллинг");
-    assert!(err.is_mcp_preflight(), "cold hold, факт: {err}");
+    let cold_path = cold.to_str().expect("utf8");
+    match client.mcp_surface_ensure(cold_path, true).await {
+        Ok(outcome) => {
+            assert_eq!(
+                outcome,
+                McpSurfaceOutcome::Transitioned,
+                "существующая холодная без терминального статуса стенда переходит"
+            );
+            assert_eq!(
+                store.mcp_surface_get(&base, cold_path),
+                Some(surface_hash()),
+                "переход существующей доказан watermark"
+            );
+        }
+        Err(err) => {
+            assert!(
+                err.is_mcp_preflight(),
+                "терминальный статус стенда — hold, факт: {err}"
+            );
+            assert_eq!(
+                store.mcp_surface_get(&base, cold_path),
+                None,
+                "hold без перехода не пишет watermark"
+            );
+        }
+    }
     assert!(
-        !store.mcp_surface_dead_marked(&base, cold.to_str().expect("utf8")),
+        !store.mcp_surface_dead_marked(&base, cold_path),
         "существующая локация в реестр не попадает"
     );
-    let dead = "/tmp/opencode/2684/no-such-dir-live-2684";
+    let dead = std::env::temp_dir().join(format!("uwuwu-live-dead-absent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dead);
+    let dead = dead.to_str().expect("utf8");
     assert_eq!(
         client.mcp_surface_ensure(dead, true).await.expect("dead"),
         McpSurfaceOutcome::SkippedDead
@@ -468,3 +492,6 @@ fn dead_registry_survives_json_reload_and_pg_section_roundtrip() {
 
 #[path = "mcp_surface_tester_tests.rs"]
 mod tester_tests;
+
+#[path = "mcp_surface_tester_seam_tests.rs"]
+mod tester_seam_tests;
