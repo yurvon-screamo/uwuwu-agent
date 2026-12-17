@@ -347,9 +347,14 @@ impl QuestionsUseCase {
         };
         let qid = format!("q-{}", self.state.next_qid(&board, number));
         let headline = format!("**Вопрос {qid} к роли {}**", role.wire());
+        // #2682: образец ответа несёт session адресата литералом —
+        // `answer` требует валидный `session`, иначе роль тратит вызов
+        // на отказ. Цели нет — образец именем роли не лжёт, общий вид.
+        let answer_session = target.as_deref().unwrap_or("ses_…");
         let body = format!(
             "{headline} (спрашивающий: {})\n\n{}\n\n_Ответ: \
-             tools.uwuwu.task_answer({{number: {number}, project: \"{}\", qid: \"{qid}\", text: …}}) \
+             tools.uwuwu.task_answer({{number: {number}, project: \"{}\", qid: \"{qid}\", \
+             session: \"{answer_session}\", text: …}}) \
              — коммент цитирует вопрос. Решения по задаче — владельцу через Needs attention._",
             req.session,
             req.text.trim(),

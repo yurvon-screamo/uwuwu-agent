@@ -204,7 +204,7 @@ impl TaskWriteUseCase {
             if let (Some(ses), Some(oauth)) =
                 (trimmed, oauth_ref.map(str::trim).filter(|r| !r.is_empty()))
             {
-                tracing::warn!(
+                tracing::info!(
                     event = "comment.oauth_fallback_with_session",
                     number,
                     session = ses,

@@ -30,6 +30,29 @@ pub enum WakeAct {
     None,
 }
 
+/// Телеметрия хвоста одной строкой на точку (#2682): id комментариев
+/// и штампы авторов `kind:ref` через запятую — delivered и sliced
+/// называют, что именно уехало/было срезано (различение эха в S5).
+fn comment_stamps(comments: &[&CommentRef]) -> (String, String) {
+    let ids = comments
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    let stamps = comments
+        .iter()
+        .map(|c| {
+            format!(
+                "{}:{}",
+                c.actor_kind,
+                c.actor_ref.as_deref().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    (ids, stamps)
+}
+
 /// Итог маршрутизации потерянной сессии (#1288).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LostAct {
@@ -843,24 +866,7 @@ impl TickUseCase {
                         ),
                     )
                     .await?;
-                // #2682: телеметрия доставки называет, что именно уехало, —
-                // id и штампы авторов (различение эха от чужого в S5).
-                let delivered_ids = foreign
-                    .iter()
-                    .map(|c| c.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let delivered_actors = foreign
-                    .iter()
-                    .map(|c| {
-                        format!(
-                            "{}:{}",
-                            c.actor_kind,
-                            c.actor_ref.as_deref().unwrap_or_default()
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
+                let (delivered_ids, delivered_actors) = comment_stamps(&foreign);
                 tracing::info!(
                     event = "wakeup.delivered",
                     number = task.number(),
@@ -932,22 +938,7 @@ impl TickUseCase {
             }
         }
         if !sliced.is_empty() {
-            let sliced_ids = sliced
-                .iter()
-                .map(|c| c.id.as_str())
-                .collect::<Vec<_>>()
-                .join(",");
-            let sliced_actors = sliced
-                .iter()
-                .map(|c| {
-                    format!(
-                        "{}:{}",
-                        c.actor_kind,
-                        c.actor_ref.as_deref().unwrap_or_default()
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(",");
+            let (sliced_ids, sliced_actors) = comment_stamps(&sliced);
             tracing::info!(
                 event = "wakeup.self_echo_sliced",
                 number,

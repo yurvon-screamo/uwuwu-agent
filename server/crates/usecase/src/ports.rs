@@ -692,14 +692,6 @@ pub fn comment_factory_client() -> bool {
     COMMENT_FACTORY_CLIENT.try_with(|b| *b).unwrap_or(false)
 }
 
-/// Выполнить будущую работу под OAuth-автором транспорта (#2605).
-pub async fn scoped_comment_oauth_author<Fut: std::future::Future>(
-    name: &str,
-    fut: Fut,
-) -> Fut::Output {
-    COMMENT_OAUTH_AUTHOR.scope(name.to_string(), fut).await
-}
-
 /// Выполнить будущую работу под транспортом целиком (#2682): снимок
 /// имени плюс признак фабричного клиента одним скоупом диспетчера.
 pub async fn scoped_comment_transport<Fut: std::future::Future>(

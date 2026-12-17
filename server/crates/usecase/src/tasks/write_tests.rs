@@ -3712,8 +3712,9 @@ async fn oauth_scope_stamps_oauth_author() {
         clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
         state: state.clone(),
     };
-    let posted = crate::scoped_comment_oauth_author(
+    let posted = crate::scoped_comment_transport(
         "Grok",
+        false,
         u.comment_verified_channel(
             7,
             "привет снаружи",
@@ -3862,8 +3863,9 @@ async fn master_role_beats_oauth_snapshot() {
         clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
         state,
     };
-    crate::scoped_comment_oauth_author(
+    crate::scoped_comment_transport(
         "Grok",
+        false,
         u.comment_verified_channel(
             7,
             "вердикт тем же транспортом",
@@ -3898,8 +3900,9 @@ async fn blank_oauth_snapshot_leaves_author_unresolved() {
         clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
         state,
     };
-    crate::scoped_comment_oauth_author(
+    crate::scoped_comment_transport(
         "  ",
+        false,
         u.comment_verified_channel(
             7,
             "привет без имени",
