@@ -1,5 +1,8 @@
 use super::*;
-use crate::github::prgate_checks::{analysis_failed, classify_required_checks, graphql_contexts};
+use crate::github::prgate_checks::{
+    analysis_failed, classify_contexts, classify_required_checks, graphql_contexts,
+    CiClassification,
+};
 
 #[test]
 fn probe_status_classification_matches_owner_boundary() {
@@ -367,6 +370,57 @@ fn empty_contexts_have_no_required_checks() {
 }
 
 #[test]
+fn classify_contexts_pins_empty_rollup_unverified() {
+    // #2725, ревью раунда 1 (Common-1): звено «узлы → has_contexts» запинено
+    // напрямую — мутация `!nodes.is_empty()` обязана переворачивать этот тест.
+    assert_eq!(
+        classify_contexts(&[]),
+        CiClassification {
+            verdict: Some(true),
+            analysis_failed: false,
+            has_contexts: false,
+        }
+    );
+    let unread = vec![json!({
+        "__typename": "CheckRun",
+        "name": "ci",
+        "isRequired": false,
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS"
+    })];
+    assert_eq!(
+        classify_contexts(&unread),
+        CiClassification {
+            verdict: Some(true),
+            analysis_failed: false,
+            has_contexts: true,
+        }
+    );
+    let red = vec![json!({
+        "__typename": "CheckRun",
+        "name": "ci",
+        "isRequired": true,
+        "status": "COMPLETED",
+        "conclusion": "FAILURE"
+    })];
+    assert_eq!(
+        classify_contexts(&red),
+        CiClassification {
+            verdict: Some(false),
+            analysis_failed: false,
+            has_contexts: true,
+        }
+    );
+    let failed_analysis = vec![json!({
+        "__typename": "CheckRun",
+        "name": "CodeQL",
+        "status": "COMPLETED",
+        "conclusion": "FAILURE"
+    })];
+    assert_eq!(classify_contexts(&failed_analysis).analysis_failed, true);
+}
+
+#[test]
 fn contexts_without_required_are_green() {
     // Контексты прочитаны, required среди них нет — зелёный вердикт
     // с `has_contexts=true` у вызывающего (#2725).
@@ -574,17 +628,23 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         ci_verified: true,
         base_fresh: false,
     };
-    // (mergeable, state, verdict, has_contexts, base_fresh, analysis_failed, expected)
+    #[rustfmt::skip]
+    // (mergeable, state, ci, base_fresh, expected); ci() — компактный конструктор CiClassification.
+    // skip: fmt-раскрытие семиэлементных кортежей раздувало таблицу на 195 строк (Low-3 раунда 1).
+    let ci = |verdict, has_contexts, analysis_failed| CiClassification {
+        verdict,
+        has_contexts,
+        analysis_failed,
+    };
     let cases = [
+        // (mergeable, state, ci, base_fresh, expected)
         // конфликт с прочитанными контекстами (#2725): зелёный вердикт
         // на mergeable=false не верифицирован — проводом зелёным не читается
         (
             false,
             "dirty",
-            Some(true),
+            ci(Some(true), true, false),
             true,
-            true,
-            false,
             PrState::Open {
                 mergeable: false,
                 ci_green: true,
@@ -596,10 +656,8 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (
             false,
             "dirty",
-            None,
+            ci(None, true, false),
             true,
-            true,
-            false,
             PrState::Open {
                 mergeable: false,
                 ci_green: false,
@@ -610,19 +668,15 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (
             false,
             "dirty",
-            Some(false),
+            ci(Some(false), true, false),
             true,
-            true,
-            false,
             open(false, false),
         ),
         (
             true,
             "clean",
-            Some(true),
+            ci(Some(true), true, false),
             true,
-            true,
-            false,
             open(true, true),
         ),
         // инстанс origa#2354: GitHub подтвердил текстовый мерж против
@@ -631,18 +685,14 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (
             true,
             "clean",
-            Some(true),
-            true,
-            false,
+            ci(Some(true), true, false),
             false,
             open(true, true),
         ),
         (
             true,
             "unstable",
-            Some(true),
-            true,
-            false,
+            ci(Some(true), true, false),
             false,
             open(true, true),
         ),
@@ -650,106 +700,128 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (
             true,
             "clean",
-            Some(true),
-            true,
-            true,
+            ci(Some(true), true, true),
             true,
             open(true, true),
         ),
         (
             true,
             "unstable",
-            Some(true),
+            ci(Some(true), true, false),
             true,
-            true,
-            false,
             open(true, true),
         ),
         (
             true,
             "clean",
-            Some(false),
+            ci(Some(false), true, false),
             true,
-            true,
-            false,
             open(true, false),
         ),
         (
             true,
             "blocked",
-            Some(true),
+            ci(Some(true), true, false),
             true,
-            true,
-            false,
             PrState::Pending,
         ),
         // терминальный провал анализа при удерживающем PR — красный
         (
             true,
             "blocked",
-            Some(true),
-            true,
-            true,
+            ci(Some(true), true, true),
             true,
             open(true, false),
         ),
-        (true, "blocked", None, true, true, false, PrState::Pending),
-        // required ещё в работе: провал анализа вердикт не опережает
-        (true, "blocked", None, true, true, true, PrState::Pending),
         (
             true,
             "blocked",
-            Some(false),
+            ci(None, true, false),
             true,
+            PrState::Pending,
+        ),
+        // required ещё в работе: провал анализа вердикт не опережает
+        (
             true,
-            false,
+            "blocked",
+            ci(None, true, true),
+            true,
+            PrState::Pending,
+        ),
+        (
+            true,
+            "blocked",
+            ci(Some(false), true, false),
+            true,
             open(true, false),
         ),
         // strict-база ушла: потребитель скажет «обнови ветку»
-        (true, "behind", Some(true), true, true, false, stale.clone()),
+        (
+            true,
+            "behind",
+            ci(Some(true), true, false),
+            true,
+            stale.clone(),
+        ),
         (
             true,
             "unknown",
-            Some(true),
+            ci(Some(true), true, false),
             true,
-            true,
-            false,
             PrState::Pending,
         ),
         // behind без вердикта required — ещё ожидание, не bounce вслепую
-        (true, "behind", None, true, true, false, PrState::Pending),
+        (
+            true,
+            "behind",
+            ci(None, true, false),
+            true,
+            PrState::Pending,
+        ),
         // красный required опережает свежесть базы
         (
             true,
             "behind",
-            Some(false),
+            ci(Some(false), true, false),
             true,
-            true,
-            false,
             open(true, false),
         ),
         // упавший анализ опережает behind: красный, не «зелёный со stale-базой»
         (
             true,
             "behind",
-            Some(true),
-            true,
-            true,
+            ci(Some(true), true, true),
             true,
             open(true, false),
         ),
-        (true, "unstable", None, true, true, false, PrState::Pending),
+        (
+            true,
+            "unstable",
+            ci(None, true, false),
+            true,
+            PrState::Pending,
+        ),
         // Тестер #2468: лаг снимка не расширяет границу варианта A —
         // разрешающее состояние без зелёного required остаётся ожиданием,
         // красный required — красным с проходом лага, behind — прежним stale
-        (true, "clean", None, true, false, false, PrState::Pending),
-        (true, "unstable", None, true, false, false, PrState::Pending),
         (
             true,
             "clean",
-            Some(false),
-            true,
+            ci(None, true, false),
             false,
+            PrState::Pending,
+        ),
+        (
+            true,
+            "unstable",
+            ci(None, true, false),
+            false,
+            PrState::Pending,
+        ),
+        (
+            true,
+            "clean",
+            ci(Some(false), true, false),
             false,
             PrState::Open {
                 mergeable: true,
@@ -758,13 +830,11 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
                 base_fresh: false,
             },
         ),
-        (true, "behind", Some(true), true, false, false, stale),
+        (true, "behind", ci(Some(true), true, false), false, stale),
         (
             true,
             "blocked",
-            Some(true),
-            true,
-            false,
+            ci(Some(true), true, false),
             false,
             PrState::Pending,
         ),
@@ -772,28 +842,22 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (
             true,
             "clean",
-            Some(true),
-            true,
+            ci(Some(true), true, true),
             false,
-            true,
             open(true, true),
         ),
         (
             true,
             "unstable",
-            Some(true),
-            true,
+            ci(Some(true), true, true),
             false,
-            true,
             open(true, true),
         ),
         // конфликт: лаг проходит насквозь, bounce потребителя — по mergeable=false
         (
             false,
             "dirty",
-            Some(true),
-            true,
-            false,
+            ci(Some(true), true, false),
             false,
             PrState::Open {
                 mergeable: false,
@@ -807,10 +871,8 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (
             true,
             "clean",
-            Some(true),
-            false,
+            ci(Some(true), false, false),
             true,
-            false,
             PrState::Open {
                 mergeable: true,
                 ci_green: true,
@@ -821,10 +883,8 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         (
             false,
             "dirty",
-            Some(true),
-            false,
+            ci(Some(true), false, false),
             true,
-            false,
             PrState::Open {
                 mergeable: false,
                 ci_green: true,
@@ -833,11 +893,11 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
             },
         ),
     ];
-    for (mergeable, state, verdict, has_contexts, base_fresh, failed, expected) in cases {
+    for (mergeable, state, ci, base_fresh, expected) in cases {
         assert_eq!(
-            compose_pr_state(mergeable, state, verdict, has_contexts, base_fresh, failed),
+            compose_pr_state(mergeable, state, &ci, base_fresh),
             expected,
-            "mergeable={mergeable} state={state} verdict={verdict:?} has_contexts={has_contexts} base_fresh={base_fresh} failed={failed}"
+            "mergeable={mergeable} state={state} ci={ci:?} base_fresh={base_fresh}"
         );
     }
 }
@@ -961,7 +1021,8 @@ fn required_status_context_failure_is_red() {
 
 #[test]
 fn graphql_contexts_without_nodes_is_empty_and_null_pr_is_error() {
-    // contexts без nodes — пустой набор (дальше решает mergeable_state),
+    // contexts без nodes — пустой набор; проводной вердикт по нему решает
+    // has_contexts=false вызывающего (#2725), mergeable_state — только мерж,
     // а явный null pullRequest — громкая ошибка, не пустой набор.
     let no_nodes = json!({ "data": { "repository": { "pullRequest": {
         "statusCheckRollup": { "contexts": { "pageInfo": { "hasNextPage": false } } }

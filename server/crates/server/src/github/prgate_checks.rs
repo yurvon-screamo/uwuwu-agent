@@ -75,6 +75,26 @@ pub(super) fn classify_required_checks(contexts: &[Value]) -> Option<bool> {
     Some(!any_red)
 }
 
+/// Разбор узлов rollup в вердикт пробы: вердикт по required, провал
+/// анализа и факт «контексты прочитаны» — одним именованным значением,
+/// чтобы соседние bool не переставлялись молча на месте вызова (#2725,
+/// ревью раунда 1). Пустые узлы — `has_contexts=false`: голова без
+/// единого рана неверифицирована при любом вердикте и mergeable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct CiClassification {
+    pub verdict: Option<bool>,
+    pub analysis_failed: bool,
+    pub has_contexts: bool,
+}
+
+pub(super) fn classify_contexts(nodes: &[Value]) -> CiClassification {
+    CiClassification {
+        verdict: classify_required_checks(nodes),
+        analysis_failed: analysis_failed(nodes),
+        has_contexts: !nodes.is_empty(),
+    }
+}
+
 /// Терминальный провал code-scanning анализа: чек `CodeQL` или
 /// `Analyze (...)` завершён с FAILURE/TIMED_OUT/ACTION_REQUIRED/
 /// CANCELLED/STARTUP_FAILURE, а успешного завершения с тем же именем
@@ -120,8 +140,9 @@ pub(super) fn graphql_contexts(body: &Value) -> UsecaseResult<Option<Vec<Value>>
         return Err(UsecaseError::Pr("pr gate graphql: нет PR в data".into()));
     };
     // Нет rollup/contexts — чеки ещё не зарепорчены: пустой набор, а не
-    // ошибка и не зелёный вердикт сам по себе — финальное решение
-    // принимает mergeable_state.
+    // ошибка; но и не зелень — вызывающий по `has_contexts=false` читает
+    // вердикт пустого набора как «неизвестно» (#2725). `mergeable_state`
+    // остаётся арбитром только разрешения мержа, не проводной зелени.
     let Some(contexts) = pr
         .get("statusCheckRollup")
         .and_then(|s| s.get("contexts"))
