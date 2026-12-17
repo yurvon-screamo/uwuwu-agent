@@ -54,19 +54,7 @@
   },
   "providers": {
     "opencode-go": {
-      "settings": { "apiKey": "{env:OPENCODE_GO_API_KEY}" },
-      "models": {
-        "hy4-flash": {
-          "limit": {
-            "input": 572000
-          }
-        },
-        "deepseek-v4.1-flash": {
-          "limit": {
-            "input": 550000
-          }
-        }
-      }
+      "settings": { "apiKey": "{env:OPENCODE_GO_API_KEY}" }
     },
     "zai-coding-plan": {
       "models": {
