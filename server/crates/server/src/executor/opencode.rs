@@ -25,11 +25,7 @@ pub struct OpencodeClient {
     /// внутри одного тика: не шлём второй GET и не создаём лишнее окно 404
     /// между liveness и сменой. Смена модели запись инвалидирует.
     session_docs: std::sync::Mutex<std::collections::HashMap<String, (Instant, Value)>>,
-    surface_store: Option<std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>>,
-    /// Потолок и интервал добора подтверждающего GET при connect-404
-    /// (#2684): прод-дефолт 5 с / 500 мс, тесты укорачивают поля.
-    confirm_budget_ms: u64,
-    confirm_poll_ms: u64,
+    surface_ctx: Option<mcp_surface::SurfaceCtx>,
 }
 /// Возраст документа liveness-пробы, в течение которого он годится для
 /// сверки модели в том же тике (poll_sec конфига — минуты).
@@ -77,9 +73,7 @@ impl OpencodeClient {
                 .expect("reqwest client"),
             model_limits: std::sync::Mutex::new(std::collections::HashMap::new()),
             session_docs: std::sync::Mutex::new(std::collections::HashMap::new()),
-            surface_store: None,
-            confirm_budget_ms: 5_000,
-            confirm_poll_ms: 500,
+            surface_ctx: None,
         }
     }
 

@@ -37,9 +37,13 @@ const GET_MCP: &str = "GET /api/mcp?location%5Bdirectory%5D=/tmp/wd HTTP/1.1";
 /// задают поля клиента явно, чтобы не спать полный бюджет.
 #[test]
 fn confirm_dobor_defaults_match_owner_decision() {
-    let c = OpencodeClient::new("http://127.0.0.1:1".into(), "pw".into(), None);
+    let c = OpencodeClient::new("http://127.0.0.1:1".into(), "pw".into(), None)
+        .with_surface_store(fake());
+    let ctx = c
+        .surface_ctx
+        .expect("контекст поверхности после with_surface_store");
     assert_eq!(
-        (c.confirm_budget_ms, c.confirm_poll_ms),
+        (ctx.confirm_budget_ms, ctx.confirm_poll_ms),
         (5_000, 500),
         "потолок добора из дословного решения владельца 17.12.2026"
     );
@@ -219,22 +223,28 @@ async fn ambiguous_empty_get_polls_until_entry_within_five_seconds() {
 
 #[tokio::test]
 async fn ambiguous_still_empty_after_budget_is_loud_without_mark() {
-    // Потолок пинится числом GET: начальный + budget/poll повторов.
-    // Бюджет 300/100 — ровно 3 повтора; мутация потолка вверх или
-    // вниз меняет счётчик hits и краснеет (#2684, решение владельца).
+    // Потолок пинится числом GET и временем: начальный + budget/poll
+    // повторов и не меньше бюджета по elapsed (нижняя граница держит
+    // интервал: сон убран — elapsed около нуля, тест краснеет).
+    // Бюджет 400/100 — ровно 4 повтора и ≥400 мс сна (#2684).
     let mut responses = vec![c404()];
-    for _ in 0..6 {
+    for _ in 0..7 {
         responses.push(("HTTP/1.1 200 OK", EMPTY.into()));
     }
     let (base, hits) = stub(responses);
     let store = fake();
     proven(&store, &base);
-    let client = client(base.clone(), store.clone()).with_confirm_dobor(300, 100);
+    let client = client(base.clone(), store.clone()).with_confirm_dobor(400, 100);
     let started = std::time::Instant::now();
     let err = client
         .mcp_surface_ensure("/tmp/wd", true)
         .await
         .unwrap_err();
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(400),
+        "добор длится не меньше бюджета: факт {:?}",
+        started.elapsed()
+    );
     assert!(
         started.elapsed() < std::time::Duration::from_millis(2_000),
         "укороченный бюджет не спит полный прод-потолок"
@@ -249,8 +259,8 @@ async fn ambiguous_still_empty_after_budget_is_loud_without_mark() {
     let hits = hits.lock().unwrap();
     assert_eq!(
         hits.iter().filter(|h| h.starts_with("GET ")).count(),
-        4,
-        "начальный GET + 3 повтора потолка: {hits:?}"
+        5,
+        "начальный GET + 4 повтора потолка: {hits:?}"
     );
     assert_eq!(hits.first().map(String::as_str), Some(POST_CONNECT));
 }

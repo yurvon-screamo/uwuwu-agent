@@ -4,7 +4,7 @@
 
 use super::super::mcp::{mcp_uwuwu_probe, query_encode, McpProbe};
 use super::super::*;
-use super::classify_transition_http;
+use super::{classify_transition_http, SurfaceCtx};
 use std::sync::Arc;
 use uwuwu_usecase::{McpSurfaceOutcome, McpSurfaceStore};
 
@@ -109,18 +109,27 @@ impl OpencodeClient {
         &self,
         directory: &str,
         allow_dead: bool,
-        store: &SurfaceStore,
+        ctx: &SurfaceCtx,
         current: &str,
     ) -> UsecaseResult<McpSurfaceOutcome> {
+        let store = &ctx.store;
         let started = Instant::now();
         let mut verdict = self.mcp_confirm_get(directory).await;
-        // Добор по числу повторов budget/poll (5 с / 500 мс = 10 повторов
-        // прод-дефолтом): число GET детерминировано полями клиента,
-        // пинится тестами без сна на полный потолок.
-        let polls = (self.confirm_budget_ms / self.confirm_poll_ms.max(1)).max(1);
+        // Потолок добора — время и счётчик одновременно (#2684): цикл
+        // идёт, пока не кончился бюджет по elapsed И не исчерпаны
+        // budget/poll повторов. Медленный GET не растягивает окно за
+        // бюджет: после первого медленного ответа elapsed уже за
+        // потолком — повторов нет. Счётчик держит число GET
+        // детерминированным для быстрого стаба в тестах.
+        let budget = ctx.confirm_budget_ms;
+        let poll = ctx.confirm_poll_ms.max(1);
+        let polls = (budget / poll).max(1);
         let mut done = 0u64;
-        while verdict == ConfirmGet::Ambiguous && done < polls {
-            tokio::time::sleep(Duration::from_millis(self.confirm_poll_ms)).await;
+        while verdict == ConfirmGet::Ambiguous
+            && done < polls
+            && started.elapsed().as_millis() as u64 <= budget
+        {
+            tokio::time::sleep(Duration::from_millis(poll)).await;
             verdict = self.mcp_confirm_get(directory).await;
             done += 1;
         }
@@ -161,8 +170,12 @@ impl OpencodeClient {
     /// первому `#[cfg(test)]`.
     #[cfg(test)]
     pub(super) fn with_confirm_dobor(mut self, budget_ms: u64, poll_ms: u64) -> Self {
-        self.confirm_budget_ms = budget_ms;
-        self.confirm_poll_ms = poll_ms;
+        let ctx = self
+            .surface_ctx
+            .as_mut()
+            .expect("with_confirm_dobor вызывается после with_surface_store");
+        ctx.confirm_budget_ms = budget_ms;
+        ctx.confirm_poll_ms = poll_ms;
         self
     }
 }

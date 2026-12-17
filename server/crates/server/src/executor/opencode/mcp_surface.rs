@@ -60,6 +60,17 @@ pub(super) fn classify_transition_http(
     OpencodeClient::check(status, context)
 }
 
+/// Контекст поверхности MCP (#2684): watermark-стор и параметры
+/// добора подтверждающего GET (прод-дефолт 5 000 / 500 мс — решением
+/// владельца 17.12.2026). Живёт в этом модуле: поля клиента на
+/// `executor/opencode.rs` уводили файл за канон 200 строк.
+#[derive(Clone)]
+pub(super) struct SurfaceCtx {
+    pub(super) store: std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>,
+    pub(super) confirm_budget_ms: u64,
+    pub(super) confirm_poll_ms: u64,
+}
+
 impl OpencodeClient {
     /// Watermark-стор поверхности MCP (#2658): фабрика сервера кладёт
     /// StateStore; без него preflight — прежний status-only (#2519).
@@ -67,7 +78,11 @@ impl OpencodeClient {
         mut self,
         store: std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>,
     ) -> Self {
-        self.surface_store = Some(store);
+        self.surface_ctx = Some(SurfaceCtx {
+            store,
+            confirm_budget_ms: 5_000,
+            confirm_poll_ms: 500,
+        });
         self
     }
 
@@ -84,9 +99,10 @@ impl OpencodeClient {
         allow_dead: bool,
     ) -> UsecaseResult<uwuwu_usecase::McpSurfaceOutcome> {
         use uwuwu_usecase::McpSurfaceOutcome;
-        let Some(store) = self.surface_store.clone() else {
+        let Some(ctx) = self.surface_ctx.clone() else {
             return Ok(McpSurfaceOutcome::Fresh);
         };
+        let store = &ctx.store;
         let current = surface_hash();
         // Порядок (#2684): сначала watermark (Fresh), потом реестр.
         if store.mcp_surface_get(&self.base, directory).as_deref() == Some(current.as_str()) {
@@ -104,15 +120,13 @@ impl OpencodeClient {
         }
         let status = self.mcp_connect_status(directory).await?;
         if status.is_success() {
-            return self
-                .mcp_finish_transition(directory, &store, &current)
-                .await;
+            return self.mcp_finish_transition(directory, store, &current).await;
         }
         if status.as_u16() != 404 {
             classify_transition_http(status, "mcp_connect")?;
             return Ok(McpSurfaceOutcome::Fresh);
         }
-        self.mcp_transition_after_404(directory, allow_dead, &store, &current)
+        self.mcp_transition_after_404(directory, allow_dead, &ctx, &current)
             .await
     }
 

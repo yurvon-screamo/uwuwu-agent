@@ -234,11 +234,12 @@ async fn boot_pass_hanging_location_is_deferred_within_remaining_budget() {
     );
 }
 
-/// Стор-шпион (#2684): считает flushDead — вызов в конце boot-pass
-/// обязан случиться ровно один раз на проход (мутация удаления
-/// строки flush оставляет счётчик нулём — пин краснеет).
+/// Стор-шпион (#2684): пишет flushDead в общий с гейтвеем журнал —
+/// порядок обязан быть «refresh последней локации, затем flush»
+/// (персист собирает отметки всего прохода; мутации удаления
+/// вызова и переноса flush до цикла краснеют).
 struct SpyStore {
-    flushes: std::sync::atomic::AtomicUsize,
+    order: Arc<Mutex<Vec<String>>>,
 }
 
 impl uwuwu_usecase::McpSurfaceStore for SpyStore {
@@ -247,8 +248,10 @@ impl uwuwu_usecase::McpSurfaceStore for SpyStore {
     }
     fn mcp_surface_set(&self, _base: &str, _directory: &str, _surface_hash: &str) {}
     fn mcp_surface_flush_dead(&self) {
-        self.flushes
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.order
+            .lock()
+            .expect("order lock")
+            .push("flush".to_string());
     }
 }
 
@@ -258,18 +261,13 @@ async fn boot_pass_flushes_dead_registry_once_at_end_of_pass() {
     let gw: uwuwu_usecase::Gateway = fake.clone();
     let router = uwuwu_usecase::SessionRouter::new("fake-exec", gw, vec![], HashMap::new());
     let spy = Arc::new(SpyStore {
-        flushes: std::sync::atomic::AtomicUsize::new(0),
+        order: fake.calls.clone(),
     });
     let store: Arc<dyn uwuwu_usecase::McpSurfaceStore> = spy.clone();
     mcp_surface_boot_pass(&router, &store).await;
     assert_eq!(
         fake.calls(),
-        ["/dead".to_string()],
-        "локация из листинга реально прошла refresh"
-    );
-    assert_eq!(
-        spy.flushes.load(std::sync::atomic::Ordering::SeqCst),
-        1,
-        "ровно один flushDead на проход boot-pass"
+        ["/dead".to_string(), "flush".to_string()],
+        "один flushDead после refresh последней локации прохода"
     );
 }
