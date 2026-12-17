@@ -1857,7 +1857,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          - task body and comments: tools.uwuwu.task_get({{number: {number}, project: \"{project}\"}})\n\
          - owner persona (read first): tools.uwuwu.person_show()\n\
          - project canon docs: tools.uwuwu.docs_ls({{path: \"Projects/{project}\"}}), then tools.uwuwu.docs_read({{slug: \"<name from the listing>\"}}) for README, Design Spec, the deployment doc, and runbooks on the task topic. Never guess a slug: a doc absent from the folder is a normal skip\n\
-         - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}}) / tools.uwuwu.task_comment({{number: {number}, text: …}}) — the status call always names the board project; comment and claim are number-addressed{claim_hint}\n\
+         - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}}) / tools.uwuwu.task_comment({{number: {number}, text: …, session: \"{session}\"}}) — the status call always names the board project; comment and claim are number-addressed{claim_hint}\n\
          \n\
          AGENTS.md priority (#2321): the task-worktree copy is canonical; the global master copy may lag — on conflict the worktree copy wins.\n\
          Work per the AGENTS.md canon; reports and questions go in comments (tools.uwuwu.task_comment).",

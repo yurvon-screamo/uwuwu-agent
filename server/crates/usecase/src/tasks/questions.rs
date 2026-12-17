@@ -475,6 +475,7 @@ impl QuestionsUseCase {
             target: target.as_deref(),
             liveness: liveness.as_ref(),
             left,
+            asker_session: req.session,
         });
         tracing::info!(
             event = "question.asked",
@@ -670,20 +671,25 @@ struct AskReceipt<'a> {
     target: Option<&'a str>,
     liveness: Option<&'a Liveness>,
     left: u32,
+    /// Сессия спрашивающего (#2682): образец fresh-read ответа несёт
+    /// её литералом — прямой пост фабричного клиента без session
+    /// отклоняется, а отвечает именно спрашивающий.
+    asker_session: &'a str,
 }
 
 fn ask_receipt(r: &AskReceipt<'_>) -> String {
     let role = r.role.wire();
     let (qid, number, project) = (r.qid, r.number, r.project);
+    let asker = r.asker_session;
     match (r.target, r.liveness) {
         (None, _) => format!(
             "question {qid} on #{number} → role {role}: no session on #{number} — answer it \
              with a fresh read (tools.uwuwu.task_answer({{number: {number}, project: \"{project}\", \
-             qid: \"{qid}\", by: \"fresh-read\", text: …}})) or escalate to the owner"
+             qid: \"{qid}\", by: \"fresh-read\", session: \"{asker}\", text: …}})) or escalate to the owner"
         ),
         (Some(session), Some(Liveness::Dead)) => format!(
             "question {qid} on #{number} → role {role}: the role session {session} is gone — \
-             answer it with a fresh read (by: \"fresh-read\") or escalate to the owner"
+             answer it with a fresh read (by: \"fresh-read\", session: \"{asker}\") or escalate to the owner"
         ),
         (Some(session), Some(Liveness::Unknown)) => format!(
             "question {qid} on #{number} → role {role}: target {session} liveness unknown \

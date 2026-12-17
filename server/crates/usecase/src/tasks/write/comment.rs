@@ -77,6 +77,25 @@ impl TaskWriteUseCase {
         channel: Option<CommentChannel>,
         session: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
+        // #2682 UC-148: прямой пост фабричного OAuth-клиента без
+        // валидного `session` отклоняется ДО гарда канала и до записи.
+        // Проверяется только форма входа (`SessionRef::parse` — префикс
+        // `ses_`), разрешимость не проверяется (слово владельца 8537);
+        // медиированные пути вопросов сюда не ходят по построению.
+        if crate::comment_factory_client()
+            && !session.is_some_and(|s| uwuwu_domain::SessionRef::parse(s).is_some())
+        {
+            tracing::warn!(
+                event = "comment.session_required",
+                number,
+                "Прямой пост фабричного клиента без валидной session отклонён (#2682)"
+            );
+            return Err(UsecaseError::Board(format!(
+                "comment #{number}: `session` is required for factory-client posts (#2682): \
+                 pass the literal session id from your spawn prompt or take it from the shell \
+                 `echo $OPENCODE_SESSION_ID` — the post was refused before writing"
+            )));
+        }
         let oauth = crate::comment_oauth_author();
         let (posted, stale) = self
             .comment_verified_stateful_channel(
@@ -170,19 +189,39 @@ impl TaskWriteUseCase {
             }
         }
         let dreamer = trimmed.is_some_and(|ses| self.state.is_dreamer_session(ses));
-        let author = actor_hint
+        let author_by_session = actor_hint
             .map(str::trim)
             .filter(|h| !h.is_empty())
             .map(CommentAuthor::role)
             .or_else(|| slot.map(|s| CommentAuthor::role(s.actor_kind())))
             .or_else(|| master_role.map(CommentAuthor::role))
-            .or_else(|| dreamer.then(|| CommentAuthor::role("dreamer")))
-            .or_else(|| {
+            .or_else(|| dreamer.then(|| CommentAuthor::role("dreamer")));
+        // #2682 Low-2: различитель остатка — session передана, но не
+        // разрешилась (ручная/кросс-строковая с OAuth-штампом проходит
+        // по слову 8537; стадийная с неверной session — остаток режима).
+        // Телеметрия, не проверка: пост принимается как прежде.
+        if author_by_session.is_none() {
+            if let (Some(ses), Some(oauth)) = (
+                trimmed,
                 oauth_ref
                     .map(str::trim)
-                    .filter(|r| !r.is_empty())
-                    .map(CommentAuthor::oauth)
-            });
+                    .filter(|r| !r.is_empty()),
+            ) {
+                tracing::warn!(
+                    event = "comment.oauth_fallback_with_session",
+                    number,
+                    session = ses,
+                    oauth_ref = oauth,
+                    "session передана, но не разрешилась; автор — OAuth-клиент транспорта (#2682)"
+                );
+            }
+        }
+        let author = author_by_session.or_else(|| {
+            oauth_ref
+                .map(str::trim)
+                .filter(|r| !r.is_empty())
+                .map(CommentAuthor::oauth)
+        });
         (author, own, own_default)
     }
 

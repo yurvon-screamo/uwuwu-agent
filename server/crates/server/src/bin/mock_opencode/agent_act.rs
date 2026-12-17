@@ -1,5 +1,5 @@
 use super::agent::{agent_question, agent_stage, agent_succeed, AgentVerdict};
-use super::logic::{mcp_call, task_number_of, wave_numbers, McpCtx};
+use super::logic::{mcp_call, mcp_with_session, task_number_of, wave_numbers, McpCtx};
 use super::*;
 
 pub(super) async fn agent_actions(
@@ -19,7 +19,7 @@ pub(super) async fn agent_actions(
                 &mcp.base,
                 &mcp.token,
                 "task_comment",
-                mcp.project_of(json!({ "number": number, "text": format!("[мок] {verdict}") })),
+                mcp.session_of(&session.id, mcp.project_of(json!({ "number": number, "text": format!("[мок] {verdict}") }))),
             )
             .await;
             if !status.is_empty() {
@@ -44,7 +44,7 @@ pub(super) async fn agent_actions(
             &mcp.base,
             &mcp.token,
             "task_comment",
-            mcp.project_of(json!({ "number": first, "text": format!("[мок] {verdict}") })),
+            mcp.session_of(&session.id, mcp.project_of(json!({ "number": first, "text": format!("[мок] {verdict}") }))),
         )
         .await;
         if !status.is_empty() {
@@ -70,7 +70,7 @@ pub(super) async fn agent_actions(
                     &mcp.base,
                     &mcp.token,
                     "task_comment",
-                    mcp.project_of(json!({ "number": n, "text": format!("[мок] {verdict}") })),
+                    mcp.session_of(&session.id, mcp.project_of(json!({ "number": n, "text": format!("[мок] {verdict}") }))),
                 )
                 .await;
                 if !status.is_empty() {
@@ -105,6 +105,7 @@ pub(super) async fn work_like_agent(
         base: mcp_url,
         token: mcp_token,
         project: cfg("MOCK_MCP_PROJECT", ""),
+        with_session: mcp_with_session(),
     };
     if agent_question(&store, &session, &prompt_text, &mcp).await {
         return;
