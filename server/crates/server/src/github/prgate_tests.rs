@@ -611,6 +611,7 @@ fn merge_state_allows_only_github_mergeable_states() {
 }
 
 #[test]
+#[rustfmt::skip]
 fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
     // Таблица состояний: конфликт — открытый PR (bounce потребителя),
     // красный required — красный, blocked/unknown — ожидание;
@@ -628,276 +629,75 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
         ci_verified: true,
         base_fresh: false,
     };
-    #[rustfmt::skip]
-    // (mergeable, state, ci, base_fresh, expected); ci() — компактный конструктор CiClassification.
-    // skip: fmt-раскрытие семиэлементных кортежей раздувало таблицу на 195 строк (Low-3 раунда 1).
-    let ci = |verdict, has_contexts, analysis_failed| CiClassification {
+    // Порядок аргументов ci() — как у полей CiClassification (Low-2 раунда 2).
+    let ci = |verdict, analysis_failed, has_contexts| CiClassification {
         verdict,
-        has_contexts,
         analysis_failed,
+        has_contexts,
     };
     let cases = [
-        // (mergeable, state, ci, base_fresh, expected)
         // конфликт с прочитанными контекстами (#2725): зелёный вердикт
         // на mergeable=false не верифицирован — проводом зелёным не читается
-        (
-            false,
-            "dirty",
-            ci(Some(true), true, false),
-            true,
-            PrState::Open {
-                mergeable: false,
-                ci_green: true,
-                ci_verified: false,
-                base_fresh: true,
-            },
-        ),
+        (false, "dirty", ci(Some(true), false, true), true,
+            PrState::Open {mergeable: false, ci_green: true, ci_verified: false, base_fresh: true, }),
         // mergeable=false без вердикта: зелёный не проверялся (#2619)
-        (
-            false,
-            "dirty",
-            ci(None, true, false),
-            true,
-            PrState::Open {
-                mergeable: false,
-                ci_green: false,
-                ci_verified: false,
-                base_fresh: true,
-            },
-        ),
-        (
-            false,
-            "dirty",
-            ci(Some(false), true, false),
-            true,
-            open(false, false),
-        ),
-        (
-            true,
-            "clean",
-            ci(Some(true), true, false),
-            true,
-            open(true, true),
-        ),
+        (false, "dirty", ci(None, false, true), true,
+            PrState::Open {mergeable: false, ci_green: false, ci_verified: false, base_fresh: true, }),
+        (false, "dirty", ci(Some(false), false, true), true, open(false, false)),
+        (true, "clean", ci(Some(true), false, true), true, open(true, true)),
         // инстанс origa#2354: GitHub подтвердил текстовый мерж против
         // текущего конца базы (clean), CI-зелёный на снимке — мерж разрешён
         // несмотря на отстающий снимок базы (вариант A, #2468)
-        (
-            true,
-            "clean",
-            ci(Some(true), true, false),
-            false,
-            open(true, true),
-        ),
-        (
-            true,
-            "unstable",
-            ci(Some(true), true, false),
-            false,
-            open(true, true),
-        ),
+        (true, "clean", ci(Some(true), false, true), false, open(true, true)),
+        (true, "unstable", ci(Some(true), false, true), false, open(true, true)),
         // анализ упал, но GitHub мерж разрешает (доски без гейта) — зелёный
-        (
-            true,
-            "clean",
-            ci(Some(true), true, true),
-            true,
-            open(true, true),
-        ),
-        (
-            true,
-            "unstable",
-            ci(Some(true), true, false),
-            true,
-            open(true, true),
-        ),
-        (
-            true,
-            "clean",
-            ci(Some(false), true, false),
-            true,
-            open(true, false),
-        ),
-        (
-            true,
-            "blocked",
-            ci(Some(true), true, false),
-            true,
-            PrState::Pending,
-        ),
+        (true, "clean", ci(Some(true), true, true), true, open(true, true)),
+        (true, "unstable", ci(Some(true), false, true), true, open(true, true)),
+        (true, "clean", ci(Some(false), false, true), true, open(true, false)),
+        (true, "blocked", ci(Some(true), false, true), true, PrState::Pending),
         // терминальный провал анализа при удерживающем PR — красный
-        (
-            true,
-            "blocked",
-            ci(Some(true), true, true),
-            true,
-            open(true, false),
-        ),
-        (
-            true,
-            "blocked",
-            ci(None, true, false),
-            true,
-            PrState::Pending,
-        ),
+        (true, "blocked", ci(Some(true), true, true), true, open(true, false)),
+        (true, "blocked", ci(None, false, true), true, PrState::Pending),
         // required ещё в работе: провал анализа вердикт не опережает
-        (
-            true,
-            "blocked",
-            ci(None, true, true),
-            true,
-            PrState::Pending,
-        ),
-        (
-            true,
-            "blocked",
-            ci(Some(false), true, false),
-            true,
-            open(true, false),
-        ),
+        (true, "blocked", ci(None, true, true), true, PrState::Pending),
+        (true, "blocked", ci(Some(false), false, true), true, open(true, false)),
         // strict-база ушла: потребитель скажет «обнови ветку»
-        (
-            true,
-            "behind",
-            ci(Some(true), true, false),
-            true,
-            stale.clone(),
-        ),
-        (
-            true,
-            "unknown",
-            ci(Some(true), true, false),
-            true,
-            PrState::Pending,
-        ),
+        (true, "behind", ci(Some(true), false, true), true, stale.clone()),
+        (true, "unknown", ci(Some(true), false, true), true, PrState::Pending),
         // behind без вердикта required — ещё ожидание, не bounce вслепую
-        (
-            true,
-            "behind",
-            ci(None, true, false),
-            true,
-            PrState::Pending,
-        ),
+        (true, "behind", ci(None, false, true), true, PrState::Pending),
         // красный required опережает свежесть базы
-        (
-            true,
-            "behind",
-            ci(Some(false), true, false),
-            true,
-            open(true, false),
-        ),
+        (true, "behind", ci(Some(false), false, true), true, open(true, false)),
         // упавший анализ опережает behind: красный, не «зелёный со stale-базой»
-        (
-            true,
-            "behind",
-            ci(Some(true), true, true),
-            true,
-            open(true, false),
-        ),
-        (
-            true,
-            "unstable",
-            ci(None, true, false),
-            true,
-            PrState::Pending,
-        ),
+        (true, "behind", ci(Some(true), true, true), true, open(true, false)),
+        (true, "unstable", ci(None, false, true), true, PrState::Pending),
         // Тестер #2468: лаг снимка не расширяет границу варианта A —
         // разрешающее состояние без зелёного required остаётся ожиданием,
         // красный required — красным с проходом лага, behind — прежним stale
-        (
-            true,
-            "clean",
-            ci(None, true, false),
-            false,
-            PrState::Pending,
-        ),
-        (
-            true,
-            "unstable",
-            ci(None, true, false),
-            false,
-            PrState::Pending,
-        ),
-        (
-            true,
-            "clean",
-            ci(Some(false), true, false),
-            false,
-            PrState::Open {
-                mergeable: true,
-                ci_green: false,
-                ci_verified: true,
-                base_fresh: false,
-            },
-        ),
-        (true, "behind", ci(Some(true), true, false), false, stale),
-        (
-            true,
-            "blocked",
-            ci(Some(true), true, false),
-            false,
-            PrState::Pending,
-        ),
+        (true, "clean", ci(None, false, true), false, PrState::Pending),
+        (true, "unstable", ci(None, false, true), false, PrState::Pending),
+        (true, "clean", ci(Some(false), false, true), false,
+            PrState::Open {mergeable: true, ci_green: false, ci_verified: true, base_fresh: false, }),
+        (true, "behind", ci(Some(true), false, true), false, stale),
+        (true, "blocked", ci(Some(true), false, true), false, PrState::Pending),
         // лаг + упавший анализ при разрешающем state — мерж по-прежнему разрешён
-        (
-            true,
-            "clean",
-            ci(Some(true), true, true),
-            false,
-            open(true, true),
-        ),
-        (
-            true,
-            "unstable",
-            ci(Some(true), true, true),
-            false,
-            open(true, true),
-        ),
+        (true, "clean", ci(Some(true), true, true), false, open(true, true)),
+        (true, "unstable", ci(Some(true), true, true), false, open(true, true)),
         // конфликт: лаг проходит насквозь, bounce потребителя — по mergeable=false
-        (
-            false,
-            "dirty",
-            ci(Some(true), true, false),
-            false,
-            PrState::Open {
-                mergeable: false,
-                ci_green: true,
-                ci_verified: false,
-                base_fresh: false,
-            },
-        ),
+        (false, "dirty", ci(Some(true), false, true), false,
+            PrState::Open {mergeable: false, ci_green: true, ci_verified: false, base_fresh: false, }),
         // пустой rollup (#2725): вердикт зелёный по пустому набору, но
         // контексты не прочитаны — проводная зелень не верифицирована
-        (
-            true,
-            "clean",
-            ci(Some(true), false, false),
-            true,
-            PrState::Open {
-                mergeable: true,
-                ci_green: true,
-                ci_verified: false,
-                base_fresh: true,
-            },
-        ),
-        (
-            false,
-            "dirty",
-            ci(Some(true), false, false),
-            true,
-            PrState::Open {
-                mergeable: false,
-                ci_green: true,
-                ci_verified: false,
-                base_fresh: true,
-            },
-        ),
+        (true, "clean", ci(Some(true), false, false), true,
+            PrState::Open {mergeable: true, ci_green: true, ci_verified: false, base_fresh: true, }),
+        (false, "dirty", ci(Some(true), false, false), true,
+            PrState::Open {mergeable: false, ci_green: true, ci_verified: false, base_fresh: true, }),
     ];
-    for (mergeable, state, ci, base_fresh, expected) in cases {
+    for (mergeable, state, classification, base_fresh, expected) in cases {
         assert_eq!(
-            compose_pr_state(mergeable, state, &ci, base_fresh),
+            compose_pr_state(mergeable, state, &classification, base_fresh),
             expected,
-            "mergeable={mergeable} state={state} ci={ci:?} base_fresh={base_fresh}"
+            "mergeable={mergeable} state={state} classification={classification:?} base_fresh={base_fresh}"
         );
     }
 }
