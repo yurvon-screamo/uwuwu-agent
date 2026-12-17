@@ -870,9 +870,13 @@ pub fn tool_descriptors() -> Value {
              base_fresh; deferred adds reset_epoch, \
              retry_after_secs, reset_text and is NOT a verdict — the \
              GitHub quota is exhausted, the state is unknown until \
-             reset. ci_verified=false (gitea, ADR-112) means the \
-             forge holds the required checks and the factory did not \
-             read them — ci_green=false then, NOT a green verdict; \
+             reset. ci_verified=false means the CI verdict is unknown \
+             — on gitea (ADR-112) the forge holds the required \
+             checks and the factory did not read them, on GitHub \
+             (#2725) the head's contexts were not read (empty rollup) \
+             or the green verdict sits on a conflicting head — \
+             ci_green=false then, NOT a green verdict and NOT a \
+             verified red; re-ask after probed_at + 60s; \
              pending checks read from the head give state=pending \
              with no ci_green. wait_secs \
              (integer 0..=300, default 0 = snapshot): re-probe within \
@@ -2981,8 +2985,9 @@ fn render_pr_status(
         } => {
             obj.insert("mergeable".into(), json!(mergeable));
             // #2619: проводной ci_green — только верифицированный
-            // зелёный; forge-held (ci_verified=false, Gitea/ADR-112)
-            // зелёным не отдаётся, иначе pending-кеш читался как успех.
+            // зелёный; неверифицированный вердикт (ci_verified=false:
+            // Gitea/ADR-112 либо GitHub #2725) зелёным не отдаётся,
+            // иначе pending-кеш читался как успех.
             obj.insert("ci_green".into(), json!(*ci_green && *ci_verified));
             obj.insert("ci_verified".into(), json!(ci_verified));
             obj.insert("base_fresh".into(), json!(base_fresh));

@@ -213,6 +213,13 @@ fn merge_state_allows(state: &str) -> bool {
 /// в ожидании: блок по алерту при успешно завершённом анализе (гейт
 /// ruleset выше порога) и прочие правила refs (деплойменты и т.п.) —
 /// причина видна в merge-боксе PR, строка ждёт в Review фикса на ветке.
+///
+/// `ci_verified` (#2725): проводной `ci_green` — только верифицированный,
+/// а им зелень считается при прочитанных контекстах (`has_contexts`) и
+/// `mergeable=true`; красный вердикт верифицирован при любом mergeable.
+/// Зелёный вердикт на конфликтной голове и вердикт по пустому rollup
+/// (голова без единого рана) неверифицированы: на проводе это читается
+/// как «неизвестно», а не как зелень и не как красный.
 fn compose_pr_state(
     mergeable: bool,
     merge_state: &str,
@@ -221,11 +228,16 @@ fn compose_pr_state(
     base_fresh: bool,
     analysis_failed: bool,
 ) -> PrState {
+    // #2725: проводная зелень верифицирована только по прочитанным
+    // контекстам; зелёный вердикт на конфликтной голове (mergeable=false)
+    // проводной зеленью не является — GitHub такой PR не увержит.
+    let verified =
+        verdict.is_some() && has_contexts && (mergeable || verdict == Some(false));
     if !mergeable {
         return PrState::Open {
             mergeable: false,
             ci_green: verdict.unwrap_or(false),
-            ci_verified: verdict.is_some(),
+            ci_verified: verified,
             base_fresh,
         };
     }
@@ -233,7 +245,7 @@ fn compose_pr_state(
         Some(false) => PrState::Open {
             mergeable: true,
             ci_green: false,
-            ci_verified: true,
+            ci_verified: verified,
             base_fresh,
         },
         // Текстовый мерж подтверждён GitHub против текущего конца базы —
@@ -241,21 +253,21 @@ fn compose_pr_state(
         Some(true) if merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: true,
-            ci_verified: true,
+            ci_verified: verified,
             base_fresh: true,
         },
         // GitHub держит PR, а анализ уже упал: ждать нечего — красный.
         Some(true) if analysis_failed && !merge_state_allows(merge_state) => PrState::Open {
             mergeable: true,
             ci_green: false,
-            ci_verified: true,
+            ci_verified: verified,
             base_fresh: true,
         },
         // Strict-база ушла: потребитель скажет «обнови ветку» по свежести.
         Some(true) if merge_state == "behind" => PrState::Open {
             mergeable: true,
             ci_green: true,
-            ci_verified: true,
+            ci_verified: verified,
             base_fresh: false,
         },
         _ => PrState::Pending,

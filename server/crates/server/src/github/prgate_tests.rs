@@ -359,9 +359,25 @@ fn parses_pr_urls() {
 }
 
 #[test]
-fn no_required_checks_is_green() {
-    // CI выключен/репо без правил — GitHub не ждёт чеков при мерже
+fn empty_contexts_have_no_required_checks() {
+    // CI выключен/репо без правил — GitHub не ждёт чеков при мерже.
+    // Пустой срез сам не зелень: неверифицированность пустого rollup
+    // решает вызывающий по `has_contexts` (#2725), не этот вердикт.
     assert_eq!(classify_required_checks(&[]), Some(true));
+}
+
+#[test]
+fn contexts_without_required_are_green() {
+    // Контексты прочитаны, required среди них нет — зелёный вердикт
+    // с `has_contexts=true` у вызывающего (#2725).
+    let contexts = vec![json!({
+        "__typename": "CheckRun",
+        "name": "CodeQL",
+        "isRequired": false,
+        "status": "COMPLETED",
+        "conclusion": "SUCCESS"
+    })];
+    assert_eq!(classify_required_checks(&contexts), Some(true));
 }
 
 #[test]
@@ -560,7 +576,22 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
     };
     // (mergeable, state, verdict, has_contexts, base_fresh, analysis_failed, expected)
     let cases = [
-        (false, "dirty", Some(true), true, true, false, open(false, true)),
+        // конфликт с прочитанными контекстами (#2725): зелёный вердикт
+        // на mergeable=false не верифицирован — проводом зелёным не читается
+        (
+            false,
+            "dirty",
+            Some(true),
+            true,
+            true,
+            false,
+            PrState::Open {
+                mergeable: false,
+                ci_green: true,
+                ci_verified: false,
+                base_fresh: true,
+            },
+        ),
         // mergeable=false без вердикта: зелёный не проверялся (#2619)
         (
             false,
@@ -639,7 +670,7 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
             PrState::Open {
                 mergeable: false,
                 ci_green: true,
-                ci_verified: true,
+                ci_verified: false,
                 base_fresh: false,
             },
         ),

@@ -43,6 +43,10 @@ query PrRequiredChecks($owner: String!, $repo: String!, $number: Int!, $prId: ID
 /// Не-required чеки (CodeQL, Analyze) в вердикт не входят: финальное
 /// разрешение мержа адаптер берёт у GitHub из `mergeable_state` PR,
 /// а не из собственной догадки о правилах репозитория (origa#2052).
+/// Пустой срез сам по себе — не зелень: «контексты не прочитаны» от
+/// «контексты прочитаны, required нет» различает вызывающий по факту
+/// непустоты узлов (#2725) — иначе голова без единого рана читалась
+/// как верифицированный зелёный.
 pub(super) fn classify_required_checks(contexts: &[Value]) -> Option<bool> {
     let mut any_red = false;
     for node in contexts {
