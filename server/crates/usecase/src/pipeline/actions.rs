@@ -920,21 +920,39 @@ impl TickUseCase {
         let Some(slot) = task.stage_slot() else {
             return;
         };
-        let key = (
-            board.to_string(),
-            task.number(),
-            naming::slot_key(slot).to_string(),
-        );
-        let mut streaks = self.rate_limit_streaks.lock().expect("rate limit streaks");
         match outcome {
             Err(e) if e.is_rate_limited() => {
-                *streaks.entry(key).or_insert(0) += 1;
+                self.note_rate_limit(board, task.number(), slot);
             }
             Ok(WakeAct::Woke | WakeAct::Respawned) => {
-                streaks.remove(&key);
+                self.clear_rate_limit_streak(board, task.number(), slot);
             }
             _ => {}
         }
+    }
+
+    /// Инкремент streak одной строки (#2742: пик-abort continuation).
+    pub(crate) fn note_rate_limit(&self, board: &str, number: u64, slot: Slot) {
+        let key = (
+            board.to_string(),
+            number,
+            naming::slot_key(slot).to_string(),
+        );
+        let mut streaks = self.rate_limit_streaks.lock().expect("rate limit streaks");
+        *streaks.entry(key).or_insert(0) += 1;
+    }
+
+    /// Сброс streak одной строки (#2742).
+    pub(crate) fn clear_rate_limit_streak(&self, board: &str, number: u64, slot: Slot) {
+        let key = (
+            board.to_string(),
+            number,
+            naming::slot_key(slot).to_string(),
+        );
+        self.rate_limit_streaks
+            .lock()
+            .expect("rate limit streaks")
+            .remove(&key);
     }
 
     /// Актуализация модели перед любым промптом в живую сессию (#1923):

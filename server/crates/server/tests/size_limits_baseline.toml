@@ -110,7 +110,7 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 413
 "server/crates/usecase/src/naming.rs" = 658
-"server/crates/usecase/src/pipeline/actions.rs" = 1827
+"server/crates/usecase/src/pipeline/actions.rs" = 1845
 "server/crates/usecase/src/pipeline/analyst.rs" = 434
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 345
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
@@ -146,7 +146,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 862
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 621
 "server/crates/usecase/src/pipeline/tick_tests/pass_reviewer.rs" = 772
-"server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1877
+"server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1928
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 970
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1116
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1169
