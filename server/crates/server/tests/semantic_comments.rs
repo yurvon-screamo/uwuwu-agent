@@ -88,7 +88,11 @@ impl IssueIndexSource for FakeComments {
 // ——— захват события semantic.index_state (паттерн semantic_contract) ———
 
 #[derive(Clone, Default)]
-struct CommentsCapture(Arc<Mutex<Vec<CommentsState>>>);
+struct CommentsCapture(
+    Arc<Mutex<Vec<CommentsState>>>,
+    // Слаги semantic.doc_failed (uwuwu#2773) петель дайджестов/комментариев.
+    Arc<Mutex<Vec<String>>>,
+);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CommentsState {
@@ -125,6 +129,8 @@ fn some_number(debug: &str) -> Option<i64> {
 #[derive(Default)]
 struct CommentsVisitor {
     is_state: bool,
+    is_doc_failed: bool,
+    slug: Option<String>,
     docs: Option<i64>,
     chunks: Option<i64>,
     comments: Option<i64>,
@@ -145,6 +151,12 @@ impl Visit for CommentsVisitor {
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "event" && value == "semantic.index_state" {
             self.is_state = true;
+        }
+        if field.name() == "event" && value == "semantic.doc_failed" {
+            self.is_doc_failed = true;
+        }
+        if field.name() == "slug" {
+            self.slug = Some(value.to_string());
         }
     }
     fn record_u64(&mut self, field: &Field, value: u64) {
@@ -172,6 +184,18 @@ where
     S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
 {
     fn on_event(&self, event: &tracing::Event<'_>, ctx: Context<'_, S>) {
+        let mut visitor = CommentsVisitor::default();
+        event.record(&mut visitor);
+        // semantic.doc_failed принимаем без спана: другие тесты бинарника
+        // эмитят его параллельно, разделение идёт по уникальному слагу
+        // в проверке каждого теста (паттерн semantic_contract).
+        if visitor.is_doc_failed {
+            self.1
+                .lock()
+                .expect("lock")
+                .push(visitor.slug.unwrap_or_default());
+            return;
+        }
         // Только события внутри спана этого теста: соседние тесты
         // бинарника гоняются параллельно и их тики не наши.
         if !ctx
@@ -180,8 +204,6 @@ where
         {
             return;
         }
-        let mut visitor = CommentsVisitor::default();
-        event.record(&mut visitor);
         if visitor.is_state {
             self.0.lock().expect("lock").push(CommentsState {
                 docs: visitor.docs,
@@ -515,6 +537,8 @@ async fn open_backend_with(
 /// «починки» дубля.
 #[tokio::test]
 async fn failing_comment_does_not_block_others() {
+    init_comments_subscriber();
+    let failed_before = comments_capture().1.lock().expect("lock").len();
     let Some(pg) = pg_test("comments-failing").await else {
         return;
     };
@@ -531,6 +555,11 @@ async fn failing_comment_does_not_block_others() {
             .expect("проход с одним сбойным комментарием — Ok"),
         2,
         "здоровые комментарии проиндексированы тем же проходом"
+    );
+    let failed = comments_capture().1.lock().expect("lock")[failed_before..].to_vec();
+    assert!(
+        failed.iter().any(|slug| slug == "task-777-c62"),
+        "semantic.doc_failed называет сбойный комментарий: {failed:?}"
     );
     let client = pg.pool.get().await.expect("client");
     for (slug, want) in [
@@ -578,6 +607,8 @@ fn issue_digest(number: u64, title: &str, body: &str) -> IssueDigest {
 /// петли к прежнему «?» (Err вверх) красит этот тест.
 #[tokio::test]
 async fn failing_digest_does_not_block_others() {
+    init_comments_subscriber();
+    let failed_before = comments_capture().1.lock().expect("lock").len();
     let Some(pg) = pg_test("digest-failing").await else {
         return;
     };
@@ -598,6 +629,11 @@ async fn failing_digest_does_not_block_others() {
             .expect("проход с одним сбойным дайджестом — Ok"),
         2,
         "здоровые дайджесты проиндексированы тем же проходом"
+    );
+    let failed = comments_capture().1.lock().expect("lock")[failed_before..].to_vec();
+    assert!(
+        failed.iter().any(|slug| slug == "task-802"),
+        "semantic.doc_failed называет сбойный дайджест: {failed:?}"
     );
     let client = pg.pool.get().await.expect("client");
     for (slug, want) in [("task-801", 1i64), ("task-803", 1), ("task-802", 0)] {
@@ -623,5 +659,47 @@ async fn failing_digest_does_not_block_others() {
         .expect("meta count")
         .get(0);
     assert_eq!(rows, 1, "мета сбойного дайджеста на месте после повтора");
+    pg.cleanup().await;
+}
+
+/// Бюджет по попыткам в лимите комментариев (uwuwu#2773, Low-2 ревью кода):
+/// неудавшийся дайджест потребляет попытку бюджета, и остаток
+/// `pending_issue_comments` его вычитает. При бюджете 2 один сбойный
+/// дайджест оставляет лимит комментариев 1: свежий c72 входит, старый c71
+/// ждёт следующего тика. Мутация `spent = changed` возвращает старому
+/// комментарию место в том же проходе.
+#[tokio::test]
+async fn failed_digest_consumes_budget_before_comment_limit() {
+    let Some(pg) = pg_test("comments-budget-failed-limit").await else {
+        return;
+    };
+    let comments = vec![
+        digest(71, "старый комментарий про зефир"),
+        digest(72, "свежий комментарий про зефир"),
+    ];
+    let digests = vec![issue_digest(
+        902,
+        "Сбойный дайджест",
+        "текст сбойного дайджеста про зефир",
+    )];
+    let embedder = Arc::new(FlakyEmbedder::fail_slug("task-902"));
+    let b = open_backend_with(pg.pool.clone(), comments, digests, embedder.clone()).await;
+    assert_eq!(
+        b.sync_index(2)
+            .await
+            .expect("проход с одним сбойным дайджестом — Ok"),
+        1,
+        "бюджет 2: неудавшийся дайджест потратил попытку, комментарий остался один"
+    );
+    assert_eq!(embedder.failed_calls(), 1, "ровно одна неудавшаяся попытка");
+    let client = pg.pool.get().await.expect("client");
+    for (slug, want) in [("task-777-c72", 1i64), ("task-777-c71", 0), ("task-902", 0)] {
+        let rows: i64 = client
+            .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&slug])
+            .await
+            .expect("meta count")
+            .get(0);
+        assert_eq!(rows, want, "мета слага {slug}");
+    }
     pg.cleanup().await;
 }

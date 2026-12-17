@@ -418,11 +418,21 @@ async fn reindex_reuses_unchanged_chunks() {
 
 // ——— событие полноты индекса ———
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct IndexEvent {
+    sync: bool,
+    docs: u64,
+    failed: u64,
+}
+
 #[derive(Clone, Default)]
 struct Capture(
     Arc<Mutex<Vec<(u64, u64)>>>,
     // Слаги событий semantic.doc_failed (uwuwu#2773) в порядке прихода.
     Arc<Mutex<Vec<String>>>,
+    // semantic.index_state/semantic.sync с полем failed (uwuwu#2773)
+    // под отдельным спаном semantic-contract-index-state-failed.
+    Arc<Mutex<Vec<IndexEvent>>>,
 );
 static CAPTURE: OnceLock<Capture> = OnceLock::new();
 
@@ -452,19 +462,23 @@ fn number(debug: &str) -> Option<u64> {
 #[derive(Default)]
 struct StateVisitor {
     is_state: bool,
+    is_sync: bool,
     is_doc_failed: bool,
     slug: Option<String>,
     docs: Option<u64>,
     chunks: Option<u64>,
+    failed: Option<u64>,
 }
 
 impl Visit for StateVisitor {
     fn record_str(&mut self, field: &Field, value: &str) {
-        if field.name() == "event" && value == "semantic.index_state" {
-            self.is_state = true;
-        }
-        if field.name() == "event" && value == "semantic.doc_failed" {
-            self.is_doc_failed = true;
+        if field.name() == "event" {
+            match value {
+                "semantic.index_state" => self.is_state = true,
+                "semantic.sync" => self.is_sync = true,
+                "semantic.doc_failed" => self.is_doc_failed = true,
+                _ => {}
+            }
         }
         if field.name() == "slug" {
             self.slug = Some(value.to_string());
@@ -474,6 +488,7 @@ impl Visit for StateVisitor {
         match field.name() {
             "docs" => self.docs = Some(value),
             "chunks" => self.chunks = Some(value),
+            "failed" => self.failed = Some(value),
             _ => {}
         }
     }
@@ -481,6 +496,7 @@ impl Visit for StateVisitor {
         match field.name() {
             "docs" => self.docs = Some(value as u64),
             "chunks" => self.chunks = Some(value as u64),
+            "failed" => self.failed = Some(value as u64),
             _ => {}
         }
     }
@@ -488,8 +504,10 @@ impl Visit for StateVisitor {
         let s = format!("{value:?}");
         match field.name() {
             "event" if s.contains("semantic.index_state") => self.is_state = true,
+            "event" if s.contains("semantic.sync") => self.is_sync = true,
             "docs" => self.docs = number(&s),
             "chunks" => self.chunks = number(&s),
+            "failed" => self.failed = number(&s),
             _ => {}
         }
     }
@@ -515,18 +533,23 @@ where
             return;
         }
         // Зеркало `mod search;` тянет соседние тесты того же бинарника —
-        // их события не должны попадать в счёт этого теста.
-        if !ctx
-            .event_span(event)
-            .is_some_and(|span| span.metadata().name() == "semantic-contract-index-state")
-        {
-            return;
-        }
-        if visitor.is_state {
+        // их события не должны попадать в счёт этого теста. Спан с
+        // суффиксом -failed — отдельный счётчик полей failed/recovery.
+        let span = ctx.event_span(event).map(|span| span.metadata().name());
+        if span == Some("semantic-contract-index-state") && visitor.is_state {
             self.0
                 .lock()
                 .expect("lock")
                 .push((visitor.docs.unwrap_or(0), visitor.chunks.unwrap_or(0)));
+        }
+        if span == Some("semantic-contract-index-state-failed")
+            && (visitor.is_state || visitor.is_sync)
+        {
+            self.2.lock().expect("lock").push(IndexEvent {
+                sync: visitor.is_sync,
+                docs: visitor.docs.unwrap_or(0),
+                failed: visitor.failed.unwrap_or(0),
+            });
         }
     }
 }
@@ -998,6 +1021,189 @@ async fn alternating_failures_trip_total_cap_after_eight() {
     assert_eq!(
         meta_rows, 7,
         "успехи до восьмой неудачи (вызовы 2,4,…,14) остались в мете"
+    );
+    pg.cleanup().await;
+}
+
+/// Клауза UC-1 (uwuwu#2773, Low-1 ревью кода): Unchanged нейтрален —
+/// не сбрасывает счётчик неудач подряд. Между сбоями изоляции неизменный
+/// док возвращает Unchanged: три сбойных дока с ним посередине рвут проход
+/// предохранителем подряд. Мутация `Unchanged => guard.on_reindexed()`
+/// в петле вики оставляет проход Ok.
+#[tokio::test]
+async fn unchanged_unit_does_not_reset_consecutive_failures() {
+    let Some(pg) = pg_test("unchanged-neutral").await else {
+        return;
+    };
+    let a = "Experience/platform/Пин нейтральности A";
+    let b = "Experience/platform/Пин нейтральности B";
+    let c = "Experience/platform/Пин нейтральности C";
+    let d = "Experience/platform/Пин нейтральности D";
+    let seeded: HashMap<String, (String, String)> = [
+        (a, "# A\n\nверсия один"),
+        (b, "# B\n\nверсия один"),
+        (c, "# C\n\nверсия один"),
+        (d, "# D\n\nверсия один"),
+    ]
+    .into_iter()
+    .map(|(slug, md)| (slug.to_string(), (md.to_string(), format!("sha-{slug}"))))
+    .collect();
+    let seed = PgSemanticBackend::open(
+        pg.pool.clone(),
+        Arc::new(FakeWiki { docs: seeded }),
+        None,
+        Arc::new(FixedEmbedder),
+    )
+    .await
+    .expect("seed open");
+    assert_eq!(seed.sync_index(10).await.expect("seed sync"), 4);
+
+    // A, C, D изменены (эмбеддер вызывается и падает), B тот же текст —
+    // sync_wiki_doc возвращает Unchanged между сбоями.
+    let changed: HashMap<String, (String, String)> = [
+        (a, "# A\n\nверсия два"),
+        (b, "# B\n\nверсия один"),
+        (c, "# C\n\nверсия два"),
+        (d, "# D\n\nверсия два"),
+    ]
+    .into_iter()
+    .map(|(slug, md)| (slug.to_string(), (md.to_string(), format!("sha-{slug}-v2"))))
+    .collect();
+    let embedder = Arc::new(FlakyEmbedder::fail_slugs(&[a, c, d]));
+    let backend = PgSemanticBackend::open(
+        pg.pool.clone(),
+        Arc::new(FakeWiki { docs: changed }),
+        None,
+        embedder.clone(),
+    )
+    .await
+    .expect("open");
+    let err = backend
+        .sync_index(10)
+        .await
+        .expect_err("Unchanged между сбоями не сбрасывает счётчик подряд");
+    assert_eq!(
+        embedder.failed_calls(),
+        3,
+        "предохранитель подряд после 3 неудач: нейтральный Unchanged не сбросил счётчик"
+    );
+    assert!(err.to_string().contains("подряд"), "текст Err: {err}");
+    assert_eq!(
+        embedder.journal().len(),
+        3,
+        "неизменный B эмбеддер не вызывает: {:?}",
+        embedder.journal()
+    );
+    pg.cleanup().await;
+}
+
+/// Бюджет тика считается по попыткам (uwuwu#2773, Low-2 ревью кода):
+/// неудавшаяся единица потребляет единицу бюджета, хоть и не входит в
+/// возвращаемый changed. При бюджете 2 и двух сбойных доках A, B третий
+/// здоровый C не индексируется этим проходом. Мутация `spent = changed`
+/// обрабатывает C сверх бюджета и возвращает 1.
+#[tokio::test]
+async fn failed_attempts_consume_tick_budget() {
+    let Some(pg) = pg_test("failed-budget").await else {
+        return;
+    };
+    let a = "Experience/platform/Пин бюджета A";
+    let b = "Experience/platform/Пин бюджета B";
+    let c = "Experience/platform/Пин бюджета C";
+    let docs: HashMap<String, (String, String)> = [
+        (a, "# A\n\nсбойный текст"),
+        (b, "# B\n\nсбойный текст"),
+        (c, "# C\n\nздоровый текст"),
+    ]
+    .into_iter()
+    .map(|(slug, md)| (slug.to_string(), (md.to_string(), format!("sha-{slug}"))))
+    .collect();
+    let embedder = Arc::new(FlakyEmbedder::fail_slugs(&[a, b]));
+    let backend = PgSemanticBackend::open(
+        pg.pool.clone(),
+        Arc::new(FakeWiki { docs }),
+        None,
+        embedder.clone(),
+    )
+    .await
+    .expect("open");
+    assert_eq!(
+        backend
+            .sync_index(2)
+            .await
+            .expect("проход с двумя неудачами — Ok"),
+        0,
+        "changed не включает неудавшиеся попытки"
+    );
+    assert_eq!(embedder.failed_calls(), 2, "две сбойные попытки");
+    let journal = embedder.journal();
+    assert!(
+        !journal.iter().any(|(slug, _)| slug == c),
+        "здоровый C ждёт следующего тика: бюджет потрачен неудачами A и B: {journal:?}"
+    );
+    let client = pg.pool.get().await.expect("client");
+    let c_rows: i64 = client
+        .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&c])
+        .await
+        .expect("meta count")
+        .get(0);
+    assert_eq!(c_rows, 0, "меты здорового C нет в этом проходе");
+    pg.cleanup().await;
+}
+
+/// Поля failed событий (uwuwu#2773, Low-3 ревью кода): semantic.index_state
+/// и semantic.sync несут число неудавшихся единиц; sync эмитится и при
+/// changed = 0, если failed > 0 (пустой успех с неудачами не молчит).
+/// Мутация `if changed > 0 {` и удаление поля failed красят этот пин.
+#[tokio::test]
+async fn failed_units_are_logged_in_index_state_and_sync() {
+    init_subscriber();
+    let before = capture().2.lock().expect("lock").len();
+    let Some(pg) = pg_test("failed-fields").await else {
+        return;
+    };
+    let slug = "Experience/platform/Пин событий failed";
+    let docs = HashMap::from([(
+        slug.to_string(),
+        ("# Пин\n\nТекст документа.".to_string(), "sha-x".to_string()),
+    )]);
+    let embedder = Arc::new(FlakyEmbedder::new(FlakyMode::AlwaysFail));
+    let backend = PgSemanticBackend::open(
+        pg.pool.clone(),
+        Arc::new(FakeWiki { docs }),
+        None,
+        embedder.clone(),
+    )
+    .await
+    .expect("open");
+    let span = tracing::info_span!("semantic-contract-index-state-failed");
+    let _entered = span.enter();
+    assert_eq!(
+        backend
+            .sync_index(10)
+            .await
+            .expect("одна сбойная единица — проход Ok"),
+        0,
+        "changed=0 при одной неудаче"
+    );
+    drop(_entered);
+    assert_eq!(embedder.failed_calls(), 1, "одна неудавшаяся попытка");
+    let events = capture().2.lock().expect("lock")[before..].to_vec();
+    assert_eq!(
+        events,
+        vec![
+            IndexEvent {
+                sync: false,
+                docs: 0,
+                failed: 1,
+            },
+            IndexEvent {
+                sync: true,
+                docs: 0,
+                failed: 1,
+            },
+        ],
+        "index_state и sync несут failed=1; sync эмитится при changed=0, failed>0: {events:?}"
     );
     pg.cleanup().await;
 }

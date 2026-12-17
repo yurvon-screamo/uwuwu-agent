@@ -108,6 +108,7 @@ pub enum FlakyMode {
     AlwaysFail,
     EveryOtherFail,
     FailSlug(String),
+    FailSlugs(Vec<String>),
 }
 
 #[derive(Default)]
@@ -140,6 +141,12 @@ impl FlakyEmbedder {
         Self::new(FlakyMode::FailSlug(slug.to_string()))
     }
 
+    pub fn fail_slugs(slugs: &[&str]) -> Self {
+        Self::new(FlakyMode::FailSlugs(
+            slugs.iter().map(|s| s.to_string()).collect(),
+        ))
+    }
+
     pub fn failed_calls(&self) -> usize {
         self.state.lock().expect("flaky lock").failed_calls
     }
@@ -164,6 +171,7 @@ impl Embedder for FlakyEmbedder {
                 match &self.mode {
                     FlakyMode::AlwaysFail => true,
                     FlakyMode::FailSlug(slug) => docs.iter().any(|(s, _)| s == slug),
+                    FlakyMode::FailSlugs(slugs) => docs.iter().any(|(s, _)| slugs.contains(s)),
                     FlakyMode::EveryOtherFail => {
                         let fail = state.call_index.is_multiple_of(2);
                         state.call_index += 1;
