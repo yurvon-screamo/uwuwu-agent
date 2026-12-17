@@ -86,7 +86,7 @@
 "server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 494
 "server/crates/server/tests/search/support.rs" = 319
 "server/crates/server/tests/semantic_comments.rs" = 548
-"server/crates/server/tests/semantic_contract.rs" = 991
+"server/crates/server/tests/semantic_contract.rs" = 992
 "server/crates/server/tests/semantic_live_probe.rs" = 379
 "server/crates/server/tests/size_limits.rs" = 972
 "server/crates/server/tests/stand_harness_contract.rs" = 337
