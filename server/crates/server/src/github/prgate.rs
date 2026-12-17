@@ -217,6 +217,7 @@ fn compose_pr_state(
     mergeable: bool,
     merge_state: &str,
     verdict: Option<bool>,
+    has_contexts: bool,
     base_fresh: bool,
     analysis_failed: bool,
 ) -> PrState {
@@ -405,7 +406,7 @@ impl GhPrGateway {
         repo: &str,
         number: u64,
         pr_node_id: &str,
-    ) -> UsecaseResult<(Option<bool>, bool)> {
+    ) -> UsecaseResult<(Option<bool>, bool, bool)> {
         let body = self
             .graphql(
                 REQUIRED_CHECKS_QUERY,
@@ -419,9 +420,13 @@ impl GhPrGateway {
             .await?;
         let Some(nodes) = graphql_contexts(&body)? else {
             // больше страницы чеков — вердикт неполный, лучше pending
-            return Ok((None, false));
+            return Ok((None, false, false));
         };
-        Ok((classify_required_checks(&nodes), analysis_failed(&nodes)))
+        Ok((
+            classify_required_checks(&nodes),
+            analysis_failed(&nodes),
+            !nodes.is_empty(),
+        ))
     }
 
     /// Свежесть базы по снимку рана против текущего конца ветки (#2189):
@@ -502,7 +507,8 @@ impl GhPrGateway {
         // 405 и bounce, пока GitHub держит PR (gate ещё не отрепорчен,
         // ruleset code_scanning, устаревшая база).
         let state = pr["mergeable_state"].as_str().unwrap_or("unknown");
-        let (verdict, failed) = self.ci_verdict(owner, repo, number, pr_node_id).await?;
+        let (verdict, failed, has_contexts) =
+            self.ci_verdict(owner, repo, number, pr_node_id).await?;
         // Свежесть снимка базы считаем только при «мерж напрашивается»
         // (#2189): конфликт и красный/ожидающий CI закрывают вердикт без GET.
         // При лагe снимка и разрешающем state мерж идёт по текстовому
@@ -522,7 +528,7 @@ impl GhPrGateway {
             );
         }
         Ok(Some((
-            compose_pr_state(mergeable, state, verdict, base_fresh, failed),
+            compose_pr_state(mergeable, state, verdict, has_contexts, base_fresh, failed),
             pr_head_sha(&pr),
         )))
     }
