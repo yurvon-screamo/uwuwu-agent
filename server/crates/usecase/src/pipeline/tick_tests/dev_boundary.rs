@@ -1860,3 +1860,116 @@ async fn second_plan_approve_recompacts_dev_after_record_clear() {
         "второй цикл тоже снял запись границы"
     );
 }
+
+/// #2687 (ревью результата, раунд 2, Low-2): граничная доставка шагов дева
+/// (`dev_steps`) на строке с fail-состоянием несёт указатель среза спавна.
+#[tokio::test]
+async fn boundary_delivery_after_tester_fail_carries_verdict_pointer() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((93, Status::ReviewPlan));
+    state.set_tester_fail_state("B", 93, Some(("head93".into(), 0)));
+    state.set_last_comment_id_for("B", 93, Slot::Dev, "ses_boundary93", "old");
+    state.mark_own_comment("verdict93", 3000);
+    let comments = vec![
+        CommentRef {
+            actor_kind: String::new(),
+            actor_ref: None,
+            channel: crate::ports::CommentChannel::System,
+            id: "old".into(),
+            created_ms: 1000,
+            database_id: None,
+            body: "старое".into(),
+        },
+        CommentRef {
+            actor_kind: String::new(),
+            actor_ref: None,
+            channel: crate::ports::CommentChannel::System,
+            id: "verdict93".into(),
+            created_ms: 3000,
+            database_id: None,
+            body: "approve: план ок".into(),
+        },
+    ];
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(93, "ses_boundary93")],
+        comments,
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "один промпт в ту же сессию: {prompts:?}");
+    assert!(
+        prompts[0].contains("Tester-fail cycle"),
+        "указатель среза спавна в граничной доставке: {prompts:?}"
+    );
+    assert!(
+        verdict_body(&prompts[0]),
+        "текст вердикта доставлен с промптом: {prompts:?}"
+    );
+}
+
+/// #2687 (ревью результата, раунд 2, Low-2): доставка возврата из паузы
+/// (`dev_boundary`) на строке с fail-состоянием несёт указатель среза спавна.
+#[tokio::test]
+async fn dev_resume_after_tester_fail_carries_verdict_pointer() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((94, Status::NeedsAttention));
+    state.set_tester_fail_state("B", 94, Some(("head94".into(), 0)));
+    state.set_last_comment_id_for("B", 94, Slot::Dev, "ses_dev94", "old");
+    let comments = vec![
+        CommentRef {
+            actor_kind: String::new(),
+            actor_ref: None,
+            channel: crate::ports::CommentChannel::System,
+            id: "old".into(),
+            created_ms: 1000,
+            database_id: None,
+            body: "старое".into(),
+        },
+        CommentRef {
+            actor_kind: String::new(),
+            actor_ref: None,
+            channel: crate::ports::CommentChannel::System,
+            id: "owner94".into(),
+            created_ms: 3000,
+            database_id: None,
+            body: "ответ владельца: делай дальше".into(),
+        },
+    ];
+    let mut sessions = FakeSessions::new();
+    sessions.idle_reply = true;
+    let (usecase, _, sessions) = boundary_usecase(
+        vec![boundary_task(94, "ses_dev94")],
+        comments,
+        sessions,
+        state.clone(),
+    );
+
+    usecase.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "один промпт доставки: {prompts:?}");
+    assert!(
+        prompts[0].contains("Tester-fail cycle"),
+        "указатель среза спавна в доставке возврата: {prompts:?}"
+    );
+    assert!(
+        prompts[0].contains("ответ владельца: делай дальше"),
+        "текст ответа владельца в хвосте: {prompts:?}"
+    );
+}

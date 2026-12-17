@@ -134,8 +134,8 @@
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 348
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1277
-"server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1862
-"server/crates/usecase/src/pipeline/tick_tests/fail_cycle.rs" = 544
+"server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1975
+"server/crates/usecase/src/pipeline/tick_tests/fail_cycle.rs" = 663
 "server/crates/usecase/src/pipeline/tick_tests/fixtures.rs" = 412
 "server/crates/usecase/src/pipeline/tick_tests/harness.rs" = 509
 "server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1903
@@ -156,7 +156,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 852
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1379
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
-"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1490
+"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1430
 "server/crates/usecase/src/ports.rs" = 1647
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660

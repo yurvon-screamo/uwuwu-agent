@@ -1780,8 +1780,6 @@ pub(crate) fn tester_reentry_prompt(number: u64) -> String {
     )
 }
 
-/// Сессия известна фабрике до промпта — id уходит примером `task_claim`
-/// литералом: внутри Code Mode у агента нет `process.env` (#2116).
 /// Признак среза спавна (#2687): указатель на вердикт тестера — только
 /// деву при fail-состоянии строки. Единственная формула на все прод-точки
 /// спавна (спавн, раунд-промпт, граница дева, шаги дева).
@@ -1801,6 +1799,8 @@ fn tester_fail_hint(after_tester_fail: bool) -> &'static str {
     }
 }
 
+/// Сессия известна фабрике до промпта — id уходит примером `task_claim`
+/// литералом: внутри Code Mode у агента нет `process.env` (#2116).
 pub(crate) fn spawn_prompt(
     board: &BoardPlan,
     task: &Task,
@@ -1829,7 +1829,7 @@ pub(crate) fn spawn_prompt(
     let own_channel = CommentChannel::of_slot(slot)
         .map(crate::naming::channel_name)
         .unwrap_or_default();
-    let tester_fail_hint = tester_fail_hint(after_tester_fail);
+    let hint_text = tester_fail_hint(after_tester_fail);
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
         Slot::Dev => "code/CI/PR/report ready → set the status to «Result review»",
@@ -1855,7 +1855,7 @@ pub(crate) fn spawn_prompt(
          (the dev-family session cell resolves to Dev, so Design passes «design» explicitly);\n\
          questions/reports to the owner go to channel: \"user\". Read context with\n\
          task_get(…, comments_channel: \"{own_channel}\") for your pair and comments_channel: \"user\" for the owner thread.\n\
-         {tester_fail_hint}\
+         {hint_text}\
          \n\
          ⚠ Turn contract: your session SLEEPS after the reply — the pipeline will not\n\
          continue until you close the transaction. Do not end the turn without one of:\n\

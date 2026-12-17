@@ -542,3 +542,122 @@ async fn tester_spawn_after_tester_fail_has_no_verdict_pointer() {
         "указатель только у дева: {sent}"
     );
 }
+/// #2687: вердикт тестера fail (канал Test) будит dev-сессию на переходе
+/// Testing → In Progress — геометрия инстанса foilcap#2583: дев idle с
+/// прошлого раунда, seen стоит на старом комменте, хвост — один вердикт
+/// тестера. До фикса фильтр видимых каналов срезает его, WakeAct::None.
+#[tokio::test]
+async fn tester_fail_comment_wakes_dev_session() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_spawn("B", 445, Slot::Dev, 2000);
+    state.set_last_comment_id_for("B", 445, Slot::Dev, "ses_dev_445", "old-seen");
+    let (u, sessions, state) = wake_usecase(
+        vec![dev_task(445, "ses_dev_445")],
+        vec![
+            CommentRef {
+                actor_kind: "agent".into(),
+                actor_ref: None,
+                channel: crate::ports::CommentChannel::Dev,
+                id: "old-seen".into(),
+                database_id: None,
+                created_ms: 1500,
+                body: "старый отчёт дева".into(),
+            },
+            CommentRef {
+                actor_kind: "agent".into(),
+                actor_ref: None,
+                channel: crate::ports::CommentChannel::Test,
+                id: "tester-fail-445".into(),
+                database_id: None,
+                created_ms: 4000,
+                body: "Статус: fail\nтело вердикта тестера".into(),
+            },
+        ],
+        Some(1000),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.wakeups, 1,
+        "вердикт тестера будит dev-сессию через границу пар (#2687 B2)"
+    );
+    let prompts = sessions.prompts.lock().unwrap();
+    let wake = prompts
+        .iter()
+        .find(|p| p.contains("Wakeup"))
+        .expect("wakeup-промпт доставлен");
+    assert!(
+        wake.contains("Статус: fail"),
+        "тело вердикта в промпте: {wake}"
+    );
+    assert!(
+        wake.contains("channel test"),
+        "межпарный коммент помечен каналом: {wake}"
+    );
+    assert_eq!(
+        state.last_seen_id().as_deref(),
+        Some("tester-fail-445"),
+        "seen встал на вердикт"
+    );
+}
+
+/// #2687 (ревью результата, раунд 2, Low-1): стоп-правило системного поста
+/// в окне с двумя комментами — новейший системный пост останавливает
+/// выборку без fallback на более старый вердикт: уходит общий lead.
+/// (Адресованный новейший пропускается — асимметрия зафиксирована пинами:
+/// addressed отсекается фильтром до выбора, системный кандидат останавливает.)
+#[tokio::test]
+async fn soft_ping_event_stops_at_newest_system_post_without_fallback() {
+    const NOW: u64 = 100_000_000;
+    let sent = direct_ping_prompt(
+        dev_task(466, "ses_dev_466"),
+        vec![
+            cm(
+                "verdict-466",
+                crate::ports::CommentChannel::Test,
+                NOW - 23 * 60_000,
+                "Статус: fail\nтело вердикта тестера",
+            ),
+            cm(
+                "sys-466",
+                crate::ports::CommentChannel::System,
+                NOW - 22 * 60_000,
+                "⚠︎ Tester gate: повторный вход в Testing на неизменном HEAD",
+            ),
+        ],
+        Arc::new(MemState(Mutex::default())),
+        Some(NOW - 25 * 60_000),
+        Some("head466"),
+    )
+    .await;
+    assert!(
+        sent.contains("the turn has finished without the status transition"),
+        "общий lead без события: {sent}"
+    );
+    assert!(
+        !sent.contains("Статус: fail"),
+        "более старый вердикт под системным постом не выбирается: {sent}"
+    );
+}
+
+/// #2687 (ревью результата, раунд 2, Low-2): без fail-состояния строки
+/// спавн-промпт дева указателя на вердикт тестера не несёт.
+#[tokio::test]
+async fn dev_spawn_without_tester_fail_state_has_no_verdict_pointer() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.set_last_seen_status("B", 467, Status::InProgress);
+    let (u, _, sessions, _) =
+        usecase_with_state(vec![task(467, Status::InProgress)], PrState::Missing, state);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.spawns_done, 1, "дев заспавнен");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(
+        sent.contains("stage=developer/dev"),
+        "спавн дева состоялся: {sent}"
+    );
+    assert!(
+        !sent.contains("Tester-fail cycle"),
+        "без fail-состояния указателя нет: {sent}"
+    );
+}
