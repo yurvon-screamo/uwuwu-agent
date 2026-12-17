@@ -49,6 +49,8 @@ mod run;
 mod spawn;
 mod stall;
 mod stall_jobs;
+mod tester_fail_delivery;
+mod tester_fail_ping;
 mod tester_gate;
 mod tester_gate_extra;
 mod wake;
