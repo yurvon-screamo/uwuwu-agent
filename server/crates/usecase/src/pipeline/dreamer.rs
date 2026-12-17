@@ -104,9 +104,11 @@ impl DreamerUseCase {
         // в окне. Гейт считается временем каждого тика: отложенного носителя
         // нет, кандидат остаётся и обрабатывается после конца окна. Гигиена
         // state выше уже сделана — пик не копит мёртвые записи.
-        let dreamer_model = self.models.for_agent(Agent::Dreamer);
-        if crate::spawn_models::peak_applies(&dreamer_model, self.models.peak_provider())
-            && self.peak.holds(self.clock.utc_minute())
+        // Пик-фолбэк (#2738): в окне носитель создаётся на фолбэк-модели
+        // алиаса; defer — только когда фолбэка вне пика нет.
+        let in_peak = self.peak.holds(self.clock.utc_minute());
+        let dreamer_model = self.models.peak_model_for_agent(Agent::Dreamer, in_peak);
+        if crate::spawn_models::peak_applies(&dreamer_model, self.models.peak_provider()) && in_peak
         {
             tracing::info!(
                 event = "dreamer.deferred_peak",
@@ -428,7 +430,9 @@ impl DreamerUseCase {
         {
             return Ok(TaskCarrier::Woke(id));
         }
-        let sm = self.models.for_agent(Agent::Dreamer);
+        let sm = self
+            .models
+            .peak_model_for_agent(Agent::Dreamer, self.peak.holds(self.clock.utc_minute()));
         let spec = SessionSpec {
             directory: b.checkout.clone(),
             title: format!("{} дример #{}", Agent::Dreamer.emoji(), task.number()),
@@ -438,11 +442,13 @@ impl DreamerUseCase {
             variant: sm.variant,
             bootstrap: false,
         };
-        let session = self
-            .sessions
-            .project(&b.project)
-            .create_session(&spec)
-            .await?;
+        let fb = self.models.fallback_for_agent(Agent::Dreamer);
+        let session = crate::spawn_models::create_session_with_fallback(
+            &self.sessions.project(&b.project),
+            &spec,
+            fb.as_ref(),
+        )
+        .await?;
         deps.state.link_task_dreamer(&key, &session);
         Ok(TaskCarrier::Spawned(session))
     }
@@ -622,7 +628,9 @@ impl DreamerUseCase {
         {
             return Ok(DreamerCarrier::Woke(id));
         }
-        let sm = self.models.for_agent(Agent::Dreamer);
+        let sm = self
+            .models
+            .peak_model_for_agent(Agent::Dreamer, self.peak.holds(self.clock.utc_minute()));
         let spec = SessionSpec {
             directory: self.checkout.clone(),
             title: format!(
@@ -636,7 +644,13 @@ impl DreamerUseCase {
             variant: sm.variant,
             bootstrap: false,
         };
-        let session = self.sessions.default().create_session(&spec).await?;
+        let fb = self.models.fallback_for_agent(Agent::Dreamer);
+        let session = crate::spawn_models::create_session_with_fallback(
+            &self.sessions.default(),
+            &spec,
+            fb.as_ref(),
+        )
+        .await?;
         self.state.link_dreamer_session(&target.id, &session);
         Ok(DreamerCarrier::Spawned(session))
     }

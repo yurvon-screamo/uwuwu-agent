@@ -605,6 +605,35 @@ impl App {
                         .labelled_by(lab);
                     });
                 }
+                for (label, value) in [
+                    (
+                        "Фолбэк flash",
+                        &mut self.spawn_settings_modal.flash_fallback,
+                    ),
+                    (
+                        "Фолбэк common",
+                        &mut self.spawn_settings_modal.common_fallback,
+                    ),
+                    (
+                        "Фолбэк smart",
+                        &mut self.spawn_settings_modal.smart_fallback,
+                    ),
+                ] {
+                    field(ui, label, |ui, lab| {
+                        ui.add(
+                            egui::TextEdit::singleline(value)
+                                .hint_text("необязательно: provider/model#variant")
+                                .desired_width(f32::INFINITY),
+                        )
+                        .labelled_by(lab);
+                    });
+                }
+                ui.label(
+                    RichText::new(
+                        "Фолбэк включается, когда основная модель недоступна (пик-окно провайдера, 429).",
+                    )
+                    .color(theme::TEXT_DIM),
+                );
                 ui.add_space(theme::SPACE_6);
                 ui.label(RichText::new("Назначения агентов").color(theme::TEXT));
                 for (agent, alias) in self.spawn_settings_modal.assignments.iter_mut() {
@@ -649,10 +678,28 @@ impl App {
         );
         if outcome.primary && can {
             self.save_pending = Some(SaveKind::SpawnSettings);
+            let alias_value = |main: &str, fallback: &str| {
+                let main = main.trim();
+                let fallback = fallback.trim();
+                if fallback.is_empty() {
+                    serde_json::json!(main)
+                } else {
+                    serde_json::json!({ "main": main, "fallback": fallback })
+                }
+            };
             let aliases = serde_json::json!({
-                "flash": self.spawn_settings_modal.flash.trim(),
-                "common": self.spawn_settings_modal.common.trim(),
-                "smart": self.spawn_settings_modal.smart.trim(),
+                "flash": alias_value(
+                    &self.spawn_settings_modal.flash,
+                    &self.spawn_settings_modal.flash_fallback,
+                ),
+                "common": alias_value(
+                    &self.spawn_settings_modal.common,
+                    &self.spawn_settings_modal.common_fallback,
+                ),
+                "smart": alias_value(
+                    &self.spawn_settings_modal.smart,
+                    &self.spawn_settings_modal.smart_fallback,
+                ),
             });
             let assignments: serde_json::Map<String, serde_json::Value> = self
                 .spawn_settings_modal

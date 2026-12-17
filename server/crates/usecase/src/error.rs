@@ -200,6 +200,19 @@ impl UsecaseError {
     pub fn is_mcp_preflight(&self) -> bool {
         matches!(self, Self::McpPreflight(_))
     }
+
+    /// Провайдер отклонил ход по лимиту (#2738): шлюз опенкода несёт
+    /// HTTP-статус в тексте Session-ошибки («HTTP 429 Too Many
+    /// Requests») — классификатор фолбэка алиаса на границе спавна.
+    /// Транспорт исполнителя сюда не входит: фолбэк-модель того же
+    /// шлюза не спасёт.
+    pub fn is_rate_limited(&self) -> bool {
+        let msg = match self {
+            Self::Session(m) | Self::SessionNotFound(m) => m.to_lowercase(),
+            _ => return false,
+        };
+        msg.contains("429") || msg.contains("too many requests")
+    }
 }
 
 impl std::error::Error for UsecaseError {}

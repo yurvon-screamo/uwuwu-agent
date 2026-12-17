@@ -179,6 +179,59 @@ async fn glm_medium_spawn_defers_in_peak_1824() {
     assert_eq!(out.spawns_done, 0, "GLM-этап не спавнится в окне");
 }
 
+/// #2738: пик-фолбэк — этап целевого провайдера в окне спавнится на
+/// фолбэк-модели алиаса вместо defer; рабочая сессия рождается
+/// именно на ней.
+#[tokio::test]
+async fn peak_spawn_uses_alias_fallback_instead_of_defer_2738() {
+    let raws: std::collections::HashMap<String, String> = [
+        ("flash", flash_raw()),
+        ("common", common_raw()),
+        ("smart", peak_raw()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let fallbacks: std::collections::HashMap<String, String> = [("smart", common_raw())]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    let assignments = crate::spawn_models::test_assignments()
+        .into_iter()
+        .map(|(key, alias)| (key, alias.as_str().to_string()))
+        .collect();
+    let models = Arc::new(
+        crate::spawn_models::SpawnModels::from_config_with_fallbacks(
+            &raws,
+            &fallbacks,
+            &assignments,
+            PEAK_PROVIDER,
+        )
+        .expect("карта с фолбэком валидна"),
+    );
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![task(900, Status::ReviewPlan)],
+        Vec::new(),
+        state,
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        models,
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.deferred_peak, 0, "в пике defer нет — есть фолбэк");
+    assert_eq!(out.spawns_done, 1, "этап заспавнился в окне");
+    let specs = sessions.specs.lock().unwrap();
+    let work: Vec<_> = specs.iter().filter(|s| !s.bootstrap).collect();
+    assert_eq!(work.len(), 1, "рабочая сессия одна");
+    assert_eq!(
+        work[0].model.id(),
+        "common-model",
+        "сессия рождена на фолбэк-модели алиаса smart"
+    );
+    assert_eq!(work[0].model.provider(), "test");
+}
+
 #[tokio::test]
 async fn medium_wakeup_deferred_in_peak() {
     // UC-05/#1200: пик держит будильник не-high строки — prompt не уходит,

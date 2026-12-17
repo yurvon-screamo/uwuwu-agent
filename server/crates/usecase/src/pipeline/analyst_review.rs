@@ -213,7 +213,13 @@ impl AnalystReviewUseCase {
                         variant: sm.variant,
                         bootstrap: false,
                     };
-                    let session = gateway.create_session(&spec).await?;
+                    let fb = self.models.fallback_for_agent(Agent::AnalystReviewer);
+                    let session = crate::spawn_models::create_session_with_fallback(
+                        &gateway,
+                        &spec,
+                        fb.as_ref(),
+                    )
+                    .await?;
                     // Привязка - до промпта: сбой промпта не теряет волну,
                     // следующий тик reuse'ит свежую сессию и ретраит.
                     self.state.set_master_binding(
