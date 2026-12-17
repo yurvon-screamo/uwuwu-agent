@@ -368,8 +368,14 @@ async fn fresh_outcome_clears_dead_mark_without_http() {
 ///   live_throwaway -- --ignored --nocapture`
 /// Предусловие стенда: запись `uwuwu` доходит до `connected` или
 /// терминального статуса в окне добора; медленный/зависший MCP даёт
-/// законный громкий Session остатка добора (`confirm GET verdict
-/// Ambiguous`) и для этого теста не годится.
+/// остаток добора — громкий Session, который тест принимает, но
+/// сценарий перехода при нём не проверен.
+/// Как читать результат: переход проверен только при
+/// `cold location outcome: Ok(Transitioned)`; `Err(McpPreflight)` и
+/// `Err(Session(… confirm GET verdict Ambiguous …))` допустимы, но
+/// переход при них не проверен. `UWUWU_LIVE_EXPECT=transitioned|hold`
+/// сужает допустимый исход под стенд: на connected-стенде с
+/// `transitioned` остаток добора снова красный.
 /// Cold: запись есть → connect №2 → либо переход с watermark
 /// (`connected` на стенде), либо терминальный поллинг — hold без
 /// watermark, либо остаток добора — Session без watermark; отметки нет
@@ -386,6 +392,13 @@ async fn live_throwaway_cold_and_dead_through_real_client() {
     }
     let base = std::env::var("UWUWU_LIVE_SERVE_BASE").expect("UWUWU_LIVE_SERVE_BASE");
     let password = std::env::var("UWUWU_LIVE_SERVE_PASSWORD").expect("password env");
+    let expected = std::env::var("UWUWU_LIVE_EXPECT").ok();
+    if let Some(value) = expected.as_deref() {
+        assert!(
+            matches!(value, "transitioned" | "hold"),
+            "UWUWU_LIVE_EXPECT: transitioned|hold, факт: {value}"
+        );
+    }
     let store = fake();
     proven(&store, &base);
     let client =
@@ -398,6 +411,11 @@ async fn live_throwaway_cold_and_dead_through_real_client() {
     println!("cold location outcome: {cold_outcome:?}");
     match cold_outcome {
         Ok(outcome) => {
+            assert_ne!(
+                expected.as_deref(),
+                Some("hold"),
+                "стенд ожидался в hold, а получен переход"
+            );
             assert_eq!(
                 outcome,
                 McpSurfaceOutcome::Transitioned,
@@ -410,14 +428,23 @@ async fn live_throwaway_cold_and_dead_through_real_client() {
             );
         }
         Err(err) => {
-            let ambiguous = matches!(
-                &err,
-                UsecaseError::Session(msg) if msg.contains("confirm GET verdict Ambiguous")
-            );
-            assert!(
-                err.is_mcp_preflight() || ambiguous,
-                "терминальный статус или остаток добора — ожидаемый исход, факт: {err}"
-            );
+            match expected.as_deref() {
+                Some("transitioned") => panic!("ожидался переход Ok(Transitioned), факт: {err}"),
+                Some("hold") => assert!(
+                    err.is_mcp_preflight(),
+                    "ожидался терминальный hold, факт: {err}"
+                ),
+                _ => {
+                    let ambiguous = matches!(
+                        &err,
+                        UsecaseError::Session(msg) if msg.contains("confirm GET verdict Ambiguous")
+                    );
+                    assert!(
+                        err.is_mcp_preflight() || ambiguous,
+                        "терминальный статус или остаток добора — ожидаемый исход, факт: {err}"
+                    );
+                }
+            }
             assert_eq!(
                 store.mcp_surface_get(&base, cold_path),
                 None,
