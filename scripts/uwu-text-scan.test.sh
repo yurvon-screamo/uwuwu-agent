@@ -25,7 +25,7 @@
 #   напрямую (не пайплайном в фигурных скобках — иначе счётчики ok/bad
 #   инкрементятся в подшелле и теряются, ревью-раунд 1 Common).
 #
-# Запуск: bash ~/uwuwu-agent/scripts/uwu-text-scan.test.sh   (node — системный, сети не требует)
+# Запуск: bash "$HOME/uwuwu-agent/scripts/uwu-text-scan.test.sh" (POSIX shell) или bash "$env:USERPROFILE\uwuwu-agent\scripts\uwu-text-scan.test.sh" (Windows PowerShell)   (node — системный, сети не требует)
 set -uo pipefail
 
 TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
