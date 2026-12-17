@@ -11,13 +11,15 @@
 //! - `def_pins_test_review_return` — маршрут возврата после `request_changes` тест-ревьюера;
 //! - `gate_pins` — кросс-дефовые гейты спавна и корневой канон AGENTS.md;
 //! - `stage_carriers` — то, что сервер шлёт сам: маркеры стадий,
-//!   контракт спавна, волны аналитика.
+//!   контракт спавна, волны аналитика;
+//! - `status_labels_2749` — метки статусов Low-only маршрута (#2749, тестер).
 
 mod def_pins;
 mod def_pins_dedup;
 mod def_pins_test_review_return;
 mod gate_pins;
 mod stage_carriers;
+mod status_labels_2749;
 
 fn agent_doc(name: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
