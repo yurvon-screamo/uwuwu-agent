@@ -39,7 +39,12 @@ pub async fn pg_board_at(
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
         .as_nanos();
-    let dbname = format!("uwuwu_b_{label}_{}_{nanos}", std::process::id());
+    // Имя ≤63 байт: Postgres обрезает идентификаторы, pid+nanos обязаны влезать (#2750).
+    let dbname = format!(
+        "uwuwu_b_{}_{}_{nanos}",
+        &label[..label.len().min(24)],
+        std::process::id()
+    );
     let admin = db::open_pool(&url).expect("admin pool");
     {
         let client = admin.get().await.expect("admin client");

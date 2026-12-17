@@ -151,7 +151,12 @@ async fn pg_test_target(label: &str, version: Option<u32>) -> Option<PgTest> {
             }
         })
         .collect();
-    let dbname = format!("uwuwu_t_{clean_label}_{}_{nanos}", std::process::id());
+    // Имя ≤63 байт: Postgres обрезает идентификаторы, pid+nanos обязаны влезать (#2750).
+    let dbname = format!(
+        "uwuwu_t_{}_{}_{nanos}",
+        &clean_label[..clean_label.len().min(24)],
+        std::process::id()
+    );
     let admin = db::open_pool(&url).expect("admin pool");
     {
         let client = admin.get().await.expect("admin client");
