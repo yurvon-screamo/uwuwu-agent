@@ -13,6 +13,7 @@ fn good() -> OauthCfg {
         login_limit: 10,
         login_window_min: 15,
         client_ttl_days: 30,
+        factory_actor_refs: vec![],
     }
 }
 

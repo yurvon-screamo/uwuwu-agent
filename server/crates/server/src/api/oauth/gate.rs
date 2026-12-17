@@ -53,6 +53,9 @@ pub struct OauthGate {
     server: Arc<AuthorizationServer<FileClientStore>>,
     resource: String,
     metadata_url: String,
+    /// Снимки фабричных клиентов (#2682 UC-148): прямой пост такого
+    /// клиента без валидного `session` отклоняется на записи.
+    factory_actor_refs: Vec<String>,
 }
 
 impl OauthGate {
@@ -60,12 +63,24 @@ impl OauthGate {
         server: Arc<AuthorizationServer<FileClientStore>>,
         resource: String,
         metadata_url: String,
+        factory_actor_refs: Vec<String>,
     ) -> Self {
         Self {
             server,
             resource,
             metadata_url,
+            factory_actor_refs: factory_actor_refs
+                .into_iter()
+                .map(|r| r.trim().to_string())
+                .filter(|r| !r.is_empty())
+                .collect(),
         }
+    }
+
+    /// Клиент поименован фабричным в конфиге (#2682): снимок автора
+    /// транспорта сверяется со списком как есть.
+    pub fn is_factory_actor(&self, snapshot: &str) -> bool {
+        self.factory_actor_refs.iter().any(|r| r == snapshot.trim())
     }
 
     /// Доступ к AS для тестов: прямой `put_client` custom-регистраций.

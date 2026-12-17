@@ -100,7 +100,8 @@ pub use pipeline::{
     STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
-    comment_oauth_author, scoped_comment_oauth_author, AgentSessionGateway, AppendOutcome,
+    comment_factory_client, comment_oauth_author, scoped_comment_oauth_author,
+    scoped_comment_transport, AgentSessionGateway, AppendOutcome,
     AssistantReply, BodyEdit, BodyEdits, BranchDelivery, BranchDeliveryProbe, Clock, CommentAuthor,
     CommentChannel, CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
     DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,

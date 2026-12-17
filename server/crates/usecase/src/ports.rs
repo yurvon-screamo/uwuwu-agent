@@ -675,11 +675,21 @@ tokio::task_local! {
     /// ставит диспетчер /mcp после гейта, читает только резолв
     /// автора комментария. Никогда не берётся из аргументов тула.
     pub static COMMENT_OAUTH_AUTHOR: String;
+    /// Признак фабричного клиента транспорта (#2682 UC-148): ставит
+    /// диспетчер по конфигу гейта рядом со снимком имени. Читает
+    /// только проверка наличия `session` на прямом посте.
+    pub static COMMENT_FACTORY_CLIENT: bool;
 }
 
 /// Снимок OAuth-автора транспорта текущего вызова, если гейт его дал.
 pub fn comment_oauth_author() -> Option<String> {
     COMMENT_OAUTH_AUTHOR.try_with(|s| s.clone()).ok()
+}
+
+/// Признак фабричного клиента текущего вызова (#2682): вне скоупа
+/// диспетчера — false (обязательность выключена).
+pub fn comment_factory_client() -> bool {
+    COMMENT_FACTORY_CLIENT.try_with(|b| *b).unwrap_or(false)
 }
 
 /// Выполнить будущую работу под OAuth-автором транспорта (#2605).
@@ -688,6 +698,18 @@ pub async fn scoped_comment_oauth_author<Fut: std::future::Future>(
     fut: Fut,
 ) -> Fut::Output {
     COMMENT_OAUTH_AUTHOR.scope(name.to_string(), fut).await
+}
+
+/// Выполнить будущую работу под транспортом целиком (#2682): снимок
+/// имени плюс признак фабричного клиента одним скоупом диспетчера.
+pub async fn scoped_comment_transport<Fut: std::future::Future>(
+    name: &str,
+    factory: bool,
+    fut: Fut,
+) -> Fut::Output {
+    COMMENT_OAUTH_AUTHOR
+        .scope(name.to_string(), COMMENT_FACTORY_CLIENT.scope(factory, fut))
+        .await
 }
 
 /// Результат публикации коммента (#2270): все три идентичности из

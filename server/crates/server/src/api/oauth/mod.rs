@@ -157,6 +157,20 @@ pub async fn build_oauth(
     });
     service::spawn_sweeper(server.clone());
     let for_admin = server.clone();
-    let gate = Arc::new(OauthGate::new(server, cfg.resource.clone(), metadata_url));
+    // #2682: видимость молчаливого выпадения имени фабричного клиента
+    // из списка обязательна на старте (S5-критерий деплоя).
+    if !cfg.factory_actor_refs.is_empty() {
+        tracing::info!(
+            event = "oauth.factory_clients",
+            refs = %cfg.factory_actor_refs.join(","),
+            "Фабричные OAuth-клиенты: прямой пост без session отклоняется (#2682)"
+        );
+    }
+    let gate = Arc::new(OauthGate::new(
+        server,
+        cfg.resource.clone(),
+        metadata_url,
+        cfg.factory_actor_refs.clone(),
+    ));
     Ok((routes::oauth_router(host), gate, for_admin))
 }

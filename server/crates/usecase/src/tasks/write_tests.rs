@@ -3773,6 +3773,78 @@ async fn owner_answer_relay_post_stamps_and_marks_own() {
     );
 }
 
+/// #2682 S1: скоуп фабричного транспорта — прямой пост без валидной
+/// `session` отклоняется до записи (форма входа по `SessionRef::parse`,
+/// Low-1); неразрешимая формально валидная проходит с OAuth-штампом
+/// (8537); медиированный путь вопросов обязательностью не затронут.
+#[tokio::test]
+async fn factory_scope_requires_valid_session_on_direct_post_2682() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: state.clone(),
+    };
+    let user = Some(crate::ports::CommentChannel::User);
+    for bogus in [None, Some("$OPENCODE_SESSION_ID"), Some("   ")] {
+        let err = crate::scoped_comment_transport(
+            "opencode",
+            true,
+            u.comment_verified_channel(7, "фабричный пост", None, user, bogus),
+        )
+        .await
+        .expect_err("фабричный пост без валидной session отклоняется");
+        assert!(
+            err.to_string().contains("`session` is required"),
+            "рецепт обязательности в отказе: {err}"
+        );
+    }
+    let comments = board.latest_comments(7).await.unwrap();
+    assert!(comments.is_empty(), "отказанные посты не записаны: {comments:?}");
+
+    // (b) неразрешимая, но валидной формы сессия — принята (8537).
+    crate::scoped_comment_transport(
+        "opencode",
+        true,
+        u.comment_verified_channel(
+            7,
+            "ручная сессия с переданной session",
+            None,
+            user,
+            Some("ses_manual2682x"),
+        ),
+    )
+    .await
+    .expect("переданная session проходит без проверок разрешимости");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "пост принят: {comments:?}");
+    assert_eq!(comments[0].actor_kind, "oauth");
+    assert_eq!(comments[0].actor_ref.as_deref(), Some("opencode"));
+
+    // (f) медиированный путь (stateful_channel — точка вопросов):
+    // обязательности нет определением, поведение штампов прежнее.
+    crate::scoped_comment_transport(
+        "opencode",
+        true,
+        u.comment_verified_stateful_channel(
+            7,
+            "медиированный пост вопроса",
+            None,
+            user,
+            None,
+            None,
+            Some("opencode"),
+        ),
+    )
+    .await
+    .expect("путь вопросов фабричной обязательностью не затронут");
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 2, "медиированный пост принят: {comments:?}");
+}
+
 /// #2605 (пин тестера): мастер-роль волны сильнее OAuth-клиента
 /// транспорта — общий клиент конвейера не схлопывает роль волны.
 #[tokio::test]

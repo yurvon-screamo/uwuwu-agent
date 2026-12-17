@@ -108,6 +108,81 @@ async fn wakeup_prompt_filters_foreign_pair_channel() {
     );
 }
 
+/// #2682 S1(g): дев-семья — держатели Design и Dev срезают оба штампа
+/// (`design` и `developer`) в fresh-окне, когда реестровый член молчит
+/// (активность старше коммента, пост своим не помечен — геометрия волны).
+#[tokio::test]
+async fn dev_family_holders_slice_both_role_stamps_2682() {
+    for (number, holder_slot, holder_status, session, stamp) in [
+        (
+            442u64,
+            Slot::Design,
+            Status::Design,
+            "ses_design2682",
+            "developer",
+        ),
+        (
+            443u64,
+            Slot::Dev,
+            Status::InProgress,
+            "ses_dev2682",
+            "design",
+        ),
+    ] {
+        let state = Arc::new(MemState(Mutex::default()));
+        state.mark_spawn("Задачи uwuwu", number, holder_slot, 500);
+        state.set_last_comment_id_for(
+            "Задачи uwuwu",
+            number,
+            holder_slot,
+            session,
+            "old-seen",
+        );
+        let mut holder = task(number, holder_status);
+        let mut f = TaskFields::default();
+        f.set_session(
+            holder_slot,
+            uwuwu_domain::SessionRef::parse(session).unwrap(),
+        );
+        holder.apply_fields(f);
+        let (u, sessions, _state) = wake_usecase(
+            vec![holder],
+            vec![
+                CommentRef {
+                    actor_kind: String::new(),
+                    actor_ref: None,
+                    channel: crate::ports::CommentChannel::System,
+                    id: "old-seen".into(),
+                    created_ms: 1000,
+                    database_id: None,
+                    body: "старое".into(),
+                },
+                CommentRef {
+                    actor_kind: stamp.into(),
+                    actor_ref: None,
+                    channel: crate::ports::CommentChannel::Dev,
+                    id: "own-post".into(),
+                    created_ms: 3000,
+                    database_id: None,
+                    body: "свой пост семейной сессии".into(),
+                },
+            ],
+            Some(2000), // fresh-окно: активность старше поста
+            true,
+            state,
+        );
+        let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+        assert_eq!(
+            out.wakeups, 0,
+            "{holder_slot:?} срезает штамп {stamp} в fresh-окне (#2682)"
+        );
+        assert!(
+            sessions.prompts.lock().unwrap().is_empty(),
+            "{holder_slot:?}: семейный пост автору не возвращается"
+        );
+    }
+}
+
 #[tokio::test]
 async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     // #1204 (self-эхо): агент опубликовал коммент в свой ход, ход закрылся

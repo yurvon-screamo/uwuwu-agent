@@ -702,6 +702,7 @@ async fn empty_owner_password_is_loud_refusal() {
         login_limit: 10,
         login_window_min: 15,
         client_ttl_days: 30,
+        factory_actor_refs: vec![],
     };
     let res = super::super::build_oauth(
         &cfg,
