@@ -41,8 +41,10 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    quota is not spent sleeping. `deferred` is NOT a verdict: the state is unknown until `reset_text` —
    wait for reset, then re-ask; never pass on unverified CI. `vendor=gitea` answers `ci_green=true`
    only with `ci_verified=true` (the server read the head's combined status, #2619);
-   `ci_verified=false` means the forge holds the required checks and the factory did not read them
-   (ADR-112) — `ci_green=false` then, not equal to GitHub-green — state that caveat verbatim in
+   `ci_verified=false` means the CI verdict is unknown — on gitea (ADR-112) the forge holds the
+   required checks and the factory did not read them, on GitHub (#2725) the head's contexts were
+   not read (empty rollup) or the green verdict sits on a conflicting head — `ci_green=false` then,
+   not equal to GitHub-green; re-ask after `probed_at` + 60s — state that caveat verbatim in
    the report. A `pass` verdict likewise rests only on runs on the branch's final head, after the
    last commit, cross-checked against the PR head from the `pr_status` snapshot's `head_sha`
    (#2673; when `head_sha` is null or absent — an old server before the #2673 deploy emits no
