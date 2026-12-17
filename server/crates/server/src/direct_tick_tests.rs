@@ -80,6 +80,7 @@ fn usecase(board: Arc<MemoryHub>) -> TickUseCase {
         state: Arc::new(StubState),
         models: Arc::new(models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,

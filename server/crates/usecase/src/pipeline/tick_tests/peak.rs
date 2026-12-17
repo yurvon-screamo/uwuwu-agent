@@ -1742,20 +1742,24 @@ async fn peak_abort_with_fallback_switches_and_continues_2742() {
         ["ses_glm_fb"],
         "abort выполнен"
     );
-    let switched = sessions.switched_models.lock().unwrap();
-    assert!(
-        switched
-            .iter()
-            .any(|entry| entry.contains("ses_glm_fb|test/common-model#high")),
-        "сессия переключена на фолбэк-модель: {switched:?}"
-    );
-    let prompts = sessions.prompts.lock().unwrap();
-    assert!(
-        prompts.iter().any(|p| p.contains("резервную")),
-        "continuation-промпт ушёл в ту же сессию: prompts={prompts:?} wake_events={:?} switched={:?}",
-        sessions.wake_events.lock().unwrap(),
-        sessions.switched_models.lock().unwrap()
-    );
+    {
+        // Guards — только внутри скоупа: binding до конца функции
+        // deadlock'нул бы fake-шлюз на switch_model второго тика.
+        let switched = sessions.switched_models.lock().unwrap();
+        assert!(
+            switched
+                .iter()
+                .any(|entry| entry.contains("ses_glm_fb|test/common-model#high")),
+            "сессия переключена на фолбэк-модель: {switched:?}"
+        );
+        let prompts = sessions.prompts.lock().unwrap();
+        assert!(
+            prompts.iter().any(|p| p.contains("резервную")),
+            "continuation-промпт ушёл в ту же сессию: prompts={prompts:?} wake_events={:?} switched={:?}",
+            sessions.wake_events.lock().unwrap(),
+            sessions.switched_models.lock().unwrap()
+        );
+    }
     assert!(
         sessions.deleted.lock().unwrap().is_empty(),
         "сессия не удалена"
@@ -1768,6 +1772,23 @@ async fn peak_abort_with_fallback_switches_and_continues_2742() {
             .iter()
             .any(|line| line.starts_with("clear#")),
         "ячейка не снималась"
+    );
+
+    // #2745: второй тик в том же окне — сессия уже на фолбэке и
+    // продолжена: повторного abort/switch/prompt быть не должно
+    // (иначе abort → switch → prompt лупится каждый тик).
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.peak_aborts, 0, "второй тик: сессия не жертва");
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_glm_fb"],
+        "abort ровно один за окно"
+    );
+    let prompts2 = sessions.prompts.lock().unwrap();
+    assert_eq!(
+        prompts2.iter().filter(|p| p.contains("резервную")).count(),
+        1,
+        "continuation-промпт ровно один за окно: {prompts2:?}"
     );
 }
 

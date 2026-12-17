@@ -148,6 +148,7 @@ async fn dev_spawn_pins_the_developer_agent() {
             "zai-coding-plan".to_string(),
         )),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,

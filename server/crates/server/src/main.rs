@@ -1118,6 +1118,7 @@ async fn run(
         state: state.clone(),
         models: spawn_models.clone(),
         boot_ms: clock.now_ms(),
+        peak_continued_sessions: Default::default(),
         quota,
         master_ci: Some(Arc::new(gh_gateway) as Arc<dyn uwuwu_usecase::MasterCiProbe>),
         writer: Some(task_writer.clone() as Arc<dyn uwuwu_usecase::TaskWriter>),
