@@ -672,7 +672,7 @@ impl McpSurfaceStore for StateStore {
 
     fn mcp_surface_dead_proven(&self, base: &str) -> bool {
         // Префикс с разделителем: более короткий адрес чужой базы
-        // ключи не накрывает (ревью плана №6, рекомендация 6).
+        // ключи не накрывает (#2684).
         let prefix = format!("{base}\t");
         self.state
             .lock()

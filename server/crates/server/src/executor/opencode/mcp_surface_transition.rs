@@ -8,10 +8,15 @@ use super::classify_transition_http;
 use std::sync::Arc;
 use uwuwu_usecase::{McpSurfaceOutcome, McpSurfaceStore};
 
-/// Интервал добора подтверждающего GET в неоднозначной ветке.
-const CONFIRM_POLL_MS: u64 = 500;
-/// Потолок добора: 5 с поллинга GET (решение владельца 17.12.2026).
-const CONFIRM_BUDGET_MS: u64 = 5_000;
+/// Текст громкого исхода ветки 404 несёт фактический вердикт
+/// последнего подтверждающего GET и время добора (Low-2 ревью #2684):
+/// остаток добора отличим от мёртвой локации на недоказанной базе.
+fn confirm_session_error(verdict: ConfirmGet, dobor: Duration) -> UsecaseError {
+    UsecaseError::Session(format!(
+        "mcp_connect: HTTP 404 Not Found (confirm GET verdict {verdict:?}, dobor {} ms)",
+        dobor.as_millis()
+    ))
+}
 
 /// Вердикт подтверждающего GET по таблице решения (#2684).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,11 +114,15 @@ impl OpencodeClient {
     ) -> UsecaseResult<McpSurfaceOutcome> {
         let started = Instant::now();
         let mut verdict = self.mcp_confirm_get(directory).await;
-        while verdict == ConfirmGet::Ambiguous
-            && started.elapsed().as_millis() as u64 <= CONFIRM_BUDGET_MS
-        {
-            tokio::time::sleep(Duration::from_millis(CONFIRM_POLL_MS)).await;
+        // Добор по числу повторов budget/poll (5 с / 500 мс = 10 повторов
+        // прод-дефолтом): число GET детерминировано полями клиента,
+        // пинится тестами без сна на полный потолок.
+        let polls = (self.confirm_budget_ms / self.confirm_poll_ms.max(1)).max(1);
+        let mut done = 0u64;
+        while verdict == ConfirmGet::Ambiguous && done < polls {
+            tokio::time::sleep(Duration::from_millis(self.confirm_poll_ms)).await;
             verdict = self.mcp_confirm_get(directory).await;
+            done += 1;
         }
         match verdict {
             ConfirmGet::Exists => {
@@ -139,14 +148,21 @@ impl OpencodeClient {
                     );
                     Ok(McpSurfaceOutcome::SkippedDead)
                 } else {
-                    OpencodeClient::check(reqwest::StatusCode::NOT_FOUND, "mcp_connect")?;
-                    Ok(McpSurfaceOutcome::Fresh)
+                    Err(confirm_session_error(verdict, started.elapsed()))
                 }
             }
-            ConfirmGet::Ambiguous => {
-                OpencodeClient::check(reqwest::StatusCode::NOT_FOUND, "mcp_connect")?;
-                Ok(McpSurfaceOutcome::Fresh)
-            }
+            ConfirmGet::Ambiguous => Err(confirm_session_error(verdict, started.elapsed())),
         }
+    }
+
+    /// Тестовая настройка добора (#2684): прод-дефолт полей клиента —
+    /// бюджет 5 000 мс, интервал 500 мс (решение владельца 17.12.2026).
+    /// Стоит в конце impl: скан маршрутных литералов режет файл по
+    /// первому `#[cfg(test)]`.
+    #[cfg(test)]
+    pub(super) fn with_confirm_dobor(mut self, budget_ms: u64, poll_ms: u64) -> Self {
+        self.confirm_budget_ms = budget_ms;
+        self.confirm_poll_ms = poll_ms;
+        self
     }
 }

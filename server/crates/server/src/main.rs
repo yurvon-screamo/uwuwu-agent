@@ -197,12 +197,15 @@ const DEVICE_REFRESH_SECS: u64 = 15;
 /// Boot-pass актуализации снимка MCP (#2658, ветка A; санкция S1
 /// владельца 16.12.2026): по distinct-директориям живого журнала
 /// сессий каждого исполнителя — connect-refresh локаций со
-/// stale-watermark. Бюджет: суммарный дедлайн 60 c от старта,
-/// per-location — поллинг префлайта (10 c); локации за дедлайном
-/// откладываются событием со списком и гарантированно добираются
-/// префлайтом при первом спавне. Ошибки листинга/локации boot не
-/// блокируют (warn + дальше): свежий снимок — не условие старта,
-/// а условие спавна.
+/// stale-watermark. Бюджет: суммарный дедлайн 60 c от старта;
+/// per-location — поллинг префлайта (10 c), плюс при connect-404
+/// подтверждающий GET с добором до 5 с и второй connect, мёртвые
+/// каталоги — в постоянный реестр пропуска без HTTP (#2684).
+/// Локации за дедлайном откладываются событием со списком и
+/// добираются префлайтом при первом спавне; мёртвая локация на
+/// недоказанной базе остаётся громким Session до первого watermark
+/// базы. Ошибки листинга/локации boot не блокируют (warn + дальше):
+/// свежий снимок — не условие старта, а условие спавна.
 async fn mcp_surface_boot_pass(
     sessions: &uwuwu_usecase::SessionRouter,
     surface_store: &Arc<dyn uwuwu_usecase::McpSurfaceStore>,
@@ -244,14 +247,13 @@ async fn mcp_surface_boot_pass(
         let Some(gateway) = sessions.gateway_by_executor(name) else {
             continue;
         };
-        let (done, already, skipped, mut postponed) =
-            mcp_surface_boot_pass_executor(&gateway, name, infos, started, DEADLINE).await;
-        applied += done;
-        fresh += already;
-        skipped_dead += skipped;
-        deferred.append(&mut postponed);
+        let counts = mcp_surface_boot_pass_executor(&gateway, name, infos, started, DEADLINE).await;
+        applied += counts.applied;
+        fresh += counts.fresh;
+        skipped_dead += counts.skipped_dead;
+        deferred.extend(counts.deferred);
     }
-    // Отметки мёртвых за проход — одним персистом (#2684, ревью №6 п.5).
+    // Отметки мёртвых за проход — одним персистом (#2684).
     surface_store.mcp_surface_flush_dead();
     tracing::info!(
         event = "mcp_surface.boot_pass_done",
@@ -271,17 +273,24 @@ async fn mcp_surface_boot_pass(
     }
 }
 
+/// Счётчики одного исполнителя boot-pass (#2684): именованная
+/// структура вместо позиционного кортежа из трёх usize.
+struct BootPassCounts {
+    applied: usize,
+    fresh: usize,
+    skipped_dead: usize,
+    deferred: Vec<String>,
+}
+
 /// Один исполнитель boot-pass (#2658): distinct-директории его
 /// журнала в порядке журнала; за дедлайном — в отложенные.
-/// Возвращает (переходов выполнено, уже свежих, пропущенных по
-/// реестру мёртвых #2684, отложенных).
 async fn mcp_surface_boot_pass_executor(
     gateway: &uwuwu_usecase::Gateway,
     name: &str,
     infos: &[uwuwu_usecase::SessionInfo],
     started: std::time::Instant,
     deadline: Duration,
-) -> (usize, usize, usize, Vec<String>) {
+) -> BootPassCounts {
     let mut applied = 0usize;
     let mut fresh = 0usize;
     let mut skipped_dead = 0usize;
@@ -311,7 +320,12 @@ async fn mcp_surface_boot_pass_executor(
             Err(_elapsed) => deferred.push(format!("{name}:{dir}")),
         }
     }
-    (applied, fresh, skipped_dead, deferred)
+    BootPassCounts {
+        applied,
+        fresh,
+        skipped_dead,
+        deferred,
+    }
 }
 
 /// Композиция роутера «проект → устройство» (#1203, #2475):

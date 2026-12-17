@@ -43,8 +43,9 @@
 "server/crates/server/src/db/mod.rs" = 246
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 467
+"server/crates/server/src/executor/opencode.rs" = 206
 "server/crates/server/src/executor/opencode/export.rs" = 288
-"server/crates/server/src/executor/opencode/mcp_surface_dead_tests.rs" = 343
+"server/crates/server/src/executor/opencode/mcp_surface_dead_tests.rs" = 422
 "server/crates/server/src/executor/opencode/mcp_surface_tests.rs" = 238
 "server/crates/server/src/executor/opencode/parse.rs" = 254
 "server/crates/server/src/executor/opencode_tests.rs" = 1785
@@ -54,8 +55,8 @@
 "server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 697
 "server/crates/server/src/github/prgate_tests.rs" = 895
-"server/crates/server/src/main.rs" = 1965
-"server/crates/server/src/mcp_surface_boot_tests.rs" = 216
+"server/crates/server/src/main.rs" = 1979
+"server/crates/server/src/mcp_surface_boot_tests.rs" = 275
 "server/crates/server/src/mockhub.rs" = 2380
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270

@@ -29,6 +29,22 @@ fn proven(store: &FakeStore, base: &str) {
     store.mcp_surface_set(base, "/tmp/proven", "1:seed");
 }
 
+const POST_CONNECT: &str =
+    "POST /api/experimental/mcp/uwuwu/connect?location%5Bdirectory%5D=/tmp/wd HTTP/1.1";
+const GET_MCP: &str = "GET /api/mcp?location%5Bdirectory%5D=/tmp/wd HTTP/1.1";
+
+/// Прод-дефолт добора — решением владельца 5 с / 500 мс; пины потолка
+/// задают поля клиента явно, чтобы не спать полный бюджет.
+#[test]
+fn confirm_dobor_defaults_match_owner_decision() {
+    let c = OpencodeClient::new("http://127.0.0.1:1".into(), "pw".into(), None);
+    assert_eq!(
+        (c.confirm_budget_ms, c.confirm_poll_ms),
+        (5_000, 500),
+        "потолок добора из дословного решения владельца 17.12.2026"
+    );
+}
+
 #[test]
 fn confirm_get_classification_table_is_complete() {
     let code = |c: u16| reqwest::StatusCode::from_u16(c).unwrap();
@@ -64,7 +80,7 @@ fn confirm_get_classification_table_is_complete() {
 
 #[tokio::test]
 async fn cold_404_then_get_entry_connects_second_time_and_transitions() {
-    let (base, _hits) = stub(vec![
+    let (base, hits) = stub(vec![
         c404(),
         ("HTTP/1.1 200 OK", NEEDS_AUTH.into()),
         c204(),
@@ -78,6 +94,11 @@ async fn cold_404_then_get_entry_connects_second_time_and_transitions() {
             .await
             .expect("cold"),
         McpSurfaceOutcome::Transitioned
+    );
+    assert_eq!(
+        hits.lock().unwrap().as_slice(),
+        [POST_CONNECT, GET_MCP, POST_CONNECT, GET_MCP],
+        "цепочка 404 → GET → повторный connect → опрос connected"
     );
     assert_eq!(
         store.mcp_surface_get(&base, "/tmp/wd"),
@@ -98,7 +119,7 @@ async fn dead_get404_marks_and_returns_skipped_dead_when_base_proven() {
             .await
             .expect("dead"),
         McpSurfaceOutcome::SkippedDead,
-        "первый контакт — SkippedDead, не Err (Low-1 ревью №6)"
+        "первый контакт — SkippedDead, не Err (#2684)"
     );
     assert!(store.mcp_surface_dead_marked(&base, "/tmp/wd"));
 }
@@ -115,9 +136,9 @@ async fn dead_get404_never_marks_unproven_base() {
     assert!(matches!(err, UsecaseError::Session(_)), "факт: {err}");
     assert!(!store.mcp_surface_dead_marked(&base, "/tmp/wd"));
     assert_eq!(
-        hits.lock().unwrap().len(),
-        2,
-        "connect + подтверждающий GET"
+        hits.lock().unwrap().as_slice(),
+        [POST_CONNECT, GET_MCP],
+        "connect + подтверждающий GET, повторов нет"
     );
 }
 
@@ -143,7 +164,7 @@ async fn marked_location_skips_with_zero_http() {
 
 #[tokio::test]
 async fn entry_then_second_connect_404_is_loud_and_never_marks() {
-    let (base, _hits) = stub(vec![c404(), ("HTTP/1.1 200 OK", NEEDS_AUTH.into()), c404()]);
+    let (base, hits) = stub(vec![c404(), ("HTTP/1.1 200 OK", NEEDS_AUTH.into()), c404()]);
     let store = fake();
     proven(&store, &base);
     let client = client(base.clone(), store.clone());
@@ -153,13 +174,19 @@ async fn entry_then_second_connect_404_is_loud_and_never_marks() {
         .unwrap_err();
     assert!(matches!(err, UsecaseError::Session(_)), "факт: {err}");
     assert!(!store.mcp_surface_dead_marked(&base, "/tmp/wd"));
+    assert_eq!(
+        hits.lock().unwrap().as_slice(),
+        [POST_CONNECT, GET_MCP, POST_CONNECT],
+        "второй connect реально выполнен и его 404 — громкий Session"
+    );
 }
 
 #[tokio::test]
 async fn ambiguous_empty_get_polls_until_entry_within_five_seconds() {
     // Решение владельца 17.12.2026: потолок добора 5 с, поллинг GET
     // каждые 500 мс; запись появляется внутри окна — переход следом.
-    let (base, _hits) = stub(vec![
+    // Тест укорачивает интервал полями клиента — поведение то же.
+    let (base, hits) = stub(vec![
         c404(),
         ("HTTP/1.1 200 OK", EMPTY.into()),
         ("HTTP/1.1 200 OK", EMPTY.into()),
@@ -168,7 +195,7 @@ async fn ambiguous_empty_get_polls_until_entry_within_five_seconds() {
         ("HTTP/1.1 200 OK", CONNECTED.into()),
     ]);
     let store = fake();
-    let client = client(base.clone(), store.clone());
+    let client = client(base.clone(), store.clone()).with_confirm_dobor(5_000, 50);
     assert_eq!(
         client
             .mcp_surface_ensure("/tmp/wd", true)
@@ -176,25 +203,56 @@ async fn ambiguous_empty_get_polls_until_entry_within_five_seconds() {
             .expect("poll"),
         McpSurfaceOutcome::Transitioned
     );
+    assert_eq!(
+        hits.lock().unwrap().as_slice(),
+        [
+            POST_CONNECT,
+            GET_MCP,
+            GET_MCP,
+            GET_MCP,
+            POST_CONNECT,
+            GET_MCP
+        ],
+        "добор поллит GET до записи, затем повторный connect и опрос"
+    );
 }
 
 #[tokio::test]
-async fn ambiguous_still_empty_after_five_seconds_is_loud_without_mark() {
+async fn ambiguous_still_empty_after_budget_is_loud_without_mark() {
+    // Потолок пинится числом GET: начальный + budget/poll повторов.
+    // Бюджет 300/100 — ровно 3 повтора; мутация потолка вверх или
+    // вниз меняет счётчик hits и краснеет (#2684, решение владельца).
     let mut responses = vec![c404()];
-    for _ in 0..12 {
+    for _ in 0..6 {
         responses.push(("HTTP/1.1 200 OK", EMPTY.into()));
     }
-    let (base, _hits) = stub(responses);
+    let (base, hits) = stub(responses);
     let store = fake();
     proven(&store, &base);
-    let client = client(base.clone(), store.clone());
+    let client = client(base.clone(), store.clone()).with_confirm_dobor(300, 100);
+    let started = std::time::Instant::now();
     let err = client
         .mcp_surface_ensure("/tmp/wd", true)
         .await
         .unwrap_err();
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(2_000),
+        "укороченный бюджет не спит полный прод-потолок"
+    );
     assert!(matches!(err, UsecaseError::Session(_)), "факт: {err}");
+    assert!(
+        err.to_string().contains("verdict Ambiguous"),
+        "текст ошибки несёт фактический вердикт, факт: {err}"
+    );
     assert!(!store.mcp_surface_dead_marked(&base, "/tmp/wd"));
     assert_eq!(store.mcp_surface_get(&base, "/tmp/wd"), None);
+    let hits = hits.lock().unwrap();
+    assert_eq!(
+        hits.iter().filter(|h| h.starts_with("GET ")).count(),
+        4,
+        "начальный GET + 3 повтора потолка: {hits:?}"
+    );
+    assert_eq!(hits.first().map(String::as_str), Some(POST_CONNECT));
 }
 
 #[tokio::test]
@@ -213,7 +271,7 @@ async fn preflight_get404_never_marks_and_is_loud_session() {
 
 #[tokio::test]
 async fn preflight_on_marked_existing_transitions_and_clears_mark() {
-    let (base, _hits) = stub(vec![
+    let (base, hits) = stub(vec![
         ("HTTP/1.1 200 OK", CONNECTED.into()),
         c204(),
         ("HTTP/1.1 200 OK", CONNECTED.into()),
@@ -232,6 +290,11 @@ async fn preflight_on_marked_existing_transitions_and_clears_mark() {
     assert_eq!(
         store.mcp_surface_get(&base, "/tmp/wd"),
         Some(surface_hash())
+    );
+    assert_eq!(
+        hits.lock().unwrap().as_slice(),
+        [GET_MCP, POST_CONNECT, GET_MCP],
+        "проба префлайта реестр не читает — переход выполнен по HTTP"
     );
 }
 
@@ -287,6 +350,26 @@ async fn live_throwaway_cold_and_dead_through_real_client() {
         McpSurfaceOutcome::SkippedDead
     );
     assert!(store.mcp_surface_dead_marked(&base, dead));
+    let _ = std::fs::remove_dir_all(&cold);
+}
+
+/// Разделитель доказательства базы упражняется обратным порядком
+/// через настоящий StateStore: доказана длинная база, короткая
+/// префиксная не накрывается (#2684, ревью результата Common-3).
+#[test]
+fn dead_proven_prefix_requires_tab_separator_through_state_store() {
+    let dir = std::env::temp_dir().join(format!("uwuwu-mcp-dead-sep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let clock: Arc<dyn uwuwu_usecase::Clock> = Arc::new(crate::clock::SystemClock);
+    let store = crate::state::StateStore::load(dir.join("state.json"), clock);
+    store.mcp_surface_set("http://127.0.0.1:99", "/tmp/x", "1:seed");
+    assert!(store.mcp_surface_dead_proven("http://127.0.0.1:99"));
+    assert!(
+        !store.mcp_surface_dead_proven("http://127.0.0.1:9"),
+        "без табуляции префикс чужой базы накрыл бы чужое доказательство"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Персист реестра: Json-reload переживает отметку и доказательство
@@ -314,10 +397,6 @@ fn dead_registry_survives_json_reload_and_pg_section_roundtrip() {
     assert!(
         reloaded.mcp_surface_dead_proven(base),
         "доказательство базы"
-    );
-    assert!(
-        !reloaded.mcp_surface_dead_proven("http://127.0.0.1:99"),
-        "чужая база префиксом с разделителем не накрывается"
     );
     let snap = reloaded
         .state
