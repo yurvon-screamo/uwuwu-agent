@@ -41,6 +41,8 @@ mod pass_dreamer_task;
 mod pass_reviewer;
 mod peak;
 mod questions;
+mod rate_limit;
+mod rate_limit_ttl;
 mod reentry;
 mod role_harness;
 mod rounds;

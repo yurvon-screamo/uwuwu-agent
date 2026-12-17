@@ -127,6 +127,7 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -521,6 +522,7 @@ async fn orphan_deleted_when_set_session_fails() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.actions_failed, 1, "отказ записи ячейки виден");

@@ -82,6 +82,7 @@ pub(super) fn usecase_with_state(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     (u, board, sessions, prs)
 }
@@ -147,6 +148,7 @@ pub(super) fn fixture_usecase_with_models(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     (u, board, sessions, prs)
 }
@@ -280,6 +282,7 @@ pub(super) fn usecase_with_sessions(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     (u, board, sessions, prs)
 }
@@ -338,6 +341,7 @@ pub(super) fn routed_usecase(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     }
 }
 

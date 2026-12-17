@@ -1,7 +1,8 @@
-// E2E форвардера sticky-retry на in-process mock-upstream: ретрай 429→200,
-// события статуса, scrub тела ошибки, целостность запроса, неутечка заголовка
-// сессии, отсутствие recovered без реальных ретраев. Задержки сетки
-// переопределяются опцией delayMs — реальное расписание (1мин+) в тест не входит.
+// E2E форвардера sticky-retry на in-process mock-upstream: ретрай 503→200,
+// pass-through 429 без ретрая (#2786), события статуса, scrub тела ошибки,
+// целостность запроса, неутечка заголовка сессии, отсутствие recovered без
+// реальных ретраев. Задержки сетки переопределяются опцией delayMs — реальное
+// расписание (1мин+) в тест не входит.
 import { describe, expect, test } from "bun:test"
 import { createProxyHandler, eventLogSuffix } from "./index.ts"
 import { isolateLogs } from "./test-logs.ts"
@@ -74,11 +75,11 @@ describe("eventLogSuffix (log-tail fallback контракт)", () => {
   })
 })
 
-describe("createProxyHandler: 429 → retry → 200", () => {
+describe("createProxyHandler: 503 → retry → 200", () => {
   test("ретраит, эмитит retry×2 + recovered, восстанавливает ответ", async () => {
     const upstream = startUpstream(seen => {
       if (seen <= 2) {
-        return Response.json(SECRET_BODY, { status: 429, headers: { "retry-after": "0" } })
+        return Response.json(SECRET_BODY, { status: 503, headers: { "retry-after": "0" } })
       }
       return new Response("ok", { status: 200 })
     })
@@ -106,7 +107,7 @@ describe("createProxyHandler: 429 → retry → 200", () => {
         expect(seen.body).toBe(JSON.stringify({ model: "m", messages: [1, 2, 3] }))
       }
       expect(events.map(e => e.kind)).toEqual(["retry", "retry", "recovered"])
-      expect(events[0]?.status).toBe(429)
+      expect(events[0]?.status).toBe(503)
       expect(events[0]?.attempt).toBe(1)
       expect(events[1]?.attempt).toBe(2)
       expect(events[0]?.sessionID).toBe("ses_test123")
@@ -120,10 +121,10 @@ describe("createProxyHandler: 429 → retry → 200", () => {
     }
   })
 
-  test("429 ровно один → 200: recovered сразу после первого ретрая", async () => {
+  test("503 ровно один → 200: recovered сразу после первого ретрая", async () => {
     const upstream = startUpstream(seen => {
       if (seen === 1) {
-        return Response.json(SECRET_BODY, { status: 429, headers: { "retry-after": "0" } })
+        return Response.json(SECRET_BODY, { status: 503, headers: { "retry-after": "0" } })
       }
       return new Response("ok", { status: 200 })
     })
@@ -140,6 +141,32 @@ describe("createProxyHandler: 429 → retry → 200", () => {
       expect(events[0]?.attempt).toBe(1)
       expect(events[1]?.attempt).toBe(2)
       expect(events[1]?.status).toBe(200)
+    } finally {
+      upstream.stop()
+    }
+  })
+
+  test("429 проходит насквозь без ретрая и с истинным телом (#2786)", async () => {
+    const upstream = startUpstream(
+      () =>
+        new Response(SECRET_BODY, {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "60" },
+        }),
+    )
+    try {
+      const events: RetryStatusEvent[] = []
+      const handler = createProxyHandler(() => event => events.push(event), { delayMs: () => 5 })
+      const request = new Request(
+        `http://127.0.0.1/s/${encodeURIComponent(upstream.origin)}/chat/completions`,
+        { method: "POST", body: "{}" },
+      )
+      const response = await isolateLogs(() => handler(request))
+      expect(response.status).toBe(429)
+      expect(await response.text()).toBe(SECRET_BODY)
+      expect(response.headers.get("retry-after")).toBe("60")
+      expect(upstream.requests.length).toBe(1)
+      expect(events).toEqual([])
     } finally {
       upstream.stop()
     }
@@ -181,11 +208,11 @@ describe("createProxyHandler: 429 → retry → 200", () => {
     }
   })
 
-  test("не-JSON тело 429 тоже scrub'ится", async () => {
+  test("не-JSON тело 503 тоже scrub'ится", async () => {
     const upstream = startUpstream(seen => {
       if (seen === 1) {
         return new Response("boom https://secret-upstream.internal/path AIzaSyA1234567890abcdefghijklmnopqrstuv", {
-          status: 429,
+          status: 503,
         })
       }
       return new Response("ok", { status: 200 })

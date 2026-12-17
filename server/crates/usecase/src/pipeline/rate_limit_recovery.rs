@@ -1,0 +1,200 @@
+//! Фолбэк живой сессии по терминальному 429 хода (#2786): промпт отдаёт
+//! 200 сразу (очередь), отказ модели виден в журнале сессии — assistant
+//! finish=error класса rate-limit; проход переводит на фолбэк и продолжает ход.
+
+use super::actions::WakeAct;
+use super::tick::{BoardPlan, TickUseCase};
+use crate::error::UsecaseResult;
+use crate::naming;
+use crate::ports::{AssistantReply, TurnError};
+use uwuwu_domain::{Agent, Slot, SpawnModel, SpawnPolicy, Task};
+
+/// Удержание фолбэка после терминального 429 хода (#2786).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimitFallback {
+    /// created_ms обработанного отказа (анти-повтор) и срок удержания (ms).
+    pub handled_ms: u64,
+    pub until_ms: u64,
+}
+
+/// TTL удержания фолбэка: раз в 30 мин пробуем основную модель.
+pub(crate) const RATE_LIMIT_FALLBACK_TTL_MS: u64 = 30 * 60_000;
+
+fn key(board: &str, number: u64, slot: Slot) -> (String, u64, String) {
+    (
+        board.to_string(),
+        number,
+        naming::slot_key(slot).to_string(),
+    )
+}
+
+fn continuation_prompt(number: u64) -> String {
+    format!(
+        "Лимит провайдера основной модели (HTTP 429): ход прерван, модель \
+         переключена на резервную. Продолжи задачу #{} с места остановки по \
+         контексту выше; если последнее действие уже выполнено — проверь его \
+         результат и продолжай со следующего шага.",
+        number
+    )
+}
+
+impl TickUseCase {
+    /// Терминальный 429 хода → фолбэк алиаса и continuation в ту же
+    /// сессию (#2786). Some(Woke) — ход продолжен на фолбэке;
+    /// Some(Deferred) — CUP полон; None — сигнала нет / обработан / нет фолбэка.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn recover_rate_limited_turn(
+        &self,
+        board: &BoardPlan,
+        policy: SpawnPolicy,
+        task: &Task,
+        slot: Slot,
+        session: &str,
+        global_active: usize,
+        fallback_model: Option<&SpawnModel>,
+    ) -> UsecaseResult<Option<WakeAct>> {
+        let reply = match self
+            .sessions
+            .project(&board.project)
+            .last_assistant_reply(session)
+            .await
+        {
+            Ok(Some(reply)) => reply,
+            Ok(None) => return Ok(None),
+            Err(e) => {
+                tracing::debug!(event = "rate_limit.probe_failed", number = task.number(),
+                    slot = naming::slot_key(slot), error = %e, "Проба журнала не удалась");
+                return Ok(None);
+            }
+        };
+        let Some(err) = reply.error.as_ref() else {
+            return Ok(None);
+        };
+        if !reply.is_latest || !err.is_rate_limited() {
+            return Ok(None);
+        }
+        let Some(fb) = fallback_model else {
+            return Ok(None);
+        };
+        let failed_on_fallback = reply
+            .model
+            .as_ref()
+            .is_some_and(|m| m.provider() == fb.model.provider() && m.id() == fb.model.id());
+        let now_ms = self.clock.now_ms();
+        let entry_key = key(&board.board, task.number(), slot);
+        if failed_on_fallback {
+            // Резерв тоже отказал: фолбэка дальше нет — фиксируем и не лупим.
+            let mut map = self
+                .rate_limit_fallbacks
+                .lock()
+                .expect("rate limit fallbacks");
+            let entry = map.entry(entry_key.clone()).or_insert(RateLimitFallback {
+                handled_ms: reply.created_ms,
+                until_ms: now_ms + RATE_LIMIT_FALLBACK_TTL_MS,
+            });
+            if entry.handled_ms != reply.created_ms {
+                entry.handled_ms = reply.created_ms;
+                entry.until_ms = now_ms + RATE_LIMIT_FALLBACK_TTL_MS;
+                tracing::warn!(event = "wakeup.rate_limit_fallback_failed",
+                    number = task.number(), slot = naming::slot_key(slot),
+                    fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+                    error_type = %err.kind,
+                    "429 хода уже на фолбэк-модели — переключения дальше нет");
+            }
+            return Ok(None);
+        }
+        if self
+            .rate_limit_fallbacks
+            .lock()
+            .expect("rate limit fallbacks")
+            .get(&entry_key)
+            .is_some_and(|e| e.handled_ms == reply.created_ms)
+        {
+            return Ok(None);
+        }
+        if global_active >= policy.cup {
+            tracing::info!(
+                event = "wakeup.rate_limit_held_cup",
+                number = task.number(),
+                slot = naming::slot_key(slot),
+                active = global_active,
+                cap = policy.cup,
+                "429 хода: continuation отложен CUP-капом"
+            );
+            return Ok(Some(WakeAct::Deferred));
+        }
+        self.switch_and_continue(board, task, slot, session, &reply, fb, err)
+            .await?;
+        self.rate_limit_fallbacks
+            .lock()
+            .expect("rate limit fallbacks")
+            .insert(
+                entry_key,
+                RateLimitFallback {
+                    handled_ms: reply.created_ms,
+                    until_ms: now_ms + RATE_LIMIT_FALLBACK_TTL_MS,
+                },
+            );
+        self.state.clear_lost_session(&board.board, task.number());
+        Ok(Some(WakeAct::Woke))
+    }
+
+    /// Switch на фолбэк + пин агента + continuation-промпт в ту же сессию.
+    #[allow(clippy::too_many_arguments)]
+    async fn switch_and_continue(
+        &self,
+        board: &BoardPlan,
+        task: &Task,
+        slot: Slot,
+        session: &str,
+        reply: &AssistantReply,
+        fb: &SpawnModel,
+        err: &TurnError,
+    ) -> UsecaseResult<()> {
+        let gateway = self.sessions.project(&board.project);
+        gateway.switch_model(session, fb.clone()).await?;
+        tracing::info!(event = "wakeup.rate_limit_fallback", number = task.number(),
+            slot = naming::slot_key(slot),
+            failed = %reply.model.as_ref()
+                .map(|m| format!("{}/{}", m.provider(), m.id()))
+                .unwrap_or_else(|| "unknown".into()),
+            fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+            error_type = %err.kind, error_status = err.status,
+            "429 хода: сессия переводится на фолбэк-модель алиаса");
+        if let Some(agent) = Agent::of_slot(slot) {
+            gateway.switch_agent(session, agent).await?;
+        }
+        gateway
+            .prompt(session, &continuation_prompt(task.number()))
+            .await?;
+        tracing::info!(event = "wakeup.rate_limit_continued", number = task.number(),
+            slot = naming::slot_key(slot), session = %session,
+            fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+            "429 хода: ход продолжен на фолбэк-модели в том же контексте");
+        Ok(())
+    }
+
+    /// Активен ли удерживаемый фолбэк: цель актуализации модели — фолбэк.
+    /// Истёкший TTL снимает запись (следующий тик пробует основную).
+    pub(crate) fn journal_fallback_active(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        now_ms: u64,
+    ) -> bool {
+        let entry_key = key(board, number, slot);
+        let mut map = self
+            .rate_limit_fallbacks
+            .lock()
+            .expect("rate limit fallbacks");
+        match map.get(&entry_key) {
+            Some(e) if now_ms < e.until_ms => true,
+            Some(_) => {
+                map.remove(&entry_key);
+                false
+            }
+            None => false,
+        }
+    }
+}

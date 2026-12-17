@@ -426,6 +426,7 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.soft_pings, 1, "мягкий пинг ушёл в сессию");
@@ -531,6 +532,7 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(out.soft_pings, 0, "кап полон — мягкий пинг не доставляется");
@@ -625,6 +627,7 @@ async fn soft_ping_mass_stall_oversell_is_capped() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(
@@ -714,6 +717,7 @@ async fn restored_counters_from_previous_process_do_not_escalate_on_first_tick()
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -801,6 +805,7 @@ async fn counters_earned_by_current_process_still_escalate() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -902,6 +907,7 @@ async fn design_phantom_stall_escalates_and_frees_cup_slot() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -978,6 +984,7 @@ async fn probe_failure_records_outcome_without_escalation_or_counters() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.probe_failed, 1, "недостоверная проба видна в outcome");
@@ -1070,6 +1077,7 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -1167,6 +1175,7 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
 
     // тик 1 (сразу после рестарта): раунд переживает рестарт без сброса —
@@ -1276,6 +1285,7 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -1368,6 +1378,7 @@ async fn busy_session_not_pinged_early() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(

@@ -765,6 +765,44 @@ pub struct AssistantReply {
     /// («tool-calls» — тула позади, ход продолжается) и финал хода
     /// (#1209, живая проба 17.11).
     pub finish: Option<String>,
+    /// Модель этого ответа (assistant.model: providerID/id) — по ней
+    /// видно, какая модель отказала в ходе (#2786).
+    pub model: Option<ModelRef>,
+    /// Терминальный отказ провайдера в этом ответе (finish=error, error.*).
+    /// None — ответ без ошибки (или ошибка не записана в форме).
+    pub error: Option<TurnError>,
+}
+
+/// Ошибка провайдера в ассистентском ответе (journal сессии, #2786):
+/// форма message.error — type/message/status (+ response.body с телом
+/// провайдера). Живая проба 2.5.1: 429 приходит как
+/// provider.rate-limit с телом 1302/1308 в response.body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnError {
+    /// error.type (provider.rate-limit | provider.quota | provider.transport …).
+    pub kind: String,
+    /// error.status, если OpenCode его записал.
+    pub status: Option<u16>,
+    /// error.message + тело ответа провайдера (усечённое).
+    pub message: String,
+}
+
+impl TurnError {
+    /// Класс лимита провайдера (#2786): тип rate-limit, статус 429 или
+    /// текст про rate/usage limit/too many requests/429. Билинговый
+    /// provider.quota (402) сюда не входит — это не лимит времени.
+    pub fn is_rate_limited(&self) -> bool {
+        let kind = self.kind.to_lowercase();
+        let text = self.message.to_lowercase();
+        kind.contains("rate-limit")
+            || kind.contains("rate_limit")
+            || self.status == Some(429)
+            || text.contains("429")
+            || text.contains("rate limit")
+            || text.contains("rate_limit")
+            || text.contains("usage limit")
+            || text.contains("too many requests")
+    }
 }
 
 /// Устройство-исполнитель из реестра (#2475): маршрут спавна живёт

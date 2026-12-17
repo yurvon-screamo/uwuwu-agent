@@ -108,7 +108,8 @@ pub use ports::{
     MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup,
     McpSurfaceOutcome, McpSurfaceStore, PostCheck, PostedComment, PrGateway, PrProbe, PrState,
     QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionOwner, SessionSpec,
-    StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, WikiRepo,
+    StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, TurnError,
+    WikiRepo,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL, PR_PENDING_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};

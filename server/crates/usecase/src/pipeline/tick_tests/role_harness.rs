@@ -724,6 +724,7 @@ pub(super) fn tick_with_clock(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     (u, board, sessions, prs)
 }
@@ -862,6 +863,7 @@ pub(super) fn multi_board_usecase_with_clock(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     }
 }
 
@@ -956,6 +958,7 @@ pub(super) fn lost_usecase(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     (u, board, sessions)
 }

@@ -3,6 +3,7 @@
 //! должна сделать пин красным.
 
 use super::{agent_doc, assert_clauses, repo_file};
+use uwuwu_domain::Status;
 
 /// #1734: каждый гейт обязан спрашивать про архитектуру UI — клауза живёт
 /// в методичке агента, которую спавн-карьера отдаёт по указателю выше.
@@ -21,7 +22,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
         (
             "plan-reviewer",
             &[
-                "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `lite`/`fast` row whose scope grew into a structural rewrite goes to the owner as a question before approval (the depth of a live row is the owner's word).",
+                "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `lite`/`fast` row whose scope grew into a structural rewrite goes to the owner as a question before approval (the grown-scope decision is the owner's word — `AGENTS.md:60` gives the analyst the right to change any field except `status`, including `depth` of a live row, regardless of status, within the server-side class gate).",
                 "A UI plan with manual geometry is High (the class “violations of the project's architecture”).",
             ],
         ),
@@ -52,6 +53,10 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
         let doc = agent_doc(agent);
         assert_clauses(&doc, agent, clauses);
     }
+    assert!(
+        !agent_doc("plan-reviewer").contains("the depth of a live row is the owner's word"),
+        "plan-reviewer: старая формула про `depth` живой строки не должна жить (#2756)"
+    );
 }
 
 /// #1734/#2163: точка остановки укороченной глубины при выросшем скопе —
@@ -99,9 +104,14 @@ fn depth_route_clauses_are_pinned_in_agents_md() {
             "sets the route: `full` — Design + dev + testing; `lite` — Design + dev, no tester; `fast` — In Progress → Result review → Review, no Design and no tester.",
             // закрытый тест-контур укороченной глубины
             "A `lite`/`fast` row has the test contour closed: a clean approve → Review, Testing refused.",
-            // владелец полей живой строки
-            "`complexity`, `priority` и `depth` живой строки меняют владелец и аналитик на триаже",
+            // владелец полей живой строки (#2756): аналитик меняет поля,
+            // кроме статуса, на любой стадии — в пределах классового гейта
+            "`complexity`, `priority`, `depth` и остальные поля живой строки, кроме статуса, меняют владелец и аналитик независимо от статуса строки — в пределах серверного классового гейта на результирующую пару «значение поля × стадия»",
         ],
+    );
+    assert!(
+        !canon.contains("меняют владелец и аналитик на триаже"),
+        "AGENTS.md: старая формулировка «на триаже» о праве на поля потеряна не должна (#2756)"
     );
 }
 
@@ -355,6 +365,59 @@ fn mcp_unavailable_fail_fast_clause_is_present_in_agents_md_2519() {
             "Forbidden: diagnosing the server's OAuth gate sources, credential tables or `opencode.db`, and hand-rolling an MCP client",
         ],
     );
+}
+
+/// #2749: носители методичек называют статусы контрактными метками из
+/// `Status::names()` (`task_edit` разбирает имя только по ним; слово-
+/// идентификатор варианта уходит в `Empty` и отказ канона). Идентификатор
+/// добавляют не списком, а выводом из домена: каждый вариант `Status::ALL`,
+/// чьё Debug-имя не равно `name()`, запрещён в `AGENTS.md`,
+/// `TASK-TEMPLATE.md` и всех `agents/*.md` (перечисление каталога).
+/// `Empty` в `ALL` нет — легитимная проза про Empty не задевается.
+#[test]
+fn status_variant_identifiers_are_absent_from_methodology_carriers_2749() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut carriers: Vec<(String, std::path::PathBuf)> = [
+        ("AGENTS.md".to_string(), root.join("AGENTS.md")),
+        (
+            "TASK-TEMPLATE.md".to_string(),
+            root.join("TASK-TEMPLATE.md"),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let agents_dir = root.join("agents");
+    let mut agent_files: Vec<_> = std::fs::read_dir(&agents_dir)
+        .unwrap_or_else(|e| panic!("{} unreadable: {e}", agents_dir.display()))
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".md"))
+        .collect();
+    agent_files.sort();
+    assert!(
+        !agent_files.is_empty(),
+        "каталог agents/ пуст: {}",
+        agents_dir.display()
+    );
+    carriers.extend(
+        agent_files
+            .iter()
+            .map(|name| (format!("agents/{name}"), agents_dir.join(name))),
+    );
+    for status in Status::ALL {
+        let word = format!("{status:?}");
+        if word == status.name() {
+            continue;
+        }
+        for (label, path) in &carriers {
+            let text =
+                std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{label} unreadable: {e}"));
+            assert!(
+                !text.contains(&word),
+                "{label}: слово `{word}` — идентификатор варианта, а не контрактная метка из names()"
+            );
+        }
+    }
 }
 
 /// #2178: шаблон `/fast` в `opencode.json` — сначала person/search, креды
