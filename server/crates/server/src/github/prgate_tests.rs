@@ -607,33 +607,137 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
                 base_fresh: true,
             },
         ),
-        (false, "dirty", Some(false), true, true, false, open(false, false)),
-        (true, "clean", Some(true), true, true, false, open(true, true)),
+        (
+            false,
+            "dirty",
+            Some(false),
+            true,
+            true,
+            false,
+            open(false, false),
+        ),
+        (
+            true,
+            "clean",
+            Some(true),
+            true,
+            true,
+            false,
+            open(true, true),
+        ),
         // инстанс origa#2354: GitHub подтвердил текстовый мерж против
         // текущего конца базы (clean), CI-зелёный на снимке — мерж разрешён
         // несмотря на отстающий снимок базы (вариант A, #2468)
-        (true, "clean", Some(true), true, false, false, open(true, true)),
-        (true, "unstable", Some(true), true, false, false, open(true, true)),
+        (
+            true,
+            "clean",
+            Some(true),
+            true,
+            false,
+            false,
+            open(true, true),
+        ),
+        (
+            true,
+            "unstable",
+            Some(true),
+            true,
+            false,
+            false,
+            open(true, true),
+        ),
         // анализ упал, но GitHub мерж разрешает (доски без гейта) — зелёный
-        (true, "clean", Some(true), true, true, true, open(true, true)),
-        (true, "unstable", Some(true), true, true, false, open(true, true)),
-        (true, "clean", Some(false), true, true, false, open(true, false)),
-        (true, "blocked", Some(true), true, true, false, PrState::Pending),
+        (
+            true,
+            "clean",
+            Some(true),
+            true,
+            true,
+            true,
+            open(true, true),
+        ),
+        (
+            true,
+            "unstable",
+            Some(true),
+            true,
+            true,
+            false,
+            open(true, true),
+        ),
+        (
+            true,
+            "clean",
+            Some(false),
+            true,
+            true,
+            false,
+            open(true, false),
+        ),
+        (
+            true,
+            "blocked",
+            Some(true),
+            true,
+            true,
+            false,
+            PrState::Pending,
+        ),
         // терминальный провал анализа при удерживающем PR — красный
-        (true, "blocked", Some(true), true, true, true, open(true, false)),
+        (
+            true,
+            "blocked",
+            Some(true),
+            true,
+            true,
+            true,
+            open(true, false),
+        ),
         (true, "blocked", None, true, true, false, PrState::Pending),
         // required ещё в работе: провал анализа вердикт не опережает
         (true, "blocked", None, true, true, true, PrState::Pending),
-        (true, "blocked", Some(false), true, true, false, open(true, false)),
+        (
+            true,
+            "blocked",
+            Some(false),
+            true,
+            true,
+            false,
+            open(true, false),
+        ),
         // strict-база ушла: потребитель скажет «обнови ветку»
         (true, "behind", Some(true), true, true, false, stale.clone()),
-        (true, "unknown", Some(true), true, true, false, PrState::Pending),
+        (
+            true,
+            "unknown",
+            Some(true),
+            true,
+            true,
+            false,
+            PrState::Pending,
+        ),
         // behind без вердикта required — ещё ожидание, не bounce вслепую
         (true, "behind", None, true, true, false, PrState::Pending),
         // красный required опережает свежесть базы
-        (true, "behind", Some(false), true, true, false, open(true, false)),
+        (
+            true,
+            "behind",
+            Some(false),
+            true,
+            true,
+            false,
+            open(true, false),
+        ),
         // упавший анализ опережает behind: красный, не «зелёный со stale-базой»
-        (true, "behind", Some(true), true, true, true, open(true, false)),
+        (
+            true,
+            "behind",
+            Some(true),
+            true,
+            true,
+            true,
+            open(true, false),
+        ),
         (true, "unstable", None, true, true, false, PrState::Pending),
         // Тестер #2468: лаг снимка не расширяет границу варианта A —
         // разрешающее состояние без зелёного required остаётся ожиданием,
@@ -655,10 +759,34 @@ fn compose_pr_state_keeps_conflict_bounce_and_waits_on_blocked() {
             },
         ),
         (true, "behind", Some(true), true, false, false, stale),
-        (true, "blocked", Some(true), true, false, false, PrState::Pending),
+        (
+            true,
+            "blocked",
+            Some(true),
+            true,
+            false,
+            false,
+            PrState::Pending,
+        ),
         // лаг + упавший анализ при разрешающем state — мерж по-прежнему разрешён
-        (true, "clean", Some(true), true, false, true, open(true, true)),
-        (true, "unstable", Some(true), true, false, true, open(true, true)),
+        (
+            true,
+            "clean",
+            Some(true),
+            true,
+            false,
+            true,
+            open(true, true),
+        ),
+        (
+            true,
+            "unstable",
+            Some(true),
+            true,
+            false,
+            true,
+            open(true, true),
+        ),
         // конфликт: лаг проходит насквозь, bounce потребителя — по mergeable=false
         (
             false,
@@ -945,15 +1073,18 @@ async fn live_probe_reads_open_pr_through_the_adapter() {
         .probe("yurvon-screamo/origa", Some(&conflict), None)
         .await
         .expect("probe конфликтного PR");
+    // #2725: зелёный вердикт конфликтной головы не верифицирован —
+    // проводной ci_green обязан читаться false, а не «зелень по пустому rollup»
     assert!(
         matches!(
             probe.state,
             PrState::Open {
                 mergeable: false,
+                ci_verified: false,
                 ..
             }
         ),
-        "конфликт не должен становиться Pending: {conflict} → {:?}",
+        "конфликт не должен становиться Pending, вердикт — неверифицированный зелёный: {conflict} → {:?}",
         probe.state
     );
 }

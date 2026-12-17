@@ -231,8 +231,7 @@ fn compose_pr_state(
     // #2725: проводная зелень верифицирована только по прочитанным
     // контекстам; зелёный вердикт на конфликтной голове (mergeable=false)
     // проводной зеленью не является — GitHub такой PR не увержит.
-    let verified =
-        verdict.is_some() && has_contexts && (mergeable || verdict == Some(false));
+    let verified = verdict.is_some() && has_contexts && (mergeable || verdict == Some(false));
     if !mergeable {
         return PrState::Open {
             mergeable: false,
