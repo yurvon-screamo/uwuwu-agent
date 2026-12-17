@@ -148,9 +148,11 @@ async fn dev_spawn_pins_the_developer_agent() {
             "zai-coding-plan".to_string(),
         )),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.spawns_done, 1);

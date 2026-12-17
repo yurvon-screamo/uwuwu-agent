@@ -3,7 +3,7 @@
 //! в egui-цикл. Десктопный нативный клиент вырезан (#2363): под native
 //! target остались заглушки spawn_* для тестов либы.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::Sender;
@@ -435,18 +435,51 @@ fn default_enabled() -> bool {
     true
 }
 
-/// Карты моделей спавна spawn_settings (#2475): алиасы → raw-модель,
-/// назначения агент → алиас. Редактор в экране устройств.
+/// Значение алиаса spawn_settings (#2738): строка — только основная
+/// модель; объект {main, fallback} — с фолбэк-моделью на случай
+/// недоступности основной (пик-окно провайдера, HTTP 429).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AliasModel {
+    Plain(String),
+    Full {
+        main: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fallback: Option<String>,
+    },
+}
+
+impl AliasModel {
+    pub fn main(&self) -> &str {
+        match self {
+            AliasModel::Plain(main) => main,
+            AliasModel::Full { main, .. } => main,
+        }
+    }
+
+    pub fn fallback(&self) -> Option<&str> {
+        match self {
+            AliasModel::Plain(_) => None,
+            AliasModel::Full { fallback, .. } => fallback.as_deref(),
+        }
+    }
+}
+
+/// Карты моделей спавна spawn_settings (#2475): алиасы → raw-модель
+/// с опциональным фолбэком (#2738), назначения агент → алиас.
+/// Редактор в экране устройств.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SpawnSettings {
     #[serde(default)]
-    pub aliases: std::collections::HashMap<String, String>,
+    pub aliases: std::collections::HashMap<String, AliasModel>,
     #[serde(default)]
     pub assignments: std::collections::HashMap<String, String>,
 }
 
 /// Фиксированное «сейчас» сидов экрана устройств (#2415): снапшоты
 /// детерминированы, относительное время сидов считается от него.
+/// Только тестовый контур (фича `test-support`).
+#[cfg(feature = "test-support")]
 pub const DEBUG_DEVICES_NOW_MS: i64 = 1_800_000_000_000;
 
 #[derive(Debug, Clone, Deserialize)]

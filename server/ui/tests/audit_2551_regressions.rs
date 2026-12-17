@@ -23,12 +23,12 @@ fn first_rect(ui: &UiTest, needle: &str) -> egui::Rect {
 /// статичные пары PNG именно это и ловят.
 #[test]
 fn primary_glow_only_on_hover() {
-    let rest = uwuwu_ui::widgets::primary_glow_layers(false);
+    let rest = uwuwu_ui::button::primary_glow_layers(false);
     assert!(
         rest.iter().all(|&(_, _, a)| a == 0),
         "покой без ореола: {rest:?}"
     );
-    let hover = uwuwu_ui::widgets::primary_glow_layers(true);
+    let hover = uwuwu_ui::button::primary_glow_layers(true);
     assert!(
         hover.iter().all(|&(_, _, a)| a > 0),
         "hover-тень эталона на месте: {hover:?}"
@@ -275,6 +275,9 @@ fn secret_copy_when_hidden_reveals_once() {
 fn mode_cards_match_etalon_height() {
     let mut ui = UiTest::new(egui::vec2(1440.0, 900.0));
     ui.seed(|app| seed_for_screen(app, "new-task"));
+    ui.settle();
+    // #2654 S3: карточки режима под свёрнутым аккордеоном «ПАРАМЕТРЫ».
+    ui.click_label_contains("ПАРАМЕТРЫ");
     ui.settle();
     for needle in [
         "Обычная задача",

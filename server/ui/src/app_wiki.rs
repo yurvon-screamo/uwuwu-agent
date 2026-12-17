@@ -2,8 +2,9 @@
 //! открытие документов; форма и подтверждения — `app_wiki_edit`.
 
 use super::app::App;
+use crate::doc_browser::{DocBrowser, DocPane, WIKI_LIST};
 use crate::page::PageHead;
-use crate::wiki::{normalize_path, WikiCtx, WikiLoad, WikiState};
+use crate::wiki::{normalize_path, WikiCtx, WikiState};
 
 impl App {
     pub(crate) fn wiki_state(&self, ctx: WikiCtx) -> &WikiState {
@@ -28,14 +29,14 @@ impl App {
         }
         // Ошибка загрузки липкая: повтор — только явный (force по «Повторить»),
         // иначе Failed каждый кадр перезапрашивался бы в Loading.
-        if !force && st.context_key == prefix && st.load != WikiLoad::Loading {
+        if !force && st.context_key == prefix && !st.slugs.is_loading() {
             return;
         }
         if st.context_key != prefix {
             *st = WikiState::default();
             st.context_key = prefix.clone();
         }
-        st.load = WikiLoad::Loading;
+        st.slugs = crate::load::Load::Loading;
         st.list_in_flight = true;
         self.api.spawn_wiki_list(self.tx(), ctx, prefix);
     }
@@ -75,17 +76,6 @@ impl App {
         self.wiki_browser(ui, WikiCtx::Experience);
     }
 
-    /// Карточка-оболочка вики-панели (S9 #2508): полупрозрачная
-    /// поверхность с рамкой поверх орб, не глухая полноэкранная сетка.
-    fn wiki_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-        egui::Frame::new()
-            .fill(crate::theme::SURFACE_LOW)
-            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER))
-            .corner_radius(egui::CornerRadius::same(4))
-            .inner_margin(egui::Margin::same(16))
-            .show(ui, add);
-    }
-
     /// Общий браузер контекста (S9 #2508): каркас страницы из `page`
     /// (колонка по центру, шапка страницы), ниже — дерево и документ
     /// карточками на всю оставшуюся высоту (скроллы — у панелей, своего
@@ -107,67 +97,21 @@ impl App {
                             title,
                             glitch: true,
                             count_text: None,
+                            count_chip_zero: false,
                             action: None,
                             eyebrow: None,
+                            separator: true,
+                            inline_action_mobile: false,
+                            action_mobile_hidden: false,
                         },
                     );
                     let w = ui.available_width();
                     let h = ui.available_height();
-                    if stacked {
-                        self.wiki_stacked(ui, ctx, w, h);
-                    } else {
-                        self.wiki_columns(ui, ctx, w, h);
-                    }
+                    DocBrowser::new(WIKI_LIST).show(ui, stacked, w, h, |ui, pane| match pane {
+                        DocPane::List => self.wiki_tree_pane(ui, ctx),
+                        DocPane::Read => self.wiki_main_pane(ui, ctx),
+                    });
                 });
             });
-    }
-
-    /// Широкая раскладка: дерево 220px слева, документ справа — обе
-    /// карточки одной высоты, на всё тело (#2548): высота 0 схлопывала
-    /// дерево под контент.
-    fn wiki_columns(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, w: f32, h: f32) {
-        let body_h = h.max(160.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(w, body_h),
-            egui::Layout::left_to_right(egui::Align::Min),
-            |ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(220.0, body_h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
-                    },
-                );
-                ui.add_space(16.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2((w - 236.0).max(160.0), body_h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        Self::wiki_card(ui, |ui| self.wiki_main_pane(ui, ctx));
-                    },
-                );
-            },
-        );
-    }
-
-    /// Телефонная раскладка: дерево (треть высоты тела) над документом.
-    fn wiki_stacked(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, w: f32, h: f32) {
-        let tree_h = (h * 0.35).max(120.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(w, tree_h),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                Self::wiki_card(ui, |ui| self.wiki_tree_pane(ui, ctx));
-            },
-        );
-        ui.add_space(12.0);
-        let main_h = (h - tree_h - 12.0).max(120.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(w, main_h),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                Self::wiki_card(ui, |ui| self.wiki_main_pane(ui, ctx));
-            },
-        );
     }
 }

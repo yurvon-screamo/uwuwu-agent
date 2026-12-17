@@ -134,11 +134,13 @@ async fn device_routes_guards_bindings_and_spawn_settings() {
         .expect("settings")
         .expect("seed row");
     assert_eq!(seeded.0.len(), 3, "три алиаса в сиде");
-    assert_eq!(seeded.1.len(), 9, "девять назначений в сиде");
+    assert_eq!(seeded.2.len(), 9, "девять назначений в сиде");
     let mut aliases = seeded.0.clone();
     aliases.insert("flash".to_string(), "test/flash-model#high".to_string());
+    let mut fallbacks = seeded.1.clone();
+    fallbacks.insert("smart".to_string(), "test/common-model#high".to_string());
     board
-        .update_spawn_settings(&aliases, &seeded.1)
+        .update_spawn_settings(&aliases, &fallbacks, &seeded.2)
         .await
         .expect("update settings");
     let updated = board
@@ -147,6 +149,10 @@ async fn device_routes_guards_bindings_and_spawn_settings() {
         .expect("settings after update")
         .expect("row");
     assert_eq!(updated.0["flash"], "test/flash-model#high");
+    assert_eq!(
+        updated.1["smart"], "test/common-model#high",
+        "фолбэк алиаса пережил roundtrip (#2738)"
+    );
 
     cleanup(pool, dbname, admin).await;
 }

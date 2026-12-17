@@ -11,31 +11,38 @@
 //! неудачного delete прошлого раза сессия сносится именно здесь —
 //! отдельного прохода у пробы нет.
 
-use crate::ports::{BranchDelivery, BranchDeliveryProbe, Clock, SessionSpec};
+use crate::ports::{BranchDelivery, BranchDeliveryProbe, Clock};
 use crate::router::Gateway;
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Arc;
-use uwuwu_domain::{AgentSlot, SpawnModel};
+use uwuwu_domain::SpawnModel;
 
+mod common;
+mod outcome;
 mod parse;
-use parse::{parse_probe_output, reapable};
-
-/// Текст скрипта пробы: один источник правды адаптера и shell-теста
-/// (`server/ops/branch-delivery-probe.sh`).
-pub const PROBE_SCRIPT: &str = include_str!("../../../ops/branch-delivery-probe.sh");
+mod remote;
+mod sequence;
+mod sessions;
+#[cfg(test)]
+use parse::reapable;
+use parse::repo_url_from_pr;
+use sequence::Attempt;
 
 /// Титул bootstrap-сессии пробы — точный ключ self-reap.
 pub fn branch_probe_title(board: &str) -> String {
     format!("branch-probe {board}")
 }
 
-/// Контекст доски для пробы: проект (маршрут к Gateway исполнителя)
-/// и мастер-чекаут (cwd bootstrap-сессии).
+/// Контекст доски для пробы: проект (маршрут к Gateway исполнителя),
+/// мастер-чекаут (cwd первой bootstrap-сессии) и корень env задач
+/// (фолбэк в env-репо строки при no-branch-ref в чекауте доски —
+/// мультирепо-доски вида 1xgames, #2708).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardProbeCtx {
     pub project: String,
     pub checkout: String,
+    pub env_root: String,
 }
 
 /// Запас self-reap поверх бюджета shell (ms): живая конкурентная
@@ -77,120 +84,90 @@ impl GatewayBranchProbe {
             deadline_ms,
         }
     }
-
-    /// Self-reap утёкших probe-сессий этой доски (план #2610 раунд 2):
-    /// точный титул, не busy, старше бюджета пробы с запасом. Листинг
-    /// недоступен — проба идёт дальше (рип — гигиена, не вердикт).
-    async fn reap_stale_probes(&self, gateway: &Gateway, board: &str) {
-        let Ok(list) = gateway.list_sessions().await else {
-            tracing::warn!(
-                event = "branch_probe.list_failed",
-                board,
-                "Список сессий недоступен — self-reap пропущен, проба продолжается"
-            );
-            return;
-        };
-        let title = branch_probe_title(board);
-        let now = self.clock.now_ms();
-        let stale_after = self.deadline_ms.saturating_add(REAP_MARGIN_MS);
-        for s in &list {
-            if !reapable(s, &title, now, stale_after) {
-                continue;
-            }
-            if let Err(e) = gateway.delete_session(&s.id).await {
-                tracing::warn!(
-                    event = "branch_probe.reap_failed",
-                    board,
-                    session = %s.id,
-                    error = %e,
-                    "Протухшая probe-сессия не снесена — попробует следующая проба"
-                );
-            }
-        }
-    }
-
-    /// Гашение своей сессии с ретраями — при любом исходе пробы;
-    /// итог громко в лог (утёкшую снесёт self-reap следующей пробы).
-    async fn delete_probe_session(&self, gateway: &Gateway, board: &str, session: &str) {
-        for attempt in 1..=DELETE_ATTEMPTS {
-            match gateway.delete_session(session).await {
-                Ok(()) => return,
-                Err(e) if attempt < DELETE_ATTEMPTS => {
-                    tracing::warn!(
-                        event = "branch_probe.delete_retry",
-                        board,
-                        attempt,
-                        error = %e,
-                        "Гашение probe-сессии не прошло — ретрай"
-                    );
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        event = "branch_probe.not_deleted",
-                        board,
-                        session,
-                        error = %e,
-                        "Probe-сессия не погашена — снесёт self-reap следующей пробы"
-                    );
-                }
-            }
-        }
-    }
 }
 
-/// Команда run_shell: текст скрипта как есть (heredoc в bash -s,
-/// ветка — $1). Ветка валидирована BranchName выше; кавычка всё
-/// равно экранируется.
-fn probe_command(branch: &str) -> String {
-    let quoted = branch.replace('\'', "'\\''");
-    format!(
-        "bash -s -- '{quoted}' <<'UWUWU_BRANCH_PROBE_EOF'\n{}\nUWUWU_BRANCH_PROBE_EOF",
-        PROBE_SCRIPT.trim_end()
-    )
+/// Имя ветки пригодно для примитивной цепочки без кавычек
+/// (#2708): только alphanumeric и `. _ / - +`. Всё остальное
+/// (кавычки, `;`, `$`, пробелы — BranchName их частично
+/// допускает) проба отклоняет честным Unknown без shell-вызова.
+fn branch_shell_safe(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '/' | '-' | '+'))
 }
 
 #[async_trait]
 impl BranchDeliveryProbe for GatewayBranchProbe {
-    async fn probe(&self, board: &str, branch: &str) -> BranchDelivery {
-        let Some(ctx) = self.boards.get(board) else {
-            return BranchDelivery::Unknown {
-                reason: format!("no delivery probe context for board «{board}»"),
-            };
+    async fn probe(
+        &self,
+        board: &str,
+        branch: &str,
+        number: u64,
+        pr_url: Option<&str>,
+    ) -> BranchDelivery {
+        let started = std::time::Instant::now();
+        let finish = |outcome: BranchDelivery| -> BranchDelivery {
+            outcome::log_probe_outcome(board, branch, number, &outcome, started);
+            outcome
         };
+        let Some(ctx) = self.boards.get(board) else {
+            return finish(BranchDelivery::Unknown {
+                reason: format!("no delivery probe context for board «{board}»"),
+            });
+        };
+        if !branch_shell_safe(branch) {
+            return finish(BranchDelivery::Unknown {
+                reason: "branch name is not shell-safe for probe".to_string(),
+            });
+        }
         let gateway = (self.gateway_for)(&ctx.project);
         self.reap_stale_probes(&gateway, board).await;
-        let session = match gateway
-            .create_session(&SessionSpec {
-                directory: ctx.checkout.clone(),
-                title: branch_probe_title(board),
-                custom_agent: None,
-                agent: AgentSlot::Default,
-                model: self.boot_model.model.clone(),
-                variant: self.boot_model.variant.clone(),
-                bootstrap: true,
-            })
-            .await
-        {
-            Ok(id) => id,
-            Err(e) => {
-                return BranchDelivery::Unknown {
-                    reason: format!("probe session create failed: {e}"),
-                };
-            }
-        };
-        let outcome = gateway
-            .run_shell(&session, &probe_command(branch), self.deadline_ms)
+        let first = self
+            .attempt_in_dir(&gateway, board, &ctx.checkout, branch, None)
             .await;
-        self.delete_probe_session(&gateway, board, &session).await;
-        match outcome {
-            Err(e) => BranchDelivery::Unknown {
-                reason: format!("probe shell failed: {e}"),
-            },
-            Ok(None) => BranchDelivery::Unknown {
-                reason: "probe shell produced no output before deadline".to_string(),
-            },
-            Ok(Some(text)) => parse_probe_output(&text),
+        // Фолбэк (#2708): ветки нет в чекауте доски (мультирепо-доска)
+        // или чекаут доски не ходит в свой remote (fetch 403 на
+        // game-service, живой случай #1871) — env-репо строки на том
+        // же исполнителе (другой remote/креды). Если env-попытка
+        // тоже NoBranch — исход доски сохраняется (причина честнее).
+        let mut attempt = first;
+        if matches!(attempt, Attempt::NoBranch | Attempt::ShellFailed(_))
+            && !ctx.env_root.trim().is_empty()
+        {
+            let env_dir = format!("{}/{}/repo", ctx.env_root.trim_end_matches('/'), number);
+            let env_attempt = self
+                .attempt_in_dir(&gateway, board, &env_dir, branch, None)
+                .await;
+            // Доска выигрывает при двойном провале (её причина —
+            // первая и конкретная, напр. fetch 403), env — во всех
+            // остальных исходах, кроме собственного NoBranch.
+            let board_failed = matches!(attempt, Attempt::ShellFailed(_));
+            let env_failed = matches!(env_attempt, Attempt::ShellFailed(_));
+            if !matches!(env_attempt, Attempt::NoBranch) && !(board_failed && env_failed) {
+                attempt = env_attempt;
+            }
         }
+        // Третья попытка (#2708): ветка может жить в репозитории из
+        // PR-ячейки, которого нет среди локальных клонов исполнителя
+        // (живой случай #1871: lucky-tale-game на GitLab). Определённый
+        // вердикт remote-попытки перекрывает Unknown локальных попыток.
+        if matches!(attempt, Attempt::NoBranch | Attempt::ShellFailed(_)) {
+            if let Some(url) = pr_url.and_then(repo_url_from_pr) {
+                let dir = if ctx.env_root.trim().is_empty() {
+                    ctx.checkout.clone()
+                } else {
+                    format!("{}/{}/repo", ctx.env_root.trim_end_matches('/'), number)
+                };
+                let remote = self
+                    .attempt_in_dir(&gateway, board, &dir, branch, Some(&url))
+                    .await;
+                if matches!(remote, Attempt::Delivered | Attempt::Undelivered { .. }) {
+                    attempt = remote;
+                }
+            }
+        }
+        finish(attempt.into_delivery())
     }
 }
 

@@ -18,23 +18,10 @@ pub(crate) fn modal_title(editing: bool, new: &'static str, edit: &'static str) 
 /// id подписи пробрасывается в контрол (`labelled_by`, #2371).
 pub(crate) fn field(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui, egui::Id)) {
     let lab = widgets::field_label(ui, label);
-    ui.add_space(4.0);
+    ui.add_space(crate::theme::SPACE_4);
     let lab_id = lab.id;
     value(ui, lab_id);
-    ui.add_space(12.0);
-}
-
-/// То же поле с подписью обычным регистром (модалка секрета, #2551 S6).
-pub(crate) fn field_plain(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: impl FnOnce(&mut egui::Ui, egui::Id),
-) {
-    let lab = widgets::field_label_plain(ui, label);
-    ui.add_space(4.0);
-    let lab_id = lab.id;
-    value(ui, lab_id);
-    ui.add_space(12.0);
+    ui.add_space(crate::theme::SPACE_12);
 }
 
 /// Комбобокс со списком известных значений (E3 #2421: проект/агент
@@ -55,14 +42,13 @@ pub(crate) fn text_combo(
     let resp = egui::ComboBox::from_id_salt(cfg.id)
         .selected_text(selected)
         .width(cfg.width)
+        .icon(crate::widgets::combo_icon)
         .show_ui(ui, |ui| {
             for opt in &options {
                 ui.selectable_value(value, opt.clone(), opt.clone());
             }
         })
         .response;
-    // Тонкий шеврон пейтером, как у enum-селектов модалок.
-    crate::widgets::combo_chevron(ui, resp.rect);
     if let Some(lab) = cfg.label_id {
         resp.labelled_by(lab);
     }
@@ -80,21 +66,6 @@ pub(crate) struct TextFieldCfg<'a> {
     pub hint: &'a str,
 }
 
-/// Однострочное поле с подписью обычным регистром (секрет, #2551 S6).
-pub(crate) fn text_field_plain(ui: &mut egui::Ui, cfg: TextFieldCfg, value: &mut String) {
-    field_plain(ui, cfg.label, |ui, lab| {
-        ui.add_enabled_ui(cfg.enabled, |ui| {
-            let mut edit = egui::TextEdit::singleline(value)
-                .hint_text(egui::RichText::new(cfg.hint.to_string()).color(crate::theme::TEXT_DIM))
-                .desired_width(f32::INFINITY);
-            if cfg.mono {
-                edit = edit.font(egui::FontId::monospace(13.0));
-            }
-            ui.add(edit).labelled_by(lab);
-        });
-    });
-}
-
 pub(crate) fn text_field(ui: &mut egui::Ui, cfg: TextFieldCfg, value: &mut String) {
     field(ui, cfg.label, |ui, lab| {
         ui.add_enabled_ui(cfg.enabled, |ui| {
@@ -102,7 +73,7 @@ pub(crate) fn text_field(ui: &mut egui::Ui, cfg: TextFieldCfg, value: &mut Strin
                 .hint_text(egui::RichText::new(cfg.hint.to_string()).color(crate::theme::TEXT_DIM))
                 .desired_width(f32::INFINITY);
             if cfg.mono {
-                edit = edit.font(egui::FontId::monospace(13.0));
+                edit = edit.font(egui::FontId::monospace(crate::theme::TEXT_13));
             }
             ui.add(edit).labelled_by(lab);
         });

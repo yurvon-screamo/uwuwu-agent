@@ -33,6 +33,16 @@ references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
 # фича: card | снимок: card-desktop.png
 
 [[state]]
+id = "card-done"
+references = ["screens/task_status_done/index.png"]
+# фича: card | снимок: card-done.png
+
+[[state]]
+id = "card-userreview"
+references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
+# фича: card | снимок: card-userreview.png | эталон карточки: домен не выносит UserReview отдельным экраном
+
+[[state]]
 id = "card-comments"
 references = ["screens/38a5a34f182140f9b2c8da7ce9acce08/index.png"]
 # фича: card | снимок: card-comments.png | тот же экран карточки, высокий вьюпорт ради ленты каналов (#2399)
@@ -305,9 +315,6 @@ reason = "поведенческое состояние без снимка в �
 png = "screens/task_reply_mode/index.png"
 reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
 
-[[design_only]]
-png = "screens/task_status_done/index.png"
-reason = "поведенческое состояние без снимка в инвентаре контура (сценарий пинит поведение, не картинку)"
 
 [[design_only]]
 png = "screens/task_status_todo/index.png"

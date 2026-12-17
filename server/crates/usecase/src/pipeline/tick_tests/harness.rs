@@ -114,9 +114,11 @@ pub(super) fn tick_over(
         state,
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     }
 }
 
@@ -136,6 +138,7 @@ pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeS
         extra: Mutex::default(),
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         deleted: Mutex::default(),
@@ -372,9 +375,11 @@ pub(super) fn quota_stall_usecase(
         state,
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
+        peak_continued_sessions: Default::default(),
         quota,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     }
 }
 

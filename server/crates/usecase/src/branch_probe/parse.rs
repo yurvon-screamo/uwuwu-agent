@@ -1,8 +1,9 @@
-//! Чистые куски пробы доставки (#2610): условие self-reap и парсинг
-//! грамматики скрипта. Вынесены из branch_probe.rs под лимит размера.
+//! Чистый кусок пробы доставки (#2610): условие self-reap.
+//! Вынесен из branch_probe.rs под лимит размера. Парсинга
+//! грамматики скрипта здесь больше нет (#2708): цепочка пробы —
+//! примитивные команды, вердикт собирается в sequence.rs.
 
-use crate::ports::{BranchDelivery, SessionInfo};
-use std::collections::HashMap;
+use crate::ports::SessionInfo;
 
 /// Условие self-reap (#2610): точный титул пробы этой доски, сессия
 /// не busy и старше порога по `updated_ms`.
@@ -10,41 +11,26 @@ pub(super) fn reapable(s: &SessionInfo, title: &str, now_ms: u64, stale_after_ms
     s.title == title && !s.busy && now_ms.saturating_sub(s.updated_ms) > stale_after_ms
 }
 
-/// Парсинг грамматики «BRANCH-PROBE …» (parse-all по токенам, как
-/// вердикты env-gc): error-токен — Unknown с причиной; ahead=0 —
-/// Delivered; ahead>0 — Undelivered; нет строки/полей — Unknown.
-pub(super) fn parse_probe_output(text: &str) -> BranchDelivery {
-    for line in text.lines() {
-        let mut parts = line.split_whitespace();
-        if parts.next() != Some("BRANCH-PROBE") {
-            continue;
-        }
-        let fields: HashMap<&str, &str> = parts
-            .filter_map(|tok| tok.split_once('='))
-            .map(|(k, v)| (k.trim(), v.trim()))
-            .collect();
-        if let Some(reason) = fields.get("error") {
-            return BranchDelivery::Unknown {
-                reason: (*reason).to_string(),
-            };
-        }
-        let ahead = fields.get("ahead").and_then(|v| v.parse::<u64>().ok());
-        let Some(ahead) = ahead else {
-            return BranchDelivery::Unknown {
-                reason: "unparseable probe output".to_string(),
-            };
-        };
-        return if ahead == 0 {
-            BranchDelivery::Delivered
-        } else {
-            BranchDelivery::Undelivered {
-                ahead,
-                form: fields.get("form").unwrap_or(&"").to_string(),
-                main: fields.get("main").unwrap_or(&"").to_string(),
-            }
-        };
+/// Базовый URL репозитория из PR-ячейки строки (третья попытка
+/// пробы, #2708): GitLab `…/-/merge_requests/<n>`, GitHub/Forgejo
+/// `…/pulls/<n>` и `…/pull/<n>` отрезаются до базы. Символы —
+/// только shell-безопасное множество примитивной цепочки;
+/// всё прочее — None (remote-попытка пропускается).
+pub(super) fn repo_url_from_pr(pr: &str) -> Option<String> {
+    let pr = pr.trim().trim_end_matches('/');
+    if !(pr.starts_with("https://") || pr.starts_with("http://")) {
+        return None;
     }
-    BranchDelivery::Unknown {
-        reason: "unparseable probe output".to_string(),
-    }
+    let base: &str = pr
+        .split_once("/-/")
+        .map(|(head, _)| head)
+        .or_else(|| pr.rfind("/merge_requests/").map(|pos| &pr[..pos]))
+        .or_else(|| pr.rfind("/pulls/").map(|pos| &pr[..pos]))
+        .or_else(|| pr.rfind("/pull/").map(|pos| &pr[..pos]))?;
+    let safe = !base.is_empty()
+        && base.chars().all(|c| {
+            c.is_alphanumeric()
+                || matches!(c, ':' | '/' | '.' | '_' | '-' | '+' | '#' | '@' | '~' | '%')
+        });
+    safe.then(|| base.to_string())
 }

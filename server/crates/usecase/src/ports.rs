@@ -71,7 +71,13 @@ pub enum BranchDelivery {
 /// проводит Arc в адаптеры досок.
 #[async_trait]
 pub trait BranchDeliveryProbe: Send + Sync {
-    async fn probe(&self, board: &str, branch: &str) -> BranchDelivery;
+    async fn probe(
+        &self,
+        board: &str,
+        branch: &str,
+        number: u64,
+        pr_url: Option<&str>,
+    ) -> BranchDelivery;
 }
 
 /// Доска задач: чтение строк + мутации носителя (поля+fm синхронны —

@@ -106,9 +106,13 @@ impl PreemptPool {
 #[derive(Debug, Clone)]
 pub(crate) struct PeakAbortCandidate {
     pub(super) project: String,
+    pub(super) board: String,
     pub(super) number: u64,
     pub(super) slot: Slot,
     pub(super) session: String,
+    /// Пик-фолбэк слота на момент отбора (#2742): задан — после
+    /// abort ход продолжается на фолбэк-модели в той же сессии.
+    pub(super) fallback_model: Option<uwuwu_domain::SpawnModel>,
 }
 
 /// Глобальная очередь кандидатов тика (#1586): строки всех досок

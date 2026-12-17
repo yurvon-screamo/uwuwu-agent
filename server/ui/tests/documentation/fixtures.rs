@@ -93,6 +93,11 @@ pub fn build(name: &str, ui: &mut UiTest) {
             card.status = "Done".into();
             app.debug_seed_card(card);
         }),
+        "card-userreview" => ui.seed(|app| {
+            let mut card = task_card(2407, "Ревью владельцем после разработки");
+            card.status = "Review".into();
+            app.debug_seed_card(card);
+        }),
         "card-deleted" => ui.seed(|app| {
             let mut card = task_card(2371, "Тестовая экосистема веб-UI");
             card.status = "Deleted".into();

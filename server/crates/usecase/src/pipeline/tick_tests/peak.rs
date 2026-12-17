@@ -179,6 +179,272 @@ async fn glm_medium_spawn_defers_in_peak_1824() {
     assert_eq!(out.spawns_done, 0, "GLM-этап не спавнится в окне");
 }
 
+/// #2738: пик-фолбэк — этап целевого провайдера в окне спавнится на
+/// фолбэк-модели алиаса вместо defer; рабочая сессия рождается
+/// именно на ней.
+#[tokio::test]
+async fn peak_spawn_uses_alias_fallback_instead_of_defer_2738() {
+    let raws: std::collections::HashMap<String, String> = [
+        ("flash", flash_raw()),
+        ("common", common_raw()),
+        ("smart", peak_raw()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let fallbacks: std::collections::HashMap<String, String> = [("smart", common_raw())]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    let assignments = crate::spawn_models::test_assignments()
+        .into_iter()
+        .map(|(key, alias)| (key, alias.as_str().to_string()))
+        .collect();
+    let models = Arc::new(
+        crate::spawn_models::SpawnModels::from_config_with_fallbacks(
+            &raws,
+            &fallbacks,
+            &assignments,
+            PEAK_PROVIDER,
+        )
+        .expect("карта с фолбэком валидна"),
+    );
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![task(900, Status::ReviewPlan)],
+        Vec::new(),
+        state,
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        models,
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.deferred_peak, 0, "в пике defer нет — есть фолбэк");
+    assert_eq!(out.spawns_done, 1, "этап заспавнился в окне");
+    let specs = sessions.specs.lock().unwrap();
+    let work: Vec<_> = specs.iter().filter(|s| !s.bootstrap).collect();
+    assert_eq!(work.len(), 1, "рабочая сессия одна");
+    assert_eq!(
+        work[0].model.id(),
+        "common-model",
+        "сессия рождена на фолбэк-модели алиаса smart"
+    );
+    assert_eq!(work[0].model.provider(), "test");
+}
+
+/// #2739: живая сессия после двух подряд 429 доставки актуализируется
+/// на фолбэк-модель алиаса; доставка проходит, streak сброшен.
+#[tokio::test]
+async fn live_session_falls_back_after_repeated_429_2739() {
+    let raws: std::collections::HashMap<String, String> = [
+        ("flash", flash_raw()),
+        ("common", common_raw()),
+        ("smart", peak_raw()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let fallbacks: std::collections::HashMap<String, String> = [("flash", common_raw())]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    let assignments = crate::spawn_models::test_assignments()
+        .into_iter()
+        .map(|(key, alias)| (key, alias.as_str().to_string()))
+        .collect();
+    let models = Arc::new(
+        crate::spawn_models::SpawnModels::from_config_with_fallbacks(
+            &raws,
+            &fallbacks,
+            &assignments,
+            PEAK_PROVIDER,
+        )
+        .expect("карта с фолбэком валидна"),
+    );
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut t = task(36, Status::InProgress);
+    t.set_priority(uwuwu_domain::Priority::Medium);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_live").unwrap(),
+    );
+    t.apply_fields(f);
+    let sessions = FakeSessions::new();
+    sessions
+        .prompt_rate_limited_times
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![t],
+        vec![CommentRef {
+            actor_kind: String::new(),
+            actor_ref: None,
+            channel: crate::ports::CommentChannel::System,
+            id: "c1".into(),
+            created_ms: 3000,
+            database_id: None,
+            body: "свежий коммент".into(),
+        }],
+        state,
+        Arc::new(PeakClock),
+        sessions,
+        models,
+    );
+    let switched_to_fallback = |sessions: &Arc<FakeSessions>| {
+        sessions
+            .switched_models
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.contains("common-model"))
+            .count()
+    };
+    let out1 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out1.wakeups, 0, "первый 429: доставка не прошла");
+    assert_eq!(switched_to_fallback(&sessions), 0, "порог не достигнут");
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.wakeups, 0, "второй 429: доставка не прошла");
+    assert_eq!(switched_to_fallback(&sessions), 0, "фолбэк ещё не применён");
+    let out3 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out3.wakeups, 1, "третий тик: доставка на фолбэке прошла");
+    assert_eq!(
+        switched_to_fallback(&sessions),
+        1,
+        "сессия актуализирована на фолбэк-модель алиаса"
+    );
+}
+
+/// Часы вне пик-окна с тем же now_ms, что у PeakClock (свежесть
+/// комментов в wakeup-сценариях идентична).
+struct OffPeakWakeClock;
+impl Clock for OffPeakWakeClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 1140,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        2000
+    }
+}
+
+fn peak_live_fallback_models() -> Arc<crate::spawn_models::SpawnModels> {
+    let raws: std::collections::HashMap<String, String> = [
+        ("flash", flash_raw()),
+        ("common", common_raw()),
+        ("smart", peak_raw()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let fallbacks: std::collections::HashMap<String, String> = [("smart", common_raw())]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    // developer — на smart: Dev-слот идёт проторённым wakeup-путём
+    // (medium_wakeup_deferred_in_peak), ревью-слоты в фикстуре wakeup
+    // не достигают без доводки sighting'ов.
+    let assignments = crate::spawn_models::test_assignments()
+        .into_iter()
+        .map(|(key, alias)| {
+            let alias = if key == "developer" {
+                crate::model_aliases::ModelAlias::Smart
+            } else {
+                alias
+            };
+            (key, alias.as_str().to_string())
+        })
+        .collect();
+    Arc::new(
+        crate::spawn_models::SpawnModels::from_config_with_fallbacks(
+            &raws,
+            &fallbacks,
+            &assignments,
+            PEAK_PROVIDER,
+        )
+        .expect("карта с фолбэком валидна"),
+    )
+}
+
+fn plan_review_live_task() -> Task {
+    let mut t = task(37, Status::InProgress);
+    t.set_priority(uwuwu_domain::Priority::Medium);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_plan_live").unwrap(),
+    );
+    t.apply_fields(f);
+    t
+}
+
+fn fresh_comment() -> CommentRef {
+    CommentRef {
+        actor_kind: String::new(),
+        actor_ref: None,
+        channel: crate::ports::CommentChannel::System,
+        id: "c1".into(),
+        created_ms: 3000,
+        database_id: None,
+        body: "свежий коммент".into(),
+    }
+}
+
+/// #2741: живая сессия в пик-окне не ждёт конца окна —
+/// wakeup актуализирует её на фолбэк-модель и доставляет промпт.
+#[tokio::test]
+async fn live_review_session_switches_to_fallback_in_peak_2741() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![plan_review_live_task()],
+        vec![fresh_comment()],
+        state,
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        peak_live_fallback_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "в пике доставка прошла на фолбэке");
+    assert_eq!(out.wakeups_deferred, 0, "defer в пик-окне не случилось");
+    let switched = sessions.switched_models.lock().unwrap();
+    assert!(
+        switched
+            .iter()
+            .any(|entry| entry.contains("ses_plan_live|test/common-model#high")),
+        "сессия актуализирована на фолбэк-модель: {switched:?}"
+    );
+}
+
+/// #2741 обратное направление: вне окна актуализация целит основную
+/// модель — сессия, ушедшая на фолбэк в пик (или по 429), вернётся
+/// на основную следующим wakeup'ом.
+#[tokio::test]
+async fn live_review_session_actualizes_to_main_off_peak_2741() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![plan_review_live_task()],
+        vec![fresh_comment()],
+        state,
+        Arc::new(OffPeakWakeClock),
+        FakeSessions::new(),
+        peak_live_fallback_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "вне окна доставка штатная");
+    let switched = sessions.switched_models.lock().unwrap();
+    assert!(
+        switched
+            .iter()
+            .any(|entry| entry.contains("ses_plan_live|zai-coding-plan/glm-test#high")),
+        "цель актуализации — основная модель: {switched:?}"
+    );
+    assert!(
+        !switched.iter().any(|entry| entry.contains("common-model")),
+        "фолбэк вне окна не применяется: {switched:?}"
+    );
+}
+
 #[tokio::test]
 async fn medium_wakeup_deferred_in_peak() {
     // UC-05/#1200: пик держит будильник не-high строки — prompt не уходит,
@@ -1451,6 +1717,78 @@ async fn aborted_glm_turn_resumes_in_same_session_after_peak_2206() {
             .iter()
             .any(|line| line.starts_with("clear#")),
         "ячейка не снималась"
+    );
+}
+
+/// #2742: пик-abort жертвы с фолбэком не оставляет сессию прерванной
+/// до конца окна — ход продолжается на резервной модели в том же
+/// контексте (switch + continuation-промпт), без ручного вмешательства.
+#[tokio::test]
+async fn peak_abort_with_fallback_switches_and_continues_2742() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, board, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2742, "ses_glm_fb", Priority::Medium)],
+        Vec::new(),
+        state,
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        peak_live_fallback_models(),
+    );
+    live_busy(&sessions, "ses_glm_fb");
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.peak_aborts, 1, "ход прерван в начале окна");
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_glm_fb"],
+        "abort выполнен"
+    );
+    {
+        // Guards — только внутри скоупа: binding до конца функции
+        // deadlock'нул бы fake-шлюз на switch_model второго тика.
+        let switched = sessions.switched_models.lock().unwrap();
+        assert!(
+            switched
+                .iter()
+                .any(|entry| entry.contains("ses_glm_fb|test/common-model#high")),
+            "сессия переключена на фолбэк-модель: {switched:?}"
+        );
+        let prompts = sessions.prompts.lock().unwrap();
+        assert!(
+            prompts.iter().any(|p| p.contains("резервную")),
+            "continuation-промпт ушёл в ту же сессию: prompts={prompts:?} wake_events={:?} switched={:?}",
+            sessions.wake_events.lock().unwrap(),
+            sessions.switched_models.lock().unwrap()
+        );
+    }
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "сессия не удалена"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка не снималась"
+    );
+
+    // #2745: второй тик в том же окне — сессия уже на фолбэке и
+    // продолжена: повторного abort/switch/prompt быть не должно
+    // (иначе abort → switch → prompt лупится каждый тик).
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.peak_aborts, 0, "второй тик: сессия не жертва");
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_glm_fb"],
+        "abort ровно один за окно"
+    );
+    let prompts2 = sessions.prompts.lock().unwrap();
+    assert_eq!(
+        prompts2.iter().filter(|p| p.contains("резервную")).count(),
+        1,
+        "continuation-промпт ровно один за окно: {prompts2:?}"
     );
 }
 

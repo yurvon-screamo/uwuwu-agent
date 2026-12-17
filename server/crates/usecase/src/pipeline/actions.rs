@@ -79,6 +79,13 @@ fn closed_is_own_head(head_ref: &Option<String>, branch: Option<&str>) -> bool {
     }
 }
 
+/// Модель спавна стадии и её фолбэк на создании (#2738): бандл
+/// параметров spawn_stage_inner (канон числа аргументов).
+struct StageModel<'a> {
+    work: &'a uwuwu_domain::SpawnModel,
+    create_fallback: Option<&'a uwuwu_domain::SpawnModel>,
+}
+
 impl TickUseCase {
     /// Спавн агента стадии: bootstrap-сессия в мастер-чекауте готовит env
     /// детерминированной slash-командой (task-env, shell-блоки без LLM),
@@ -88,9 +95,9 @@ impl TickUseCase {
         board: &BoardPlan,
         task: &Task,
         slot: Slot,
+        model_override: Option<uwuwu_domain::SpawnModel>,
     ) -> UsecaseResult<String> {
         let sessions = self.sessions.project(&board.project);
-        let env_repo = board.env_repo_dir(task.number());
         let title = session_title(task, slot);
         let boot_model = self.models.for_default();
         let bootstrap = sessions
@@ -105,9 +112,63 @@ impl TickUseCase {
             })
             .await?;
         // любой сбой после создания bootstrap гасит его (нет утечки сессий)
+        let complexity = task.complexity();
+        let chosen = model_override
+            .clone()
+            .unwrap_or_else(|| self.models.for_stage(slot, complexity));
+        let create_fallback = if model_override.is_none() {
+            self.models.fallback_for_stage(slot, complexity)
+        } else {
+            None
+        };
         let result = self
-            .spawn_stage_inner(&sessions, &bootstrap, &env_repo, board, task, slot)
+            .spawn_stage_inner(
+                &sessions,
+                &bootstrap,
+                board,
+                task,
+                slot,
+                StageModel {
+                    work: &chosen,
+                    create_fallback: create_fallback.as_ref(),
+                },
+            )
             .await;
+        // Prompt-уровень 429 (#2738): создание сессии прошло, ход
+        // доставки отклонён по лимиту — один ретрай всей цепочки на
+        // фолбэк-модели алиаса (bootstrap и task-env идемпотентны).
+        let result = match result {
+            Err(e) if e.is_rate_limited() && model_override.is_none() => {
+                match self.models.fallback_for_stage(slot, complexity) {
+                    Some(fb) if fb != chosen => {
+                        tracing::warn!(
+                            event = "spawn.fallback_rate_limit",
+                            number = task.number(),
+                            slot = naming::slot_key(slot),
+                            main = %format!("{}/{}", chosen.model.provider(), chosen.model.id()),
+                            fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+                            error = %e,
+                            at = "prompt",
+                            "429 основной модели на доставке промпта — спавн повторён на фолбэке алиаса"
+                        );
+                        self.spawn_stage_inner(
+                            &sessions,
+                            &bootstrap,
+                            board,
+                            task,
+                            slot,
+                            StageModel {
+                                work: &fb,
+                                create_fallback: None,
+                            },
+                        )
+                        .await
+                    }
+                    _ => Err(e),
+                }
+            }
+            other => other,
+        };
         let _ = sessions.delete_session(&bootstrap).await;
         result
     }
@@ -116,11 +177,13 @@ impl TickUseCase {
         &self,
         sessions: &Gateway,
         bootstrap: &str,
-        env_repo: &str,
         board: &BoardPlan,
         task: &Task,
         slot: Slot,
+        stage: StageModel<'_>,
     ) -> UsecaseResult<String> {
+        let env_repo = board.env_repo_dir(task.number());
+        let env_repo = env_repo.as_str();
         sessions
             .run_command(
                 bootstrap,
@@ -148,19 +211,22 @@ impl TickUseCase {
         // карты (раньше шла по default-ключу); переход пинен тестом
         // dev_spawn_pins_the_developer_agent, ключи канонически одинаковы
         let complexity = task.complexity();
-        let work_model = self.models.for_stage(slot, complexity);
+        let work_model = stage.work;
         let model_label = format!("{}/{}", work_model.model.provider(), work_model.model.id());
-        let work = sessions
-            .create_session(&SessionSpec {
+        let work = crate::spawn_models::create_session_with_fallback(
+            sessions,
+            &SessionSpec {
                 directory: env_repo.to_string(),
                 title: session_title(task, slot),
                 custom_agent: None,
                 agent: AgentSlot::of(Agent::of_slot(slot)),
-                model: work_model.model,
-                variant: work_model.variant,
+                model: work_model.model.clone(),
+                variant: work_model.variant.clone(),
                 bootstrap: false,
-            })
-            .await?;
+            },
+            stage.create_fallback,
+        )
+        .await?;
         let prompt = spawn_prompt(board, task, slot, &work);
         if let Err(e) = sessions.prompt(&work, &prompt).await {
             // Сирота (#1163): сессия создана без промпта — работать ей не
@@ -367,10 +433,21 @@ impl TickUseCase {
                     &slot_model,
                     self.models.peak_provider(),
                 );
-                if slot_policy.peak.holds(now)
-                    && (task.priority() != Priority::High
-                        || !crate::spawn_models::peak_high_bypass(slot))
-                {
+                // Пик-фолбэк живой сессии (#2741): в окне у слота с
+                // фолбэком вне пикового провайдера wakeup не ждёт конца
+                // окна — сессия актуализируется на фолбэк-модель ниже и
+                // промпт уходит на ней; после окна актуализация вернёт
+                // основную. Bypass (High + не-ревью) идёт на основной,
+                // без фолбэка — прежний defer.
+                let in_peak = slot_policy.peak.holds(now);
+                let bypass = task.priority() == Priority::High
+                    && crate::spawn_models::peak_high_bypass(slot);
+                let peak_fb = if in_peak && !bypass {
+                    self.models.peak_fallback_for_stage(slot, complexity, true)
+                } else {
+                    None
+                };
+                if in_peak && !bypass && peak_fb.is_none() {
                     tracing::info!(
                         event = "wakeup.deferred_peak",
                         number = task.number(),
@@ -388,8 +465,46 @@ impl TickUseCase {
                 // тестера и wakeup по свежим комментам. Идемпотентность —
                 // в адаптере: совпадающая модель не шлёт POST. Отказ —
                 // Err без seen-маркера, доставка повторится тиком (#1288).
-                self.actualize_session_model(board, task.number(), session, &slot_model)
+                // #2739: подряд идущие 429-отказы доставки (>= порога)
+                // переводят цель актуализации на фолбэк алиаса —
+                // живая сессия не ступорится на мёртвой основной модели;
+                // успешная доставка сбрасывает streak и сессия вернётся
+                // на основную следующим актуализированным ходом.
+                let streak = self.rate_limit_streak(&board.board, task.number(), slot);
+                let target_model = if let Some(fb) = &peak_fb {
+                    fb.clone()
+                } else if streak >= crate::pipeline::tick::RATE_LIMIT_FALLBACK_THRESHOLD {
+                    match self.models.fallback_for_stage(slot, complexity) {
+                        Some(fb) => {
+                            tracing::info!(
+                                event = "wakeup.rate_limit_fallback",
+                                number = task.number(),
+                                slot = naming::slot_key(slot),
+                                streak,
+                                main = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
+                                fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+                                "Повторные 429 доставки: сессия актуализируется на фолбэк-модель алиаса"
+                            );
+                            fb
+                        }
+                        None => slot_model.clone(),
+                    }
+                } else {
+                    slot_model.clone()
+                };
+                let model_changed = self
+                    .actualize_session_model(board, task.number(), session, &target_model)
                     .await?;
+                if model_changed && peak_fb.is_some() {
+                    tracing::info!(
+                        event = "wakeup.peak_fallback",
+                        number = task.number(),
+                        slot = naming::slot_key(slot),
+                        main = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
+                        fallback = %format!("{}/{}", target_model.model.provider(), target_model.model.id()),
+                        "Пик-окно: живая сессия переведена на фолбэк-модель алиаса"
+                    );
+                }
                 // Граница дева (#1993): компакт и вердикт идут в ту же
                 // сессию до разбора комментов — после компакции вердикт
                 // перестаёт быть свежим по ADR-050.
@@ -507,9 +622,16 @@ impl TickUseCase {
                 let spawn = Action::Spawn { slot };
                 let complexity = task.complexity();
                 let slot_model = self.models.for_stage(slot, complexity);
+                // Пик-фолбэк (#2738): гейт и спавн идут по эффективной
+                // модели — в пик респавн не ждёт окна, а уходит на фолбэк.
+                let effective_model =
+                    self.models
+                        .peak_model_for_stage(slot, complexity, policy.peak.holds(now));
+                let respawn_override =
+                    (effective_model != slot_model).then_some(effective_model.clone());
                 let slot_policy = crate::spawn_models::peak_policy_for_model(
                     policy,
-                    &slot_model,
+                    &effective_model,
                     self.models.peak_provider(),
                 );
                 if gate_with_high_bypass(
@@ -532,7 +654,10 @@ impl TickUseCase {
                     );
                     return Ok(WakeAct::Deferred);
                 }
-                match self.respawn_dead_stage(board, task, slot, session).await {
+                match self
+                    .respawn_dead_stage(board, task, slot, session, respawn_override)
+                    .await
+                {
                     Ok(true) => return Ok(WakeAct::Respawned),
                     // луп-гвард эскалировал (Needs attention, без спавна) —
                     // счётчик запусков не трогаем, сталл-пасс мягко откажется
@@ -769,6 +894,67 @@ impl TickUseCase {
         super::questions::idle_on(self.sessions.project(&board.project).as_ref(), session).await
     }
 
+    /// Текущий streak подряд идущих 429-отказов доставки (#2739).
+    fn rate_limit_streak(&self, board: &str, number: u64, slot: Slot) -> u32 {
+        self.rate_limit_streaks
+            .lock()
+            .expect("rate limit streaks")
+            .get(&(
+                board.to_string(),
+                number,
+                naming::slot_key(slot).to_string(),
+            ))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Исход пути доставки → streak (#2739): rate-limited ошибка
+    /// инкрементит, успешная доставка (Woke/Respawned) сбрасывает,
+    /// прочие исходы streak не двигают.
+    pub(crate) fn record_rate_limit_outcome(
+        &self,
+        board: &str,
+        task: &Task,
+        outcome: &UsecaseResult<WakeAct>,
+    ) {
+        let Some(slot) = task.stage_slot() else {
+            return;
+        };
+        match outcome {
+            Err(e) if e.is_rate_limited() => {
+                self.note_rate_limit(board, task.number(), slot);
+            }
+            Ok(WakeAct::Woke | WakeAct::Respawned) => {
+                self.clear_rate_limit_streak(board, task.number(), slot);
+            }
+            _ => {}
+        }
+    }
+
+    /// Инкремент streak одной строки (#2742: пик-abort continuation).
+    pub(crate) fn note_rate_limit(&self, board: &str, number: u64, slot: Slot) {
+        let key = (
+            board.to_string(),
+            number,
+            naming::slot_key(slot).to_string(),
+        );
+        let mut streaks = self.rate_limit_streaks.lock().expect("rate limit streaks");
+        *streaks.entry(key).or_insert(0) += 1;
+    }
+
+    /// Сброс streak одной строки (#2742).
+    pub(crate) fn clear_rate_limit_streak(&self, board: &str, number: u64, slot: Slot) {
+        let key = (
+            board.to_string(),
+            number,
+            naming::slot_key(slot).to_string(),
+        );
+        self.rate_limit_streaks
+            .lock()
+            .expect("rate limit streaks")
+            .remove(&key);
+    }
+
     /// Актуализация модели перед любым промптом в живую сессию (#1923):
     /// wakeup по комментам, раунд-промпт, re-entry тестера, мягкий пинг —
     /// один контракт и один event. Ok(false) означает, что
@@ -829,6 +1015,7 @@ impl TickUseCase {
         task: &Task,
         slot: Slot,
         session: &str,
+        model_override: Option<uwuwu_domain::SpawnModel>,
     ) -> UsecaseResult<bool> {
         tracing::warn!(event = "wakeup.dead_session", number = task.number(),
             session = %session, "Stage session dead: respawn через луп-гвард");
@@ -874,7 +1061,18 @@ impl TickUseCase {
             guard.status(),
             guard.repeats(),
         );
-        let fresh = match self.spawn_stage(board, task, slot).await {
+        if let Some(fb) = &model_override {
+            let main_model = self.models.for_stage(slot, task.complexity());
+            tracing::info!(
+                event = "spawn.peak_fallback",
+                number = task.number(),
+                slot = naming::slot_key(slot),
+                main = %format!("{}/{}", main_model.model.provider(), main_model.model.id()),
+                fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+                "Пик-окно: респавн этапа на фолбэк-модели алиаса вместо ожидания"
+            );
+        }
+        let fresh = match self.spawn_stage(board, task, slot, model_override).await {
             Ok(fresh) => fresh,
             Err(e) if e.is_mcp_preflight() => {
                 // Hold префлайта (#2519): спавна не было — откатить гвард
@@ -983,9 +1181,16 @@ impl TickUseCase {
         let spawn = Action::Spawn { slot };
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
+        // Пик-фолбэк (#2738) — как у wakeup-респавна выше.
+        let effective_model = self.models.peak_model_for_stage(
+            slot,
+            complexity,
+            plan.policy.peak.holds(self.clock.utc_minute()),
+        );
+        let respawn_override = (effective_model != slot_model).then_some(effective_model.clone());
         let slot_policy = crate::spawn_models::peak_policy_for_model(
             plan.policy,
-            &slot_model,
+            &effective_model,
             self.models.peak_provider(),
         );
         if gate_with_high_bypass(
@@ -1008,7 +1213,10 @@ impl TickUseCase {
             );
             return Ok(LostAct::Deferred);
         }
-        match self.respawn_dead_stage(board, task, slot, session).await {
+        match self
+            .respawn_dead_stage(board, task, slot, session, respawn_override)
+            .await
+        {
             Ok(true) => {
                 // resurrection удалась — серия потерянных доставок прервана
                 self.state.clear_lost_session(&board.board, task.number());

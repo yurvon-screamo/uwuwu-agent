@@ -154,19 +154,42 @@ impl TickUseCase {
                     if !crate::spawn_models::peak_applies(&model, self.models.peak_provider()) {
                         continue;
                     }
+                    // #2745: сессия уже переведена на фолбэк и продолжена
+                    // в этом окне — повторно не абортить (иначе abort →
+                    // switch → prompt → abort каждый тик).
+                    if self
+                        .peak_continued_sessions
+                        .lock()
+                        .expect("peak continued sessions")
+                        .contains(session)
+                    {
+                        continue;
+                    }
                     if !seen_sessions.insert(session.to_string()) {
                         continue;
                     }
                     victims.push(PeakAbortCandidate {
                         project: bp.project.clone(),
+                        board: bp.board.clone(),
                         number: t.number(),
                         slot,
                         session: session.to_string(),
+                        fallback_model: self.models.peak_fallback_for_stage(
+                            slot,
+                            t.complexity(),
+                            true,
+                        ),
                     });
                 }
             }
             victims
         } else {
+            // Вне окна (или не Live) множество продолженных пусто:
+            // следующее окно начнёт с чистого листа (#2745).
+            self.peak_continued_sessions
+                .lock()
+                .expect("peak continued sessions")
+                .clear();
             Vec::new()
         };
         peak_victims

@@ -4,6 +4,7 @@ use crate::api::{
     Api, ConnectionRow, CronRow, DeviceRow, GoalRow, Msg, ProjectRow, SpawnSettings, TaskCard,
     TaskRow,
 };
+use crate::load::Load;
 use crate::theme;
 use std::sync::mpsc::{Receiver, Sender};
 
@@ -80,43 +81,6 @@ pub(crate) enum Screen {
     Experience,
     /// Публичная документация гостя без авторизации (#2446).
     PublicDocs,
-}
-
-/// Состояние загрузки общего списка проектов (#2416, C3): ошибка
-/// видна текстом с повтором, пустое состояние при Loading не вспыхивает.
-#[derive(PartialEq)]
-pub(crate) enum ProjectsLoad {
-    Loading,
-    Loaded,
-    Failed(String),
-}
-
-/// Состояние загрузки списка устройств (#2415): как у проектов —
-/// ошибка видна текстом с повтором, пустое состояние при сбое
-/// чтения не вспыхивает и не маскирует ошибку под «пусто».
-#[derive(PartialEq)]
-pub(crate) enum DevicesLoad {
-    Loading,
-    Loaded,
-    Failed(String),
-}
-
-/// Состояние загрузки экрана подключений (#2375): образец
-/// ProjectsLoad — пустой список при Loading не вспыхивает.
-#[derive(PartialEq)]
-pub(crate) enum ConnectionsLoad {
-    Loading,
-    Loaded,
-    Failed(String),
-}
-
-/// Состояние загрузки вкладки секретов (#2507): образец DevicesLoad,
-/// пустой список при Loading не вспыхивает.
-#[derive(PartialEq)]
-pub(crate) enum SecretsLoad {
-    Loading,
-    Loaded,
-    Failed(String),
 }
 
 /// Модалка создания/правки секрета (#2507): имя при правке только
@@ -218,6 +182,10 @@ pub(crate) struct SpawnSettingsModal {
     pub(crate) flash: String,
     pub(crate) common: String,
     pub(crate) smart: String,
+    /// Фолбэк-модели алиасов (#2738): пусто — без фолбэка.
+    pub(crate) flash_fallback: String,
+    pub(crate) common_fallback: String,
+    pub(crate) smart_fallback: String,
     /// (агент, выбранный алиас): порядок ключей фиксирован для снимков.
     pub(crate) assignments: Vec<(String, String)>,
     pub(crate) error: Option<String>,
@@ -276,10 +244,12 @@ pub struct App {
     pub(crate) api: Api,
     pub(crate) tx_clone: Sender<Msg>,
     pub(crate) rx: Receiver<Msg>,
-    pub(crate) projects: Vec<ProjectRow>,
+    /// Проекты сервера: данные живут внутри состояния чтения
+    /// ([`crate::load::Load`]) — списки устройств, подключений и
+    /// секретов устроены так же.
+    pub(crate) projects: Load<Vec<ProjectRow>>,
     pub(crate) project: String,
     pub(crate) screen: Screen,
-    pub(crate) projects_load: ProjectsLoad,
     pub(crate) projects_in_flight: bool,
     pub(crate) login_password: String,
     pub(crate) login_show_password: bool,
@@ -291,16 +261,16 @@ pub struct App {
     pub(crate) card: Option<TaskCard>,
     pub(crate) goals: Vec<GoalRow>,
     pub(crate) crons: Vec<CronRow>,
-    pub(crate) devices: Vec<DeviceRow>,
-    pub(crate) devices_load: DevicesLoad,
+    pub(crate) devices: Load<Vec<DeviceRow>>,
     pub(crate) devices_in_flight: bool,
-    /// Детерминированное «сейчас» сидов (#2415): None в проде.
+    /// Детерминированное «сейчас» сидов (#2415): только тестовый контур
+    /// (фича `test-support`), в прод-сборке поля нет.
+    #[cfg(feature = "test-support")]
     pub(crate) devices_now_ms: Option<i64>,
     pub(crate) device_modal: DeviceModal,
     pub(crate) device_disconnect: DeviceDisconnect,
     pub(crate) spawn_settings_modal: SpawnSettingsModal,
-    pub(crate) connections: Vec<ConnectionRow>,
-    pub(crate) connections_load: ConnectionsLoad,
+    pub(crate) connections: Load<Vec<ConnectionRow>>,
     pub(crate) connection_modal: ConnectionModal,
     /// Секрет свежего подключения (#2375): только Msg::Registered
     /// ставит; закрытие модалки, 401 и выход очищают.
@@ -341,8 +311,7 @@ pub struct App {
     pub(crate) public: crate::public::PublicState,
     /// Вкладка секретов (#2507): список без значений, карта показанных
     /// значений (снимок момента reveal, решение 2 плана).
-    pub(crate) secrets: Vec<crate::api::SecretRow>,
-    pub(crate) secrets_load: SecretsLoad,
+    pub(crate) secrets: Load<Vec<crate::api::SecretRow>>,
     pub(crate) secrets_in_flight: bool,
     pub(crate) revealed: std::collections::HashMap<String, String>,
     /// Reveal-запросы в полёте по ключу (#2507 ревью): двойной клик
@@ -375,10 +344,9 @@ impl App {
             api,
             tx_clone: tx,
             rx,
-            projects: Vec::new(),
+            projects: Load::default(),
             project: "uwuwu".into(),
             screen: Screen::Projects,
-            projects_load: ProjectsLoad::Loading,
             projects_in_flight: false,
             login_password: String::new(),
             login_show_password: false,
@@ -390,9 +358,9 @@ impl App {
             card: None,
             goals: Vec::new(),
             crons: Vec::new(),
-            devices: Vec::new(),
-            devices_load: DevicesLoad::Loading,
+            devices: Load::default(),
             devices_in_flight: false,
+            #[cfg(feature = "test-support")]
             devices_now_ms: None,
             device_modal: DeviceModal {
                 open: false,
@@ -417,11 +385,13 @@ impl App {
                 flash: String::new(),
                 common: String::new(),
                 smart: String::new(),
+                flash_fallback: String::new(),
+                common_fallback: String::new(),
+                smart_fallback: String::new(),
                 assignments: Vec::new(),
                 error: None,
             },
-            connections: Vec::new(),
-            connections_load: ConnectionsLoad::Loading,
+            connections: Load::default(),
             connection_modal: ConnectionModal {
                 open: false,
                 editing_id: None,
@@ -491,8 +461,7 @@ impl App {
             wiki_docs: crate::wiki::WikiState::default(),
             wiki_exp: crate::wiki::WikiState::default(),
             public: crate::public::PublicState::default(),
-            secrets: Vec::new(),
-            secrets_load: SecretsLoad::Loading,
+            secrets: Load::default(),
             secrets_in_flight: false,
             revealed: std::collections::HashMap::new(),
             revealing: std::collections::HashSet::new(),
@@ -521,18 +490,24 @@ impl App {
 
     /// Имена проектов списком (потребители поля Vec<ProjectRow>).
     pub(crate) fn project_names(&self) -> Vec<String> {
-        self.projects.iter().map(|p| p.name.clone()).collect()
+        self.projects
+            .get()
+            .map(|projects| projects.iter().map(|p| p.name.clone()).collect())
+            .unwrap_or_default()
     }
 
     /// Проект по умолчанию после прихода списка (#2416): uwuwu, если
     /// есть, иначе первый; текущий выбор не трогаем, пока он в списке.
     pub(crate) fn ensure_default_project(&mut self) {
-        if self.projects.iter().any(|p| p.name == self.project) {
+        let Some(projects) = self.projects.get() else {
+            return;
+        };
+        if projects.iter().any(|p| p.name == self.project) {
             return;
         }
-        if let Some(uwuwu) = self.projects.iter().find(|p| p.name == "uwuwu") {
+        if let Some(uwuwu) = projects.iter().find(|p| p.name == "uwuwu") {
             self.project = uwuwu.name.clone();
-        } else if let Some(first) = self.projects.first() {
+        } else if let Some(first) = projects.first() {
             self.project = first.name.clone();
         }
     }
@@ -563,8 +538,8 @@ impl App {
         self.awaiting_comment = false;
         self.card = None;
         self.project_selector_open = false;
-        self.projects_load = ProjectsLoad::Loading;
-        self.devices_load = DevicesLoad::Loading;
+        self.projects = Load::Loading;
+        self.devices = Load::Loading;
         // Модалки устройств на экране входа не живут (#2415): прежний
         // ввод с ошибкой не должен всплыть после повторного входа.
         self.device_modal.open = false;
@@ -579,7 +554,7 @@ impl App {
         self.wiki_docs = crate::wiki::WikiState::default();
         self.wiki_exp = crate::wiki::WikiState::default();
         self.connection_error = None;
-        self.connections_load = ConnectionsLoad::Loading;
+        self.connections = Load::Loading;
         // Показанные значения секретов на экране входа не живут (#2507).
         self.revealed.clear();
         self.revealing.clear();
@@ -587,7 +562,7 @@ impl App {
         self.secret_modal.error = None;
         self.secret_delete = None;
         self.secret_delete_error = None;
-        self.secrets_load = SecretsLoad::Loading;
+        self.secrets = Load::Loading;
         self.secrets_in_flight = false;
     }
     pub(crate) fn refresh_board(&self) {
@@ -607,7 +582,7 @@ impl App {
     }
     /// Вход на вкладку секретов (#2507): Loading и чтение списка.
     pub(crate) fn load_secrets(&mut self) {
-        self.secrets_load = SecretsLoad::Loading;
+        self.secrets = Load::Loading;
         self.refresh_secrets();
     }
     /// Перечитать список устройств без сброса Loaded (опрос и
@@ -619,23 +594,38 @@ impl App {
     /// Вход на экран устройств (#2415): Loading и чтение списка.
     pub(crate) fn open_devices(&mut self) {
         self.screen = Screen::Devices;
-        self.devices_load = DevicesLoad::Loading;
+        self.devices = Load::Loading;
         self.refresh_devices();
     }
     /// Пришёл список устройств (#2415): Loaded, полётные флаги сняты.
     pub(crate) fn on_devices_list(&mut self, list: Vec<DeviceRow>) {
         self.devices_in_flight = false;
         self.poll_in_flight = false;
-        self.devices = list;
-        self.devices_load = DevicesLoad::Loaded;
+        self.devices = Load::Done(list);
     }
     /// Пришли карты моделей (#2475): поля редактора заполнены из
     /// spawn_settings; назначения — в фиксированном порядке ключей.
     pub(crate) fn on_spawn_settings_list(&mut self, data: SpawnSettings) {
         let m = &mut self.spawn_settings_modal;
-        m.flash = data.aliases.get("flash").cloned().unwrap_or_default();
-        m.common = data.aliases.get("common").cloned().unwrap_or_default();
-        m.smart = data.aliases.get("smart").cloned().unwrap_or_default();
+        let main_of = |key: &str| {
+            data.aliases
+                .get(key)
+                .map(|a| a.main().to_string())
+                .unwrap_or_default()
+        };
+        let fallback_of = |key: &str| {
+            data.aliases
+                .get(key)
+                .and_then(|a| a.fallback())
+                .unwrap_or_default()
+                .to_string()
+        };
+        m.flash = main_of("flash");
+        m.common = main_of("common");
+        m.smart = main_of("smart");
+        m.flash_fallback = fallback_of("flash");
+        m.common_fallback = fallback_of("common");
+        m.smart_fallback = fallback_of("smart");
         m.assignments = SPAWN_ASSIGNMENT_KEYS
             .iter()
             .map(|key| {
@@ -660,15 +650,22 @@ impl App {
         if e.starts_with("HTTP 401") && self.screen != Screen::Login {
             self.enter_login_on_401();
         } else {
-            self.devices_load = DevicesLoad::Failed(e);
+            self.devices = Load::Failed(e);
         }
     }
     /// «Сейчас» для относительного времени устройств (#2415):
     /// сид-оверрайд у снапшотов, иначе системное время.
     pub(crate) fn devices_now(&self) -> i64 {
         // #2502/#2520: единый механизм времени UI — api::now_ms()
-        // (JS Date на wasm, SystemTime нативно); сид-оверрайд сильнее.
-        self.devices_now_ms.unwrap_or_else(crate::api::now_ms)
+        // (JS Date на wasm, SystemTime нативно); в тестовом контуре
+        // сид-оверрайд сильнее.
+        #[cfg(feature = "test-support")]
+        {
+            if let Some(seeded) = self.devices_now_ms {
+                return seeded;
+            }
+        }
+        crate::api::now_ms()
     }
     pub(crate) fn refresh_connections(&self) {
         self.api.spawn_connections(self.tx());
@@ -683,7 +680,7 @@ impl App {
     /// Первая загрузка экрана (#2375): вход ставит
     /// Loading, чтобы пустой список не вспыхнул до ответа.
     pub(crate) fn load_connections(&mut self) {
-        self.connections_load = ConnectionsLoad::Loading;
+        self.connections = Load::Loading;
         self.refresh_connections();
     }
     pub(crate) fn tx(&self) -> Sender<Msg> {
@@ -919,15 +916,13 @@ pub(crate) fn enum_combo_w(
     let resp = egui::ComboBox::from_id_salt(id)
         .selected_text(selected)
         .width(width)
+        .icon(crate::widgets::combo_icon)
         .show_ui(ui, |ui| {
             for (v, label) in opts {
                 ui.selectable_value(value, (*v).to_string(), *label);
             }
         })
         .response;
-    // Тонкий шеврон пейтером вместо залитого треугольника egui
-    // во всех модальных селектах (#2551-ревью Common).
-    crate::widgets::combo_chevron(ui, resp.rect);
     match label_id {
         Some(id) => {
             resp.labelled_by(id);

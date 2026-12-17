@@ -89,9 +89,18 @@ impl TickUseCase {
         // работают в окне. CUP и исключение High остаются в доменном gate.
         let complexity = task.complexity();
         let slot_model = self.models.for_stage(slot, complexity);
+        // Пик-фолбэк алиаса (#2738): основная модель пикового
+        // провайдера в окне заменяется фолбэком вместо ожидания —
+        // простоя ревью-очередей в окно больше нет. Гейт/CUP ниже
+        // считаются уже по эффективной модели.
+        let in_peak = view.plan.policy.peak.holds(view.now);
+        let peak_fallback = self
+            .models
+            .peak_fallback_for_stage(slot, complexity, in_peak);
+        let effective_model = peak_fallback.clone().unwrap_or_else(|| slot_model.clone());
         let policy = crate::spawn_models::peak_policy_for_model(
             view.plan.policy,
-            &slot_model,
+            &effective_model,
             self.models.peak_provider(),
         );
         let high_bypass = crate::spawn_models::peak_high_bypass(slot);
@@ -120,7 +129,21 @@ impl TickUseCase {
         }
         match gated {
             Gate::Allowed => {
-                let attempt = SpawnAttempt { slot, guard };
+                if let Some(fb) = &peak_fallback {
+                    tracing::info!(
+                        event = "spawn.peak_fallback",
+                        number = task.number(),
+                        slot = naming::slot_key(slot),
+                        main = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
+                        fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+                        "Пик-окно: спавн этапа на фолбэк-модели алиаса вместо ожидания"
+                    );
+                }
+                let attempt = SpawnAttempt {
+                    slot,
+                    guard,
+                    model: peak_fallback,
+                };
                 self.dispatch_spawn(view, effects, task, &attempt).await;
             }
             Gate::HeldCup { active, cap } => {

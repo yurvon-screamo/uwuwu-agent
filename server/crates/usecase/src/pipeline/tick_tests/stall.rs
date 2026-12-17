@@ -399,6 +399,7 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         idle_reply: true,
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         deleted: Mutex::default(),
@@ -420,9 +421,11 @@ async fn soft_ping_wakes_idle_session_without_transaction() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.soft_pings, 1, "мягкий пинг ушёл в сессию");
@@ -523,9 +526,11 @@ async fn soft_ping_held_when_cup_full_then_delivered_on_free_slot() {
         state: state.clone(),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(out.soft_pings, 0, "кап полон — мягкий пинг не доставляется");
@@ -615,9 +620,11 @@ async fn soft_ping_mass_stall_oversell_is_capped() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(
@@ -702,9 +709,11 @@ async fn restored_counters_from_previous_process_do_not_escalate_on_first_tick()
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -787,9 +796,11 @@ async fn counters_earned_by_current_process_still_escalate() {
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -886,9 +897,11 @@ async fn design_phantom_stall_escalates_and_frees_cup_slot() {
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -960,9 +973,11 @@ async fn probe_failure_records_outcome_without_escalation_or_counters() {
         state: state.clone(),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.probe_failed, 1, "недостоверная проба видна в outcome");
@@ -1050,9 +1065,11 @@ async fn probe_failure_isolated_per_row_other_rows_processed() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -1145,9 +1162,11 @@ async fn stale_round_survives_restart_bootstrap_ping_then_escalation() {
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: BOOT,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
 
     // тик 1 (сразу после рестарта): раунд переживает рестарт без сброса —
@@ -1252,9 +1271,11 @@ async fn escalation_deferred_when_liveness_probe_unreliable() {
         state: Arc::new(seeded),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -1320,6 +1341,7 @@ async fn busy_session_not_pinged_early() {
         extra: Mutex::default(),
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         deleted: Mutex::default(),
@@ -1341,9 +1363,11 @@ async fn busy_session_not_pinged_early() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(

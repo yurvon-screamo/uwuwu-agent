@@ -1064,3 +1064,52 @@ async fn mcp_2270_paths_over_the_wire() {
 
     drop(stand);
 }
+
+/// Мигрировавший слаг на проводе (#2722): живой док под новым префиксом
+/// (сид UWUWU_MOCK_DOCS), append по старому слагу — отказ называет
+/// redirect-кандидат по последнему сегменту; дубль-призрак не создан.
+#[tokio::test]
+async fn docs_append_old_slug_names_migrated_candidate_on_the_wire() {
+    if !e2e_enabled() {
+        println!("e2e выключен: UWUWU_E2E=1 для пробы живого стенда");
+        return;
+    }
+    let dir = stand_dir("mcp-2722-stand");
+    let seeds = json!({ "Projects/uwuwu/мигрировавшая2722": "# статья\n" }).to_string();
+    let stand = spawn_stand(
+        &dir,
+        StandOptions {
+            mock_env: &[],
+            config_extra: "",
+            pre_state: None,
+            server_env: &[("UWUWU_MOCK_DOCS", &seeds)],
+            capture_sessions: false,
+        },
+    )
+    .await;
+    let http = reqwest::Client::new();
+    let (err, text) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "docs_append",
+        json!({ "slug": "Experience/cli/мигрировавшая2722", "line": "строка" }),
+    )
+    .await;
+    assert!(err, "append по старому слагу обязан отказать: {text}");
+    assert!(
+        text.contains("append-nonexistent")
+            && text.contains("possibly migrated: Projects/uwuwu/мигрировавшая2722"),
+        "redirect-кандидат не назван на проводе: {text}"
+    );
+    let (err, _) = call(
+        &http,
+        stand.port,
+        &stand.token,
+        "docs_read",
+        json!({ "slug": "Experience/cli/мигрировавшая2722" }),
+    )
+    .await;
+    assert!(err, "дубль-призрак по старому слагу создан");
+    drop(stand);
+}

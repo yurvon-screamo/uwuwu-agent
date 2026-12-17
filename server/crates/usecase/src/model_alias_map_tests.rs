@@ -1,8 +1,8 @@
 //! Как agents из карты моделей (#1154) читают алиасы (#1684). Тесты
 //! контракта `SpawnModels`: раскладка, матрица секций, громкие отказы.
-//! uwuwu#1798: канон-фолбэков нет — все карты явные (фикстур).
+//! uwuwu#1798: все карты явные (фикстур); фолбэки алиасов — #2738.
 
-use crate::model_aliases::ModelAlias;
+use crate::model_aliases::{ModelAlias, ModelAliases};
 use crate::spawn_models::{models_fixture, peak_applies, peak_policy_for_model, SpawnModels};
 use std::collections::HashMap;
 use uwuwu_domain::{Agent, Complexity, PeakWindow, SpawnModel, SpawnPolicy};
@@ -317,4 +317,97 @@ fn unknown_assignment_key_is_rejected_by_name() {
         error.contains("[spawn_settings.assignments].uwuwu-probe-agent"),
         "{error}"
     );
+}
+
+// Пины model_aliases (#2738): сдвиг лестницы, фикстура, фолбэки.
+
+#[test]
+fn alias_shift_clamps_at_flash_and_smart() {
+    assert_eq!(ModelAlias::Flash.shift(-1), ModelAlias::Flash);
+    assert_eq!(ModelAlias::Flash.shift(1), ModelAlias::Common);
+    assert_eq!(ModelAlias::Common.shift(1), ModelAlias::Smart);
+    assert_eq!(ModelAlias::Common.shift(-1), ModelAlias::Flash);
+    assert_eq!(ModelAlias::Smart.shift(1), ModelAlias::Smart);
+    assert_eq!(ModelAlias::Smart.shift(-1), ModelAlias::Common);
+    assert_eq!(ModelAlias::Common.shift(0), ModelAlias::Common);
+}
+
+/// Пин контракта фикстура (uwuwu#2312): три синтетические модели
+/// попарно различны — при равных строках перестановка алиасов
+/// тестам невидима; провайдер `test` никогда не под пиком.
+#[test]
+fn test_fixture_models_are_pairwise_distinct_and_off_peak() {
+    // Arrange + Act
+    let fixture = ModelAliases::test_aliases();
+
+    // Assert
+    assert_ne!(
+        fixture.get(ModelAlias::Flash),
+        fixture.get(ModelAlias::Common),
+        "flash и common фикстура обязаны различаться строкой"
+    );
+    assert_ne!(
+        fixture.get(ModelAlias::Flash),
+        fixture.get(ModelAlias::Smart),
+        "flash и smart фикстура обязаны различаться строкой"
+    );
+    assert_ne!(
+        fixture.get(ModelAlias::Common),
+        fixture.get(ModelAlias::Smart),
+        "common и smart фикстура обязаны различаться строкой"
+    );
+    for alias in ModelAlias::ALL {
+        assert_eq!(
+            fixture.get(alias).model.provider(),
+            "test",
+            "фикстура вне пика zai-coding-plan"
+        );
+    }
+}
+
+#[test]
+fn fallbacks_parse_and_equal_main_normalizes_to_none() {
+    let mains: HashMap<String, String> = [
+        ("flash", "prov/flash#high"),
+        ("common", "prov/common#high"),
+        ("smart", "glm/smart#high"),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let fallbacks: HashMap<String, String> =
+        [("smart", "prov/common#high"), ("flash", "prov/flash#high")]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+    let aliases = ModelAliases::from_maps(&mains, &fallbacks).expect("карты валидны");
+    assert_eq!(
+        aliases.fallback(ModelAlias::Smart).map(|m| m.model.id()),
+        Some("common"),
+        "фолбэк smart задан"
+    );
+    assert_eq!(
+        aliases.fallback(ModelAlias::Flash),
+        None,
+        "фолбэк, равный основной, нормализован в отсутствие"
+    );
+    assert_eq!(aliases.fallback(ModelAlias::Common), None);
+}
+
+#[test]
+fn fallback_with_unknown_alias_is_rejected() {
+    let mains: HashMap<String, String> = [
+        ("flash", "prov/flash#high"),
+        ("common", "prov/common#high"),
+        ("smart", "prov/smart#high"),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let fallbacks: HashMap<String, String> = [("turbo", "prov/x#high")]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let err = ModelAliases::from_maps(&mains, &fallbacks).unwrap_err();
+    assert!(err.contains("turbo"), "имя ключа названо: {err}");
 }

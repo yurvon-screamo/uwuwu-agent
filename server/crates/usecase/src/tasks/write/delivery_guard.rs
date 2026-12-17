@@ -84,7 +84,11 @@ impl TaskWriteUseCase {
             return Ok(());
         }
         let outcome = match self.board.delivery_probe(board) {
-            Some(probe) => probe.probe(board, &branch).await,
+            Some(probe) => {
+                probe
+                    .probe(board, &branch, number, view.task.pr().map(|u| u.as_str()))
+                    .await
+            }
             None => BranchDelivery::Unknown {
                 reason: "delivery probe is not wired for this board".to_string(),
             },

@@ -2,6 +2,7 @@
 //! инлайн-форма правки/создания, подтверждения chrome `modals`.
 
 use super::app::App;
+use crate::button::Btn;
 use crate::fields::{text_field, TextFieldCfg};
 use crate::theme;
 use crate::widgets;
@@ -10,9 +11,69 @@ use crate::wiki::{candidate_slug, normalize_path, WikiEdit};
 use egui::RichText;
 use std::collections::BTreeSet;
 
+/// Строки прогресса вложений редактора (#2692 разрез сложности
+/// wiki_edit_attachments): загрузки и ошибки над производными
+/// вложениями тела.
+fn wiki_edit_attach_progress(ui: &mut egui::Ui, edit: &WikiEdit) {
+    for (_, name, _) in &edit.attach.uploading {
+        ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
+    }
+    for (_, name, _, err) in &edit.attach.failed {
+        ui.label(RichText::new(format!("{name}: {err}")).color(theme::ERROR));
+    }
+}
+
+/// Строка одного вложения редактора (#2692 разрез сложности):
+/// картинка — превью эталона с крестиком снятия, файл — карточка
+/// с рамкой. Возвращает true, когда нажато снятие.
+fn wiki_edit_attachment_row(ui: &mut egui::Ui, att: &crate::wiki_links::DerivedAttach) -> bool {
+    // Картинка эталона редактирования (#2654 S6): превью
+    // во всю ширину (h-40) с крестиком снятия в футере.
+    if att.image {
+        let url = crate::attach::absolute_url(&att.url);
+        return crate::widgets::framed_image_editable(ui, &att.name, &url, 160.0);
+    }
+    // Карточка вложения с рамкой (S9 #2508).
+    let mut removed = false;
+    egui::Frame::new()
+        .fill(theme::SURFACE)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+        .inner_margin(theme::inset(theme::SPACE_10, theme::SPACE_8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                egui::Frame::new()
+                    .fill(theme::SURFACE_HIGH)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                    .inner_margin(theme::inset_all(theme::SPACE_6))
+                    .show(ui, |ui| {
+                        crate::icons::file_icon_colored(ui, 18.0, theme::SKY);
+                    });
+                ui.label(RichText::new(&att.name).color(theme::TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::text_button_named(
+                        ui,
+                        RichText::new("×").color(theme::TEXT_DIM),
+                        &format!("Снять вложение {}", att.name),
+                    ) {
+                        removed = true;
+                    }
+                });
+            });
+        });
+    ui.add_space(theme::SPACE_6);
+    removed
+}
+
 impl App {
     pub(crate) fn wiki_new_doc(&mut self, ctx: WikiCtx, folder: &str, prefix: &str) {
-        let taken: BTreeSet<String> = self.wiki_state(ctx).slugs.iter().cloned().collect();
+        let taken: BTreeSet<String> = self
+            .wiki_state(ctx)
+            .slugs
+            .get()
+            .map(|slugs| slugs.iter().cloned().collect())
+            .unwrap_or_default();
         // Папка — полный слаг папки дерева; корень — сам префикс.
         let rel = folder
             .strip_prefix(prefix)
@@ -95,13 +156,13 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(rel_path)
-                    .size(12.0)
+                    .size(theme::TEXT_12)
                     .monospace()
                     .color(theme::MINT),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (edit_clicked, delete_clicked) =
-                    widgets::icon_actions(ui, "Редактировать документ", "Удалить документ");
+                    widgets::icon_actions(ui, "Редактировать документ", "Удалить документ", true);
                 if edit_clicked {
                     if let Some(e) = self.wiki_state_mut(ctx).editing.as_mut() {
                         e.viewing_new = false;
@@ -111,10 +172,10 @@ impl App {
                 }
             });
         });
-        ui.add_space(10.0);
-        ui.label(theme::heading(&title, 24.0, theme::TEXT));
+        ui.add_space(theme::SPACE_10);
+        ui.label(theme::heading(&title, theme::TEXT_24, theme::TEXT));
         ui.separator();
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
         ui.label(
             RichText::new("Пустой документ")
                 .italics()
@@ -167,6 +228,9 @@ impl App {
         // поля — только дереву доступности.
         let resp = ui.add(
             egui::TextEdit::multiline(&mut edit.body)
+                // Текст редактора эталона — моноширинный
+                // (`font-label text-label-md`, #2654 S6).
+                .font(egui::FontId::monospace(theme::TEXT_11))
                 .desired_rows(12)
                 .desired_width(f32::INFINITY)
                 .hint_text("Содержимое документа..."),
@@ -178,25 +242,23 @@ impl App {
         }
         self.wiki_edit_attachments(ui, ctx, &mut edit);
         if let Some(err) = &edit.error {
-            ui.add_space(6.0);
+            ui.add_space(theme::SPACE_6);
             ui.label(RichText::new(err).color(theme::ERROR));
         }
-        ui.add_space(12.0);
+        ui.add_space(theme::SPACE_12);
         let mut cancel = false;
         let mut save = false;
         // Отмена/Сохранить — в правом нижнем углу (S9 #2508).
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if widgets::primary_button_enabled(
-                ui,
-                "Сохранить",
-                can_save,
-                Some("Сохранить документ"),
-                false,
-            ) {
+            if Btn::new("Сохранить")
+                .enabled(can_save)
+                .name("Сохранить документ")
+                .show(ui)
+            {
                 save = true;
             }
-            ui.add_space(8.0);
-            if widgets::ghost_button(ui, "Отмена") {
+            ui.add_space(theme::SPACE_8);
+            if Btn::new("Отмена").ghost().show(ui) {
                 cancel = true;
             }
         });
@@ -209,7 +271,7 @@ impl App {
     }
 
     fn wiki_edit_attachments(&mut self, ui: &mut egui::Ui, ctx: WikiCtx, edit: &mut WikiEdit) {
-        ui.add_space(10.0);
+        ui.add_space(theme::SPACE_10);
         ui.separator();
         // Шапка вложений (#2531 S7): кнопка прикрепления — у правого
         // края строки «ВЛОЖЕНИЯ» (скрепка + текст, как в эталоне).
@@ -217,82 +279,31 @@ impl App {
             ui.label(
                 RichText::new("ВЛОЖЕНИЯ")
                     .monospace()
-                    .size(12.0)
+                    .size(theme::TEXT_12)
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let btn = egui::Button::new(
-                    RichText::new("    Прикрепить файл или картинку").color(theme::TEXT_DIM),
-                )
-                .fill(egui::Color32::TRANSPARENT)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
-                .min_size(egui::vec2(0.0, 30.0));
-                let resp = ui.add(btn);
-                crate::icons::clip_icon_at(
-                    ui.painter(),
-                    egui::Rect::from_min_size(resp.rect.min, egui::vec2(16.0, 16.0))
-                        .translate(egui::vec2(6.0, 7.0)),
-                    16.0,
-                    theme::TEXT_DIM,
-                );
-                if resp.clicked() {
+                // Btn-атом скрепки (#2654 S6): gap вместо пейтера
+                // поверх текста с ведущими пробелами.
+                let clicked = crate::button::Btn::new("Прикрепить файл или картинку")
+                    .ghost()
+                    .icon(crate::button::Icon::Attach)
+                    .show(ui);
+                if clicked {
                     self.attach_focus = Some(ctx.attach_target());
                     #[cfg(target_arch = "wasm32")]
                     crate::web_transport::open_file_picker(self.tx());
                 }
             });
         });
-        ui.add_space(6.0);
-        for (_, name, _) in &edit.attach.uploading {
-            ui.label(RichText::new(format!("загрузка: {name}")).color(theme::TEXT_DIM));
-        }
-        for (_, name, _, err) in &edit.attach.failed {
-            ui.label(RichText::new(format!("{name}: {err}")).color(theme::ERROR));
-        }
+        ui.add_space(theme::SPACE_6);
+        wiki_edit_attach_progress(ui, edit);
         let atts = crate::wiki_links::derived_attachments(&edit.body);
         let mut remove: Option<String> = None;
         for att in &atts {
-            // Карточка вложения с рамкой (S9 #2508); картинка —
-            // карточка-превью эталона_docs_edit, не микро-строка
-            // 44×30 (#2551 S7).
-            egui::Frame::new()
-                .fill(theme::SURFACE)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(4))
-                .inner_margin(egui::Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        egui::Frame::new()
-                            .fill(theme::SURFACE_HIGH)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(4))
-                            .inner_margin(egui::Margin::same(6))
-                            .show(ui, |ui| {
-                                if att.image {
-                                    let url = crate::attach::absolute_url(&att.url);
-                                    ui.add(
-                                        egui::Image::from_uri(url)
-                                            .max_size(egui::vec2(280.0, 180.0))
-                                            .maintain_aspect_ratio(true),
-                                    );
-                                } else {
-                                    crate::icons::file_icon_colored(ui, 18.0, theme::SKY);
-                                }
-                            });
-                        ui.label(RichText::new(&att.name).color(theme::TEXT));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if widgets::text_button_named(
-                                ui,
-                                RichText::new("×").color(theme::TEXT_DIM),
-                                &format!("Снять вложение {}", att.name),
-                            ) {
-                                remove = Some(att.snippet.clone());
-                            }
-                        });
-                    });
-                });
-            ui.add_space(6.0);
+            if wiki_edit_attachment_row(ui, att) {
+                remove = Some(att.snippet.clone());
+            }
         }
         if atts.is_empty() {
             ui.label(RichText::new("Ничего не прикреплено").color(theme::TEXT_DIM));
@@ -358,7 +369,9 @@ impl App {
 }
 
 // Сиды инвентаря снимков (#2414, срез 5): детерминированные состояния
-// без транспорта — те же поля, что ставит приход Msg.
+// без транспорта — те же поля, что ставит приход Msg. Только тестовый
+// контур (фича `test-support`, остальное — `app_seeds`).
+#[cfg(feature = "test-support")]
 impl App {
     fn debug_wiki_seed(
         &mut self,
@@ -369,8 +382,7 @@ impl App {
         let prefix = ctx.prefix(&self.project.clone());
         let st = self.wiki_state_mut(ctx);
         st.context_key = prefix;
-        st.load = crate::wiki::WikiLoad::Loaded;
-        st.slugs = slugs;
+        st.slugs = crate::load::Load::Done(slugs);
         if let Some(d) = &doc {
             st.active = Some(d.slug.clone());
         }
@@ -438,7 +450,7 @@ impl App {
         self.tab = crate::app::Tab::Docs;
         let st = self.wiki_state_mut(WikiCtx::Docs);
         st.context_key = "Projects/uwuwu".into();
-        st.load = crate::wiki::WikiLoad::Failed("сервер недоступен".into());
+        st.slugs = crate::load::Load::Failed("сервер недоступен".into());
     }
 
     /// Сид формы правки статьи опыта.

@@ -1,7 +1,7 @@
 //! Юнит-пины slug-гарда (#1613): ветки отказа, легаси-стем, деградация
 //! (пустой live — root жив, parent/suffix пропущены), граница сегментов.
 
-use crate::slug_guard::{check, check_root, suffix_candidates, SlugVerdict};
+use crate::slug_guard::{self, check, check_root, suffix_candidates, SlugVerdict};
 
 fn live(slugs: &[&str]) -> Vec<String> {
     slugs.iter().map(|s| s.to_string()).collect()
@@ -169,4 +169,32 @@ fn suffix_candidates_needs_segment_boundary_and_strictly_longer() {
         ]),
     );
     assert_eq!(c, vec!["Experience/cli/статья".to_string()]);
+}
+
+// --- last_segment_candidates (#2722: префикс сменился; одноимённых несколько — все кандидаты) ---
+#[test]
+fn last_segment_candidates_find_migrated_prefix() {
+    let call = |t: &str, l: &[String]| slug_guard::last_segment_candidates(t, l);
+    let c = call(
+        "Experience/cli/статья",
+        &live(&[
+            "Projects/uwuwu/статья",
+            "Experience/other/статья",
+            "Experience/cli/статья",
+        ]),
+    );
+    assert_eq!(
+        c,
+        vec![
+            "Projects/uwuwu/статья".to_string(),
+            "Experience/other/статья".to_string()
+        ]
+    );
+}
+
+#[test]
+fn last_segment_candidates_empty_base_is_empty() {
+    let live = live(&["Experience/x"]);
+    assert!(slug_guard::last_segment_candidates("Experience/", &live).is_empty());
+    assert!(slug_guard::last_segment_candidates("", &live).is_empty());
 }

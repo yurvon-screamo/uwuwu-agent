@@ -67,7 +67,18 @@ impl SpawnModels {
         assignment_raw: &HashMap<String, String>,
         peak_provider: &str,
     ) -> Result<Self, String> {
-        let aliases = ModelAliases::from_map(alias_raw)?;
+        Self::from_config_with_fallbacks(alias_raw, &HashMap::new(), assignment_raw, peak_provider)
+    }
+
+    /// Карта с фолбэк-моделями алиасов (#2738): главная + резерв на
+    /// каждый алиас, куда основная недоступна (пик/429).
+    pub fn from_config_with_fallbacks(
+        alias_raw: &HashMap<String, String>,
+        fallback_raw: &HashMap<String, String>,
+        assignment_raw: &HashMap<String, String>,
+        peak_provider: &str,
+    ) -> Result<Self, String> {
+        let aliases = ModelAliases::from_maps(alias_raw, fallback_raw)?;
         // Единственный список ключей назначений (#2475 ревью Low):
         // лишние и недостающие ловит он же, рассинхрон невозможен.
         let mut allowed: Vec<&str> = [
@@ -200,6 +211,87 @@ impl SpawnModels {
             })
     }
 
+    /// Фолбэк-модель этапа (#2738): фолбэк сдвинутого алиаса слота,
+    /// только если задан и отличен от основной модели этапа.
+    pub fn fallback_for_stage(&self, slot: Slot, complexity: Complexity) -> Option<SpawnModel> {
+        let alias = self.alias_for_stage(slot, complexity);
+        self.aliases.fallback(alias).cloned()
+    }
+
+    /// Фолбэк-модель агента без сдвига (волны, дример).
+    pub fn fallback_for_agent(&self, agent: Agent) -> Option<SpawnModel> {
+        self.aliases.fallback(self.alias_for_agent(agent)).cloned()
+    }
+
+    /// Пик-резолв алиаса (#2738): в пик-окне модель пикового
+    /// провайдера заменяется фолбэком алиаса, когда он задан и сам
+    /// вне пикового провайдера.
+    fn peak_resolve(&self, alias: ModelAlias, in_peak: bool) -> SpawnModel {
+        let main = self.aliases.get(alias);
+        if in_peak && main.model.provider() == self.peak_provider {
+            if let Some(fb) = self.aliases.fallback(alias) {
+                if fb.model.provider() != self.peak_provider {
+                    return fb.clone();
+                }
+            }
+        }
+        main.clone()
+    }
+
+    /// Модель этапа с пик-фолбэком: вызывающий уже посчитал
+    /// `in_peak` по своему окну (policy.peak.holds).
+    pub fn peak_model_for_stage(
+        &self,
+        slot: Slot,
+        complexity: Complexity,
+        in_peak: bool,
+    ) -> SpawnModel {
+        self.peak_resolve(self.alias_for_stage(slot, complexity), in_peak)
+    }
+
+    /// Модель агента с пик-фолбэком (волны аналитики, дример).
+    pub fn peak_model_for_agent(&self, agent: Agent, in_peak: bool) -> SpawnModel {
+        self.peak_resolve(self.alias_for_agent(agent), in_peak)
+    }
+
+    /// Есть ли пик-фолбэк для этапа (#2738): основная модель пиковая,
+    /// фолбэк задан и вне пикового провайдера. Гейт спавна по этому
+    /// решению подменяет модель вместо DeferredPeak.
+    pub fn peak_fallback_for_stage(
+        &self,
+        slot: Slot,
+        complexity: Complexity,
+        in_peak: bool,
+    ) -> Option<SpawnModel> {
+        if !in_peak {
+            return None;
+        }
+        let main = self.for_stage(slot, complexity);
+        if main.model.provider() != self.peak_provider {
+            return None;
+        }
+        match self.fallback_for_stage(slot, complexity) {
+            Some(fb) if fb.model.provider() != self.peak_provider => Some(fb),
+            _ => None,
+        }
+    }
+
+    /// Пик-фолбэк агента без сдвига (#2741): аналог
+    /// `peak_fallback_for_stage` для волн и дримера.
+    pub fn peak_fallback_for_agent(&self, agent: Agent, in_peak: bool) -> Option<SpawnModel> {
+        if !in_peak {
+            return None;
+        }
+        let main = self.for_agent(agent);
+        if main.model.provider() != self.peak_provider {
+            return None;
+        }
+        match self.fallback_for_agent(agent) {
+            Some(fb) if fb.model.provider() != self.peak_provider => Some(fb),
+            _ => None,
+        }
+    }
+
     /// Модель bootstrap-сессий подготовки env (ключ "default").
     pub fn for_default(&self) -> SpawnModel {
         self.get("default")
@@ -235,4 +327,38 @@ pub fn models_fixture() -> SpawnModels {
         test_assignments(),
         "zai-coding-plan".to_string(),
     )
+}
+
+/// Создание сессии с однократным ретраем на фолбэк-модели при 429
+/// основной (#2738): фолбэк алиаса из карты, тот же шлюз/директория.
+/// Транспортные и прочие отказы ретрая не получают.
+pub async fn create_session_with_fallback(
+    gateway: &crate::router::Gateway,
+    spec: &crate::ports::SessionSpec,
+    fallback: Option<&SpawnModel>,
+) -> crate::error::UsecaseResult<String> {
+    match gateway.create_session(spec).await {
+        Ok(id) => Ok(id),
+        Err(e) => {
+            let Some(fb) =
+                fallback.filter(|fb| fb.model != spec.model || fb.variant != spec.variant)
+            else {
+                return Err(e);
+            };
+            if !e.is_rate_limited() {
+                return Err(e);
+            }
+            let mut retry = spec.clone();
+            retry.model = fb.model.clone();
+            retry.variant = fb.variant.clone();
+            tracing::warn!(
+                event = "spawn.fallback_rate_limit",
+                main = %format!("{}/{}", spec.model.provider(), spec.model.id()),
+                fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+                error = %e,
+                "429 основной модели — создание сессии повторено на фолбэке алиаса"
+            );
+            gateway.create_session(&retry).await
+        }
+    }
 }

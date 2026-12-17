@@ -77,9 +77,11 @@ pub(super) fn usecase_with_state(
         state,
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     (u, board, sessions, prs)
 }
@@ -140,9 +142,11 @@ pub(super) fn fixture_usecase_with_models(
         state,
         models,
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     (u, board, sessions, prs)
 }
@@ -271,9 +275,11 @@ pub(super) fn usecase_with_sessions(
         state,
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     (u, board, sessions, prs)
 }
@@ -327,9 +333,11 @@ pub(super) fn routed_usecase(
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     }
 }
 
