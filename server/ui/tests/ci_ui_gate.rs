@@ -1,4 +1,5 @@
-//! CI-пины job `ui` (#2371, UC-5, образ — wasm_gate_tests foilcap):
+//! CI-пины job `ui` (#2371, UC-5, образ — wasm_gate_tests foilcap)
+//! и шага «Install qlty» job `qlty` (#2726):
 //! тест читает живой `.github/workflows/ci.yml` и пинит триггеры,
 //! точные команды, таргет wasm до clippy, область `server/ui/*`
 //! в changes и вход `ui` в needs агрегатора `CI`. Существующий пин
@@ -318,6 +319,102 @@ fn lavapipe_ppa_fetches_retry_transient_errors() {
     assert!(
         step.contains("падаем громко, не молча на стоковой mesa"),
         "громкий отказ шага lavapipe потерян"
+    );
+}
+
+/// Установщик qlty скачивается отдельно от исполнения и с повторами
+/// (#2726): тот же класс, что PPA в #2714, — транзиентный 503/обрыв
+/// внешней выборки `qlty.sh` красит required-джобу `qlty (delta)` и
+/// агрегатор `CI` с первого сбоя. Пайп `curl | sh` недопустим: частичная выборка не
+/// должна исполняться — сначала файл и проверка успеха загрузки
+/// (`curl -f` с повторами; шаг идёт под `bash -e`, упавший curl не
+/// доходит до `sh`), затем `sh` скачанного файла. Бюджет 12×30 с —
+/// финальный бюджет #2714 из окна инцидента (два master-рана с 503
+/// разнесены на 320 с; 360 с ожидания длиннее окна) и влезает в
+/// `timeout-minutes: 10` джобы с запасом на установку и проверку.
+#[test]
+fn qlty_installer_fetches_with_retry_and_executes_downloaded_file() {
+    let yaml = workflow();
+    let qlty = job_block(&yaml, "qlty");
+    let step = step_block(qlty, "Install qlty");
+    // Пайп запрещён на самой строке выборки — классом, а не чёрным списком
+    // написаний (`| sh`, `|  sh`, `| sudo sh`): в строке curl не должно
+    // быть ни одного `|`.
+    assert!(
+        !step
+            .lines()
+            .filter(|l| l.contains("curl") && l.contains("https://qlty.sh"))
+            .any(|l| l.contains('|')),
+        "строка выборки qlty.sh снова пайпит в интерпретатор: {step:?}"
+    );
+    let fetches: Vec<&str> = step
+        .lines()
+        .filter(|l| l.contains("curl") && l.contains("https://qlty.sh"))
+        .collect();
+    assert_eq!(
+        fetches.len(),
+        1,
+        "шаг Install qlty качает установщик не ровно одним curl: {}",
+        fetches.len()
+    );
+    let fetch = fetches[0];
+    // Граница токена та же, что у пина PPA: `--retry 12` в `--retry 123`
+    // не считается присутствием флага.
+    assert!(!has_flag_token("curl --retry 123 -fsSL", "--retry 12"));
+    assert!(has_flag_token("curl --retry 12 -fsSL", "--retry 12"));
+    for flag in ["--retry 12", "--retry-delay 30", "--retry-all-errors"] {
+        assert!(
+            has_flag_token(fetch, flag),
+            "выборка qlty.sh потеряла {flag}: {fetch:?}"
+        );
+    }
+    let fetch_tokens: Vec<&str> = fetch.split_whitespace().collect();
+    let out_at = fetch_tokens
+        .iter()
+        .position(|t| *t == "-o")
+        .unwrap_or_else(|| panic!("выборка qlty.sh не пишет файл (-o): {fetch:?}"));
+    let downloaded = fetch_tokens
+        .get(out_at + 1)
+        .unwrap_or_else(|| panic!("у -o нет пути файла: {fetch:?}"));
+    // `-f` живёт в bundled коротких флагах (`-fsSL`) — токенная проверка
+    // одиночного `-f` его не видит, поэтому смотрим состав короткого токена.
+    let has_short_f = fetch
+        .split_whitespace()
+        .any(|t| t.starts_with('-') && !t.starts_with("--") && t.contains('f'));
+    assert!(
+        has_short_f,
+        "выборка qlty.sh потеряла -f (HTTP-ошибка обязана валить шаг): {fetch:?}"
+    );
+    // Исполняется именно скачанный файл — токен после `-o` обязан совпасть
+    // с аргументом `sh`, — и строго после его загрузки.
+    let exec_line = step
+        .lines()
+        .find(|l| l.trim_start().starts_with("sh "))
+        .expect("шаг Install qlty не исполняет скачанный файл строкой sh");
+    let executed = exec_line.trim_start().strip_prefix("sh ").map(str::trim);
+    assert_eq!(
+        executed,
+        Some(*downloaded),
+        "исполняется не скачанный файл: -o {downloaded}, исполнение {exec_line:?}"
+    );
+    let exec_at = step
+        .find(exec_line)
+        .expect("строка исполнения найдена выше");
+    let fetch_at = step
+        .find(fetch)
+        .expect("строка загрузки qlty.sh найдена выше");
+    assert!(
+        fetch_at < exec_at,
+        "исполнение установщика стоит раньше его загрузки"
+    );
+    // Бюджет повторов обязан влезать в таймаут джобы, иначе защита от
+    // транзиентного 503 сама красит required CI по таймауту. Ключ сверяется
+    // целиком по строке (`timeout-minutes: 10` без отступов-обёртки): поиск
+    // подстрокой по блоку удовлетворялся комментарием шага с тем же текстом
+    // и не краснел при снижении настоящего ключа (Common ревью #2726).
+    assert!(
+        qlty.lines().any(|l| l.trim() == "timeout-minutes: 10"),
+        "таймаут джобы qlty уехал от 10 минут — бюджет 12×30 с пересчитать"
     );
 }
 
