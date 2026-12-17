@@ -58,7 +58,7 @@ digest_chars = 4000
 comment_chars = 4000
 recent_issues_cap = 400
 query_overfetch_factor = 3
-sync_backoff_ms = 3600000
+sync_backoff_ms = 300000
 [db]
 pool_size = 4
 connect_timeout_secs = 5

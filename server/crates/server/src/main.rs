@@ -934,9 +934,9 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
     if let Some(backend) = semantic_backend.clone() {
         let clock2 = clock.clone();
 
-        // На локальной Ollama квотных 429 больше нет (#1687): любой отказ
-        // синка (транспорт, таймаут, неверный ответ) — пауза [search] sync_backoff_ms,
-        // чтобы не долбить лежащий релей каждые poll_sec.
+        // На локальной Ollama квотных 429 больше нет (#1687): отказ прохода
+        // (предохранитель единиц uwuwu#2773 или фатальный источник) — пауза
+        // [search] sync_backoff_ms (минуты), чтобы не долбить лежащий релей.
         let backoff_until = Arc::new(std::sync::Mutex::new(0u64));
         sidecars.push(Sidecar {
             name: "semantic-sync".into(),
