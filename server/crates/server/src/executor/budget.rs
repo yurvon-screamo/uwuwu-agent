@@ -74,7 +74,10 @@ impl AgentSessionGateway for BudgetedSessions {
     /// Форвард актуализации поверхности (#2658): без явного проброса
     /// дефолт трейта Ok(false) тихо вернул бы «свежее» при живом
     /// stale-снимке (прецедент mcp_preflight выше).
-    async fn mcp_surface_refresh(&self, directory: &str) -> UsecaseResult<bool> {
+    async fn mcp_surface_refresh(
+        &self,
+        directory: &str,
+    ) -> UsecaseResult<uwuwu_usecase::McpSurfaceOutcome> {
         self.inner.mcp_surface_refresh(directory).await
     }
 
@@ -232,9 +235,12 @@ mod tests {
             }
             Ok(())
         }
-        async fn mcp_surface_refresh(&self, _directory: &str) -> UsecaseResult<bool> {
+        async fn mcp_surface_refresh(
+            &self,
+            _directory: &str,
+        ) -> UsecaseResult<uwuwu_usecase::McpSurfaceOutcome> {
             self.refresh_calls.fetch_add(1, Ordering::SeqCst);
-            Ok(true)
+            Ok(uwuwu_usecase::McpSurfaceOutcome::Transitioned)
         }
         async fn prompt(&self, _s: &str, _t: &str) -> UsecaseResult<()> {
             Ok(())
@@ -451,7 +457,11 @@ mod tests {
         // вернул бы «поверхность свежая» при живом stale-снимке.
         let (budgeted, inner) = budgeted_with(Counting::new(), 1);
         let done = budgeted.mcp_surface_refresh("/tmp/x").await.unwrap();
-        assert!(done, "форвард отдаёт вердикт inner без изменений");
+        assert_eq!(
+            done,
+            uwuwu_usecase::McpSurfaceOutcome::Transitioned,
+            "форвард отдаёт вердикт inner без изменений"
+        );
         assert_eq!(inner.refresh_calls.load(Ordering::SeqCst), 1);
     }
 }

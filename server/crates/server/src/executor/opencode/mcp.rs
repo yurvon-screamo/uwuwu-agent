@@ -79,7 +79,7 @@ impl OpencodeClient {
         // watermark локации сверяется с surface_hash сервера, stale →
         // connect-only re-init ДО создания сессии (без стора — пропуск,
         // прежняя status-only семантика #2519).
-        self.mcp_surface_ensure(directory).await?;
+        self.mcp_surface_ensure(directory, false).await?;
         Ok(())
     }
 

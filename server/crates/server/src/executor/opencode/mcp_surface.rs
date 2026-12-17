@@ -7,7 +7,6 @@
 //! directory) пишется только после подтверждённого connected —
 //! ложный watermark конструкцией невозможен.
 
-use super::mcp::query_encode;
 use super::*;
 
 /// Хэш поверхности: отсортированный набор имён tool_descriptors()
@@ -77,50 +76,58 @@ impl OpencodeClient {
     /// бюджете поллинга → запись watermark. Транспортный отказ
     /// вызова перехода — McpPreflight-hold (как 5xx); гейтовый
     /// Session-заглушка из call пробрасывается как есть.
-    /// Ok(true) — переход выполнен; Ok(false) — уже свежая (или
-    /// стор не подключён: легаси status-only режим).
-    pub(super) async fn mcp_surface_ensure(&self, directory: &str) -> UsecaseResult<bool> {
+    /// `allow_dead` — путь boot-pass (#2684): только он читает реестр
+    /// мёртвых и пишет отметки; префлайт передаёт false.
+    pub(super) async fn mcp_surface_ensure(
+        &self,
+        directory: &str,
+        allow_dead: bool,
+    ) -> UsecaseResult<uwuwu_usecase::McpSurfaceOutcome> {
+        use uwuwu_usecase::McpSurfaceOutcome;
         let Some(store) = self.surface_store.clone() else {
-            return Ok(false);
+            return Ok(McpSurfaceOutcome::Fresh);
         };
         let current = surface_hash();
+        // Порядок (#2684): сначала watermark (Fresh), потом реестр.
         if store.mcp_surface_get(&self.base, directory).as_deref() == Some(current.as_str()) {
-            return Ok(false);
+            store.mcp_surface_dead_clear(&self.base, directory);
+            return Ok(McpSurfaceOutcome::Fresh);
         }
-        let url = format!(
-            "/experimental/mcp/{server}/connect?location%5Bdirectory%5D={}",
-            query_encode(directory),
-            server = "uwuwu"
-        );
-        let (status, _resp) = self
-            .call(None, &url, reqwest::Method::POST, None)
+        if allow_dead && store.mcp_surface_dead_marked(&self.base, directory) {
+            tracing::info!(
+                event = "mcp_surface.location_skipped_dead",
+                base = %self.base,
+                directory,
+                "локация в реестре мёртвых — пропуск без HTTP"
+            );
+            return Ok(McpSurfaceOutcome::SkippedDead);
+        }
+        let status = self.mcp_connect_status(directory).await?;
+        if status.is_success() {
+            return self
+                .mcp_finish_transition(directory, &store, &current)
+                .await;
+        }
+        if status.as_u16() != 404 {
+            classify_transition_http(status, "mcp_connect")?;
+            return Ok(McpSurfaceOutcome::Fresh);
+        }
+        self.mcp_transition_after_404(directory, allow_dead, &store, &current)
             .await
-            .map_err(|e| match e {
-                UsecaseError::ExecutorTransport(msg) => UsecaseError::McpPreflight(format!(
-                    "mcp connect transport (server {}, directory {directory}): {msg}",
-                    self.base
-                )),
-                other => other,
-            })?;
-        classify_transition_http(status, "mcp_connect")?;
-        self.poll_mcp_connected(directory).await?;
-        store.mcp_surface_set(&self.base, directory, &current);
-        tracing::info!(
-            event = "mcp_surface.transitioned",
-            base = %self.base,
-            directory,
-            surface = %current,
-            "локация переподключена под текущую поверхность тулов"
-        );
-        Ok(true)
     }
 
-    /// Boot-pass/preflight-обёртка над ensure (гейтвейная ручка
-    /// trait): та же сверка watermark; без стора — no-op false.
-    pub(super) async fn mcp_surface_refresh_op(&self, directory: &str) -> UsecaseResult<bool> {
-        self.mcp_surface_ensure(directory).await
+    /// Boot-pass-обёртка над ensure (гейтвейная ручка trait):
+    /// тот же путь, которому разрешён реестр мёртвых (#2684).
+    pub(super) async fn mcp_surface_refresh_op(
+        &self,
+        directory: &str,
+    ) -> UsecaseResult<uwuwu_usecase::McpSurfaceOutcome> {
+        self.mcp_surface_ensure(directory, true).await
     }
 }
+
+#[path = "mcp_surface_transition.rs"]
+mod transition;
 
 #[cfg(test)]
 #[path = "mcp_surface_tests.rs"]
@@ -129,3 +136,7 @@ mod tests;
 #[cfg(test)]
 #[path = "mcp_surface_preflight_tests.rs"]
 mod preflight_tests;
+
+#[cfg(test)]
+#[path = "mcp_surface_dead_tests.rs"]
+mod dead_tests;

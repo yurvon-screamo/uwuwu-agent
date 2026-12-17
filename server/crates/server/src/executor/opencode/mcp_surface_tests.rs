@@ -27,6 +27,34 @@ impl McpSurfaceStore for FakeStore {
             .expect("fake lock")
             .insert(format!("{base}\t{directory}"), hash.to_string());
     }
+    // Реестр мёртвых фейка (#2684): sentinel-ключ в той же карте —
+    // конструкции тестов с полем map не трогаем.
+    fn mcp_surface_dead_marked(&self, base: &str, directory: &str) -> bool {
+        self.map
+            .lock()
+            .expect("fake lock")
+            .contains_key(&format!("dead\t{base}\t{directory}"))
+    }
+    fn mcp_surface_dead_mark(&self, base: &str, directory: &str) {
+        self.map
+            .lock()
+            .expect("fake lock")
+            .insert(format!("dead\t{base}\t{directory}"), "1".into());
+    }
+    fn mcp_surface_dead_clear(&self, base: &str, directory: &str) {
+        self.map
+            .lock()
+            .expect("fake lock")
+            .remove(&format!("dead\t{base}\t{directory}"));
+    }
+    fn mcp_surface_dead_proven(&self, base: &str) -> bool {
+        let prefix = format!("{base}\t");
+        self.map
+            .lock()
+            .expect("fake lock")
+            .keys()
+            .any(|k| k.starts_with(&prefix))
+    }
 }
 
 pub(super) fn stub(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
@@ -114,7 +142,13 @@ fn transition_http_classification_matches_plan_table() {
 #[tokio::test]
 async fn ensure_without_store_is_noop_without_http() {
     let client = OpencodeClient::new("http://127.0.0.1:1".into(), "pw".into(), None);
-    assert!(!client.mcp_surface_ensure("/tmp/wd").await.expect("noop"));
+    assert_eq!(
+        client
+            .mcp_surface_ensure("/tmp/wd", true)
+            .await
+            .expect("noop"),
+        uwuwu_usecase::McpSurfaceOutcome::Fresh
+    );
 }
 
 #[tokio::test]
@@ -127,11 +161,12 @@ async fn ensure_stale_connects_polls_and_writes_watermark_once() {
         map: Mutex::new(HashMap::new()),
     });
     let client = client(base.clone(), store.clone());
-    assert!(
+    assert_eq!(
         client
-            .mcp_surface_ensure("/tmp/wd")
+            .mcp_surface_ensure("/tmp/wd", true)
             .await
             .expect("transition"),
+        uwuwu_usecase::McpSurfaceOutcome::Transitioned,
         "stale без watermark — переход выполнен"
     );
     assert_eq!(
@@ -147,25 +182,39 @@ async fn ensure_stale_connects_polls_and_writes_watermark_once() {
         Some(surface_hash()),
         "watermark записан после connected"
     );
-    assert!(
-        !client.mcp_surface_ensure("/tmp/wd").await.expect("fresh"),
+    assert_eq!(
+        client
+            .mcp_surface_ensure("/tmp/wd", true)
+            .await
+            .expect("fresh"),
+        uwuwu_usecase::McpSurfaceOutcome::Fresh,
         "второй проход — поверхность свежая, без переходов"
     );
 }
 
 #[tokio::test]
 async fn ensure_transition_404_is_loud_and_writes_nothing() {
-    let (base, _hits) = stub(vec![("HTTP/1.1 404 Not Found", "{}".into())]);
+    // #2684: connect 404 + подтверждающий GET 404 без единого
+    // watermark базы (база не доказана) — громкий Session прежнего
+    // класса, ни watermark, ни отметки.
+    let (base, _hits) = stub(vec![
+        ("HTTP/1.1 404 Not Found", "{}".into()),
+        ("HTTP/1.1 404 Not Found", "{}".into()),
+    ]);
     let store = Arc::new(FakeStore {
         map: Mutex::new(HashMap::new()),
     });
     let client = client(base.clone(), store.clone());
-    let err = client.mcp_surface_ensure("/tmp/wd").await.unwrap_err();
+    let err = client
+        .mcp_surface_ensure("/tmp/wd", true)
+        .await
+        .unwrap_err();
     assert!(
         matches!(err, UsecaseError::Session(_)),
         "404 перехода — громкий Session, факт: {err}"
     );
     assert_eq!(store.mcp_surface_get(&base, "/tmp/wd"), None);
+    assert!(!store.mcp_surface_dead_marked(&base, "/tmp/wd"));
 }
 
 #[tokio::test]
@@ -176,7 +225,10 @@ async fn ensure_transition_500_and_drop_are_holds_without_watermark() {
             map: Mutex::new(HashMap::new()),
         });
         let client = client(base.clone(), store.clone());
-        let err = client.mcp_surface_ensure("/tmp/wd").await.unwrap_err();
+        let err = client
+            .mcp_surface_ensure("/tmp/wd", true)
+            .await
+            .unwrap_err();
         assert!(
             err.is_mcp_preflight(),
             "{first} — McpPreflight-hold, факт: {err}"

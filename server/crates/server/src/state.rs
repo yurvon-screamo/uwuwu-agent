@@ -194,6 +194,16 @@ pub(crate) struct StateFile {
     /// переходом. Старые state без поля читаются пустой картой.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     mcp_surface: BTreeMap<String, String>,
+    /// Реестр мёртвых локаций поверхности MCP (#2684):
+    /// «base\tdirectory» → "1"; ключ поверхности не содержит —
+    /// переживает смену поверхности навсегда. Старые state без
+    /// поля читаются пустой картой.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    mcp_surface_dead: BTreeMap<String, String>,
+    /// Dirty-флаг отметок реестра (не персистится): flush_dead
+    /// пишет один save_now в конце boot-pass, не на каждую отметку.
+    #[serde(skip)]
+    mcp_dead_dirty: bool,
 }
 
 /// Машинный учёт крона на носителе (срез #1480): SERDE-форма CronRow
@@ -514,6 +524,7 @@ impl StateFile {
         enc_map("question_seq", &self.question_seq, &mut out)?;
         enc_map("addressed", &self.addressed, &mut out)?;
         enc_map("mcp_surface", &self.mcp_surface, &mut out)?;
+        enc_map("mcp_surface_dead", &self.mcp_surface_dead, &mut out)?;
         if self.dreamer_sessions_seeded {
             out.push((
                 "dreamer_sessions_seeded".to_string(),
@@ -579,6 +590,7 @@ impl StateFile {
                 "question_seq" => state.question_seq = dec_map(section, rows),
                 "addressed" => state.addressed = dec_map(section, rows),
                 "mcp_surface" => state.mcp_surface = dec_map(section, rows),
+                "mcp_surface_dead" => state.mcp_surface_dead = dec_map(section, rows),
                 "dreamer_sessions_seeded" => {
                     state.dreamer_sessions_seeded = rows.iter().any(|(_, j)| j == "true");
                 }
@@ -628,6 +640,62 @@ impl McpSurfaceStore for StateStore {
                 directory,
                 error = %e,
                 "watermark поверхности не персистился — повторный переход при случае"
+            );
+        }
+    }
+
+    /// Реестр мёртвых (#2684): отметка ленивая (без save_now на
+    /// каждую) — персист собирает flush_dead в конце boot-pass.
+    fn mcp_surface_dead_marked(&self, base: &str, directory: &str) -> bool {
+        let key = mcp_surface_key(base, directory);
+        self.state
+            .lock()
+            .expect("state lock")
+            .mcp_surface_dead
+            .contains_key(&key)
+    }
+
+    fn mcp_surface_dead_mark(&self, base: &str, directory: &str) {
+        let key = mcp_surface_key(base, directory);
+        let mut guard = self.state.lock().expect("state lock");
+        guard.mcp_surface_dead.insert(key, "1".to_string());
+        guard.mcp_dead_dirty = true;
+    }
+
+    fn mcp_surface_dead_clear(&self, base: &str, directory: &str) {
+        let key = mcp_surface_key(base, directory);
+        let mut guard = self.state.lock().expect("state lock");
+        if guard.mcp_surface_dead.remove(&key).is_some() {
+            guard.mcp_dead_dirty = true;
+        }
+    }
+
+    fn mcp_surface_dead_proven(&self, base: &str) -> bool {
+        // Префикс с разделителем: более короткий адрес чужой базы
+        // ключи не накрывает (ревью плана №6, рекомендация 6).
+        let prefix = format!("{base}\t");
+        self.state
+            .lock()
+            .expect("state lock")
+            .mcp_surface
+            .keys()
+            .any(|k| k.starts_with(&prefix))
+    }
+
+    fn mcp_surface_flush_dead(&self) {
+        let dirty = {
+            let mut guard = self.state.lock().expect("state lock");
+            std::mem::take(&mut guard.mcp_dead_dirty)
+        };
+        if !dirty {
+            return;
+        }
+        if let Err(e) = self.save_now() {
+            self.state.lock().expect("state lock").mcp_dead_dirty = true;
+            tracing::warn!(
+                event = "mcp_surface.dead_save_failed",
+                error = %e,
+                "отметки реестра мёртвых не персистились — повтор на следующем boot"
             );
         }
     }

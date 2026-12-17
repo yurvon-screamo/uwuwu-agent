@@ -203,7 +203,10 @@ const DEVICE_REFRESH_SECS: u64 = 15;
 /// префлайтом при первом спавне. Ошибки листинга/локации boot не
 /// блокируют (warn + дальше): свежий снимок — не условие старта,
 /// а условие спавна.
-async fn mcp_surface_boot_pass(sessions: &uwuwu_usecase::SessionRouter) {
+async fn mcp_surface_boot_pass(
+    sessions: &uwuwu_usecase::SessionRouter,
+    surface_store: &Arc<dyn uwuwu_usecase::McpSurfaceStore>,
+) {
     const DEADLINE: Duration = Duration::from_secs(60);
     let started = std::time::Instant::now();
     // Листинг журнала — внутри того же суммарного окна: мёртвый, но
@@ -223,6 +226,7 @@ async fn mcp_surface_boot_pass(sessions: &uwuwu_usecase::SessionRouter) {
     };
     let mut applied = 0usize;
     let mut fresh = 0usize;
+    let mut skipped_dead = 0usize;
     let mut deferred: Vec<String> = Vec::new();
     for (name, listing) in &per_executor {
         let infos = match listing {
@@ -240,16 +244,20 @@ async fn mcp_surface_boot_pass(sessions: &uwuwu_usecase::SessionRouter) {
         let Some(gateway) = sessions.gateway_by_executor(name) else {
             continue;
         };
-        let (done, already, mut postponed) =
+        let (done, already, skipped, mut postponed) =
             mcp_surface_boot_pass_executor(&gateway, name, infos, started, DEADLINE).await;
         applied += done;
         fresh += already;
+        skipped_dead += skipped;
         deferred.append(&mut postponed);
     }
+    // Отметки мёртвых за проход — одним персистом (#2684, ревью №6 п.5).
+    surface_store.mcp_surface_flush_dead();
     tracing::info!(
         event = "mcp_surface.boot_pass_done",
         applied,
         fresh,
+        skipped_dead,
         deferred = deferred.len(),
         elapsed_ms = started.elapsed().as_millis() as u64,
         "boot-pass поверхности MCP завершён"
@@ -265,16 +273,18 @@ async fn mcp_surface_boot_pass(sessions: &uwuwu_usecase::SessionRouter) {
 
 /// Один исполнитель boot-pass (#2658): distinct-директории его
 /// журнала в порядке журнала; за дедлайном — в отложенные.
-/// Возвращает (переходов выполнено, уже свежих, отложенных).
+/// Возвращает (переходов выполнено, уже свежих, пропущенных по
+/// реестру мёртвых #2684, отложенных).
 async fn mcp_surface_boot_pass_executor(
     gateway: &uwuwu_usecase::Gateway,
     name: &str,
     infos: &[uwuwu_usecase::SessionInfo],
     started: std::time::Instant,
     deadline: Duration,
-) -> (usize, usize, Vec<String>) {
+) -> (usize, usize, usize, Vec<String>) {
     let mut applied = 0usize;
     let mut fresh = 0usize;
+    let mut skipped_dead = 0usize;
     let mut deferred: Vec<String> = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
     for info in infos {
@@ -288,8 +298,9 @@ async fn mcp_surface_boot_pass_executor(
             continue;
         };
         match tokio::time::timeout(remaining, gateway.mcp_surface_refresh(dir)).await {
-            Ok(Ok(true)) => applied += 1,
-            Ok(Ok(false)) => fresh += 1,
+            Ok(Ok(uwuwu_usecase::McpSurfaceOutcome::Transitioned)) => applied += 1,
+            Ok(Ok(uwuwu_usecase::McpSurfaceOutcome::Fresh)) => fresh += 1,
+            Ok(Ok(uwuwu_usecase::McpSurfaceOutcome::SkippedDead)) => skipped_dead += 1,
             Ok(Err(e)) => tracing::warn!(
                 event = "mcp_surface.boot_pass_location_failed",
                 executor = %name,
@@ -300,7 +311,7 @@ async fn mcp_surface_boot_pass_executor(
             Err(_elapsed) => deferred.push(format!("{name}:{dir}")),
         }
     }
-    (applied, fresh, deferred)
+    (applied, fresh, skipped_dead, deferred)
 }
 
 /// Композиция роутера «проект → устройство» (#1203, #2475):
@@ -1356,7 +1367,11 @@ async fn run(
     let http_task = tokio::spawn(serve(cfg.port(), app));
     // Boot-pass поверхности MCP (#2658): строго до первого тика
     // спавнов; бюджет и отложенные локации — в mcp_surface_boot_pass.
-    mcp_surface_boot_pass(&sessions).await;
+    mcp_surface_boot_pass(
+        &sessions,
+        &(state.clone() as Arc<dyn uwuwu_usecase::McpSurfaceStore>),
+    )
+    .await;
     let tick_task = tokio::spawn(tick_loop(TickLoopArgs {
         poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
         plan,

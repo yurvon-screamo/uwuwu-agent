@@ -39,6 +39,9 @@ const CLIENT_SRCS: &[&str] = &[
     // Актуализация снимка (#2658): литерал connect-перехода обязан
     // светиться здесь по той же причине
     include_str!("../src/executor/opencode/mcp_surface.rs"),
+    // Ветка connect-404 (#2684): литералы connect и подтверждающего
+    // GET переехали сюда — без этой строки пин маршрутов их не видит
+    include_str!("../src/executor/opencode/mcp_surface_transition.rs"),
 ];
 
 /// Impl-часть: до первого `#[cfg(test)]` — литералы тест-модуля
