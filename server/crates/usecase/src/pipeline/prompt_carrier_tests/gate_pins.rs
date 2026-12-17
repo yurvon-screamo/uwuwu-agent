@@ -99,9 +99,14 @@ fn depth_route_clauses_are_pinned_in_agents_md() {
             "sets the route: `full` — Design + dev + testing; `lite` — Design + dev, no tester; `fast` — In Progress → Result review → Review, no Design and no tester.",
             // закрытый тест-контур укороченной глубины
             "A `lite`/`fast` row has the test contour closed: a clean approve → Review, Testing refused.",
-            // владелец полей живой строки
-            "`complexity`, `priority` и `depth` живой строки меняют владелец и аналитик на триаже",
+            // владелец полей живой строки (#2756): аналитик меняет поля,
+            // кроме статуса, на любой стадии — в пределах классового гейта
+            "`complexity`, `priority` и `depth` живой строки меняют владелец и аналитик — аналитик вправе менять поля карточки, кроме статуса, включая `depth`, независимо от статуса строки — в пределах серверного классового гейта на результирующую пару «значение поля × стадия»",
         ],
+    );
+    assert!(
+        !canon.contains("меняют владелец и аналитик на триаже"),
+        "AGENTS.md: старая формулировка «на триаже» о праве на поля потеряна не должна (#2756)"
     );
 }
 

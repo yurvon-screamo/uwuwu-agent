@@ -42,9 +42,14 @@ fn analyst_def_pins_depth_activation_clause() {
         "analyst",
         &[
             "pass `depth` from the matrix to `task_create` for every new row",
+            "The analyst may change any task field except `status`, including `depth` of a live row (`task_edit(depth: …)`), regardless of the row's status; the server-side class gate still refuses a value that conflicts with the resulting stage",
             "`fast` rows enter In Progress only from the owner's hand",
             "a non-full depth is mutually exclusive with direct and draft",
         ],
+    );
+    assert!(
+        !analyst.contains("Change the depth of a live row only by the owner's word"),
+        "analyst: старая формулировка «only by the owner's word» про смену глубины не должна жить (#2756)"
     );
 }
 
@@ -251,10 +256,11 @@ fn developer_def_pins_no_catalog_clause_2600() {
     );
 }
 
-/// #2163: граница владения глубиной в ревью аналитики — аналитик ставит
-/// глубину при создании, живую строку меняет слово владельца. Пин держит
-/// клаузу целиком (перенос строки свёрнут, прецедент #1828): правка любой
-/// смысловой части краснит тест.
+/// #2756: право аналитика менять поля живой строки (слово владельца
+/// 17.12.2026) — поля карточки, кроме статуса, на любой стадии, в пределах
+/// серверного классового гейта на результирующую стадию. Пин держит клаузу
+/// целиком (перенос строки свёрнут, прецедент #1828): правка любой смысловой
+/// части краснит тест.
 #[test]
 fn analyst_reviewer_def_pins_depth_ownership() {
     let reviewer = agent_doc("analyst-reviewer").replace("\n  ", " ");
@@ -262,9 +268,13 @@ fn analyst_reviewer_def_pins_depth_ownership() {
         &reviewer,
         "analyst-reviewer",
         &[
-            "The analyst sets `depth` when creating a row; changing the depth of a live row is the owner's `task_edit`",
+            "The analyst may change any task field except `status`, including `depth` of a live row, regardless of the row's status; the server-side class gate still refuses a value that conflicts with the resulting stage",
             "`fast` is for a row without a tester and without Design",
         ],
+    );
+    assert!(
+        !reviewer.contains("changing the depth of a live row is the owner's `task_edit`"),
+        "analyst-reviewer: старая формулировка «the owner's `task_edit`» про смену глубины не должна жить (#2756)"
     );
 }
 
