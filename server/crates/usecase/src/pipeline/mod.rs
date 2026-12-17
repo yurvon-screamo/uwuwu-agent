@@ -26,6 +26,7 @@ pub mod incident;
 #[cfg(test)]
 mod prompt_carrier_tests;
 mod questions;
+mod rate_limit_recovery;
 #[cfg(test)]
 mod spawn_carrier_tests;
 mod stage_transition;

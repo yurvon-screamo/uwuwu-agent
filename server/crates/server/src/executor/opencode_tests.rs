@@ -1,3 +1,4 @@
+use super::parse::{assistant_model, assistant_turn_error};
 use super::*;
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{Agent, AgentSlot, ModelRef, SpawnModel};
@@ -884,6 +885,65 @@ async fn assistant_reply_reads_tool_calls_finish_from_live_tail() {
         reply.is_latest,
         "последний содержательный блок — ассистент с tool-calls"
     );
+}
+
+#[tokio::test]
+async fn assistant_reply_reads_rate_limit_error_and_model_2786() {
+    // #2786: живой хвост 2.5.1 после терминального 429 модели: idle с
+    // outcome failed и error, assistant с finish=error, model и error;
+    // тело провайдера лежит в response.body.
+    let tail = serde_json::json!({
+        "data": [
+            {
+                "id": "msg_i", "type": "idle", "outcome": "failed",
+                "error": { "type": "provider.rate-limit",
+                    "message": "rate_limit_error: Usage limit reached for 5 hour" },
+                "time": { "created": 1796990060702u64 }
+            },
+            {
+                "id": "msg_a", "type": "assistant", "finish": "error",
+                "model": { "id": "glm-5.4", "providerID": "zai-coding-plan", "variant": "high" },
+                "error": { "type": "provider.rate-limit",
+                    "message": "rate_limit_error: Usage limit reached for 5 hour",
+                    "response": { "body": "{\"error\":{\"code\":\"1308\"}}" } },
+                "content": [{ "type": "reasoning", "text": "..." }],
+                "time": { "created": 1796990059955u64, "completed": 1796990060697u64 }
+            }
+        ]
+    })
+    .to_string();
+    let (base, _hits) = stub_multi(vec![("HTTP/1.1 200 OK", tail)]);
+    let reply = client(&base)
+        .last_assistant_reply("ses1")
+        .await
+        .expect("reply probe")
+        .expect("assistant message");
+    assert_eq!(reply.finish.as_deref(), Some("error"));
+    assert!(reply.is_latest && reply.finished);
+    let model = reply.model.expect("model");
+    assert_eq!(
+        (model.provider(), model.id()),
+        ("zai-coding-plan", "glm-5.4")
+    );
+    let err = reply.error.expect("error");
+    assert_eq!(err.kind, "provider.rate-limit");
+    assert!(err.is_rate_limited());
+
+    // билинговый provider.quota 402 — не rate-limit
+    let billing = serde_json::json!({
+        "error": { "type": "provider.quota", "status": 402, "message": "Billing verification failed" }
+    });
+    assert!(!assistant_turn_error(&billing)
+        .expect("err")
+        .is_rate_limited());
+    // 429 в теле провайдера без статуса в error — rate-limit
+    let body_only = serde_json::json!({
+        "error": { "type": "provider.api", "response": { "body": "{\"status\":429}" } }
+    });
+    assert!(assistant_turn_error(&body_only)
+        .expect("err")
+        .is_rate_limited());
+    assert!(assistant_model(&billing).is_none());
 }
 
 #[test]

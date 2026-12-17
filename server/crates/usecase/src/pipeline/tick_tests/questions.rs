@@ -109,6 +109,7 @@ fn fixture_at(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     (u, sessions, state)
 }

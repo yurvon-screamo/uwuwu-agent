@@ -726,6 +726,8 @@ impl AgentSessionGateway for FakeSessions {
                 finished: true,
                 is_latest: true,
                 finish: Some("stop".into()),
+                model: None,
+                error: None,
             })
         }))
     }

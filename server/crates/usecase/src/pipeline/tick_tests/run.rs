@@ -562,6 +562,7 @@ async fn enrichment_failure_skips_row() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.enrich_skipped, 1, "строка пропущена, не решена");
@@ -627,6 +628,7 @@ async fn executor_failure_lands_in_outcome_by_name() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -689,6 +691,7 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
     assert_eq!(
