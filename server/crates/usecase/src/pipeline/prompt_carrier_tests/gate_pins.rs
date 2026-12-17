@@ -3,6 +3,7 @@
 //! должна сделать пин красным.
 
 use super::{agent_doc, assert_clauses, repo_file};
+use uwuwu_domain::Status;
 
 /// #1734: каждый гейт обязан спрашивать про архитектуру UI — клауза живёт
 /// в методичке агента, которую спавн-карьера отдаёт по указателю выше.
@@ -364,6 +365,59 @@ fn mcp_unavailable_fail_fast_clause_is_present_in_agents_md_2519() {
             "Forbidden: diagnosing the server's OAuth gate sources, credential tables or `opencode.db`, and hand-rolling an MCP client",
         ],
     );
+}
+
+/// #2749: носители методичек называют статусы контрактными метками из
+/// `Status::names()` (`task_edit` разбирает имя только по ним; слово-
+/// идентификатор варианта уходит в `Empty` и отказ канона). Идентификатор
+/// добавляют не списком, а выводом из домена: каждый вариант `Status::ALL`,
+/// чьё Debug-имя не равно `name()`, запрещён в `AGENTS.md`,
+/// `TASK-TEMPLATE.md` и всех `agents/*.md` (перечисление каталога).
+/// `Empty` в `ALL` нет — легитимная проза про Empty не задевается.
+#[test]
+fn status_variant_identifiers_are_absent_from_methodology_carriers_2749() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut carriers: Vec<(String, std::path::PathBuf)> = [
+        ("AGENTS.md".to_string(), root.join("AGENTS.md")),
+        (
+            "TASK-TEMPLATE.md".to_string(),
+            root.join("TASK-TEMPLATE.md"),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let agents_dir = root.join("agents");
+    let mut agent_files: Vec<_> = std::fs::read_dir(&agents_dir)
+        .unwrap_or_else(|e| panic!("{} unreadable: {e}", agents_dir.display()))
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".md"))
+        .collect();
+    agent_files.sort();
+    assert!(
+        !agent_files.is_empty(),
+        "каталог agents/ пуст: {}",
+        agents_dir.display()
+    );
+    carriers.extend(
+        agent_files
+            .iter()
+            .map(|name| (format!("agents/{name}"), agents_dir.join(name))),
+    );
+    for status in Status::ALL {
+        let word = format!("{status:?}");
+        if word == status.name() {
+            continue;
+        }
+        for (label, path) in &carriers {
+            let text =
+                std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{label} unreadable: {e}"));
+            assert!(
+                !text.contains(&word),
+                "{label}: слово `{word}` — идентификатор варианта, а не контрактная метка из names()"
+            );
+        }
+    }
 }
 
 /// #2178: шаблон `/fast` в `opencode.json` — сначала person/search, креды

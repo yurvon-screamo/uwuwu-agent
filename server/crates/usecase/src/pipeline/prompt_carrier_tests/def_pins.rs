@@ -203,8 +203,8 @@ fn code_reviewer_def_pins_low_only_fix_owner() {
         &reviewer,
         "code-quality-reviewer",
         &[
-            "`lite`/`fast` row the developer then fixes the Low items and sets `UserReview` themselves from `In Progress` — no confirm round",
-            "`lite`/`fast`-строки — после фикса и self-check разработчик сам ставит `UserReview` ребром InProgress → UserReview (сценарий Low-раунда #2608; confirm-раунда нет, верификатор фикса — владелец в Review)",
+            "`lite`/`fast` row the developer then fixes the Low items and sets `Review` themselves from `In Progress` — no confirm round",
+            "`lite`/`fast`-строки — после фикса и self-check разработчик сам ставит `Review` ребром In Progress → Review (сценарий Low-раунда #2608; confirm-раунда нет, верификатор фикса — владелец в Review)",
         ],
     );
 }
@@ -240,7 +240,10 @@ fn developer_def_pins_low_only_short_depth_route() {
     assert_clauses(
         &developer,
         "developer",
-        &["`lite`/`fast` rows — after the fix and self-check you set **UserReview** yourself from In Progress"],
+        &[
+            "`lite`/`fast` rows — after the fix and self-check you set **Review** yourself from In Progress",
+            "Never set Review from In Progress on the first pass of a `lite`/`fast` row before Result review",
+        ],
     );
 }
 
