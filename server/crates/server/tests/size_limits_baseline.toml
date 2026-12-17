@@ -110,14 +110,14 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 413
 "server/crates/usecase/src/naming.rs" = 658
-"server/crates/usecase/src/pipeline/actions.rs" = 1804
+"server/crates/usecase/src/pipeline/actions.rs" = 1827
 "server/crates/usecase/src/pipeline/analyst.rs" = 434
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 345
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 250
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
-"server/crates/usecase/src/pipeline/dreamer.rs" = 913
+"server/crates/usecase/src/pipeline/dreamer.rs" = 934
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 398
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1476
@@ -146,7 +146,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 862
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 621
 "server/crates/usecase/src/pipeline/tick_tests/pass_reviewer.rs" = 772
-"server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1746
+"server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1877
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 970
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1116
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1169
@@ -163,7 +163,7 @@
 "server/crates/usecase/src/runtime_values_tests.rs" = 248
 "server/crates/usecase/src/secrets.rs" = 384
 "server/crates/usecase/src/spawn_model_tests.rs" = 593
-"server/crates/usecase/src/spawn_models.rs" = 348
+"server/crates/usecase/src/spawn_models.rs" = 364
 "server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 469
 "server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2497
 "server/crates/usecase/src/tasks/md_section.rs" = 556
@@ -289,7 +289,7 @@ lines = 117
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "wakeup_if_fresh"
 ordinal = 1
-lines = 429
+lines = 452
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/analyst.rs"
@@ -313,7 +313,7 @@ lines = 143
 file = "server/crates/usecase/src/pipeline/dreamer.rs"
 name = "tick"
 ordinal = 1
-lines = 108
+lines = 112
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/env_gc.rs"
