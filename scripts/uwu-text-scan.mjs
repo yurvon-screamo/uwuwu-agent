@@ -5,7 +5,8 @@
 // без четвёртой проверки символ замены доходил до тел задач, true-washing#2162).
 //
 // Контракт:
-//   node ~/uwuwu-agent/scripts/uwu-text-scan.mjs [--strict] [file]
+//   node "$HOME/uwuwu-agent/scripts/uwu-text-scan.mjs" [--strict] [file]  (POSIX shell)
+//   node "$env:USERPROFILE\uwuwu-agent\scripts\uwu-text-scan.mjs" [--strict] [file]  (Windows PowerShell; Node не раскрывает ~)
 //   - вход: файл или stdin (без аргумента); без зависимостей, нужен только node.
 //   - исключения по умолчанию: парные кодовые спаны (одно- и многострочные;
 //     цепочка бэктиков закрывается цепочкой той же длины, незакрытая цепочка —
