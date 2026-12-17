@@ -75,6 +75,15 @@ pub struct TickUseCase {
     /// этого множества переключённая на резерв сессия абортилась бы
     /// каждый тик. Очищается при первом тике вне окна.
     pub peak_continued_sessions: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Активный фолбэк после терминального 429 хода в журнале сессии
+    /// (#2786): (доска, задача, слот) → маркер отказа и срок удержания.
+    /// Цель актуализации модели — фолбэк-модель алиаса, пока запись жива.
+    pub rate_limit_fallbacks: std::sync::Mutex<
+        std::collections::HashMap<
+            (String, u64, String),
+            super::rate_limit_recovery::RateLimitFallback,
+        >,
+    >,
 }
 
 /// Порог подряд идущих 429-отказов доставки живой сессии, после

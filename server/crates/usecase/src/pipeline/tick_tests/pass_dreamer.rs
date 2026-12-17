@@ -457,6 +457,8 @@ async fn dreamer_skips_session_with_turn_in_flight() {
             finished: true,
             is_latest: true,
             finish: Some("tool-calls".into()),
+            model: None,
+            error: None,
         })),
         ..FakeSessions::new()
     });
@@ -485,6 +487,8 @@ async fn dreamer_takes_session_after_stale_turn_marker() {
             finished: true,
             is_latest: true,
             finish: Some("tool-calls".into()),
+            model: None,
+            error: None,
         })),
         ..FakeSessions::new()
     });
@@ -520,6 +524,8 @@ async fn dreamer_uses_prompt_time_for_turn_over_old_reply() {
                 finished: true,
                 is_latest: false,
                 finish: Some("tool-calls".into()),
+                model: None,
+                error: None,
             })),
             ..FakeSessions::new()
         });
@@ -561,6 +567,8 @@ async fn dreamer_takes_idle_session_after_finished_turn() {
             finished: true,
             is_latest: true,
             finish: Some("stop".into()),
+            model: None,
+            error: None,
         })),
         ..FakeSessions::new()
     });

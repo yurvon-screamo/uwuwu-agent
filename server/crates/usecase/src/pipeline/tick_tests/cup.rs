@@ -225,6 +225,7 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             master_ci: None,
             writer: None,
             rate_limit_streaks: Default::default(),
+            rate_limit_fallbacks: Default::default(),
         }
     };
     let out = build().run(&plan(Mode::Live, 7)).await.unwrap();
@@ -296,6 +297,7 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -449,6 +451,7 @@ async fn idle_sessions_do_not_hold_cup() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -889,6 +892,7 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     };
     live_busy(&sessions, "ses_a");
     live_busy(&sessions, "ses_x");

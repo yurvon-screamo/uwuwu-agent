@@ -1,4 +1,5 @@
 use super::*;
+use uwuwu_usecase::TurnError;
 
 /// Активность сообщения (ms): opencode 2.3 не несёт `time.updated` в
 /// message-ответе — живые поля created/firstToken/streamed/completed
@@ -226,6 +227,51 @@ pub(crate) fn latest_meaningful_is_assistant(msgs: &[serde_json::Value]) -> bool
         .find(|m| matches!(m["type"].as_str(), Some("user") | Some("assistant")))
         .map(|m| m["type"] == "assistant")
         .unwrap_or(false)
+}
+
+/// Модель ассистентского ответа (message.model: providerID/id) — по ней
+/// видно, какая модель отказала в ходе (#2786).
+pub(crate) fn assistant_model(msg: &serde_json::Value) -> Option<ModelRef> {
+    let m = msg["model"].as_object()?;
+    let provider = m.get("providerID")?.as_str()?;
+    let id = m.get("id")?.as_str()?;
+    if provider.is_empty() || id.is_empty() {
+        return None;
+    }
+    Some(ModelRef::new(provider, id))
+}
+
+/// Ошибка провайдера в ассистентском ответе (#2786): message.error —
+/// type/status/message + response.body. Сообщение склеивает message и
+/// тело ответа (усечено 600 символов): у provider.rate-limit тело несёт
+/// 429/1302/1308, а status в error может отсутствовать.
+pub(crate) fn assistant_turn_error(msg: &serde_json::Value) -> Option<TurnError> {
+    let err = msg["error"].as_object()?;
+    let kind = err
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let status = err.get("status").and_then(|v| v.as_u64()).map(|v| v as u16);
+    let message_text = err
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let body = err
+        .get("response")
+        .and_then(|r| r.get("body"))
+        .and_then(|b| b.as_str())
+        .unwrap_or_default();
+    let mut message = String::from(message_text);
+    if !body.is_empty() && !message.contains(body) {
+        message.push(' ');
+        message.push_str(body);
+    }
+    Some(TurnError {
+        kind,
+        status,
+        message: message.chars().take(600).collect(),
+    })
 }
 
 /// Токены assistant-поворота (Session.Message.Assistant.tokens): сумма

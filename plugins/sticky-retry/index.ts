@@ -22,21 +22,28 @@ export { RETRY_AFTER_CAP_MS } from "./contract"
 //   1. rewrites every model request baseURL (session.hook "model.request",
 //      a documented mutable field) to a tiny in-process HTTP forwarder
 //      (Bun.serve on 127.0.0.1), and
-//   2. the forwarder retries transport errors, 408, 429 and 5xx forever,
+//   2. the forwarder retries transport errors, 408 and 5xx forever,
 //      passing everything else straight through, streaming responses back.
+//      HTTP 429 is NOT retried: it is yielded back to OpenCode (fail fast),
+//      because provider rate-limit recovery is owned by the uwuwu server —
+//      it reads the terminal error from the session journal and switches
+//      the session to the alias fallback model (uwuwu#2786). Retrying 429
+//      here hid the error forever and hung the session on the dead model.
 //   3. a session.hook("retry") fallback covers traffic that bypasses the
 //      forwarder (websocket transports, packages ignoring baseURL, mid-
 //      stream breaks after 200). OpenCode's built-in cap there is 5
-//      attempts (measured) — retries use the same delay schedule.
+//      attempts (measured) — retries use the same delay schedule. For 429
+//      the hook explicitly stops the retry (decision retry:false).
 //   4. auto-continue: OpenCode kills a model stream after ~480s without
 //      content (SSE pings do not reset the watchdog, measured) and its
 //      retry pipeline caps at 5 dispatches, so one provider outage is
 //      absorbed autonomously for roughly an hour. When the session then
-//      fails with a TRANSIENT error (network / rate limit / 5xx — never
-//      deterministic 4xx), the plugin re-prompts the session itself and
-//      the fight continues indefinitely. Completed tool calls are history
-//      and never re-run; a user interrupt disables auto-continue for that
-//      session until the next user prompt.
+//      fails with a TRANSIENT error (network / timeout / 5xx — never
+//      deterministic 4xx and never rate-limit/quota: those belong to the
+//      uwuwu server fallback, #2786), the plugin re-prompts the session
+//      itself and the fight continues indefinitely. Completed tool calls
+//      are history and never re-run; a user interrupt disables
+//      auto-continue for that session until the next user prompt.
 //
 // Delays: 1, 2, 3, 5, 7, 10, 15 minutes, then every 15 minutes. A larger
 // Retry-After header (seconds or HTTP-date) wins over the schedule
@@ -100,7 +107,12 @@ const KEEPALIVE_INTERVAL_MS = 30_000
  *  this cap plus one full schedule pause (~35 minutes). */
 const STREAM_MAX_LIFETIME_MS = 20 * 60_000
 const PATH_PREFIX = "/s/"
-const RETRYABLE_STATUSES = new Set([408, 429])
+const RETRYABLE_STATUSES = new Set([408])
+
+/** Провайдер отказал по лимиту (429): ретрай здесь его только прячет от
+ *  uwuwu-сервера — ошибка отдаётся OpenCode и ход падает терминально
+ *  (#2786), дальше сервер переключает сессию на фолбэк-модель алиаса. */
+export const isRateLimitStatus = (status: number | undefined): boolean => status === 429
 /** Threading sessionID to the forwarder: added by the model.request hook,
  *  stripped in prepareUpstream before the request reaches the provider. */
 const SESSION_HEADER = "x-sticky-retry-session"
@@ -194,8 +206,9 @@ export interface DecideResult {
 export const isRetryableStatus = (status: number): boolean =>
   RETRYABLE_STATUSES.has(status) || status >= 500
 
-/** Retry policy: transport errors and 408/429/5xx retry with the schedule;
- *  a larger Retry-After wins (+buffer, capped). Everything else passes through. */
+/** Retry policy: transport errors and 408/5xx retry with the schedule;
+ *  a larger Retry-After wins (+buffer, capped). Everything else, including
+ *  429 (rate-limit — uwuwu server fallback owns it, #2786), passes through. */
 export const decide = (input: DecideInput): DecideResult => {
   if (input.transportError === true) {
     return { retry: true, delayMs: scheduleDelayMs(input.attempt) }
@@ -865,7 +878,12 @@ const AUTO_CONTINUE_STATE_TTL_MS = 2 * 60 * 60_000
  *  schedule covers roughly half a day of fast failures and multiple days
  *  of long outages. Raise it if you truly want unbounded auto-continue. */
 const MAX_AUTO_CONTINUES = 50
-const TRANSIENT_ERROR = /transport|rate|timeout|overload|server|stream|network|econn|fetch|invalid-output/i
+const TRANSIENT_ERROR = /transport|timeout|overload|server|stream|network|econn|fetch|invalid-output/i
+/** Лимит провайдера (429 / rate-limit / quota): не транзиент для
+ *  авто-продолжения — фолбэк-моделью этой сессии владеет uwuwu-сервер
+ *  (#2786), самоповтор плагина только дрался бы с ним. */
+export const isRateLimitFailure = (error: { type: string; status?: number }): boolean =>
+  error.status === 429 || /rate[-_ ]?limit|usage[-_ ]?limit|quota/i.test(error.type)
 
 interface SessionStateEntry {
   handledAt: number
@@ -885,10 +903,10 @@ interface AutoContinueState {
 }
 
 export const isTransientFailure = (error: { type: string; status?: number }): boolean =>
-  TRANSIENT_ERROR.test(error.type) ||
-  error.status === 408 ||
-  error.status === 429 ||
-  (error.status !== undefined && error.status >= 500)
+  !isRateLimitFailure(error) &&
+  (TRANSIENT_ERROR.test(error.type) ||
+    error.status === 408 ||
+    (error.status !== undefined && error.status >= 500))
 
 const createAutoContinueState = (): AutoContinueState => {
   const sessions = new Map<string, SessionStateEntry>()
@@ -1012,6 +1030,15 @@ export default Plugin.define({
         try {
           bypass.note(event.sessionID, event.model.providerID)
           if (isBypassedProvider(event.model.providerID)) return
+          if (isRateLimitStatus(event.error.status)) {
+            // 429 не ретраится: терминальный отказ хода уходит в журнал
+            // сессии, uwuwu-сервер переводит её на фолбэк-модель (#2786).
+            log(
+              `rate-limit-yield session=${event.sessionID} type=${event.error.type} attempt=${event.attempt}`,
+            )
+            event.decision = { retry: false }
+            return
+          }
           const decision = decide({
             status: event.error.status,
             transportError: event.error.status === undefined,
@@ -1124,6 +1151,12 @@ const scheduleAutoContinue = (
   if (event.type !== "session.execution.failed") return
   const error = event.data?.error
   if (error === undefined) return
+  if (isRateLimitFailure(error)) {
+    log(
+      `auto-continue skip session=${sessionID} rate-limit type=${error.type} status=${error.status ?? "-"}`,
+    )
+    return
+  }
   if (!isTransientFailure(error)) {
     log(`auto-continue skip session=${sessionID} non-transient type=${error.type}`)
     return

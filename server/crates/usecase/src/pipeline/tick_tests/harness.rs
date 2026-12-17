@@ -119,6 +119,7 @@ pub(super) fn tick_over(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     }
 }
 
@@ -380,6 +381,7 @@ pub(super) fn quota_stall_usecase(
         master_ci: None,
         writer: None,
         rate_limit_streaks: Default::default(),
+        rate_limit_fallbacks: Default::default(),
     }
 }
 
