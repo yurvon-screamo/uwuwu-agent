@@ -717,13 +717,7 @@ pub(super) fn tick_with_clock(
         prs: prs.clone(),
         clock,
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     (u, board, sessions, prs)
 }
@@ -844,24 +838,9 @@ pub(super) fn multi_board_usecase_with_clock(
     TickUseCase {
         board,
         sessions: Arc::new(SessionRouter::uniform(sessions)),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
         clock,
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     }
 }
 
@@ -948,14 +927,7 @@ pub(super) fn lost_usecase(
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         prs,
         clock,
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     (u, board, sessions)
 }

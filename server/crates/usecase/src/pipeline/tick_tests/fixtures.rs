@@ -42,6 +42,23 @@ pub(super) fn usecase(
     usecase_with_state(rows, pr, Arc::new(MemState(Mutex::default())))
 }
 
+/// Базовый тестовый юзкейс (эталон): пустая доска, `FakeSessions`-юниформ,
+/// `FakePrs` с `PrState::Missing`, `FixedClock`, свежий `MemState`,
+/// `models_fixture()`, `boot_ms: 0`, `quota`/`master_ci`/`writer: None` и
+/// дефолтные рантайм-состояния. Остальные литералы в `tick_tests` —
+/// структурный апдейт поверх базы (`TickUseCase { .., ..base_usecase() }`),
+/// новое поле юзкейса правится только в примитиве `usecase_with_state`.
+pub(super) fn base_usecase() -> TickUseCase {
+    usecase_with_state(
+        vec![],
+        PrState::Missing,
+        Arc::new(MemState(Mutex::default())),
+    )
+    .0
+}
+
+/// Единственный полный литерал `TickUseCase` в `tick_tests`: остальные —
+/// FRU поверх `base_usecase()`. Новое поле юзкейса добавляется сюда.
 pub(super) fn usecase_with_state(
     rows: Vec<Task>,
     pr: PrState,
@@ -141,12 +158,7 @@ pub(super) fn fixture_usecase_with_models(
         clock,
         state,
         models,
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     (u, board, sessions, prs)
 }
@@ -271,15 +283,8 @@ pub(super) fn usecase_with_sessions(
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         prs: prs.clone(),
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     (u, board, sessions, prs)
 }
@@ -320,24 +325,8 @@ pub(super) fn routed_usecase(
                 named_gw.clone() as Arc<dyn AgentSessionGateway>,
             )]),
         )),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
         clock,
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     }
 }
 
