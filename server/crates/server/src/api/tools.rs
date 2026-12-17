@@ -501,7 +501,7 @@ pub fn tool_descriptors() -> Value {
              readable; without fm the header is not invented, and an unreadable \
              fm block is reported without blocking the block. Never creates a \
              file: a missing doc is refused append-nonexistent with suffix \
-             candidates and the hint to create via docs_write",
+             candidates and possibly-migrated candidates, plus the docs_write hint",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the block to append (markdown; may be multiline — \
@@ -537,7 +537,7 @@ pub fn tool_descriptors() -> Value {
              doc_hash; more than one occurrence without replace_all — refused with \
              the count and line numbers; old == new — refused as no-op. Empty `new` \
              deletes the fragment deliberately. Slug is sanitized like docs_read; \
-             a missing doc is refused with suffix candidates",
+             a missing doc is refused with suffix and possibly-migrated candidates",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "old": string("literal fragment to replace (non-empty; a part of the doc, not the whole doc contract)"),
@@ -1281,8 +1281,9 @@ impl ToolHub {
                 ok_text(fact)
             }
             Err(UsecaseError::AppendMissing(_)) => {
-                let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
-                Err(append_missing_error(&slug, &candidates))
+                let (suffix, migrated) =
+                    missing_candidates_best_effort(self.wiki.as_ref(), &slug, "docs_append").await;
+                Err(append_missing_error(&slug, &suffix, &migrated))
             }
             Err(e) => Err(e.to_string()),
         }
@@ -1500,8 +1501,9 @@ impl ToolHub {
         let snapshot = match self.wiki.read_doc_snapshot(&slug).await {
             Ok(Some(doc)) => doc,
             Ok(None) => {
-                let candidates = suffix_candidates_best_effort(self.wiki.as_ref(), &slug).await;
-                return Err(edit_missing_error(&slug, &candidates));
+                let (suffix, migrated) =
+                    missing_candidates_best_effort(self.wiki.as_ref(), &slug, "docs_edit").await;
+                return Err(edit_missing_error(&slug, &suffix, &migrated));
             }
             Err(e) => return Err(e.to_string()),
         };
@@ -2652,19 +2654,41 @@ fn empty_slug_error() -> String {
     "slug is required (nothing left after sanitization)".into()
 }
 
-/// Кандидаты суффикса для append-отказа: дерево best-effort — сбой
+/// Кандидаты отказа по отсутствующему доку: суффиксные плюс redirect
+/// по последнему сегменту (#2722, смена префикса при мигрировавшем
+/// имени), без дублей между списками. Дерево best-effort — сбой
 /// деградирует отказ к форме без кандидатов, не к записи.
-async fn suffix_candidates_best_effort(
+async fn missing_candidates_best_effort(
     wiki: &dyn uwuwu_usecase::WikiRepo,
     slug: &str,
-) -> Vec<String> {
+    tool: &str,
+) -> (Vec<String>, Vec<String>) {
     match wiki.list_docs("").await {
-        Ok(live) => slug_guard::suffix_candidates(slug, &live),
+        Ok(live) => {
+            let suffix = slug_guard::suffix_candidates(slug, &live);
+            let migrated = slug_guard::last_segment_candidates(slug, &live)
+                .into_iter()
+                .filter(|c| !suffix.contains(c))
+                .collect();
+            (suffix, migrated)
+        }
         Err(e) => {
-            log_slug_guard_degraded("docs_append", slug, "tree unavailable", &e);
-            Vec::new()
+            log_slug_guard_degraded(tool, slug, "tree unavailable", &e);
+            (Vec::new(), Vec::new())
         }
     }
+}
+
+/// Строка-кандидаты отказов по отсутствующему доку (#2722).
+fn missing_candidates_clause(suffix: &[String], migrated: &[String]) -> String {
+    let mut out = String::new();
+    if !suffix.is_empty() {
+        out.push_str(&format!("; suffix candidates: {}", suffix.join(", ")));
+    }
+    if !migrated.is_empty() {
+        out.push_str(&format!("; possibly migrated: {}", migrated.join(", ")));
+    }
+    out
 }
 
 /// Число строк дока для квитанции (#2270): пустой док — 0 строк.
@@ -2677,28 +2701,22 @@ fn doc_lines(content: &str) -> usize {
 }
 
 /// Отказ docs_edit по отсутствующему доку: по образцу docs_append
-/// (имя ветки + кандидаты суффикса), создание — только docs_write.
-fn edit_missing_error(slug: &str, candidates: &[String]) -> String {
-    let mut out = format!(
-        "refused: edit-nonexistent — doc «{slug}» does not exist; create it via docs_write"
-    );
-    if !candidates.is_empty() {
-        out.push_str(&format!("; suffix candidates: {}", candidates.join(", ")));
-    }
-    out
+/// (имя ветки + кандидаты суффикса и миграции), создание — только docs_write.
+fn edit_missing_error(slug: &str, suffix: &[String], migrated: &[String]) -> String {
+    format!(
+        "refused: edit-nonexistent — doc «{slug}» does not exist; create it via docs_write{}",
+        missing_candidates_clause(suffix, migrated)
+    )
 }
 
 /// Отказ append-nonexistent (#1613, развилка Б): имя ветки + строка-
 /// лекарство (детерминированный мост: создание — только docs_write)
-/// + кандидаты суффикса, если нашлись.
-fn append_missing_error(slug: &str, candidates: &[String]) -> String {
-    let mut out = format!(
-        "refused: append-nonexistent — doc «{slug}» does not exist; create it via docs_write"
-    );
-    if !candidates.is_empty() {
-        out.push_str(&format!("; suffix candidates: {}", candidates.join(", ")));
-    }
-    out
+/// + кандидаты суффикса и миграции (#2722), если нашлись.
+fn append_missing_error(slug: &str, suffix: &[String], migrated: &[String]) -> String {
+    format!(
+        "refused: append-nonexistent — doc «{slug}» does not exist; create it via docs_write{}",
+        missing_candidates_clause(suffix, migrated)
+    )
 }
 
 /// Отказ root-prefix (#1613): имя ветки + факт ветки (для одно-сегментного

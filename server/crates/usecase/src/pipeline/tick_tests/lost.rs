@@ -122,9 +122,11 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -514,9 +516,11 @@ async fn orphan_deleted_when_set_session_fails() {
         state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: 0,
+        peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.actions_failed, 1, "отказ записи ячейки виден");
@@ -535,6 +539,7 @@ async fn orphan_deleted_when_prompt_fails() {
     let sessions = FakeSessions {
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: true,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         ..FakeSessions::new()

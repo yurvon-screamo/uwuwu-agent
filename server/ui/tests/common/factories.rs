@@ -1,6 +1,6 @@
 use uwuwu_ui::api::{
-    channel_of_actor, AttachmentRow, CommentRow, ConnectionRow, CronRow, DeviceRow, GoalRow,
-    SecretRow, SpawnSettings, TaskCard, TaskRow, DEBUG_DEVICES_NOW_MS,
+    channel_of_actor, AliasModel, AttachmentRow, CommentRow, ConnectionRow, CronRow, DeviceRow,
+    GoalRow, SecretRow, SpawnSettings, TaskCard, TaskRow, DEBUG_DEVICES_NOW_MS,
 };
 
 /// Четыре секрета макета (#2507): ключи и описания детерминированы,
@@ -210,11 +210,14 @@ pub fn spawn_settings() -> SpawnSettings {
             .collect()
     };
     SpawnSettings {
-        aliases: pair(&[
+        aliases: [
             ("flash", "meta/muse-ember-1.1#high"),
             ("common", "meta/muse-ember-1.1#high"),
             ("smart", "meta/muse-ember-1.1#max"),
-        ]),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), AliasModel::Plain(v.to_string())))
+        .collect(),
         assignments: pair(&[
             ("default", "common"),
             ("developer", "flash"),

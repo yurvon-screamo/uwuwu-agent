@@ -116,7 +116,10 @@ impl TickUseCase {
         if view.plan.mode != Mode::Live {
             return;
         }
-        match self.spawn_stage(view.board, task, attempt.slot).await {
+        match self
+            .spawn_stage(view.board, task, attempt.slot, attempt.model.clone())
+            .await
+        {
             Ok(session) => {
                 self.record_spawn(view, effects, task, attempt, session)
                     .await

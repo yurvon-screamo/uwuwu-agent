@@ -28,7 +28,7 @@ async fn probe_with_capture(
     let capture = OutcomeCapture::default();
     let dispatcher = tracing::Dispatch::new(tracing_subscriber::registry().with(capture.clone()));
     let _guard = tracing::dispatcher::set_default(&dispatcher);
-    let out = make_probe(fake).probe(board, branch, 2709).await;
+    let out = make_probe(fake).probe(board, branch, 2709, None).await;
     let events = capture
         .0
         .lock()

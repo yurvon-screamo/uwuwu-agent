@@ -46,6 +46,23 @@ pub fn suffix_candidates(target: &str, live: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Живые доки с тем же последним сегментом, что у таргета, но другим
+/// полным путём (класс миграции #2722: Experience/cli/… переехал в
+/// Projects/uwuwu/…, имя файла сохранено). Точное совпадение таргета
+/// исключено. Переименование последнего сегмента не ловится — честный
+/// остаток эвристики; совпавшие имена нескольких статей перечисляются
+/// все, выбор за читателем отказа.
+pub fn last_segment_candidates(target: &str, live: &[String]) -> Vec<String> {
+    let base = target.rsplit('/').next().unwrap_or_default();
+    if base.is_empty() {
+        return Vec::new();
+    }
+    live.iter()
+        .filter(|l| l.as_str() != target && l.rsplit('/').next() == Some(base))
+        .cloned()
+        .collect()
+}
+
 /// Ветвление: root → parent → suffix → clear. Точное совпадение таргета
 /// с элементом дерева ни в одну ветку не попадает (суффикс — строго
 /// длиннее, родитель — другой путь): противоречие устаревшего дерева с

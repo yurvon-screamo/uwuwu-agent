@@ -38,6 +38,9 @@ pub(crate) struct RowEffects<'a> {
 pub(crate) struct SpawnAttempt {
     pub(super) slot: Slot,
     pub(super) guard: SpawnLoop,
+    /// Пик-фолбэк (#2738): модель спавна вместо основной карты этапа;
+    /// None — основная модель этапа.
+    pub(super) model: Option<uwuwu_domain::SpawnModel>,
 }
 
 /// Итог подготовки строки: `Snapshot` — работаем с исходным снапшотом,

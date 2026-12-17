@@ -10,6 +10,7 @@
 //! перед цепочкой проходит whitelist (`branch_shell_safe` в
 //! адаптере), пути — cwd bootstrap-сессии, не аргументы.
 
+use super::common::{output_has_error_markers, parse_count, ref_exists, shell_text};
 use crate::ports::BranchDelivery;
 use crate::router::Gateway;
 
@@ -47,33 +48,6 @@ impl Attempt {
     }
 }
 
-/// Один shell-зов: Err транспорта — ShellFailed, None (дедлайн
-/// без завершённого сообщения) — ShellFailed с прежней причиной.
-async fn shell_text(
-    gateway: &Gateway,
-    session: &str,
-    command: &str,
-    deadline_ms: u64,
-) -> Result<String, Attempt> {
-    match gateway.run_shell(session, command, deadline_ms).await {
-        Ok(Some(text)) => Ok(text),
-        Ok(None) => Err(Attempt::ShellFailed(
-            "probe shell produced no output before deadline".to_string(),
-        )),
-        Err(e) => Err(Attempt::ShellFailed(format!("probe shell failed: {e}"))),
-    }
-}
-
-/// rev-parse --verify печатает SHA: непустой hex-токен — реф есть.
-fn ref_exists(text: &str) -> bool {
-    let t = text.trim();
-    t.len() >= 7 && t.chars().all(|c| c.is_ascii_hexdigit())
-}
-
-fn parse_count(text: &str) -> Option<u64> {
-    text.trim().parse::<u64>().ok()
-}
-
 /// fetch origin --quiet: непустой вывод — в лог; провал судят по
 /// маркерам ошибки (SSH host-key warning и прочий шум stderr
 /// успешному fetch не мешает). `Ok(false)` — fetch не состоялся
@@ -93,12 +67,7 @@ async fn fetch_origin(gateway: &Gateway, session: &str, deadline_ms: u64) -> Res
         output = %snippet,
         "fetch дал непустой вывод — судим по маркерам ошибки"
     );
-    let low = trimmed.to_lowercase();
-    let failed = low.contains("fatal")
-        || low.contains("error:")
-        || low.contains("not recognized")
-        || low.contains("failed to");
-    Ok(!failed)
+    Ok(!output_has_error_markers(trimmed))
 }
 
 /// Цепочка в одной bootstrap-сессии (cwd = чекаут попытки).

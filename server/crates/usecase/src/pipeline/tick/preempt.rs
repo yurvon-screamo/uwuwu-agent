@@ -35,6 +35,13 @@ impl TickUseCase {
                         session = %victim.session,
                         "Пик: идущий ход GLM прерван — сессия и ячейка живы, новые ходы до конца окна гейтятся"
                     );
+                    // #2742: жертва с пик-фолбэком не остаётся прерванной
+                    // до конца окна (и не ждёт ручного продолжения) —
+                    // сессия переключается на резервную модель и ход
+                    // продолжается в том же контексте сейчас.
+                    if let Some(fb) = &victim.fallback_model {
+                        self.continue_peak_fallback(victim, fb, active_now).await;
+                    }
                 }
                 Err(e) => {
                     out.actions_failed += 1;

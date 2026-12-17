@@ -331,6 +331,10 @@ pub(super) struct FakeSessions {
     /// Отказ prompt (сирота спавна #1163).
     pub(super) prompt_fails: bool,
 
+    /// Остаток 429-отказов prompt (#2739): каждый prompt при счётчике
+    /// >0 декрементит его и возвращает HTTP 429.
+    pub(super) prompt_rate_limited_times: AtomicU64,
+
     /// Сессии, доставка в которые отклоняется 404 (dead-session #1288).
     pub(super) prompt_lost: Mutex<Vec<String>>,
 
@@ -462,6 +466,7 @@ impl FakeSessions {
             extra: Mutex::default(),
             create_preflight_fails: AtomicBool::new(false),
             prompt_fails: false,
+            prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
             prompt_lost: Mutex::default(),
             prompt_lost_all: false,
             deleted: Mutex::default(),
@@ -572,6 +577,13 @@ impl AgentSessionGateway for FakeSessions {
         if lost || self.prompt_lost_all {
             return Err(UsecaseError::SessionNotFound(format!(
                 "prompt {session}: HTTP 404 Not Found (мок #1288)"
+            )));
+        }
+        if self.prompt_rate_limited_times.load(Ordering::SeqCst) > 0 {
+            self.prompt_rate_limited_times
+                .fetch_sub(1, Ordering::SeqCst);
+            return Err(UsecaseError::Session(format!(
+                "prompt {session}: HTTP 429 Too Many Requests (мок #2739)"
             )));
         }
         if self.prompt_fails {

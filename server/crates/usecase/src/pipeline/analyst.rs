@@ -208,7 +208,11 @@ impl AnalystUseCase {
             // Спавн ДО зарядки счётчиков (канон «failed spawn не заряжает»,
             // tick_tests failed_spawn_does_not_charge_loop_or_cooldown):
             // сбой гейтвея не сжигает круг волны и не заряжает кулдаун.
-            let sm = self.models.for_agent(Agent::Analyst);
+            // Пик-фолбэк алиаса (#2738): в пик-окне волна создаётся на
+            // фолбэк-модели; привязка по модели пересоздаст сессию сама.
+            let sm = self
+                .models
+                .peak_model_for_agent(Agent::Analyst, self.peak.holds(self.clock.utc_minute()));
             let expected = model_raw(&sm);
             let spec = SessionSpec {
                 directory: tb.checkout.clone(),
@@ -286,7 +290,13 @@ impl AnalystUseCase {
                     continue;
                 }
                 WaveAct::Recreate => {
-                    let session = gateway.create_session(&spec).await?;
+                    let fb = self.models.fallback_for_agent(Agent::Analyst);
+                    let session = crate::spawn_models::create_session_with_fallback(
+                        &gateway,
+                        &spec,
+                        fb.as_ref(),
+                    )
+                    .await?;
                     // Привязка — до промпта: сбой промпта не теряет волну,
                     // следующий тик reuse'ит свежую сессию и ретраит.
                     self.state.set_master_binding(
