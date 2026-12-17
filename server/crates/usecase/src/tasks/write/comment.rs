@@ -201,12 +201,9 @@ impl TaskWriteUseCase {
         // по слову 8537; стадийная с неверной session — остаток режима).
         // Телеметрия, не проверка: пост принимается как прежде.
         if author_by_session.is_none() {
-            if let (Some(ses), Some(oauth)) = (
-                trimmed,
-                oauth_ref
-                    .map(str::trim)
-                    .filter(|r| !r.is_empty()),
-            ) {
+            if let (Some(ses), Some(oauth)) =
+                (trimmed, oauth_ref.map(str::trim).filter(|r| !r.is_empty()))
+            {
                 tracing::warn!(
                     event = "comment.oauth_fallback_with_session",
                     number,

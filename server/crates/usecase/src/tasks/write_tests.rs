@@ -3803,7 +3803,10 @@ async fn factory_scope_requires_valid_session_on_direct_post_2682() {
         );
     }
     let comments = board.latest_comments(7).await.unwrap();
-    assert!(comments.is_empty(), "отказанные посты не записаны: {comments:?}");
+    assert!(
+        comments.is_empty(),
+        "отказанные посты не записаны: {comments:?}"
+    );
 
     // (b) неразрешимая, но валидной формы сессия — принята (8537).
     crate::scoped_comment_transport(

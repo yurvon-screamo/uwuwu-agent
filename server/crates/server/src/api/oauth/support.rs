@@ -97,12 +97,7 @@ pub async fn stand_with_limits(
 pub async fn stand_with_factory_refs(
     refs: &[&str],
 ) -> (axum::Router, Arc<OauthGate>, Arc<FakeClock>, TmpDir) {
-    stand_inner(
-        1000,
-        1000,
-        refs.iter().map(|r| r.to_string()).collect(),
-    )
-    .await
+    stand_inner(1000, 1000, refs.iter().map(|r| r.to_string()).collect()).await
 }
 
 async fn stand_inner(

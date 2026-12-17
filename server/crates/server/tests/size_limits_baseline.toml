@@ -11,10 +11,10 @@
 "server/crates/server/src/api/http.rs" = 589
 "server/crates/server/src/api/login.rs" = 271
 "server/crates/server/src/api/login_tests.rs" = 404
-"server/crates/server/src/api/mcp.rs" = 1247
+"server/crates/server/src/api/mcp.rs" = 1242
 "server/crates/server/src/api/oauth/admin.rs" = 424
 "server/crates/server/src/api/oauth/admin_tests.rs" = 461
-"server/crates/server/src/api/oauth/support.rs" = 606
+"server/crates/server/src/api/oauth/support.rs" = 601
 "server/crates/server/src/api/oauth/tests_flow.rs" = 715
 "server/crates/server/src/api/public_docs_tests.rs" = 270
 "server/crates/server/src/api/questions_tests.rs" = 511
@@ -113,7 +113,7 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 413
 "server/crates/usecase/src/naming.rs" = 658
-"server/crates/usecase/src/pipeline/actions.rs" = 1917
+"server/crates/usecase/src/pipeline/actions.rs" = 1921
 "server/crates/usecase/src/pipeline/analyst.rs" = 434
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 345
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
@@ -158,7 +158,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 833
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1215
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
-"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1425
+"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1419
 "server/crates/usecase/src/ports.rs" = 1743
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660
@@ -176,9 +176,9 @@
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
 "server/crates/usecase/src/tasks/write.rs" = 318
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
-"server/crates/usecase/src/tasks/write/comment.rs" = 380
+"server/crates/usecase/src/tasks/write/comment.rs" = 377
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 4140
+"server/crates/usecase/src/tasks/write_tests.rs" = 4143
 "server/ui/src/api.rs" = 1192
 "server/ui/src/app.rs" = 1070
 "server/ui/src/app_board.rs" = 788

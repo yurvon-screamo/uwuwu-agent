@@ -923,8 +923,8 @@ impl TickUseCase {
             // Своя роль (#2682): автор — та же роль (семья у дев-пары).
             let own_role = own_kinds.contains(&c.actor_kind.as_str());
             // Own-эхо по реестру: пост, изданный в ходе этой сессии.
-            let own_registry = self.state.own_comment(&c.id)
-                && activity.is_some_and(|at| c.created_ms <= at);
+            let own_registry =
+                self.state.own_comment(&c.id) && activity.is_some_and(|at| c.created_ms <= at);
             if born_before || own_role || own_registry {
                 sliced.push(c);
             } else {
@@ -932,7 +932,11 @@ impl TickUseCase {
             }
         }
         if !sliced.is_empty() {
-            let sliced_ids = sliced.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(",");
+            let sliced_ids = sliced
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
             let sliced_actors = sliced
                 .iter()
                 .map(|c| {

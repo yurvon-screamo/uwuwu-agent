@@ -992,12 +992,7 @@ mod tests {
         .await;
         gate.auth_server()
             .store()
-            .patch_client(
-                &issued.client_id,
-                None,
-                Some(client_name.to_string()),
-                None,
-            )
+            .patch_client(&issued.client_id, None, Some(client_name.to_string()), None)
             .await
             .expect("PATCH имени клиента")
             .expect("клиент существует");

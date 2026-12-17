@@ -131,13 +131,7 @@ async fn dev_family_holders_slice_both_role_stamps_2682() {
     ] {
         let state = Arc::new(MemState(Mutex::default()));
         state.mark_spawn("Задачи uwuwu", number, holder_slot, 500);
-        state.set_last_comment_id_for(
-            "Задачи uwuwu",
-            number,
-            holder_slot,
-            session,
-            "old-seen",
-        );
+        state.set_last_comment_id_for("Задачи uwuwu", number, holder_slot, session, "old-seen");
         let mut holder = task(number, holder_status);
         let mut f = TaskFields::default();
         f.set_session(

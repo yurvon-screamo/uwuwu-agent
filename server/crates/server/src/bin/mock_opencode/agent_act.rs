@@ -19,7 +19,10 @@ pub(super) async fn agent_actions(
                 &mcp.base,
                 &mcp.token,
                 "task_comment",
-                mcp.session_of(&session.id, mcp.project_of(json!({ "number": number, "text": format!("[мок] {verdict}") }))),
+                mcp.session_of(
+                    &session.id,
+                    mcp.project_of(json!({ "number": number, "text": format!("[мок] {verdict}") })),
+                ),
             )
             .await;
             if !status.is_empty() {
@@ -44,7 +47,10 @@ pub(super) async fn agent_actions(
             &mcp.base,
             &mcp.token,
             "task_comment",
-            mcp.session_of(&session.id, mcp.project_of(json!({ "number": first, "text": format!("[мок] {verdict}") }))),
+            mcp.session_of(
+                &session.id,
+                mcp.project_of(json!({ "number": first, "text": format!("[мок] {verdict}") })),
+            ),
         )
         .await;
         if !status.is_empty() {
@@ -70,7 +76,10 @@ pub(super) async fn agent_actions(
                     &mcp.base,
                     &mcp.token,
                     "task_comment",
-                    mcp.session_of(&session.id, mcp.project_of(json!({ "number": n, "text": format!("[мок] {verdict}") }))),
+                    mcp.session_of(
+                        &session.id,
+                        mcp.project_of(json!({ "number": n, "text": format!("[мок] {verdict}") })),
+                    ),
                 )
                 .await;
                 if !status.is_empty() {
