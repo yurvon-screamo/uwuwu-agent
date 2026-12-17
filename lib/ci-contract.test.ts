@@ -78,7 +78,7 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
     // master-push (#2641).
     expect(changes).toContain("AGENTS.md|agents/*|TASK-TEMPLATE.md) rust=true; plugins=true")
     expect(changes).toContain("opencode.json) rust=true")
-    expect(changes).toContain("skills/rules-qlty/SKILL.md) rust=true; scripts=true")
+    expect(changes).toContain("skills/rules-qlty/SKILL.md) rust=true; scripts=true; plugins=true")
   })
 
   test("остаток класса lib-носителей включает plugins-область (#2651)", () => {
@@ -92,6 +92,9 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
     expect(changes).toContain("Dockerfile|.gitattributes) plugins=true")
     expect(changes).toContain("server/ops/relay/*) plugins=true")
     expect(changes).toContain("skills/engineer-egui/*) scripts=true; plugins=true")
+    // adr-naming-canon.test.ts читает skills/**/*.md — ветка *.md дословно
+    // (паттерн case накрывает вложенные .md, не-md файлы скиллов не ловит).
+    expect(changes).toContain("skills/*.md) scripts=true; plugins=true")
     expect(changes).toContain("*.sh) plugins=true")
   })
 

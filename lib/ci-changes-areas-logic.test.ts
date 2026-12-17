@@ -138,16 +138,26 @@ describe("ci.yml changes — логика областей исполняетс�
     expect(oc.plugins).toBe("false")
   })
 
-  test("pull_request: skills/rules-qlty → rust=true и scripts=true", () => {
+  test("pull_request: skills/rules-qlty → rust=true, scripts=true и plugins=true (#2760)", () => {
     const out = runOne("skills/rules-qlty/SKILL.md", "changed\n", "pull_request")
     expect(out.rust).toBe("true")
     expect(out.scripts).toBe("true")
+    // adr-naming-canon.test.ts читает skills/**/*.md — без plugins-области
+    // расхождение видно только на master-push (#2641).
+    expect(out.plugins).toBe("true")
   })
 
-  test("pull_request: прочие скиллы → только scripts", () => {
+  test("pull_request: прочие скиллы (.md) → scripts+plugins (#2760)", () => {
     const out = runOne("skills/rules-test-rule/SKILL.md", "changed\n", "pull_request")
     expect(out.scripts).toBe("true")
+    expect(out.plugins).toBe("true")
     expect(out.rust).toBe("false")
+  })
+
+  test("pull_request: не-md файл скилла → только scripts, без plugins (#2760, C1 #2651)", () => {
+    const out = runOne("skills/stageshow/assets/x.png", "changed\n", "pull_request")
+    expect(out.scripts).toBe("true")
+    expect(out.plugins).toBe("false")
   })
 
   test("pull_request: lib/** → plugins; README → все false", () => {
