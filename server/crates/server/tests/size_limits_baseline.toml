@@ -44,7 +44,7 @@
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 467
 "server/crates/server/src/executor/opencode/export.rs" = 288
-"server/crates/server/src/executor/opencode/mcp_surface_dead_tests.rs" = 497
+"server/crates/server/src/executor/opencode/mcp_surface_dead_tests.rs" = 513
 "server/crates/server/src/executor/opencode/mcp_surface_tests.rs" = 251
 "server/crates/server/src/executor/opencode/parse.rs" = 254
 "server/crates/server/src/executor/opencode_tests.rs" = 1785

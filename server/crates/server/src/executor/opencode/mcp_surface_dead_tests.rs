@@ -366,13 +366,24 @@ async fn fresh_outcome_clears_dead_mark_without_http() {
 /// `UWUWU_LIVE_SERVE_BASE=http://127.0.0.1:18991
 ///  UWUWU_LIVE_SERVE_PASSWORD=… cargo test -p uwuwu-server \
 ///   live_throwaway -- --ignored --nocapture`
+/// Предусловие стенда: запись `uwuwu` доходит до `connected` или
+/// терминального статуса в окне добора; медленный/зависший MCP даёт
+/// законный громкий Session остатка добора (`confirm GET verdict
+/// Ambiguous`) и для этого теста не годится.
 /// Cold: запись есть → connect №2 → либо переход с watermark
 /// (`connected` на стенде), либо терминальный поллинг — hold без
-/// watermark; отметки нет в обоих исходах. Dead: GET 404 при
-/// доказанной базе → SkippedDead + отметка.
+/// watermark, либо остаток добора — Session без watermark; отметки нет
+/// во всех исходах. Dead: GET 404 при доказанной базе → SkippedDead +
+/// отметка.
 #[tokio::test]
 #[ignore = "live throwaway serve via UWUWU_LIVE_SERVE_BASE/PASSWORD"]
 async fn live_throwaway_cold_and_dead_through_real_client() {
+    struct DirGuard(std::path::PathBuf);
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
     let base = std::env::var("UWUWU_LIVE_SERVE_BASE").expect("UWUWU_LIVE_SERVE_BASE");
     let password = std::env::var("UWUWU_LIVE_SERVE_PASSWORD").expect("password env");
     let store = fake();
@@ -380,9 +391,12 @@ async fn live_throwaway_cold_and_dead_through_real_client() {
     let client =
         OpencodeClient::new(base.clone(), password, None).with_surface_store(store.clone());
     let cold = std::env::temp_dir().join(format!("uwuwu-live-cold-{}", std::process::id()));
+    let _cold_guard = DirGuard(cold.clone());
     std::fs::create_dir_all(&cold).expect("cold dir");
     let cold_path = cold.to_str().expect("utf8");
-    match client.mcp_surface_ensure(cold_path, true).await {
+    let cold_outcome = client.mcp_surface_ensure(cold_path, true).await;
+    println!("cold location outcome: {cold_outcome:?}");
+    match cold_outcome {
         Ok(outcome) => {
             assert_eq!(
                 outcome,
@@ -396,14 +410,18 @@ async fn live_throwaway_cold_and_dead_through_real_client() {
             );
         }
         Err(err) => {
+            let ambiguous = matches!(
+                &err,
+                UsecaseError::Session(msg) if msg.contains("confirm GET verdict Ambiguous")
+            );
             assert!(
-                err.is_mcp_preflight(),
-                "терминальный статус стенда — hold, факт: {err}"
+                err.is_mcp_preflight() || ambiguous,
+                "терминальный статус или остаток добора — ожидаемый исход, факт: {err}"
             );
             assert_eq!(
                 store.mcp_surface_get(&base, cold_path),
                 None,
-                "hold без перехода не пишет watermark"
+                "hold или остаток добора без перехода не пишет watermark"
             );
         }
     }
@@ -414,12 +432,10 @@ async fn live_throwaway_cold_and_dead_through_real_client() {
     let dead = std::env::temp_dir().join(format!("uwuwu-live-dead-absent-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dead);
     let dead = dead.to_str().expect("utf8");
-    assert_eq!(
-        client.mcp_surface_ensure(dead, true).await.expect("dead"),
-        McpSurfaceOutcome::SkippedDead
-    );
+    let dead_outcome = client.mcp_surface_ensure(dead, true).await;
+    println!("dead location outcome: {dead_outcome:?}");
+    assert_eq!(dead_outcome.expect("dead"), McpSurfaceOutcome::SkippedDead);
     assert!(store.mcp_surface_dead_marked(&base, dead));
-    let _ = std::fs::remove_dir_all(&cold);
 }
 
 /// Разделитель доказательства базы упражняется обратным порядком
