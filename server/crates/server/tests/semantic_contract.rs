@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use search::pg_backend::PgSemanticBackend;
 use search::semantic::{embed_model, search_dims, ClientTimeouts, Embedder, OllamaEmbeddings};
-use search::support::{pg_test, FakeWiki, FixedEmbedder};
+use search::support::{pg_test, FakeWiki, FixedEmbedder, FlakyEmbedder, FlakyMode};
 use serde_json::Value;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer};
@@ -419,7 +419,11 @@ async fn reindex_reuses_unchanged_chunks() {
 // ——— событие полноты индекса ———
 
 #[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<(u64, u64)>>>);
+struct Capture(
+    Arc<Mutex<Vec<(u64, u64)>>>,
+    // Слаги событий semantic.doc_failed (uwuwu#2773) в порядке прихода.
+    Arc<Mutex<Vec<String>>>,
+);
 static CAPTURE: OnceLock<Capture> = OnceLock::new();
 
 fn capture() -> &'static Capture {
@@ -448,6 +452,8 @@ fn number(debug: &str) -> Option<u64> {
 #[derive(Default)]
 struct StateVisitor {
     is_state: bool,
+    is_doc_failed: bool,
+    slug: Option<String>,
     docs: Option<u64>,
     chunks: Option<u64>,
 }
@@ -456,6 +462,12 @@ impl Visit for StateVisitor {
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "event" && value == "semantic.index_state" {
             self.is_state = true;
+        }
+        if field.name() == "event" && value == "semantic.doc_failed" {
+            self.is_doc_failed = true;
+        }
+        if field.name() == "slug" {
+            self.slug = Some(value.to_string());
         }
     }
     fn record_u64(&mut self, field: &Field, value: u64) {
@@ -503,6 +515,12 @@ where
                 .lock()
                 .expect("lock")
                 .push((visitor.docs.unwrap_or(0), visitor.chunks.unwrap_or(0)));
+        }
+        if visitor.is_doc_failed {
+            self.1
+                .lock()
+                .expect("lock")
+                .push(visitor.slug.unwrap_or_default());
         }
     }
 }
@@ -789,5 +807,185 @@ async fn renamed_doc_old_slug_pruned_new_slug_indexed() {
         .expect("meta count new")
         .get(0);
     assert_eq!(new_rows, 1, "мета нового слага на месте");
+    pg.cleanup().await;
+}
+
+/// Изоляция сбоя единицы (uwuwu#2773, UC-1): эмбеддер падает только на
+/// первом по порядку доке — проход Ok, остальные доки в мете тем же
+/// проходом (журнал дубля: после сбойного вызова идёт успешный), сбойный
+/// назван в событии semantic.doc_failed; гейт до покрытия по-прежнему
+/// честно unavailable. После «починки» дубля следующий проход
+/// доиндексирует сбойный док.
+#[tokio::test]
+async fn failing_doc_does_not_block_others_and_recovers() {
+    init_subscriber();
+    let failed_before = capture().1.lock().expect("lock").len();
+    let Some(pg) = pg_test("failing-doc-isolation").await else {
+        return;
+    };
+    let bad = "Experience/platform/Пин изоляции A";
+    let good_b = "Experience/platform/Пин изоляции B";
+    let good_c = "Experience/platform/Пин изоляции C";
+    let docs: HashMap<String, (String, String)> = [
+        (bad, "# A\n\nТекст про деплой альфа."),
+        (good_b, "# B\n\nТекст про деплой бета."),
+        (good_c, "# C\n\nТекст про деплой гамма."),
+    ]
+    .into_iter()
+    .map(|(slug, md)| (slug.to_string(), (md.to_string(), format!("sha-{slug}"))))
+    .collect();
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
+    let embedder = Arc::new(FlakyEmbedder::fail_slug(bad));
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, embedder.clone())
+        .await
+        .expect("open");
+
+    let span = tracing::info_span!("semantic-contract-index-state");
+    let _entered = span.enter();
+    assert_eq!(
+        backend
+            .sync_index(10)
+            .await
+            .expect("проход с одной сбойной единицей — Ok"),
+        2,
+        "здоровые доки проиндексированы тем же проходом"
+    );
+    drop(_entered);
+
+    let client = pg.pool.get().await.expect("client");
+    for (slug, want) in [(good_b, 1i64), (good_c, 1), (bad, 0)] {
+        let rows: i64 = client
+            .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&slug])
+            .await
+            .expect("meta count")
+            .get(0);
+        assert_eq!(rows, want, "мета слага {slug}");
+    }
+    let journal = embedder.journal();
+    let bad_pos = journal
+        .iter()
+        .position(|(slug, ok)| slug == bad && !*ok)
+        .expect("сбойный вызов в журнале дубля");
+    assert!(
+        journal[bad_pos + 1..].iter().any(|(_, ok)| *ok),
+        "после сбойного вызова проход продолжил остальные единицы: {journal:?}"
+    );
+    let failed = capture().1.lock().expect("lock")[failed_before..].to_vec();
+    assert!(
+        failed.iter().any(|slug| slug == bad),
+        "semantic.doc_failed называет сбойный слаг: {failed:?}"
+    );
+
+    // Гейт не ослаблен: покрытие неполно — обе секции честно unavailable.
+    let ft = backend.fulltext(&["деплой".to_string()], 5).await;
+    assert!(
+        ft.as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("1 wiki docs not yet indexed"),
+        "гейт держится до полного покрытия: {ft:?}"
+    );
+
+    embedder.fix();
+    assert_eq!(
+        backend.sync_index(10).await.expect("проход после починки"),
+        1,
+        "сбойный док доиндексирован следующим проходом"
+    );
+    let hits = backend
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("прогретый fulltext");
+    assert!(!hits.is_empty(), "после покрытия поиск отвечает");
+    pg.cleanup().await;
+}
+
+/// Предохранитель подряд (uwuwu#2773): эмбеддер падает на всех единицах —
+/// проход Err после ровно 3 неудачных попыток дубля.
+#[tokio::test]
+async fn all_failing_embedder_trips_breaker_after_three() {
+    let Some(pg) = pg_test("breaker-three").await else {
+        return;
+    };
+    let docs: HashMap<String, (String, String)> = (0..10)
+        .map(|i| {
+            (
+                format!("Experience/platform/Пин предохранителя {i}"),
+                (
+                    format!("# Пин {i}\n\nТекст документа номер {i}."),
+                    format!("sha-{i}"),
+                ),
+            )
+        })
+        .collect();
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
+    let embedder = Arc::new(FlakyEmbedder::new(FlakyMode::AlwaysFail));
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, embedder.clone())
+        .await
+        .expect("open");
+    let err = backend
+        .sync_index(100)
+        .await
+        .expect_err("все единицы падают — проход Err по предохранителю подряд");
+    assert_eq!(
+        embedder.failed_calls(),
+        3,
+        "предохранитель подряд срабатывает после ровно 3 попыток дубля"
+    );
+    assert!(
+        err.to_string().contains("flaky embedder"),
+        "текст Err называет последнюю ошибку: {err}"
+    );
+    pg.cleanup().await;
+}
+
+/// Предохранитель суммарный (uwuwu#2773): эмбеддер падает на каждой второй
+/// единице (чередование с успехами подряд не даёт) — проход Err после
+/// ровно 8 неудачных попыток; успешно проиндексированные до обрыва
+/// единицы остались в мете (прогресс монотонный, не откат).
+#[tokio::test]
+async fn alternating_failures_trip_total_cap_after_eight() {
+    let Some(pg) = pg_test("breaker-total").await else {
+        return;
+    };
+    let docs: HashMap<String, (String, String)> = (0..20)
+        .map(|i| {
+            (
+                format!("Experience/platform/Пин суммарного гарда {i}"),
+                (
+                    format!("# Пин {i}\n\nТекст документа номер {i}."),
+                    format!("sha-{i}"),
+                ),
+            )
+        })
+        .collect();
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
+    let embedder = Arc::new(FlakyEmbedder::new(FlakyMode::EveryOtherFail));
+    let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, embedder.clone())
+        .await
+        .expect("open");
+    let err = backend
+        .sync_index(100)
+        .await
+        .expect_err("чередующиеся неудачи — проход Err по суммарному предохранителю");
+    assert_eq!(
+        embedder.failed_calls(),
+        8,
+        "суммарный предохранитель срабатывает после ровно 8 неудач дубля"
+    );
+    assert!(
+        err.to_string().contains("flaky embedder"),
+        "текст Err называет последнюю ошибку: {err}"
+    );
+    let client = pg.pool.get().await.expect("client");
+    let meta_rows: i64 = client
+        .query_one("SELECT count(*) FROM search_meta", &[])
+        .await
+        .expect("meta count")
+        .get(0);
+    assert_eq!(
+        meta_rows, 7,
+        "успехи до восьмой неудачи (вызовы 2,4,…,14) остались в мете"
+    );
     pg.cleanup().await;
 }

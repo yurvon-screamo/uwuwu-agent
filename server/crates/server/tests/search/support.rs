@@ -3,6 +3,7 @@
 //! Дублировать это в каждом тест-файле — identical-code smell (#1473).
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -33,11 +34,15 @@ impl WikiRepo for FakeWiki {
     }
 
     async fn doc_shas(&self) -> UsecaseResult<Vec<(String, String)>> {
-        Ok(self
+        // Порядок по слагу, как продовый ORDER BY slug (детерминизм пинов):
+        // случайный порядок HashMap делал позицию сбойной единицы лотереей.
+        let mut shas: Vec<(String, String)> = self
             .docs
             .iter()
             .map(|(slug, (_, sha))| (slug.clone(), sha.clone()))
-            .collect())
+            .collect();
+        shas.sort();
+        Ok(shas)
     }
 
     async fn write_doc(&self, _slug: &str, _content: &str, _message: &str) -> UsecaseResult<()> {
@@ -88,6 +93,97 @@ fn vec_for(text: &str) -> Vec<f32> {
 #[async_trait]
 impl Embedder for FixedEmbedder {
     async fn embed_docs(&self, docs: &[(String, String)]) -> UsecaseResult<Vec<Vec<f32>>> {
+        Ok(docs.iter().map(|(_, text)| vec_for(text)).collect())
+    }
+
+    async fn embed_query(&self, query: &str) -> UsecaseResult<Vec<f32>> {
+        Ok(vec_for(query))
+    }
+}
+
+/// Режимы отказа дубля эмбеддера (uwuwu#2773): падение по слагу, на всех
+/// вызовах или через раз по счётчику вызовов `embed_docs`.
+#[derive(Clone)]
+pub enum FlakyMode {
+    AlwaysFail,
+    EveryOtherFail,
+    FailSlug(String),
+}
+
+#[derive(Default)]
+struct FlakyState {
+    failed_calls: usize,
+    call_index: usize,
+    fixed: bool,
+    journal: Vec<(String, bool)>,
+}
+
+/// Эмбеддер с настраиваемым отказом на `embed_docs`: считает неудачные
+/// вызовы и ведёт журнал (слаг, успех) по каждому документу вызова —
+/// пины изоляции #2773 доказывают по журналу, что после сбойного вызова
+/// проход продолжил остальные единицы. `fix()` переворачивает дубль в
+/// здоровый режим («эмбеддер починен») без пересоздания бэкенда.
+pub struct FlakyEmbedder {
+    mode: FlakyMode,
+    state: Arc<Mutex<FlakyState>>,
+}
+
+impl FlakyEmbedder {
+    pub fn new(mode: FlakyMode) -> Self {
+        Self {
+            mode,
+            state: Arc::new(Mutex::new(FlakyState::default())),
+        }
+    }
+
+    pub fn fail_slug(slug: &str) -> Self {
+        Self::new(FlakyMode::FailSlug(slug.to_string()))
+    }
+
+    pub fn failed_calls(&self) -> usize {
+        self.state.lock().expect("flaky lock").failed_calls
+    }
+
+    pub fn journal(&self) -> Vec<(String, bool)> {
+        self.state.lock().expect("flaky lock").journal.clone()
+    }
+
+    pub fn fix(&self) {
+        self.state.lock().expect("flaky lock").fixed = true;
+    }
+}
+
+#[async_trait]
+impl Embedder for FlakyEmbedder {
+    async fn embed_docs(&self, docs: &[(String, String)]) -> UsecaseResult<Vec<Vec<f32>>> {
+        let fail = {
+            let mut state = self.state.lock().expect("flaky lock");
+            let fail = if state.fixed {
+                false
+            } else {
+                match &self.mode {
+                    FlakyMode::AlwaysFail => true,
+                    FlakyMode::FailSlug(slug) => docs.iter().any(|(s, _)| s == slug),
+                    FlakyMode::EveryOtherFail => {
+                        let fail = state.call_index.is_multiple_of(2);
+                        state.call_index += 1;
+                        fail
+                    }
+                }
+            };
+            if fail {
+                state.failed_calls += 1;
+            }
+            state
+                .journal
+                .extend(docs.iter().map(|(slug, _)| (slug.clone(), !fail)));
+            fail
+        };
+        if fail {
+            return Err(db::err(
+                "flaky embedder: simulated transport failure".to_string(),
+            ));
+        }
         Ok(docs.iter().map(|(_, text)| vec_for(text)).collect())
     }
 

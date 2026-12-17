@@ -20,7 +20,8 @@ use tracing_subscriber::prelude::*;
 use async_trait::async_trait;
 use deadpool_postgres::Pool;
 use search::pg_backend::PgSemanticBackend;
-use search::support::{pg_test, FakeWiki, FixedEmbedder};
+use search::semantic::Embedder;
+use search::support::{pg_test, FakeWiki, FixedEmbedder, FlakyEmbedder};
 use uwuwu_usecase::{
     IssueCommentDigest, IssueDigest, IssueIndexSource, SemanticBackend, TaskBoardRepo,
     UsecaseResult, WikiRepo,
@@ -472,6 +473,14 @@ async fn real_board_comment_reaches_search_and_leaves_pending() {
 }
 
 async fn open_backend(pool: Pool, comments: Vec<IssueCommentDigest>) -> PgSemanticBackend {
+    open_backend_with(pool, comments, Arc::new(FixedEmbedder)).await
+}
+
+async fn open_backend_with(
+    pool: Pool,
+    comments: Vec<IssueCommentDigest>,
+    embeddings: Arc<dyn Embedder>,
+) -> PgSemanticBackend {
     let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
         docs: HashMap::new(),
     });
@@ -479,7 +488,61 @@ async fn open_backend(pool: Pool, comments: Vec<IssueCommentDigest>) -> PgSemant
         pool: pool.clone(),
         comments,
     });
-    PgSemanticBackend::open(pool, wiki, Some(source), Arc::new(FixedEmbedder))
+    PgSemanticBackend::open(pool, wiki, Some(source), embeddings)
         .await
         .expect("open")
+}
+
+/// Изоляция сбоя единицы в петле комментариев (uwuwu#2773): эмбеддер
+/// падает только на одном комментарии из трёх — проход Ok, здоровые в
+/// индексе тем же проходом, сбойный повторяется следующим проходом после
+/// «починки» дубля.
+#[tokio::test]
+async fn failing_comment_does_not_block_others() {
+    let Some(pg) = pg_test("comments-failing").await else {
+        return;
+    };
+    let comments = vec![
+        digest(61, "первый здоровый комментарий про зефир"),
+        digest(62, "сбойный комментарий про зефир"),
+        digest(63, "второй здоровый комментарий про зефир"),
+    ];
+    let embedder = Arc::new(FlakyEmbedder::fail_slug("task-777-c62"));
+    let b = open_backend_with(pg.pool.clone(), comments, embedder.clone()).await;
+    assert_eq!(
+        b.sync_index(10)
+            .await
+            .expect("проход с одним сбойным комментарием — Ok"),
+        2,
+        "здоровые комментарии проиндексированы тем же проходом"
+    );
+    let client = pg.pool.get().await.expect("client");
+    for (slug, want) in [
+        ("task-777-c61", 1i64),
+        ("task-777-c63", 1),
+        ("task-777-c62", 0),
+    ] {
+        let rows: i64 = client
+            .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&slug])
+            .await
+            .expect("meta count")
+            .get(0);
+        assert_eq!(rows, want, "мета слага {slug}");
+    }
+    embedder.fix();
+    assert_eq!(
+        b.sync_index(10).await.expect("повтор после починки"),
+        1,
+        "сбойный комментарий доиндексирован следующим проходом"
+    );
+    let rows: i64 = client
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = 'task-777-c62'",
+            &[],
+        )
+        .await
+        .expect("meta count")
+        .get(0);
+    assert_eq!(rows, 1, "мета сбойного комментария на месте после повтора");
+    pg.cleanup().await;
 }
