@@ -117,6 +117,7 @@ pub(super) fn tick_over(
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     }
 }
 
@@ -136,6 +137,7 @@ pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeS
         extra: Mutex::default(),
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         deleted: Mutex::default(),
@@ -375,6 +377,7 @@ pub(super) fn quota_stall_usecase(
         quota,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     }
 }
 

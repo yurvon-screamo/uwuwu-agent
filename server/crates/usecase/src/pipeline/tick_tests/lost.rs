@@ -125,6 +125,7 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -517,6 +518,7 @@ async fn orphan_deleted_when_set_session_fails() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.actions_failed, 1, "отказ записи ячейки виден");
@@ -535,6 +537,7 @@ async fn orphan_deleted_when_prompt_fails() {
     let sessions = FakeSessions {
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: true,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         ..FakeSessions::new()

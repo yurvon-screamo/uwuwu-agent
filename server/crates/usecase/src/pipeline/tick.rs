@@ -64,7 +64,18 @@ pub struct TickUseCase {
     /// проход инертен (safe default композиции и тестов).
     pub master_ci: Option<Arc<dyn MasterCiProbe>>,
     pub writer: Option<Arc<dyn TaskWriter>>,
+    /// Подряд идущие 429-отказы доставки по (доска, задача, слот)
+    /// (#2739): рантайм-состояние процесса, рестарт не страшен
+    /// (порог заново). Живая сессия при streak >= порога
+    /// актуализируется на фолбэк-модель алиаса перед промптом.
+    pub rate_limit_streaks: std::sync::Mutex<std::collections::HashMap<(String, u64, String), u32>>,
 }
+
+/// Порог подряд идущих 429-отказов доставки живой сессии, после
+/// которого актуализация модели уходит на фолбэк алиаса (#2739):
+/// один 429 — транзиентный шум провайдера, два подряд — модель
+/// реально недоступна, сессия переводится на резерв.
+pub(crate) const RATE_LIMIT_FALLBACK_THRESHOLD: u32 = 2;
 
 impl TickUseCase {
     pub async fn run(&self, plan: &TickPlan) -> UsecaseResult<TickOutcome> {

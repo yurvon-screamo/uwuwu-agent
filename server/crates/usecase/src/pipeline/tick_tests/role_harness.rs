@@ -722,6 +722,7 @@ pub(super) fn tick_with_clock(
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     (u, board, sessions, prs)
 }
@@ -858,6 +859,7 @@ pub(super) fn multi_board_usecase_with_clock(
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     }
 }
 
@@ -950,6 +952,7 @@ pub(super) fn lost_usecase(
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     (u, board, sessions)
 }

@@ -663,6 +663,7 @@ async fn wakeup_held_when_cup_full() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert!(
@@ -751,6 +752,7 @@ async fn wakeup_delivery_occupies_cup_slot() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(
@@ -820,6 +822,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             extra: Mutex::default(),
             create_preflight_fails: AtomicBool::new(false),
             prompt_fails: false,
+            prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
             prompt_lost: Mutex::default(),
             prompt_lost_all: false,
             deleted: Mutex::default(),
@@ -869,6 +872,7 @@ async fn undelivered_comment_is_not_marked_seen() {
             quota: None,
             master_ci: None,
             writer: None,
+            rate_limit_streaks: Default::default(),
         };
         (uc, board, sess, prs)
     };
@@ -927,6 +931,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         extra: Mutex::default(),
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         deleted: Mutex::default(),
@@ -975,6 +980,7 @@ async fn undelivered_comment_is_not_marked_seen() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u2.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1, "коммент доставлен после завершения хода");
@@ -1053,6 +1059,7 @@ async fn multi_comment_tail_delivered_together() {
         extra: Mutex::default(),
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         deleted: Mutex::default(),
@@ -1101,6 +1108,7 @@ async fn multi_comment_tail_delivered_together() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1);
@@ -1159,6 +1167,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
         idle_reply: true,
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         deleted: Mutex::default(),
@@ -1183,6 +1192,7 @@ async fn inflight_comment_delivered_after_agent_reply() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1, "in-flight коммент доставлен после ответа");

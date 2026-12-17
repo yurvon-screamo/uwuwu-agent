@@ -83,6 +83,7 @@ fn usecase(board: Arc<MemoryHub>) -> TickUseCase {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     }
 }
 

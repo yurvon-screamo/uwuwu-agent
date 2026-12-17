@@ -67,6 +67,7 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(

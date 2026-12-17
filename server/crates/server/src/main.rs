@@ -1121,6 +1121,7 @@ async fn run(
         quota,
         master_ci: Some(Arc::new(gh_gateway) as Arc<dyn uwuwu_usecase::MasterCiProbe>),
         writer: Some(task_writer.clone() as Arc<dyn uwuwu_usecase::TaskWriter>),
+        rate_limit_streaks: Default::default(),
     });
 
     let mode_label: &'static str = match plan.mode {

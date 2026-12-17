@@ -232,6 +232,88 @@ async fn peak_spawn_uses_alias_fallback_instead_of_defer_2738() {
     assert_eq!(work[0].model.provider(), "test");
 }
 
+/// #2739: живая сессия после двух подряд 429 доставки актуализируется
+/// на фолбэк-модель алиаса; доставка проходит, streak сброшен.
+#[tokio::test]
+async fn live_session_falls_back_after_repeated_429_2739() {
+    let raws: std::collections::HashMap<String, String> = [
+        ("flash", flash_raw()),
+        ("common", common_raw()),
+        ("smart", peak_raw()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let fallbacks: std::collections::HashMap<String, String> = [("flash", common_raw())]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    let assignments = crate::spawn_models::test_assignments()
+        .into_iter()
+        .map(|(key, alias)| (key, alias.as_str().to_string()))
+        .collect();
+    let models = Arc::new(
+        crate::spawn_models::SpawnModels::from_config_with_fallbacks(
+            &raws,
+            &fallbacks,
+            &assignments,
+            PEAK_PROVIDER,
+        )
+        .expect("карта с фолбэком валидна"),
+    );
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut t = task(36, Status::InProgress);
+    t.set_priority(uwuwu_domain::Priority::Medium);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_dev_live").unwrap(),
+    );
+    t.apply_fields(f);
+    let sessions = FakeSessions::new();
+    sessions
+        .prompt_rate_limited_times
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![t],
+        vec![CommentRef {
+            actor_kind: String::new(),
+            actor_ref: None,
+            channel: crate::ports::CommentChannel::System,
+            id: "c1".into(),
+            created_ms: 3000,
+            database_id: None,
+            body: "свежий коммент".into(),
+        }],
+        state,
+        Arc::new(PeakClock),
+        sessions,
+        models,
+    );
+    let switched_to_fallback = |sessions: &Arc<FakeSessions>| {
+        sessions
+            .switched_models
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.contains("common-model"))
+            .count()
+    };
+    let out1 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out1.wakeups, 0, "первый 429: доставка не прошла");
+    assert_eq!(switched_to_fallback(&sessions), 0, "порог не достигнут");
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.wakeups, 0, "второй 429: доставка не прошла");
+    assert_eq!(switched_to_fallback(&sessions), 0, "фолбэк ещё не применён");
+    let out3 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out3.wakeups, 1, "третий тик: доставка на фолбэке прошла");
+    assert_eq!(
+        switched_to_fallback(&sessions),
+        1,
+        "сессия актуализирована на фолбэк-модель алиаса"
+    );
+}
+
 #[tokio::test]
 async fn medium_wakeup_deferred_in_peak() {
     // UC-05/#1200: пик держит будильник не-high строки — prompt не уходит,
