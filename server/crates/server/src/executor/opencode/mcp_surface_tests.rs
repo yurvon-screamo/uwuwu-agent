@@ -58,6 +58,16 @@ impl McpSurfaceStore for FakeStore {
 }
 
 pub(super) fn stub(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    stub_delayed(responses, 0)
+}
+
+/// Стаб с задержкой ответа (#2684, Low-12): медленный GET pits
+/// условие потолка добора по времени — быстрый стаб маскирует
+/// счётчик временем и обратно.
+pub(super) fn stub_delayed(
+    responses: Vec<(&'static str, String)>,
+    delay_ms: u64,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let hits: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -83,6 +93,9 @@ pub(super) fn stub(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex
             .expect("hits lock")
             .push(line.lines().next().unwrap_or("").trim().to_string());
         if status != "DROP" {
+            if delay_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
             let resp = format!(
                 "{status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()

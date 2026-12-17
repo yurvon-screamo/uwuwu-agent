@@ -257,17 +257,33 @@ impl uwuwu_usecase::McpSurfaceStore for SpyStore {
 
 #[tokio::test]
 async fn boot_pass_flushes_dead_registry_once_at_end_of_pass() {
-    let fake = FakeGateway::with_listing(&[("/dead", Behavior::SkippedDead)], vec![info("/dead")]);
-    let gw: uwuwu_usecase::Gateway = fake.clone();
-    let router = uwuwu_usecase::SessionRouter::new("fake-exec", gw, vec![], HashMap::new());
+    // Два исполнителя: flush внутри цикла по исполнителям дал бы
+    // ["/a", "flush", "/b", "flush"] — порядок ловит мутацию (#2684).
+    let order: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let gw_a: uwuwu_usecase::Gateway = Arc::new(FakeGateway {
+        calls: order.clone(),
+        behaviors: HashMap::from([("/a".to_string(), Behavior::SkippedDead)]),
+        listing: vec![info("/a")],
+    });
+    let gw_b: uwuwu_usecase::Gateway = Arc::new(FakeGateway {
+        calls: order.clone(),
+        behaviors: HashMap::from([("/b".to_string(), Behavior::SkippedDead)]),
+        listing: vec![info("/b")],
+    });
+    let router = uwuwu_usecase::SessionRouter::new(
+        "exec-a",
+        gw_a,
+        vec![("exec-b".to_string(), gw_b)],
+        HashMap::new(),
+    );
     let spy = Arc::new(SpyStore {
-        order: fake.calls.clone(),
+        order: order.clone(),
     });
     let store: Arc<dyn uwuwu_usecase::McpSurfaceStore> = spy.clone();
     mcp_surface_boot_pass(&router, &store).await;
     assert_eq!(
-        fake.calls(),
-        ["/dead".to_string(), "flush".to_string()],
-        "один flushDead после refresh последней локации прохода"
+        order.lock().expect("order lock").as_slice(),
+        ["/a".to_string(), "/b".to_string(), "flush".to_string()],
+        "один flushDead на проход после всех исполнителей"
     );
 }

@@ -4,7 +4,7 @@
 
 use super::super::OpencodeClient;
 use super::surface_hash;
-use super::tests::{client, stub, FakeStore, CONNECTED};
+use super::tests::{client, stub, stub_delayed, FakeStore, CONNECTED};
 use super::transition::{classify_confirm_get, ConfirmGet};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -34,7 +34,7 @@ const POST_CONNECT: &str =
 const GET_MCP: &str = "GET /api/mcp?location%5Bdirectory%5D=/tmp/wd HTTP/1.1";
 
 /// Прод-дефолт добора — решением владельца 5 с / 500 мс; пины потолка
-/// задают поля клиента явно, чтобы не спать полный бюджет.
+/// задают поля SurfaceCtx явно, чтобы не спать полный бюджет.
 #[test]
 fn confirm_dobor_defaults_match_owner_decision() {
     let c = OpencodeClient::new("http://127.0.0.1:1".into(), "pw".into(), None)
@@ -189,7 +189,7 @@ async fn entry_then_second_connect_404_is_loud_and_never_marks() {
 async fn ambiguous_empty_get_polls_until_entry_within_five_seconds() {
     // Решение владельца 17.12.2026: потолок добора 5 с, поллинг GET
     // каждые 500 мс; запись появляется внутри окна — переход следом.
-    // Тест укорачивает интервал полями клиента — поведение то же.
+    // Тест укорачивает интервал полями SurfaceCtx — поведение то же.
     let (base, hits) = stub(vec![
         c404(),
         ("HTTP/1.1 200 OK", EMPTY.into()),
@@ -263,6 +263,41 @@ async fn ambiguous_still_empty_after_budget_is_loud_without_mark() {
         "начальный GET + 4 повтора потолка: {hits:?}"
     );
     assert_eq!(hits.first().map(String::as_str), Some(POST_CONNECT));
+}
+
+/// Страж границы добора по времени (#2684): медленный GET (200 мс на
+/// ответ) при бюджете 400/100. Верный код: начальный GET к ~200 мс,
+/// сон 100 мс, второй GET к ~500 мс — elapsed за потолком, стоп:
+/// 2 GET. Без условия по elapsed счётчик даёт все 5 GET за ~1.4 с.
+#[tokio::test]
+async fn ambiguous_slow_get_does_not_stretch_ceiling() {
+    let mut responses = vec![c404()];
+    for _ in 0..6 {
+        responses.push(("HTTP/1.1 200 OK", EMPTY.into()));
+    }
+    let (base, hits) = stub_delayed(responses, 200);
+    let store = fake();
+    proven(&store, &base);
+    let client = client(base.clone(), store.clone()).with_confirm_dobor(400, 100);
+    let started = std::time::Instant::now();
+    let err = client
+        .mcp_surface_ensure("/tmp/wd", true)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, UsecaseError::Session(_)), "факт: {err}");
+    assert!(!store.mcp_surface_dead_marked(&base, "/tmp/wd"));
+    let hits = hits.lock().unwrap();
+    let gets = hits.iter().filter(|h| h.starts_with("GET ")).count();
+    assert!(
+        gets < 3,
+        "медленный GET не растягивает окно за бюджет: {gets} GET за {:?}",
+        started.elapsed()
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1_200),
+        "без условия по elapsed было бы ~1.4 с и 5 GET: факт {:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]

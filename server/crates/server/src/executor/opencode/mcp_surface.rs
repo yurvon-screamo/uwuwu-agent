@@ -62,8 +62,8 @@ pub(super) fn classify_transition_http(
 
 /// Контекст поверхности MCP (#2684): watermark-стор и параметры
 /// добора подтверждающего GET (прод-дефолт 5 000 / 500 мс — решением
-/// владельца 17.12.2026). Живёт в этом модуле: поля клиента на
-/// `executor/opencode.rs` уводили файл за канон 200 строк.
+/// владельца 17.12.2026). Живёт в этом модуле: поля на клиенте
+/// уводили `executor/opencode.rs` за канон 200 строк.
 #[derive(Clone)]
 pub(super) struct SurfaceCtx {
     pub(super) store: std::sync::Arc<dyn uwuwu_usecase::McpSurfaceStore>,
