@@ -3,7 +3,7 @@
 use crate::error::UsecaseResult;
 use crate::pipeline::tick::TickUseCase;
 use crate::ports::{
-    AgentSessionGateway, Clock, CommentRef, PrState, QuotaProbe, TaskBoardRepo, TickStateStore,
+    AgentSessionGateway, Clock, CommentRef, QuotaProbe, TaskBoardRepo, TickStateStore,
 };
 use crate::router::SessionRouter;
 use async_trait::async_trait;

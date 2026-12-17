@@ -656,15 +656,8 @@ async fn wakeup_held_when_cup_full() {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         prs: prs.clone(),
-        clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert!(
@@ -746,15 +739,8 @@ async fn wakeup_delivery_occupies_cup_slot() {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         prs: prs.clone(),
-        clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(
@@ -867,15 +853,8 @@ async fn undelivered_comment_is_not_marked_seen() {
             board: board.clone(),
             sessions: Arc::new(SessionRouter::uniform(sess.clone())),
             prs: prs.clone(),
-            clock: Arc::new(FixedClock),
             state: state.clone(),
-            models: Arc::new(crate::spawn_models::models_fixture()),
-            boot_ms: 0,
-            peak_continued_sessions: Default::default(),
-            quota: None,
-            master_ci: None,
-            writer: None,
-            rate_limit_streaks: Default::default(),
+            ..base_usecase()
         };
         (uc, board, sess, prs)
     };
@@ -967,24 +946,8 @@ async fn undelivered_comment_is_not_marked_seen() {
     let u2 = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sess2.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     let out = u2.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1, "коммент доставлен после завершения хода");
@@ -1096,24 +1059,8 @@ async fn multi_comment_tail_delivered_together() {
     let u = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sess.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1);
@@ -1181,24 +1128,8 @@ async fn inflight_comment_delivered_after_agent_reply() {
     let u = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sess.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1, "in-flight коммент доставлен после ответа");

@@ -83,15 +83,7 @@ fn probe_failing_usecase_class(
             error: error.to_string(),
             transient,
         }),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     (u, board)
 }
@@ -171,15 +163,7 @@ fn switchable_probe_usecase(
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         prs: probe.clone(),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     (u, board, probe)
 }
@@ -565,15 +549,7 @@ async fn automerge_merge_race_already_merged_no_bounce() {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         prs: Arc::new(race_probe(PrState::Merged)),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.automerge_bounced, 0, "гонка мержа — не bounce (#2440)");
@@ -889,15 +865,7 @@ pub(super) fn usecase_with_prs(
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         prs,
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     (u, board)
 }
@@ -1385,15 +1353,7 @@ async fn automerge_probe_transient_no_bounce_one_comment_next_row_processed() {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions)),
         prs: Arc::new(TransientThenClosedProbe),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
 
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();

@@ -216,15 +216,8 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             board: board.clone(),
             sessions: Arc::new(router),
             prs: prs.clone(),
-            clock: Arc::new(FixedClock),
             state,
-            models: Arc::new(crate::spawn_models::models_fixture()),
-            boot_ms: 0,
-            peak_continued_sessions: Default::default(),
-            quota: None,
-            master_ci: None,
-            writer: None,
-            rate_limit_streaks: Default::default(),
+            ..base_usecase()
         }
     };
     let out = build().run(&plan(Mode::Live, 7)).await.unwrap();
@@ -287,15 +280,8 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         board: board.clone(),
         sessions: Arc::new(router),
         prs: prs.clone(),
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -440,15 +426,8 @@ async fn idle_sessions_do_not_hold_cup() {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         prs: prs.clone(),
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -871,24 +850,8 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
     let u = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
         clock: clock.clone(),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
+        ..base_usecase()
     };
     live_busy(&sessions, "ses_a");
     live_busy(&sessions, "ses_x");
