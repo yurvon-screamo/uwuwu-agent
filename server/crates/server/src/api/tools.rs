@@ -501,7 +501,7 @@ pub fn tool_descriptors() -> Value {
              readable; without fm the header is not invented, and an unreadable \
              fm block is reported without blocking the block. Never creates a \
              file: a missing doc is refused append-nonexistent with suffix \
-             candidates and the hint to create via docs_write",
+             candidates and possibly-migrated candidates, plus the docs_write hint",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the block to append (markdown; may be multiline — \
@@ -537,7 +537,7 @@ pub fn tool_descriptors() -> Value {
              doc_hash; more than one occurrence without replace_all — refused with \
              the count and line numbers; old == new — refused as no-op. Empty `new` \
              deletes the fragment deliberately. Slug is sanitized like docs_read; \
-             a missing doc is refused with suffix candidates",
+             a missing doc is refused with suffix and possibly-migrated candidates",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "old": string("literal fragment to replace (non-empty; a part of the doc, not the whole doc contract)"),
