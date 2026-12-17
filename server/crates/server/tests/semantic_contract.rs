@@ -502,9 +502,11 @@ where
     fn on_event(&self, event: &tracing::Event<'_>, ctx: Context<'_, S>) {
         let mut visitor = StateVisitor::default();
         event.record(&mut visitor);
-        // semantic.doc_failed в этом бинарнике эмитит только тест
-        // изоляции (#2773) — принимаем без спана, чтобы его тики не
-        // текли в index_state-счёт соседнего теста через общий спан.
+        // semantic.doc_failed эмитит не один тест (#2773: изоляция,
+        // оба предохранителя), поэтому принимаем без спана —
+        // разделение идёт по уникальному слагу в проверке каждого
+        // теста; главное — его тики не текут в index_state-счёт
+        // соседнего теста через общий спан.
         if visitor.is_doc_failed {
             self.1
                 .lock()
@@ -897,7 +899,16 @@ async fn failing_doc_does_not_block_others_and_recovers() {
         .fulltext(&["деплой".to_string()], 5)
         .await
         .expect("прогретый fulltext");
-    assert!(!hits.is_empty(), "после покрытия поиск отвечает");
+    assert!(!hits.is_empty(), "после покрытия отвечает fulltext-канал");
+    // Критерий приёмки № 2 плана в буквальной форме: оба канала отвечают.
+    let semantic_hits = backend
+        .search("деплой", 5)
+        .await
+        .expect("прогретый semantic-канал");
+    assert!(
+        !semantic_hits.is_empty(),
+        "после покрытия отвечает и semantic-канал"
+    );
     pg.cleanup().await;
 }
 

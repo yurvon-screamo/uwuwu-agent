@@ -65,15 +65,20 @@ impl SyncGuard {
         );
         self.failed += 1;
         self.consecutive_failed += 1;
+        // Предохранитель — не ошибка PG: State напрямую, без префикса db
+        // (иначе триаж в semantic.backoff уходит в сторону базы).
         if self.consecutive_failed >= MAX_CONSECUTIVE_FAILURES {
-            return Err(db::err(format!(
-                "semantic sync: предохранитель подряд сработал после {} неудач подряд (всего неудач за проход: {}); последняя ошибка слага {slug}: {error}",
+            return Err(uwuwu_usecase::UsecaseError::State(format!(
+                "semantic sync: предохранитель подряд сработал после {} \
+                 неудач подряд (всего неудач за проход: {}); \
+                 последняя ошибка слага {slug}: {error}",
                 self.consecutive_failed, self.failed
             )));
         }
         if self.failed >= MAX_TOTAL_FAILURES {
-            return Err(db::err(format!(
-                "semantic sync: суммарный предохранитель сработал после {} неудач за проход; последняя ошибка слага {slug}: {error}",
+            return Err(uwuwu_usecase::UsecaseError::State(format!(
+                "semantic sync: суммарный предохранитель сработал после {} \
+                 неудач за проход; последняя ошибка слага {slug}: {error}",
                 self.failed
             )));
         }

@@ -28,10 +28,12 @@ use uwuwu_usecase::{
 };
 
 /// Фейковый источник: pending — комментарии без слага в search_meta
-/// (та же семантика, что PG-запрос источника), новейшие первыми.
+/// (та же семантика, что PG-запрос источника), новейшие первыми;
+/// recent_issues — дайджесты без слага task-<номер> в search_meta.
 struct FakeComments {
     pool: Pool,
     comments: Vec<IssueCommentDigest>,
+    digests: Vec<IssueDigest>,
 }
 
 fn digest(comment_id: i64, body: &str) -> IssueCommentDigest {
@@ -48,7 +50,19 @@ fn digest(comment_id: i64, body: &str) -> IssueCommentDigest {
 #[async_trait]
 impl IssueIndexSource for FakeComments {
     async fn recent_issues(&self, _limit: usize) -> UsecaseResult<Vec<IssueDigest>> {
-        Ok(Vec::new())
+        let client = self.pool.get().await.expect("client");
+        let rows = client
+            .query("SELECT slug FROM search_meta", &[])
+            .await
+            .expect("slugs");
+        let known: std::collections::HashSet<String> =
+            rows.iter().map(|r| r.get::<_, String>(0)).collect();
+        Ok(self
+            .digests
+            .iter()
+            .filter(|d| !known.contains(&format!("task-{}", d.number)))
+            .cloned()
+            .collect())
     }
 
     async fn pending_issue_comments(&self, limit: usize) -> UsecaseResult<Vec<IssueCommentDigest>> {
@@ -473,12 +487,13 @@ async fn real_board_comment_reaches_search_and_leaves_pending() {
 }
 
 async fn open_backend(pool: Pool, comments: Vec<IssueCommentDigest>) -> PgSemanticBackend {
-    open_backend_with(pool, comments, Arc::new(FixedEmbedder)).await
+    open_backend_with(pool, comments, Vec::new(), Arc::new(FixedEmbedder)).await
 }
 
 async fn open_backend_with(
     pool: Pool,
     comments: Vec<IssueCommentDigest>,
+    digests: Vec<IssueDigest>,
     embeddings: Arc<dyn Embedder>,
 ) -> PgSemanticBackend {
     let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki {
@@ -487,6 +502,7 @@ async fn open_backend_with(
     let source: Arc<dyn IssueIndexSource> = Arc::new(FakeComments {
         pool: pool.clone(),
         comments,
+        digests,
     });
     PgSemanticBackend::open(pool, wiki, Some(source), embeddings)
         .await
@@ -508,7 +524,7 @@ async fn failing_comment_does_not_block_others() {
         digest(63, "второй здоровый комментарий про зефир"),
     ];
     let embedder = Arc::new(FlakyEmbedder::fail_slug("task-777-c62"));
-    let b = open_backend_with(pg.pool.clone(), comments, embedder.clone()).await;
+    let b = open_backend_with(pg.pool.clone(), comments, Vec::new(), embedder.clone()).await;
     assert_eq!(
         b.sync_index(10)
             .await
@@ -544,5 +560,68 @@ async fn failing_comment_does_not_block_others() {
         .expect("meta count")
         .get(0);
     assert_eq!(rows, 1, "мета сбойного комментария на месте после повтора");
+    pg.cleanup().await;
+}
+
+fn issue_digest(number: u64, title: &str, body: &str) -> IssueDigest {
+    IssueDigest {
+        number,
+        title: title.to_string(),
+        body: body.to_string(),
+    }
+}
+
+/// Изоляция сбоя единицы в петле дайджестов (uwuwu#2773, Common ревью
+/// кода раунда 1): эмбеддер падает только на среднем дайджесте из трёх —
+/// проход Ok, здоровые дайджесты в мете тем же проходом, сбойный
+/// повторяется следующим проходом после «починки» дубля. Возврат этой
+/// петли к прежнему «?» (Err вверх) красит этот тест.
+#[tokio::test]
+async fn failing_digest_does_not_block_others() {
+    let Some(pg) = pg_test("digest-failing").await else {
+        return;
+    };
+    let digests = vec![
+        issue_digest(801, "Первый дайджест", "текст первого дайджеста про зефир"),
+        issue_digest(
+            802,
+            "Сбойный дайджест",
+            "текст сбойного дайджеста про зефир",
+        ),
+        issue_digest(803, "Третий дайджест", "текст третьего дайджеста про зефир"),
+    ];
+    let embedder = Arc::new(FlakyEmbedder::fail_slug("task-802"));
+    let b = open_backend_with(pg.pool.clone(), Vec::new(), digests, embedder.clone()).await;
+    assert_eq!(
+        b.sync_index(10)
+            .await
+            .expect("проход с одним сбойным дайджестом — Ok"),
+        2,
+        "здоровые дайджесты проиндексированы тем же проходом"
+    );
+    let client = pg.pool.get().await.expect("client");
+    for (slug, want) in [("task-801", 1i64), ("task-803", 1), ("task-802", 0)] {
+        let rows: i64 = client
+            .query_one("SELECT count(*) FROM search_meta WHERE slug = $1", &[&slug])
+            .await
+            .expect("meta count")
+            .get(0);
+        assert_eq!(rows, want, "мета слага {slug}");
+    }
+    embedder.fix();
+    assert_eq!(
+        b.sync_index(10).await.expect("повтор после починки"),
+        1,
+        "сбойный дайджест доиндексирован следующим проходом"
+    );
+    let rows: i64 = client
+        .query_one(
+            "SELECT count(*) FROM search_meta WHERE slug = 'task-802'",
+            &[],
+        )
+        .await
+        .expect("meta count")
+        .get(0);
+    assert_eq!(rows, 1, "мета сбойного дайджеста на месте после повтора");
     pg.cleanup().await;
 }
