@@ -276,6 +276,22 @@ impl SpawnModels {
         }
     }
 
+    /// Пик-фолбэк агента без сдвига (#2741): аналог
+    /// `peak_fallback_for_stage` для волн и дримера.
+    pub fn peak_fallback_for_agent(&self, agent: Agent, in_peak: bool) -> Option<SpawnModel> {
+        if !in_peak {
+            return None;
+        }
+        let main = self.for_agent(agent);
+        if main.model.provider() != self.peak_provider {
+            return None;
+        }
+        match self.fallback_for_agent(agent) {
+            Some(fb) if fb.model.provider() != self.peak_provider => Some(fb),
+            _ => None,
+        }
+    }
+
     /// Модель bootstrap-сессий подготовки env (ключ "default").
     pub fn for_default(&self) -> SpawnModel {
         self.get("default")

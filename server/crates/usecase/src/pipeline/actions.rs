@@ -433,10 +433,21 @@ impl TickUseCase {
                     &slot_model,
                     self.models.peak_provider(),
                 );
-                if slot_policy.peak.holds(now)
-                    && (task.priority() != Priority::High
-                        || !crate::spawn_models::peak_high_bypass(slot))
-                {
+                // Пик-фолбэк живой сессии (#2741): в окне у слота с
+                // фолбэком вне пикового провайдера wakeup не ждёт конца
+                // окна — сессия актуализируется на фолбэк-модель ниже и
+                // промпт уходит на ней; после окна актуализация вернёт
+                // основную. Bypass (High + не-ревью) идёт на основной,
+                // без фолбэка — прежний defer.
+                let in_peak = slot_policy.peak.holds(now);
+                let bypass = task.priority() == Priority::High
+                    && crate::spawn_models::peak_high_bypass(slot);
+                let peak_fb = if in_peak && !bypass {
+                    self.models.peak_fallback_for_stage(slot, complexity, true)
+                } else {
+                    None
+                };
+                if in_peak && !bypass && peak_fb.is_none() {
                     tracing::info!(
                         event = "wakeup.deferred_peak",
                         number = task.number(),
@@ -460,8 +471,9 @@ impl TickUseCase {
                 // успешная доставка сбрасывает streak и сессия вернётся
                 // на основную следующим актуализированным ходом.
                 let streak = self.rate_limit_streak(&board.board, task.number(), slot);
-                let target_model = if streak >= crate::pipeline::tick::RATE_LIMIT_FALLBACK_THRESHOLD
-                {
+                let target_model = if let Some(fb) = &peak_fb {
+                    fb.clone()
+                } else if streak >= crate::pipeline::tick::RATE_LIMIT_FALLBACK_THRESHOLD {
                     match self.models.fallback_for_stage(slot, complexity) {
                         Some(fb) => {
                             tracing::info!(
@@ -480,8 +492,19 @@ impl TickUseCase {
                 } else {
                     slot_model.clone()
                 };
-                self.actualize_session_model(board, task.number(), session, &target_model)
+                let model_changed = self
+                    .actualize_session_model(board, task.number(), session, &target_model)
                     .await?;
+                if model_changed && peak_fb.is_some() {
+                    tracing::info!(
+                        event = "wakeup.peak_fallback",
+                        number = task.number(),
+                        slot = naming::slot_key(slot),
+                        main = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
+                        fallback = %format!("{}/{}", target_model.model.provider(), target_model.model.id()),
+                        "Пик-окно: живая сессия переведена на фолбэк-модель алиаса"
+                    );
+                }
                 // Граница дева (#1993): компакт и вердикт идут в ту же
                 // сессию до разбора комментов — после компакции вердикт
                 // перестаёт быть свежим по ADR-050.

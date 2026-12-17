@@ -314,6 +314,137 @@ async fn live_session_falls_back_after_repeated_429_2739() {
     );
 }
 
+/// Часы вне пик-окна с тем же now_ms, что у PeakClock (свежесть
+/// комментов в wakeup-сценариях идентична).
+struct OffPeakWakeClock;
+impl Clock for OffPeakWakeClock {
+    fn utc_minute(&self) -> UtcMinute {
+        UtcMinute {
+            minute_of_day: 1140,
+            weekday: 3,
+        }
+    }
+    fn now_ms(&self) -> u64 {
+        2000
+    }
+}
+
+fn peak_live_fallback_models() -> Arc<crate::spawn_models::SpawnModels> {
+    let raws: std::collections::HashMap<String, String> = [
+        ("flash", flash_raw()),
+        ("common", common_raw()),
+        ("smart", peak_raw()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let fallbacks: std::collections::HashMap<String, String> = [("smart", common_raw())]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    // developer — на smart: Dev-слот идёт проторённым wakeup-путём
+    // (medium_wakeup_deferred_in_peak), ревью-слоты в фикстуре wakeup
+    // не достигают без доводки sighting'ов.
+    let assignments = crate::spawn_models::test_assignments()
+        .into_iter()
+        .map(|(key, alias)| {
+            let alias = if key == "developer" {
+                crate::model_aliases::ModelAlias::Smart
+            } else {
+                alias
+            };
+            (key, alias.as_str().to_string())
+        })
+        .collect();
+    Arc::new(
+        crate::spawn_models::SpawnModels::from_config_with_fallbacks(
+            &raws,
+            &fallbacks,
+            &assignments,
+            PEAK_PROVIDER,
+        )
+        .expect("карта с фолбэком валидна"),
+    )
+}
+
+fn plan_review_live_task() -> Task {
+    let mut t = task(37, Status::InProgress);
+    t.set_priority(uwuwu_domain::Priority::Medium);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Dev,
+        uwuwu_domain::SessionRef::parse("ses_plan_live").unwrap(),
+    );
+    t.apply_fields(f);
+    t
+}
+
+fn fresh_comment() -> CommentRef {
+    CommentRef {
+        actor_kind: String::new(),
+        actor_ref: None,
+        channel: crate::ports::CommentChannel::System,
+        id: "c1".into(),
+        created_ms: 3000,
+        database_id: None,
+        body: "свежий коммент".into(),
+    }
+}
+
+/// #2741: живая сессия в пик-окне не ждёт конца окна —
+/// wakeup актуализирует её на фолбэк-модель и доставляет промпт.
+#[tokio::test]
+async fn live_review_session_switches_to_fallback_in_peak_2741() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![plan_review_live_task()],
+        vec![fresh_comment()],
+        state,
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        peak_live_fallback_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "в пике доставка прошла на фолбэке");
+    assert_eq!(out.wakeups_deferred, 0, "defer в пик-окне не случилось");
+    let switched = sessions.switched_models.lock().unwrap();
+    assert!(
+        switched
+            .iter()
+            .any(|entry| entry.contains("ses_plan_live|test/common-model#high")),
+        "сессия актуализирована на фолбэк-модель: {switched:?}"
+    );
+}
+
+/// #2741 обратное направление: вне окна актуализация целит основную
+/// модель — сессия, ушедшая на фолбэк в пик (или по 429), вернётся
+/// на основную следующим wakeup'ом.
+#[tokio::test]
+async fn live_review_session_actualizes_to_main_off_peak_2741() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![plan_review_live_task()],
+        vec![fresh_comment()],
+        state,
+        Arc::new(OffPeakWakeClock),
+        FakeSessions::new(),
+        peak_live_fallback_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "вне окна доставка штатная");
+    let switched = sessions.switched_models.lock().unwrap();
+    assert!(
+        switched
+            .iter()
+            .any(|entry| entry.contains("ses_plan_live|zai-coding-plan/glm-test#high")),
+        "цель актуализации — основная модель: {switched:?}"
+    );
+    assert!(
+        !switched.iter().any(|entry| entry.contains("common-model")),
+        "фолбэк вне окна не применяется: {switched:?}"
+    );
+}
+
 #[tokio::test]
 async fn medium_wakeup_deferred_in_peak() {
     // UC-05/#1200: пик держит будильник не-high строки — prompt не уходит,
