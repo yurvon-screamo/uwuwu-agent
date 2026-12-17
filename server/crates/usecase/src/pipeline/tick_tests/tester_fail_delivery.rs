@@ -4,7 +4,12 @@
 
 use super::*;
 
-fn cm(id: &str, channel: crate::ports::CommentChannel, ms: u64, body: &str) -> CommentRef {
+pub(super) fn cm(
+    id: &str,
+    channel: crate::ports::CommentChannel,
+    ms: u64,
+    body: &str,
+) -> CommentRef {
     CommentRef {
         actor_kind: "agent".into(),
         actor_ref: None,

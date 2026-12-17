@@ -133,6 +133,10 @@ async fn boundary_compacts_and_delivers_verdict_to_same_session() {
         verdict_body(&prompts[0]),
         "текст вердикта доставлен с промптом: {prompts:?}"
     );
+    assert!(
+        !prompts[0].contains("Tester-fail cycle"),
+        "без fail-состояния указатель среза спавна не печатается (#2687): {prompts:?}"
+    );
     assert_eq!(outcome.spawns_done, 0, "новая сессия не спавнится");
     assert_eq!(
         state.dev_boundary("B", 70),
@@ -782,6 +786,10 @@ async fn needs_attention_return_delivers_prompt_without_compaction() {
     assert!(
         !wakeup_body(&prompts[0], 89),
         "доставка идёт граничным путём, не обычным wakeup: {prompts:?}"
+    );
+    assert!(
+        !prompts[0].contains("Tester-fail cycle"),
+        "без fail-состояния указатель среза спавна не печатается (#2687): {prompts:?}"
     );
     assert_eq!(
         state.dev_resume("B", 89),

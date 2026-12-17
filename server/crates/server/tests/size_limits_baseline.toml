@@ -134,7 +134,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 348
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1277
-"server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1975
+"server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1983
 "server/crates/usecase/src/pipeline/tick_tests/fail_cycle.rs" = 663
 "server/crates/usecase/src/pipeline/tick_tests/fixtures.rs" = 412
 "server/crates/usecase/src/pipeline/tick_tests/harness.rs" = 509

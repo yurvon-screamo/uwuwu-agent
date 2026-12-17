@@ -345,7 +345,7 @@ async fn soft_ping_event_falls_back_to_seen_tail_without_activity() {
 
 /// Прямой прогон сталл-раунда для веток выборки события: возвращает
 /// доставленные промпты сессии (гейты хода — как в тестах отказа чтения).
-async fn direct_ping_prompt(
+pub(super) async fn direct_ping_prompt(
     task: Task,
     comments: Vec<CommentRef>,
     state: Arc<MemState>,
