@@ -39,10 +39,13 @@ impl TickUseCase {
         ctx: &RowContext<'_>,
         out: &mut TickOutcome,
     ) {
-        match self
+        let wake_outcome = self
             .wakeup_if_fresh(board, plan.policy, task, *active_now, ctx, out)
-            .await
-        {
+            .await;
+        // Streak 429-отказов доставки (#2739): повторные отказы
+        // переведут актуализацию живой сессии на фолбэк алиаса.
+        self.record_rate_limit_outcome(&board.board, task, &wake_outcome);
+        match wake_outcome {
             Ok(WakeAct::Woke) => {
                 out.wakeups += 1;
                 // доставленный ход занимает слот капа в этом же тике (#1231)

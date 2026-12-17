@@ -260,6 +260,7 @@ async fn reviewer_prompt_fail_in_reuse_charges_nothing() {
     let sessions = Arc::new(FakeSessions {
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: true,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         ..FakeSessions::new()
     });
     let (u, _) = review_uc(
@@ -294,6 +295,7 @@ async fn reviewer_prompt_fail_in_recreate_keeps_binding_for_retry() {
     let sessions = Arc::new(FakeSessions {
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: true,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         ..FakeSessions::new()
     });
     let (u, _) = review_uc(

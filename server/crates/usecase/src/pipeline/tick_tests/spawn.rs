@@ -151,6 +151,7 @@ async fn dev_spawn_pins_the_developer_agent() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.spawns_done, 1);

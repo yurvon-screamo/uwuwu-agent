@@ -90,6 +90,7 @@ fn probe_failing_usecase_class(
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     (u, board)
 }
@@ -176,6 +177,7 @@ fn switchable_probe_usecase(
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     (u, board, probe)
 }
@@ -568,6 +570,7 @@ async fn automerge_merge_race_already_merged_no_bounce() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.automerge_bounced, 0, "гонка мержа — не bounce (#2440)");
@@ -890,6 +893,7 @@ pub(super) fn usecase_with_prs(
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     (u, board)
 }
@@ -1384,6 +1388,7 @@ async fn automerge_probe_transient_no_bounce_one_comment_next_row_processed() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
 
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();

@@ -454,7 +454,33 @@ impl TickUseCase {
                 // тестера и wakeup по свежим комментам. Идемпотентность —
                 // в адаптере: совпадающая модель не шлёт POST. Отказ —
                 // Err без seen-маркера, доставка повторится тиком (#1288).
-                self.actualize_session_model(board, task.number(), session, &slot_model)
+                // #2739: подряд идущие 429-отказы доставки (>= порога)
+                // переводят цель актуализации на фолбэк алиаса —
+                // живая сессия не ступорится на мёртвой основной модели;
+                // успешная доставка сбрасывает streak и сессия вернётся
+                // на основную следующим актуализированным ходом.
+                let streak = self.rate_limit_streak(&board.board, task.number(), slot);
+                let target_model = if streak >= crate::pipeline::tick::RATE_LIMIT_FALLBACK_THRESHOLD
+                {
+                    match self.models.fallback_for_stage(slot, complexity) {
+                        Some(fb) => {
+                            tracing::info!(
+                                event = "wakeup.rate_limit_fallback",
+                                number = task.number(),
+                                slot = naming::slot_key(slot),
+                                streak,
+                                main = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
+                                fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+                                "Повторные 429 доставки: сессия актуализируется на фолбэк-модель алиаса"
+                            );
+                            fb
+                        }
+                        None => slot_model.clone(),
+                    }
+                } else {
+                    slot_model.clone()
+                };
+                self.actualize_session_model(board, task.number(), session, &target_model)
                     .await?;
                 // Граница дева (#1993): компакт и вердикт идут в ту же
                 // сессию до разбора комментов — после компакции вердикт
@@ -843,6 +869,49 @@ impl TickUseCase {
     pub(crate) async fn session_idle(&self, board: &BoardPlan, session: &str) -> bool {
         // Один критерий «ход завершён» на будильник и вопросы (#2007, Low-2).
         super::questions::idle_on(self.sessions.project(&board.project).as_ref(), session).await
+    }
+
+    /// Текущий streak подряд идущих 429-отказов доставки (#2739).
+    fn rate_limit_streak(&self, board: &str, number: u64, slot: Slot) -> u32 {
+        self.rate_limit_streaks
+            .lock()
+            .expect("rate limit streaks")
+            .get(&(
+                board.to_string(),
+                number,
+                naming::slot_key(slot).to_string(),
+            ))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Исход пути доставки → streak (#2739): rate-limited ошибка
+    /// инкрементит, успешная доставка (Woke/Respawned) сбрасывает,
+    /// прочие исходы streak не двигают.
+    pub(crate) fn record_rate_limit_outcome(
+        &self,
+        board: &str,
+        task: &Task,
+        outcome: &UsecaseResult<WakeAct>,
+    ) {
+        let Some(slot) = task.stage_slot() else {
+            return;
+        };
+        let key = (
+            board.to_string(),
+            task.number(),
+            naming::slot_key(slot).to_string(),
+        );
+        let mut streaks = self.rate_limit_streaks.lock().expect("rate limit streaks");
+        match outcome {
+            Err(e) if e.is_rate_limited() => {
+                *streaks.entry(key).or_insert(0) += 1;
+            }
+            Ok(WakeAct::Woke | WakeAct::Respawned) => {
+                streaks.remove(&key);
+            }
+            _ => {}
+        }
     }
 
     /// Актуализация модели перед любым промптом в живую сессию (#1923):

@@ -92,6 +92,7 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         extra: Mutex::default(),
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         deleted: Mutex::default(),
@@ -222,6 +223,7 @@ async fn mixed_health_cup_counts_only_reachable_busy() {
             quota: None,
             master_ci: None,
             writer: None,
+            rate_limit_streaks: Default::default(),
         }
     };
     let out = build().run(&plan(Mode::Live, 7)).await.unwrap();
@@ -291,6 +293,7 @@ async fn foreign_executor_failure_does_not_blind_project_guard() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -411,6 +414,7 @@ async fn idle_sessions_do_not_hold_cup() {
         idle_reply: true,
         create_preflight_fails: AtomicBool::new(false),
         prompt_fails: false,
+        prompt_rate_limited_times: std::sync::atomic::AtomicU64::new(0),
         prompt_lost: Mutex::default(),
         prompt_lost_all: false,
         deleted: Mutex::default(),
@@ -441,6 +445,7 @@ async fn idle_sessions_do_not_hold_cup() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -879,6 +884,7 @@ async fn cup_preempt_wave_does_not_escalate_victim_loop() {
         quota: None,
         master_ci: None,
         writer: None,
+        rate_limit_streaks: Default::default(),
     };
     live_busy(&sessions, "ses_a");
     live_busy(&sessions, "ses_x");
