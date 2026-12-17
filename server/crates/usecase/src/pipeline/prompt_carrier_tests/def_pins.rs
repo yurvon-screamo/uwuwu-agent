@@ -235,7 +235,10 @@ fn developer_def_pins_low_only_short_depth_route() {
     assert_clauses(
         &developer,
         "developer",
-        &["`lite`/`fast` rows — after the fix and self-check you set **Review** yourself from In Progress"],
+        &[
+            "`lite`/`fast` rows — after the fix and self-check you set **Review** yourself from In Progress",
+            "Never set Review from In Progress on the first pass of a `lite`/`fast` row before Result review",
+        ],
     );
 }
 
