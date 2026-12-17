@@ -465,3 +465,6 @@ fn dead_registry_survives_json_reload_and_pg_section_roundtrip() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[path = "mcp_surface_tester_tests.rs"]
+mod tester_tests;
