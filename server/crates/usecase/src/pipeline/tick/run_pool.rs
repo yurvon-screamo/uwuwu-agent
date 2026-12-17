@@ -159,9 +159,15 @@ impl TickUseCase {
                     }
                     victims.push(PeakAbortCandidate {
                         project: bp.project.clone(),
+                        board: bp.board.clone(),
                         number: t.number(),
                         slot,
                         session: session.to_string(),
+                        fallback_model: self.models.peak_fallback_for_stage(
+                            slot,
+                            t.complexity(),
+                            true,
+                        ),
                     });
                 }
             }

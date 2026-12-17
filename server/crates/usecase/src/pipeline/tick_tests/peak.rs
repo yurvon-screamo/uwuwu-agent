@@ -1720,6 +1720,57 @@ async fn aborted_glm_turn_resumes_in_same_session_after_peak_2206() {
     );
 }
 
+/// #2742: пик-abort жертвы с фолбэком не оставляет сессию прерванной
+/// до конца окна — ход продолжается на резервной модели в том же
+/// контексте (switch + continuation-промпт), без ручного вмешательства.
+#[tokio::test]
+async fn peak_abort_with_fallback_switches_and_continues_2742() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (u, board, sessions, _) = fixture_usecase_with_models(
+        vec![row_with_session(2742, "ses_glm_fb", Priority::Medium)],
+        Vec::new(),
+        state,
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        peak_live_fallback_models(),
+    );
+    live_busy(&sessions, "ses_glm_fb");
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.peak_aborts, 1, "ход прерван в начале окна");
+    assert_eq!(
+        sessions.aborted.lock().unwrap().as_slice(),
+        ["ses_glm_fb"],
+        "abort выполнен"
+    );
+    let switched = sessions.switched_models.lock().unwrap();
+    assert!(
+        switched
+            .iter()
+            .any(|entry| entry.contains("ses_glm_fb|test/common-model#high")),
+        "сессия переключена на фолбэк-модель: {switched:?}"
+    );
+    let prompts = sessions.prompts.lock().unwrap();
+    assert!(
+        prompts.iter().any(|p| p.contains("резервную")),
+        "continuation-промпт ушёл в ту же сессию: prompts={prompts:?} wake_events={:?} switched={:?}",
+        sessions.wake_events.lock().unwrap(),
+        sessions.switched_models.lock().unwrap()
+    );
+    assert!(
+        sessions.deleted.lock().unwrap().is_empty(),
+        "сессия не удалена"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("clear#")),
+        "ячейка не снималась"
+    );
+}
+
 /// Low/empty-жертва CUP, погашенная пиком, не добивается тем же тиком
 /// преемпшеном: abort ровно один, delete и clear_session не вызываются.
 #[tokio::test]

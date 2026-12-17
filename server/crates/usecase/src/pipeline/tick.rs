@@ -21,6 +21,7 @@ mod delivery;
 pub(crate) mod master_ci;
 mod observe;
 mod preempt;
+mod preempt_continue;
 mod review;
 mod row;
 mod run;
