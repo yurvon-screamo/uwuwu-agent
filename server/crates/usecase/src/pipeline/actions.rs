@@ -356,14 +356,15 @@ impl TickUseCase {
                 .addressed_comment(&board.board, task.number(), id)
         })
         .into_iter()
-        // Каналы (#2399): тестеру видны тестовая пара + пользовательский + системный.
-        .filter(|c| c.channel.visible_to_slot(Slot::Test))
+        // Каналы (#2399): тестеру видны тестовая пара + пользовательский +
+        // системный; плюс вердикт ревьюера (Dev) — межпарная доставка #2695.
+        .filter(|c| wakeup_delivers_to(c.channel, Slot::Test))
         .collect::<Vec<_>>();
         let mut prompt = tester_reentry_prompt(task.number());
         if !fresh.is_empty() {
             let body = fresh
                 .iter()
-                .map(|c| c.body.as_str())
+                .map(|c| wakeup_comment_text(c, Slot::Test))
                 .collect::<Vec<_>>()
                 .join("\n\n---\n\n");
             prompt.push_str(&format!(
@@ -750,10 +751,11 @@ impl TickUseCase {
                             .state
                             .addressed_comment(&board.board, task.number(), &c.id)
                     })
-                    // Каналы (#2399): в промпт слота едут только видимые
-                    // ему каналы (своя пара + пользовательский + системный);
+                    // Каналы (#2399): в промпт слота едут видимые ему каналы
+                    // (своя пара + пользовательский + системный) плюс
+                    // межпарное исключение доставки (#2687/#2695);
                     // курсор и решение о пробуждении — по полному хвосту.
-                    .filter(|c| c.channel.visible_to_slot(slot))
+                    .filter(|c| wakeup_delivers_to(c.channel, slot))
                     .collect();
                 if foreign.is_empty() {
                     let all_addressed = tail.iter().all(|c| {
@@ -822,7 +824,7 @@ impl TickUseCase {
                 }
                 let body = foreign
                     .iter()
-                    .map(|c| c.body.as_str())
+                    .map(|c| wakeup_comment_text(c, slot))
                     .collect::<Vec<_>>()
                     .join("\n\n---\n\n");
                 // Пин агента слота перед ходом (#1300): именованным слотам —
@@ -1778,6 +1780,43 @@ pub(crate) fn tester_reentry_prompt(number: u64) -> String {
     )
 }
 
+/// Правило доставки wakeup'а (#2695, B2 симметрично #2687): видимый
+/// слоту канал — всегда; единственное межпарное исключение этой ветки —
+/// вердикт ревьюера результата (канал Dev) слоту Test на входе в Testing.
+/// Доменное `visible_to_slot` (US-30, чтение спавн-контекста) не тронуто:
+/// исключение живёт только в точке доставки. Симметричная клауза #2687
+/// (канал Test → слот Dev) добавится в эту же функцию при ребейзе второго
+/// по мержу — второго правила не заводится.
+pub(crate) fn wakeup_delivers_to(channel: CommentChannel, slot: Slot) -> bool {
+    channel.visible_to_slot(slot) || (slot == Slot::Test && channel == CommentChannel::Dev)
+}
+
+/// Текст коммента в wakeup-промпте (#2695): межпарно доставленный коммент
+/// помечается каналом — тело чужой пары без метки читается как свой
+/// контекст.
+fn wakeup_comment_text(c: &CommentRef, slot: Slot) -> String {
+    if c.channel.visible_to_slot(slot) {
+        c.body.clone()
+    } else {
+        format!("[channel {}]\n{}", naming::channel_name(c.channel), c.body)
+    }
+}
+
+/// Текст указателя спавн-среза (#2695, решение владельца А): свежий спавн
+/// тестера читает вердикт ревьюера в канале dev перед работой — спавн-
+/// контекст по-прежнему режется видимыми каналами слота, указатель ведёт
+/// отдельным чтением (образец — `tester_fail_hint` #2687). Предикат —
+/// сам слот Test: тестер спавнится только в Testing, куда строка попадает
+/// после вердикта ревьюера.
+fn reviewer_verdict_hint(slot: Slot) -> &'static str {
+    if slot == Slot::Test {
+        "Reviewer verdict: the latest reviewer verdict of this round is in the \"dev\" channel — \
+         read it (task_get(…, comments_channel: \"dev\")) before working.\n"
+    } else {
+        ""
+    }
+}
+
 /// Сессия известна фабрике до промпта — id уходит примером `task_claim`
 /// литералом: внутри Code Mode у агента нет `process.env` (#2116).
 pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: &str) -> String {
@@ -1802,6 +1841,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
     let own_channel = CommentChannel::of_slot(slot)
         .map(crate::naming::channel_name)
         .unwrap_or_default();
+    let reviewer_hint = reviewer_verdict_hint(slot);
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
         Slot::Dev => "code/CI/PR/report ready → set the status to «Result review»",
@@ -1827,6 +1867,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          (the dev-family session cell resolves to Dev, so Design passes «design» explicitly);\n\
          questions/reports to the owner go to channel: \"user\". Read context with\n\
          task_get(…, comments_channel: \"{own_channel}\") for your pair and comments_channel: \"user\" for the owner thread.\n\
+         {reviewer_hint}\
          \n\
          ⚠ Turn contract: your session SLEEPS after the reply — the pipeline will not\n\
          continue until you close the transaction. Do not end the turn without one of:\n\
