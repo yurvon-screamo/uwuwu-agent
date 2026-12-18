@@ -1,7 +1,6 @@
 //! Пин uwuwu#2759: поля `TickUseCase` без сценовых override в литералах
-//! `tick_tests` задаются ровно один раз — в примитиве `fixtures.rs`.
-//! Новое поле структуры обязано быть классифицировано здесь: override-поле
-//! или singleton-поле. Новое поле юзкейса правится одной строкой в примитиве.
+//! `tick_tests` задаются ровно один раз — в примитиве `fixtures.rs`. Новое
+//! поле структуры обязано быть классифицировано здесь: override или singleton.
 
 /// Поля, которые сцены вправе задавать в литералах поверх базы (отличаются
 /// от эталона или держат локальный хэндл тождества).
@@ -10,7 +9,7 @@ const OVERRIDE_FIELDS: &str = "board sessions prs clock state models boot_ms quo
 /// `master_ci`/`writer` сцены ставят мутацией после сборки.
 const SINGLETON_FIELDS: &str =
     "master_ci writer rate_limit_streaks peak_continued_sessions rate_limit_fallbacks";
-const PRIMITIVE_FILE: &str = "fixtures.rs";
+const PRIMITIVE_PATH: &str = "tick_tests/fixtures.rs";
 
 fn classified(list: &str, field: &str) -> bool {
     list.split_whitespace().any(|f| f == field)
@@ -54,17 +53,37 @@ fn violations(struct_src: &str, sources: &[(String, String)]) -> Vec<String> {
         if hits.len() != 1 {
             out.push(format!(
                 "singleton-поле {f}: присваиваний в tick_tests {}, ожидалось ровно 1 \
-                 в {PRIMITIVE_FILE}: {hits:?}",
+                 в {PRIMITIVE_PATH}: {hits:?}",
                 hits.len()
             ));
-        } else if !hits[0].ends_with(PRIMITIVE_FILE) {
+        } else if hits[0] != PRIMITIVE_PATH {
             out.push(format!(
-                "singleton-поле {f}: единственное присваивание в {}, ожидалось в {PRIMITIVE_FILE}",
+                "singleton-поле {f}: единственное присваивание в {}, ожидалось в {PRIMITIVE_PATH}",
                 hits[0]
             ));
         }
     }
     out
+}
+
+/// Рекурсивный сбор `.rs` каталога: (относительный путь, полный путь).
+fn collect_rs(dir: &std::path::Path, prefix: &str, out: &mut Vec<(String, std::path::PathBuf)>) {
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()))
+        .map(|e| {
+            e.unwrap_or_else(|err| panic!("read_dir entry {}: {err}", dir.display()))
+                .path()
+        })
+        .collect();
+    entries.sort();
+    for p in entries {
+        let rel = format!("{prefix}/{}", p.file_name().unwrap().to_string_lossy());
+        if p.is_dir() {
+            collect_rs(&p, &rel, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push((rel, p));
+        }
+    }
 }
 
 #[test]
@@ -73,17 +92,24 @@ fn tick_usecase_singleton_fields_live() {
     let src_dir = manifest.join("../../crates/usecase/src");
     let struct_src = std::fs::read_to_string(src_dir.join("pipeline/tick.rs"))
         .unwrap_or_else(|e| panic!("tick.rs не читается: {e}"));
-    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(src_dir.join("pipeline/tick_tests"))
-        .expect("каталог tick_tests")
-        .map(|e| e.expect("entry каталога tick_tests").path())
-        .collect();
-    paths.sort();
+    assert!(
+        !struct_fields(&struct_src).is_empty(),
+        "парсер не нашёл объявление `pub struct TickUseCase {{` в tick.rs: \
+         классификация полей молча отключена"
+    );
+    let mut found = vec![(
+        "tick_tests.rs".to_string(),
+        src_dir.join("pipeline/tick_tests.rs"),
+    )];
+    collect_rs(
+        &src_dir.join("pipeline/tick_tests"),
+        "tick_tests",
+        &mut found,
+    );
     let mut sources = Vec::new();
-    for p in &paths {
-        assert!(p.is_file(), "подкаталог в tick_tests: {}", p.display());
-        let rel = format!("tick_tests/{}", p.file_name().unwrap().to_string_lossy());
+    for (rel, p) in &found {
         let text = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-        sources.push((rel, text));
+        sources.push((rel.clone(), text));
     }
     let bad = violations(&struct_src, &sources);
     assert!(
@@ -139,17 +165,19 @@ mod unit {
 
     #[test]
     fn singleton_outside_primitive_is_named() {
-        // Arrange: writer переехал из примитива в сцену.
-        let mut sources = clean_sources();
-        sources[0].1 = sources[0].1.replace("        writer: None,\n", "");
-        sources.push(file("tick_tests/stall.rs", "        writer: None,\n"));
-        // Act + Assert
-        let bad = violations(&struct_src(""), &sources);
-        assert_eq!(bad.len(), 1, "{bad:?}");
-        assert!(
-            bad[0].contains("writer") && bad[0].contains("fixtures.rs"),
-            "{bad:?}"
-        );
+        // Arrange: writer переехал из примитива — в сцену или в файл-lookalike.
+        for path in ["tick_tests/stall.rs", "tick_tests/some_fixtures.rs"] {
+            let mut sources = clean_sources();
+            sources[0].1 = sources[0].1.replace("        writer: None,\n", "");
+            sources.push(file(path, "        writer: None,\n"));
+            // Act + Assert
+            let bad = violations(&struct_src(""), &sources);
+            assert_eq!(bad.len(), 1, "{bad:?}");
+            assert!(
+                bad[0].contains("writer") && bad[0].contains(path),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
