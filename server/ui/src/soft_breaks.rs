@@ -2938,6 +2938,35 @@ mod tests {
             long_label,
             "метка из 9000 ASCII-символов"
         );
+        // Длинные заголовки за порогом первой проверки статуса (128):
+        // ранняя остановка сбора здесь ломала бы форму (ревью, раунд 5).
+        let long_title = format!("[a]: https://example.com/x \"{}\"", "t".repeat(200));
+        assert_eq!(
+            soft_breaks_markdown(&long_title),
+            long_title,
+            "однострочный заголовок из 200 символов"
+        );
+        let long_title_ml = format!(
+            "[a]: https://example.com/x \"{}\n{}\"",
+            "t".repeat(100),
+            "u".repeat(150)
+        );
+        assert_eq!(
+            soft_breaks_markdown(&long_title_ml),
+            long_title_ml,
+            "многострочный заголовок длиннее порога проверки"
+        );
+        // Невалидная длинная форма: мусор после назначения на той же
+        // строке — не определение, назначение конвертируется как HEAD.
+        let junk_long = format!("[a]: https://example.com/x {} junk", "j".repeat(200));
+        assert_eq!(
+            soft_breaks_markdown(&junk_long),
+            format!(
+                "[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>) {} junk",
+                soft_breaks(&"j".repeat(200))
+            ),
+            "невалидная форма длиннее порога проверки"
+        );
 
         // Хвост после метки использования идёт по симуляции `word`:
         // префикс из 16 `a` уже дал ZWSP и сбросил счётчик; внутри спана
@@ -3114,34 +3143,46 @@ mod tests {
         );
     }
 
-    /// Граница сбора формы (ревью #2774, раунд 4, Common): статус-скан
+    /// Граница сбора формы (ревью #2774, раунды 4–5, Common): статус-скан
     /// на любом усечении входа либо просит ещё (`NeedMore`), либо его
-    /// `Stable` совпадает с обычным `scan_refdef_form` на этом же
-    /// усечении — ранняя остановка сбора не теряет и не выдумывает
-    /// форму. На полном входе (EOF) статус всегда стабилен.
+    /// `Stable` совпадает с обычным `scan_refdef_form` ПОЛНОГО входа —
+    /// ранняя остановка сбора не теряет и не выдумывает форму
+    /// (сравнение с усечённым префиксом преждевременный `Stable`
+    /// пропускает). На полном входе (EOF) статус всегда стабилен.
     #[test]
     fn refdef_form_status_matches_plain_scan_on_truncations() {
         let ctx = LabelCtx {
             quote_count: 0,
             list_col: None,
         };
-        let inputs: &[&str] = &[
-            "[a]: https://example.com/x \"title line1\nline2\nline3\"",
-            "[a]: https://example.com/x \"unterminated title\nmore text",
-            "[a]: <https://example.com/x> 'title'\n\ntext",
-            "[a]:\n  https://example.com/x\n  \"T\"",
-            "[a]: https://example.com/x (ti(tle)",
-            "[a]: https://example.com/x junk after dest",
-            "[long label here]: www.example.com/path \"t\r\nt2\" tail",
-            "[a]: https://example.com/x\n  \"title\" junk",
-            "[a]: https://example.com/x\n[b]: https://example.com/y",
+        let inputs: Vec<String> = vec![
+            "[a]: https://example.com/x \"title line1\nline2\nline3\"".to_string(),
+            "[a]: https://example.com/x \"unterminated title\nmore text".to_string(),
+            "[a]: <https://example.com/x> 'title'\n\ntext".to_string(),
+            "[a]:\n  https://example.com/x\n  \"T\"".to_string(),
+            "[a]: https://example.com/x (ti(tle)".to_string(),
+            "[a]: https://example.com/x junk after dest".to_string(),
+            "[long label here]: www.example.com/path \"t\r\nt2\" tail".to_string(),
+            "[a]: https://example.com/x\n  \"title\" junk".to_string(),
+            "[a]: https://example.com/x\n[b]: https://example.com/y".to_string(),
+            // Длинные формы (> порога первой проверки статуса 128):
+            // преждевременный Stable на их усечениях обязан ловиться
+            // сравнением с полным входом, а не с усечённым префиксом.
+            format!("[a]: https://example.com/x \"{}\"", "t".repeat(200)),
+            format!(
+                "[a]: https://example.com/x \"{}\n{}\"",
+                "t".repeat(100),
+                "u".repeat(150)
+            ),
+            format!("[a]: https://example.com/x {} junk", "j".repeat(200)),
         ];
-        for input in inputs {
+        for input in &inputs {
             let cuts: Vec<usize> = input
                 .char_indices()
                 .map(|(i, _)| i)
                 .chain(std::iter::once(input.len()))
                 .collect();
+            let full = scan_refdef_form(input, &ctx);
             for cut in cuts {
                 let prefix = &input[..cut];
                 let Some(colon) = prefix.find("]:") else {
@@ -3149,9 +3190,8 @@ mod tests {
                 };
                 if let FormStatus::Stable(got) = scan_form_status(prefix, colon + 2, &ctx, false) {
                     assert_eq!(
-                        got,
-                        scan_refdef_form(prefix, &ctx),
-                        "усечение {prefix:?} входа {input:?}"
+                        got, full,
+                        "усечение {prefix:?} входа {input:?}: продолжение не меняет решение"
                     );
                 }
             }
