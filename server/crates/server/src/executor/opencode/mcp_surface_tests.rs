@@ -61,9 +61,9 @@ pub(super) fn stub(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex
     stub_delayed(responses, 0)
 }
 
-/// Стаб с задержкой ответа (#2684, Low-12): медленный GET pits
-/// условие потолка добора по времени — быстрый стаб маскирует
-/// счётчик временем и обратно.
+/// Стаб с задержкой ответа (#2684): медленный GET проверяет
+/// условие потолка добора по времени: на быстром стабе время
+/// маскирует счётчик и обратно.
 pub(super) fn stub_delayed(
     responses: Vec<(&'static str, String)>,
     delay_ms: u64,
