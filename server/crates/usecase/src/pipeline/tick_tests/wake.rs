@@ -149,7 +149,7 @@ async fn reviewer_verdict_wakes_live_tester_session() {
                 "c-verdict",
                 crate::ports::CommentChannel::Dev,
                 3000,
-                "вердикт ревьювера: approve",
+                "reviewer verdict: approve",
             ),
         ],
         Some(1500),
@@ -164,7 +164,7 @@ async fn reviewer_verdict_wakes_live_tester_session() {
         .find(|p| p.contains("Wakeup"))
         .expect("wakeup-промпт доставлен");
     assert!(
-        wake.contains("вердикт ревьюера: approve"),
+        wake.contains("reviewer verdict: approve"),
         "тело вердикта в промпте: {wake}"
     );
     assert!(
