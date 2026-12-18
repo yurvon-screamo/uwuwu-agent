@@ -28,6 +28,7 @@ mod cup;
 mod degraded;
 mod delivery_pair;
 mod delivery_pair_mark;
+mod delivery_pair_reentry;
 mod dev_boundary;
 mod fixtures;
 mod harness;

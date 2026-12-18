@@ -5,7 +5,12 @@
 
 use super::*;
 
-fn mk(id: &str, channel: crate::ports::CommentChannel, ms: u64, body: &str) -> CommentRef {
+pub(super) fn mk(
+    id: &str,
+    channel: crate::ports::CommentChannel,
+    ms: u64,
+    body: &str,
+) -> CommentRef {
     CommentRef {
         actor_kind: String::new(),
         actor_ref: None,
@@ -17,7 +22,7 @@ fn mk(id: &str, channel: crate::ports::CommentChannel, ms: u64, body: &str) -> C
     }
 }
 
-fn tester_task(number: u64, status: Status, slot: Slot, session: &str) -> Task {
+pub(super) fn tester_task(number: u64, status: Status, slot: Slot, session: &str) -> Task {
     let mut t = task(number, status);
     let mut f = TaskFields::default();
     f.set_session(slot, uwuwu_domain::SessionRef::parse(session).unwrap());

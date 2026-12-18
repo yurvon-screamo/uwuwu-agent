@@ -2,27 +2,8 @@
 //! чужие тестеру каналы не проходят исключение, а метка `[channel dev]`
 //! ставится только межпарному комменту в смешанном хвосте.
 
+use super::delivery_pair::{mk, tester_task};
 use super::*;
-
-fn mk(id: &str, channel: crate::ports::CommentChannel, ms: u64, body: &str) -> CommentRef {
-    CommentRef {
-        actor_kind: String::new(),
-        actor_ref: None,
-        channel,
-        id: id.into(),
-        database_id: None,
-        created_ms: ms,
-        body: body.into(),
-    }
-}
-
-fn tester_task(number: u64, status: Status, slot: Slot, session: &str) -> Task {
-    let mut t = task(number, status);
-    let mut f = TaskFields::default();
-    f.set_session(slot, uwuwu_domain::SessionRef::parse(session).unwrap());
-    t.apply_fields(f);
-    t
-}
 
 /// #2695 (тестер): чужие тестеру каналы Design и Analys исключение
 /// не пропускает — живая сессия тестера молчит, в промпт ничего не едет.
