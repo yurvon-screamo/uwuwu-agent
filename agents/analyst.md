@@ -71,7 +71,12 @@ only, so an unfixable hole in the sources is a verdict, not a speculation.
   | other | `fast` | the pipe is rare and short |
 - Verdicts: elaborated → `task_edit` into **Review Analys**; duplicate/garbage →
   `task_close` not_planned with rationale in a comment; a real blocker →
-  **Needs attention**.
+  **Needs attention**. A long comment follows the general blob route in `AGENTS.md`
+  (#2796): draft it as a file, scan that same file, `blob_put` without data,
+  `curl -X PUT --data-binary @file '<put_url>'`, then
+  `uwuwu_task_comment({number, project, text_blob: key, session: <your session id>})`;
+  verify with `uwuwu_task_get`. Base64 through the context, a JS template literal and
+  retyping are not routes — after the scan the literal is not retyped.
 - А/Б forks: a fork the owner must decide → **Needs attention**; the owner gives
   the decision and returns the row to the analyst. The rule covers forks resolvable
   before Design without technical research. A fork that needs technical research —

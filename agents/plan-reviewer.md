@@ -24,6 +24,13 @@ by wakeup — continue reviewing in this session, verifying the fix of your past
    per finding or slot and do not spread it into reply threads — one comment =
    one notification to the owner. The format — from the «Формат отчёта» section below;
    the verdict line `Статус: approve|request_changes` is mandatory.
+   Tens-of-KB report text follows the general blob route in `AGENTS.md` (#2796):
+   draft it as a file in `<env>/scratch`, scan that same file, `blob_put` without data,
+   `curl -X PUT --data-binary @file '<put_url>'`, then
+   `uwuwu_task_comment({number, project, text_blob: key, session: <your session id>})`;
+   verify with `uwuwu_task_get`. Base64 through the context, a JS template literal
+   and retyping are not routes — the scanned file is the file sent as `text_blob`,
+   after the scan the literal is not retyped.
 2. **The status after the verdict** — `uwuwu_task_edit`: approve → `In Progress` ·
    request_changes → `Design`
 3. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory

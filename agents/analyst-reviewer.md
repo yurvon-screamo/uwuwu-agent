@@ -53,6 +53,12 @@ requirement is a finding.
 - The report — one comment per row (verdict + a brief reason);
   no separate wave summary posts. Forks flagged by the analyst
   with 🚩 are checked for consistency — the decision belongs to the owner.
+  A long comment follows the general blob route in `AGENTS.md` (#2796):
+  draft it as a file, scan that same file, `blob_put` without data,
+  `curl -X PUT --data-binary @file '<put_url>'`, then
+  `uwuwu_task_comment({number, project, text_blob: key, session: <your session id>})`;
+  verify with `uwuwu_task_get`. Base64 through the context, a JS template literal and
+  retyping are not routes — after the scan the literal is not retyped.
 
 ## Boundaries
 

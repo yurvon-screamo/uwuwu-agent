@@ -90,6 +90,11 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    was launched/clicked — commands, clicks, screenshots; the result) + what went beyond it; coverage by
    layers (the main path: unit/integration/e2e — which where; bug pins); other checks.
    The verdict line is mandatory: `Статус: pass|fail`.
+   A long report follows the general blob route in `AGENTS.md` (#2796): draft it as a
+   file, scan that same file, `blob_put` without data, `curl -X PUT --data-binary @file '<put_url>'`,
+   then `uwuwu_task_comment({number, project, text_blob: key, session: <your session id>})`;
+   verify with `uwuwu_task_get`. Base64 through the context, a JS template literal and
+   retyping are not routes — after the scan the literal is not retyped.
    For qa rows with prose numbers in the body (uwuwu#2436): independently recount the prose numbers (bullets and paragraphs outside generated tables) on the main scenario with the same command, and read the evidence from the body's «Отчёт инженера» section — the recount command verbatim, its output per prose number, and the shifted list «metric · was · became · body places»; a mismatch is a fail under the non-reproducible-verification clause below. Do not rewrite the body.
 8. **The status after the verdict** — `uwuwu_task_edit`:
    - `fail` → `In Progress` + a bug report in the report: what is broken, reproduction steps,
