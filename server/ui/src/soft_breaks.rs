@@ -180,7 +180,13 @@ impl<'a> SoftBreakScanner<'a> {
         if self.step_syntax_line(ch) {
             return true;
         }
-        self.step_footnote_label(ch)
+        if self.step_footnote_label(ch) {
+            return true;
+        }
+        if self.step_refdef(ch) {
+            return true;
+        }
+        self.step_ref_label(ch)
     }
 
     /// Пункт 11 контракта (#2744): синтаксическая строка целиком —
@@ -413,6 +419,369 @@ impl<'a> SoftBreakScanner<'a> {
         }
     }
 
+    /// Пункт 13 контракта (#2774): определение ссылки `[label]: dest`
+    /// на блочном старте копируется дословно одной строкой — любая
+    /// конверсия внутри (bare-URL, автолинк, path-like, ZWSP в длинном
+    /// назначении) ломает распознавание у парсера. Предикат формы
+    /// зеркалит pulldown-cmark 0.13.6 (зафиксирован в `Cargo.lock`):
+    /// `parse_refdef_total`, `parse_refdef_label`, `scan_refdef`,
+    /// `scan_refdef_space`, `scan_refdef_title`, `scan_link_dest`,
+    /// `scan_link_label_rest` целиком, включая счётчик `codepoints` и
+    /// ветки `scan_space(4)`; при обновлении парсера в той же задаче
+    /// зеркало пересверяется с исходниками новой версии. Гард — только
+    /// не fence; `^` в первой позиции метки — сноска, не определение.
+    fn step_refdef(&mut self, ch: char) -> bool {
+        if self.in_fence || ch != '[' || self.chars.peek() == Some(&'^') {
+            return false;
+        }
+        let (lines, cur) = self.out_lines();
+        let cur_info = strip_line_info(&cur);
+        if !cur_info.rest.is_empty() {
+            return false;
+        }
+        let footnote = Self::footnote_block_start(&lines, &cur_info);
+        if cur_info.indent > 3 && !footnote {
+            return false;
+        }
+        if !footnote && !Self::refdef_block_start(&lines, &cur_info) {
+            return false;
+        }
+        let ahead = self.ahead_from(ch);
+        let ctx = ctx_from_info(&cur_info);
+        let Some(consumed) = scan_refdef_form(&ahead, &ctx) else {
+            return false;
+        };
+        let span = ahead[..consumed].to_string();
+        self.emit_verbatim_span(&span);
+        true
+    }
+
+    /// Пункт 14 контракта (#2774): метка использования не следует за
+    /// `(` — копируется дословно (shortcut, collapsed, full, картинка):
+    /// ZWSP в метке использования рассинхронизирует её с определением
+    /// у парсера. Исключение `^` — на обеих базах (сноски раньше).
+    /// Гард — только не fence: inline-code в скобках получает тот же
+    /// дословный спан (поименованная дельта док-комментария модуля).
+    fn step_ref_label(&mut self, ch: char) -> bool {
+        if self.in_fence || ch != '[' || self.chars.peek() == Some(&'^') {
+            return false;
+        }
+        let ahead = self.ahead_from(ch);
+        let (_lines, cur) = self.out_lines();
+        let ctx = ctx_from_info(&strip_line_info(&cur));
+        let Some(label_end) = scan_label_rest(&ahead[1..], &ctx, true) else {
+            return false;
+        };
+        if ahead[1 + label_end..].starts_with('(') {
+            return false;
+        }
+        let span = ahead[..1 + label_end].to_string();
+        self.emit_verbatim_span(&span);
+        true
+    }
+
+    /// Дословный спан (#2774, прецедент сносок): печать без ZWSP,
+    /// `word` продвигается симуляцией дефолта по спану.
+    fn emit_verbatim_span(&mut self, span: &str) {
+        let count = span.chars().count();
+        self.out.push_str(span);
+        consume_chars(&mut self.chars, count - 1);
+        let mut scratch = String::new();
+        for c in span.chars() {
+            push_soft_break(&mut scratch, c, &mut self.word);
+        }
+        self.in_link_text = false;
+        self.mark_terminal();
+    }
+
+    fn ahead_from(&self, ch: char) -> String {
+        std::iter::once(ch)
+            .chain(self.chars.clone())
+            .take(16384)
+            .collect()
+    }
+
+    /// Напечатанный выход без ZWSP, разрезанный на завершённые строки,
+    /// и текущая незавершённая строка (префикс кандидата).
+    fn out_lines(&self) -> (Vec<String>, String) {
+        let cleaned = self.out.replace('\u{200b}', "");
+        let mut parts: Vec<String> = cleaned
+            .split('\n')
+            .map(|s| s.strip_suffix('\r').unwrap_or(s).to_string())
+            .collect();
+        let cur = parts.pop().unwrap_or_default();
+        (parts, cur)
+    }
+
+    fn refdef_block_start(lines: &[String], cur_info: &LineInfo<'_>) -> bool {
+        if lines.is_empty() || Self::footnote_block_start(lines, cur_info) {
+            return true;
+        }
+        let prev_idx = lines.len() - 1;
+        if Self::line_is_empty(&lines[prev_idx])
+            || Self::out_ends_with_refdef(lines, prev_idx)
+            || Self::prev_closes_block(lines, prev_idx)
+            || Self::is_indented_code_chain(lines, prev_idx)
+        {
+            return true;
+        }
+        let prev_info = strip_line_info(&lines[prev_idx]);
+        Self::opens_new_container(cur_info, &prev_info)
+    }
+
+    /// Кандидат открывает новый контейнер относительно предыдущей
+    /// строки (зеркало `scan_paragraph_interrupt_no_table`):
+    /// вложенная цитата, новый пункт — пуля всегда, упорядоченный
+    /// только с 1 в том же контейнере.
+    fn opens_new_container(cur: &LineInfo<'_>, prev: &LineInfo<'_>) -> bool {
+        if cur.quote_count > prev.quote_count {
+            return true;
+        }
+        match cur.list_marker {
+            Some(ListMarker::Bullet) | Some(ListMarker::Ordered(1)) => true,
+            Some(ListMarker::Ordered(_)) => {
+                cur.quote_count != prev.quote_count || prev.list_marker.is_some()
+            }
+            None => false,
+        }
+    }
+
+    /// Предыдущая завершённая строка закрывает блок (#2774): ATX
+    /// (1–6 `#` + пробел/таб/конец), fence, тематический разрыв,
+    /// setext-подчёркивание в контексте, маркерные строки безусловно.
+    fn prev_closes_block(lines: &[String], idx: usize) -> bool {
+        if Self::is_bare_marker_line(&lines[idx]) {
+            return true;
+        }
+        let info = strip_line_info(&lines[idx]);
+        if info.indent > 3 {
+            return false;
+        }
+        let rest = info.rest;
+        if rest.chars().all(|c| matches!(c, ' ' | '\t')) {
+            return false;
+        }
+        if is_atx_heading(rest) || is_fence_delimiter(rest) || is_thematic_break(rest) {
+            return true;
+        }
+        let first = rest.chars().next().unwrap_or(' ');
+        if (first == '=' || first == '-')
+            && rest.chars().all(|c| c == first || c == ' ' || c == '\t')
+        {
+            if first == '=' && rest.trim_end_matches([' ', '\t']).contains([' ', '\t']) {
+                return false;
+            }
+            return Self::setext_context(lines, idx);
+        }
+        false
+    }
+
+    /// Setext-контекст строки-подчёркивания `idx`: строка перед ней —
+    /// текст открытого абзаца в тех же контейнерах (цитата — тот же
+    /// префикс `>`; пункт — колонка содержимого; новый маркер списка
+    /// подчёркиванием не является), не пустая, не определение, не
+    /// строка таблицы, не закрывающий блок и не indented-код.
+    fn setext_context(lines: &[String], idx: usize) -> bool {
+        if idx == 0 {
+            return false;
+        }
+        let prev_idx = idx - 1;
+        if Self::line_is_empty(&lines[prev_idx]) {
+            return false;
+        }
+        let info2 = strip_line_info(&lines[prev_idx]);
+        let info_u = strip_line_info(&lines[idx]);
+        if info_u.list_marker.is_some() || info_u.quote_count != info2.quote_count {
+            return false;
+        }
+        if info2.list_marker.is_some() && info_u.content_col < info2.content_col {
+            return false;
+        }
+        if Self::footnote_def_info(&lines[prev_idx]).is_some()
+            || Self::out_ends_with_refdef(lines, prev_idx)
+            || Self::is_table_context(lines, prev_idx)
+            || Self::is_indented_code_chain(lines, prev_idx)
+            || Self::prev_closes_block(lines, prev_idx)
+        {
+            return false;
+        }
+        true
+    }
+
+    fn is_table_context(lines: &[String], idx: usize) -> bool {
+        let mut j = idx;
+        loop {
+            let info = strip_line_info(&lines[j]);
+            if Self::is_table_delimiter(info.rest) {
+                return true;
+            }
+            if !info.rest.contains('|') || j == 0 {
+                return false;
+            }
+            j -= 1;
+        }
+    }
+
+    /// Голый маркер списка (1–2 маркера, больше ничего) с отступом
+    /// менее четырёх колонок от колонки содержимого внешних цитат.
+    fn is_bare_marker_line(line: &str) -> bool {
+        let mut rest = line;
+        let final_indent;
+        loop {
+            let (indent_cols, indent_bytes) = measure_indent(rest, 0);
+            if indent_cols > 3 {
+                return false;
+            }
+            let after = &rest[indent_bytes..];
+            match after.strip_prefix('>') {
+                Some(stripped) => {
+                    rest = stripped.strip_prefix(' ').unwrap_or(stripped);
+                }
+                None => {
+                    final_indent = indent_cols;
+                    rest = after;
+                    break;
+                }
+            }
+        }
+        if final_indent >= 4 {
+            return false;
+        }
+        let tokens: Vec<&str> = rest.split_ascii_whitespace().collect();
+        !tokens.is_empty() && tokens.len() <= 2 && tokens.iter().all(|t| is_marker_token(t))
+    }
+
+    fn line_is_empty(line: &str) -> bool {
+        strip_line_info(line)
+            .rest
+            .chars()
+            .all(|c| matches!(c, ' ' | '\t' | '\x0b' | '\x0c'))
+    }
+
+    /// Строка `[^label]:` после контейнеров (отступ не более 3):
+    /// метка — существующий `scan_footnote_span`; возвращает пустоту хвоста.
+    fn footnote_def_info<'b>(line: &'b str) -> Option<(bool, LineInfo<'b>)> {
+        let info = strip_line_info(line);
+        if info.indent > 3 || !info.rest.starts_with("[^") {
+            return None;
+        }
+        let span = Self::scan_footnote_span(info.rest[1..].chars())?;
+        let after = info.rest[span.len()..].strip_prefix(':')?;
+        let tail_empty = after.chars().all(|c| matches!(c, ' ' | '\t'));
+        Some((tail_empty, info))
+    }
+
+    /// Кандидат внутри открытой сноски, начинающий её блок: последняя
+    /// строка-определение сноски не закрыта dedent-блоком, кандидат в
+    /// колонках 0–7 от содержимого внешних контейнеров, а предыдущая
+    /// строка пуста или это сама строка сноски с пустым хвостом.
+    fn footnote_block_start(lines: &[String], cur_info: &LineInfo<'_>) -> bool {
+        if cur_info.indent > 7 || lines.is_empty() {
+            return false;
+        }
+        let mut found: Option<(usize, bool, LineInfo<'_>)> = None;
+        for (i, line) in lines.iter().enumerate() {
+            if let Some((tail_empty, info)) = Self::footnote_def_info(line) {
+                found = Some((i, tail_empty, info));
+            }
+        }
+        let Some((f_idx, tail_empty, finfo)) = found else {
+            return false;
+        };
+        if cur_info.quote_count != finfo.quote_count {
+            return false;
+        }
+        for line in &lines[f_idx + 1..] {
+            if Self::line_is_empty(line) {
+                continue;
+            }
+            let info = strip_line_info(line);
+            if info.quote_count != finfo.quote_count || info.indent < 4 {
+                return false;
+            }
+        }
+        let prev_idx = lines.len() - 1;
+        prev_idx == f_idx && tail_empty || Self::line_is_empty(&lines[prev_idx])
+    }
+
+    /// Предыдущие строки оканчиваются валидным определением ссылки
+    /// (многострочное — его последней строкой, за спаном только
+    /// пробелы/табы): поиск по строкам, начинающим форму `[label]:`.
+    fn out_ends_with_refdef(lines: &[String], upto: usize) -> bool {
+        for start in (0..=upto).rev() {
+            let info = strip_line_info(&lines[start]);
+            if info.indent > 7 || !info.rest.starts_with('[') || info.rest.starts_with("[^") {
+                continue;
+            }
+            let mut text = String::from(info.rest);
+            for line in &lines[start + 1..=upto] {
+                text.push('\n');
+                text.push_str(line);
+            }
+            let ctx = ctx_from_info(&info);
+            if let Some(consumed) = scan_refdef_form(&text, &ctx) {
+                if text[consumed..].chars().all(|c| matches!(c, ' ' | '\t')) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn is_code_line(line: &str) -> bool {
+        let info = strip_line_info(line);
+        info.indent >= 4
+            && !info
+                .rest
+                .chars()
+                .all(|c| matches!(c, ' ' | '\t' | '\x0b' | '\x0c'))
+    }
+
+    /// Предыдущая строка принадлежит цепочке indented-кода: каждая
+    /// строка цепочки — отступ не менее 4 от колонки содержимого;
+    /// первая начинается после пустой строки, начала входа, строки,
+    /// закрывающей блок, определения или границы контейнера.
+    fn is_indented_code_chain(lines: &[String], end_idx: usize) -> bool {
+        if end_idx >= lines.len() {
+            return false;
+        }
+        let mut start: Option<usize> = None;
+        let mut i = end_idx;
+        loop {
+            if !Self::is_code_line(&lines[i]) {
+                break;
+            }
+            start = Some(i);
+            if i == 0 {
+                break;
+            }
+            i -= 1;
+        }
+        let Some(first) = start else {
+            return false;
+        };
+        if first == 0 || Self::line_is_empty(&lines[first - 1]) {
+            return true;
+        }
+        let before = first - 1;
+        if Self::out_ends_with_refdef(lines, before)
+            || Self::prev_closes_block(lines, before)
+            || matches!(Self::footnote_def_info(&lines[before]), Some((true, _)))
+        {
+            return true;
+        }
+        let start_info = strip_line_info(&lines[first]);
+        let before_info = strip_line_info(&lines[before]);
+        if start_info.quote_count > before_info.quote_count {
+            return true;
+        }
+        match start_info.list_marker {
+            Some(ListMarker::Bullet) | Some(ListMarker::Ordered(1)) => true,
+            Some(ListMarker::Ordered(_)) => start_info.quote_count != before_info.quote_count,
+            None => false,
+        }
+    }
+
     /// Срез 3 (#2453): группа «формы ссылок» (пункты 4–6 контракта) —
     /// последовательный поддиспетчер в прежнем порядке.
     fn step_link_forms(&mut self, ch: char) -> bool {
@@ -641,13 +1010,716 @@ impl<'a> SoftBreakScanner<'a> {
     }
 }
 
+/// Маркер пункта списка на строке (зеркало `scan_listitem`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListMarker {
+    Bullet,
+    Ordered(usize),
+}
+
+/// Информация строки после снятия сегментов контейнеров: цитатные
+/// сегменты повторяются построчно, маркер списка потребляется с одним
+/// пробельным разделителем, остаток пробелов входит в `indent` —
+/// отступ содержимого от колонки последнего контейнера (таб — до
+/// следующей табуляции кратной четырём). Сегмент распознаётся только
+/// при отступе до него не более 3 колонок.
+struct LineInfo<'a> {
+    rest: &'a str,
+    indent: usize,
+    quote_count: usize,
+    list_marker: Option<ListMarker>,
+    segments_col: usize,
+    content_col: usize,
+}
+
+/// Контекст метки для зеркала обработчиков строк продолжения:
+/// число цитатных сегментов строки старта и колонка содержимого
+/// пункта списка, если строка старта — пункт.
+struct LabelCtx {
+    quote_count: usize,
+    list_col: Option<usize>,
+}
+
+fn ctx_from_info(info: &LineInfo<'_>) -> LabelCtx {
+    LabelCtx {
+        quote_count: info.quote_count,
+        list_col: info.list_marker.map(|_| info.segments_col),
+    }
+}
+
+fn measure_indent(s: &str, start_col: usize) -> (usize, usize) {
+    let mut col = start_col;
+    let mut bytes = 0;
+    for ch in s.chars() {
+        match ch {
+            ' ' => {
+                col += 1;
+                bytes += 1;
+            }
+            '\t' => {
+                col = (col / 4 + 1) * 4;
+                bytes += 1;
+            }
+            _ => break,
+        }
+    }
+    (col - start_col, bytes)
+}
+
+fn parse_list_marker(s: &str) -> Option<(usize, ListMarker)> {
+    let bytes = s.as_bytes();
+    let after_ok = |after: &str| after.is_empty() || after.starts_with([' ', '\t', '\n', '\r']);
+    match bytes.first()? {
+        b'-' | b'*' | b'+' => after_ok(&s[1..]).then_some((1, ListMarker::Bullet)),
+        b'0'..=b'9' => {
+            let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+            if digits > 9 {
+                return None;
+            }
+            match bytes.get(digits) {
+                Some(b'.') | Some(b')') if after_ok(&s[digits + 1..]) => {
+                    let index = s[..digits].trim().parse().ok()?;
+                    Some((digits + 1, ListMarker::Ordered(index)))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_marker_token(token: &str) -> bool {
+    matches!(token, "-" | "*" | "+")
+        || parse_list_marker(token).is_some_and(|(len, _)| len == token.len())
+}
+
+fn strip_line_info(s: &str) -> LineInfo<'_> {
+    let mut pos = 0usize;
+    let mut col = 0usize;
+    let mut quote_count = 0usize;
+    let mut list_marker: Option<ListMarker> = None;
+    let mut segments_col = 0usize;
+    loop {
+        let (indent_cols, indent_bytes) = measure_indent(&s[pos..], col);
+        let after = pos + indent_bytes;
+        if indent_cols > 3 {
+            return LineInfo {
+                rest: &s[after..],
+                indent: indent_cols,
+                quote_count,
+                list_marker,
+                segments_col,
+                content_col: col + indent_cols,
+            };
+        }
+        if s[after..].starts_with('>') {
+            quote_count += 1;
+            col += indent_cols + 1;
+            pos = after + 1;
+            if s[pos..].starts_with(' ') {
+                pos += 1;
+                col += 1;
+            }
+            segments_col = col;
+            continue;
+        }
+        if s[after..].starts_with(':') {
+            col += indent_cols + 1;
+            pos = after + 1;
+            segments_col = col;
+            continue;
+        }
+        if let Some((marker_len, marker)) = parse_list_marker(&s[after..]) {
+            if list_marker.is_none() {
+                list_marker = Some(marker);
+            }
+            col += indent_cols + marker_len;
+            pos = after + marker_len;
+            if pos < s.len() {
+                let sep = s[pos..].chars().next().unwrap_or(' ');
+                if sep == ' ' {
+                    pos += 1;
+                    col += 1;
+                } else if sep == '\t' {
+                    pos += 1;
+                    col = (col / 4 + 1) * 4;
+                }
+            }
+            segments_col = col;
+            continue;
+        }
+        return LineInfo {
+            rest: &s[after..],
+            indent: indent_cols,
+            quote_count,
+            list_marker,
+            segments_col,
+            content_col: col + indent_cols,
+        };
+    }
+}
+
+/// Снятие только ожидаемых контейнеров строки продолжения: цитаты —
+/// числом контекста старта, пункт — выравниванием по его колонке.
+/// Возвращает потреблённые байты, отступ содержимого после них и
+/// флаг «контейнеры целиком совпали».
+fn strip_expected_containers(line: &str, ctx: &LabelCtx) -> (usize, usize, bool) {
+    let mut pos = 0usize;
+    let mut col = 0usize;
+    let mut matched_quotes = 0usize;
+    for _ in 0..ctx.quote_count {
+        let (indent_cols, indent_bytes) = measure_indent(&line[pos..], col);
+        if indent_cols > 3 {
+            break;
+        }
+        let after = pos + indent_bytes;
+        if !line[after..].starts_with('>') {
+            break;
+        }
+        pos = after + 1;
+        col += indent_cols + 1;
+        if line[pos..].starts_with(' ') {
+            pos += 1;
+            col += 1;
+        }
+        matched_quotes += 1;
+    }
+    let quotes_ok = matched_quotes == ctx.quote_count;
+    if quotes_ok {
+        if let Some(needed_total) = ctx.list_col {
+            let need = needed_total.saturating_sub(col);
+            let (indent_cols, indent_bytes) = measure_indent(&line[pos..], col);
+            if indent_cols >= need {
+                return (pos + indent_bytes, indent_cols - need, true);
+            }
+            return (pos + indent_bytes, indent_cols, false);
+        }
+    }
+    let (indent_cols, indent_bytes) = measure_indent(&line[pos..], col);
+    (pos + indent_bytes, indent_cols, quotes_ok)
+}
+
+fn is_ascii_punct(c: char) -> bool {
+    matches!(
+        c,
+        '!' | '"'
+            | '#'
+            | '$'
+            | '%'
+            | '&'
+            | '\''
+            | '('
+            | ')'
+            | '*'
+            | '+'
+            | ','
+            | '-'
+            | '.'
+            | '/'
+            | ':'
+            | ';'
+            | '<'
+            | '='
+            | '>'
+            | '?'
+            | '@'
+            | '['
+            | '\\'
+            | ']'
+            | '^'
+            | '_'
+            | '`'
+            | '{'
+            | '|'
+            | '}'
+            | '~'
+    )
+}
+
+fn is_ascii_punct_byte(b: u8) -> bool {
+    b.is_ascii_punctuation()
+}
+
+/// Зеркало `scan_eol`: длина перевода строки в срезе (пустой срез —
+/// `Some(0)`, как у парсера).
+fn scan_eol_bytes(bytes: &[u8]) -> Option<usize> {
+    match bytes {
+        [] => Some(0),
+        [b'\n', ..] => Some(1),
+        [b'\r', b'\n', ..] => Some(2),
+        [b'\r', ..] => Some(1),
+        _ => None,
+    }
+}
+
+fn first_line_end(s: &str, start: usize) -> usize {
+    s[start..].find(['\n', '\r']).map_or(s.len(), |p| start + p)
+}
+
+/// Зеркало `scan_blank_line`: пробелы без перевода строки, затем
+/// перевод строки или конец входа.
+fn scan_blank_line_at(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    scan_eol_bytes(&bytes[i..]).is_some()
+}
+
+fn is_setext_underline(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if first != b'=' && first != b'-' {
+        return false;
+    }
+    let mut i = 1;
+    while i < bytes.len() && bytes[i] == first {
+        i += 1;
+    }
+    scan_blank_line_at(&s[i..])
+}
+
+fn is_atx_heading(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    let level = bytes.iter().take_while(|&&b| b == b'#').count();
+    (1..=6).contains(&level)
+        && (level == bytes.len()
+            || matches!(bytes[level], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+}
+
+fn is_fence_delimiter(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if first != b'`' && first != b'~' {
+        return false;
+    }
+    let run = bytes.iter().take_while(|&&b| b == first).count();
+    if run < 3 {
+        return false;
+    }
+    first == b'~' || !rest[run..first_line_end(rest, run)].contains('`')
+}
+
+fn is_thematic_break(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    let Some(&marker) = bytes.first() else {
+        return false;
+    };
+    if !matches!(marker, b'-' | b'_' | b'*') {
+        return false;
+    }
+    let line = &rest[..first_line_end(rest, 0)];
+    let count = line.bytes().filter(|&b| b == marker).count();
+    count >= 3 && line.bytes().all(|b| b == marker || b == b' ' || b == b'\t')
+}
+
+const HTML_BLOCK_TAGS: [&str; 62] = [
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+];
+
+fn listitem_interrupt(suffix: &str, current_container: bool) -> bool {
+    let Some((marker_len, marker)) = parse_list_marker(suffix) else {
+        return false;
+    };
+    if !current_container {
+        return true;
+    }
+    if scan_blank_line_at(&suffix[marker_len..]) {
+        return false;
+    }
+    matches!(marker, ListMarker::Bullet | ListMarker::Ordered(1))
+}
+
+/// Зеркало `scan_paragraph_interrupt_no_table` (pulldown-cmark 0.13.6)
+/// для строки продолжения: пустая строка, тематический разрыв, ATX,
+/// fence, цитата, пункт списка, HTML-блок, определение списка,
+/// определение сноски.
+fn is_paragraph_interrupt(suffix: &str, current_container: bool) -> bool {
+    if scan_eol_bytes(suffix.as_bytes()).is_some()
+        || is_thematic_break(suffix)
+        || is_atx_heading(suffix)
+        || is_fence_delimiter(suffix)
+        || suffix.starts_with('>')
+        || listitem_interrupt(suffix, current_container)
+    {
+        return true;
+    }
+    if let Some(data) = suffix.strip_prefix('<') {
+        let lower = data.to_ascii_lowercase();
+        for tag in ["pre", "style", "script", "textarea"] {
+            if let Some(rest) = lower.strip_prefix(tag) {
+                let at_end = rest.is_empty()
+                    || matches!(rest.as_bytes()[0], b' ' | b'\t' | b'\n' | b'\r' | b'>');
+                if at_end {
+                    return true;
+                }
+            }
+        }
+        if data.starts_with("!--")
+            || data.starts_with('?')
+            || data.starts_with("![CDATA[")
+            || data.starts_with('!') && data[1..].starts_with(|c: char| c.is_ascii_alphabetic())
+        {
+            return true;
+        }
+        let tag_and_rest = data.strip_prefix('/').unwrap_or(data);
+        let name_len = tag_and_rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .count();
+        let name = &tag_and_rest[..name_len];
+        let rest = &tag_and_rest[name_len..];
+        if HTML_BLOCK_TAGS.iter().any(|t| t.eq_ignore_ascii_case(name))
+            && (rest.is_empty()
+                || matches!(rest.as_bytes()[0], b' ' | b'\t' | b'\r' | b'\n' | b'>')
+                || rest.starts_with("/>"))
+        {
+            return true;
+        }
+    }
+    if current_container && suffix.starts_with(':') {
+        return true;
+    }
+    if let Some(rest) = suffix.strip_prefix("[^") {
+        let dummy = LabelCtx {
+            quote_count: 0,
+            list_col: None,
+        };
+        if let Some(len) = scan_label_rest(rest, &dummy, false) {
+            if rest.as_bytes().get(len) == Some(&b':') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Зеркало `scan_link_label_rest` (pulldown-cmark 0.13.6): метка после
+/// `[` до первого неэкранированного `]`; счётчик `codepoints` —
+/// ASCII-байт буквы 0, не-ASCII байт 1, escape 2, пробельный прогон
+/// 1 при длине 1, иначе длина прогона в байтах; проверка `>= 1000`
+/// перед каждой итерацией. Строки продолжения — ветка `scan_space(4)`
+/// обработчика `parse_refdef_label` (см. шаг 1 контракта #2774).
+fn scan_label_rest(s: &str, ctx: &LabelCtx, allow_linebreaks: bool) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut ix = 0usize;
+    let mut only_white_space = true;
+    let mut codepoints = 0usize;
+    while ix < s.len() {
+        if codepoints >= 1000 {
+            return None;
+        }
+        let ch = s[ix..].chars().next()?;
+        match ch {
+            '[' => return None,
+            ']' => return (!only_white_space).then_some(ix + 1),
+            '\\' => {
+                only_white_space = false;
+                let next = s[ix + 1..].chars().next();
+                if let Some(next_ch) = next.filter(|c| is_ascii_punct(*c)) {
+                    ix += 1 + next_ch.len_utf8();
+                    codepoints += 2;
+                } else {
+                    ix += 1;
+                }
+            }
+            ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' => {
+                let run_start = ix;
+                let mut units = 0usize;
+                let mut linebreaks = 0usize;
+                while ix < bytes.len() {
+                    if let Some(eol_len) = scan_eol_bytes(&bytes[ix..]).filter(|n| *n > 0) {
+                        linebreaks += 1;
+                        if linebreaks > 1 || !allow_linebreaks {
+                            return None;
+                        }
+                        ix += eol_len;
+                        let line_end = first_line_end(s, ix);
+                        let (consumed, indent_cols, current) =
+                            strip_expected_containers(&s[ix..line_end], ctx);
+                        if indent_cols < 4 {
+                            let suffix = &s[ix + consumed..];
+                            if is_paragraph_interrupt(suffix, current)
+                                || (current && is_setext_underline(suffix))
+                            {
+                                return None;
+                            }
+                        }
+                        ix += consumed;
+                        units += 2;
+                    } else if matches!(bytes[ix], b' ' | b'\t' | 0x0b | 0x0c) {
+                        units += if bytes[ix] == b' ' { 1 } else { 2 };
+                        ix += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if units > 1 {
+                    codepoints += ix - run_start;
+                } else {
+                    codepoints += 1;
+                }
+            }
+            _ => {
+                only_white_space = false;
+                ix += ch.len_utf8();
+                if !ch.is_ascii() {
+                    codepoints += ch.len_utf8();
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Зеркало `scan_link_dest` (pulldown-cmark 0.13.6, вложенность скобок
+/// до 32): форма `<…>` без переводов строк и `<` внутри либо голая
+/// до пробела/контрольной с балансом скобок. Возвращает байты.
+fn scan_dest(s: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if start < bytes.len() && bytes[start] == b'<' {
+        let mut i = start + 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' | b'\r' | b'<' => return None,
+                b'>' => return Some(i + 1 - start),
+                b'\\' if i + 1 < bytes.len() && is_ascii_punct_byte(bytes[i + 1]) => {
+                    i += 2;
+                }
+                _ => i += 1,
+            }
+        }
+        return None;
+    }
+    let mut nest = 0usize;
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            0x00..=0x20 => break,
+            b'(' => {
+                if nest > 32 {
+                    return None;
+                }
+                nest += 1;
+                i += 1;
+            }
+            b')' => {
+                if nest == 0 {
+                    break;
+                }
+                nest -= 1;
+                i += 1;
+            }
+            b'\\' if i + 1 < bytes.len() && is_ascii_punct_byte(bytes[i + 1]) => {
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    (nest == 0).then_some(i - start)
+}
+
+/// Зеркало `scan_refdef_space`: пробелы/табы и не более одного
+/// перевода строки; после перевода — ожидаемые контейнеры и проверка
+/// прерывания только при отступе менее 4.
+fn scan_refdef_space(s: &str, start: usize, ctx: &LabelCtx) -> Option<(usize, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = start;
+    let mut newlines = 0usize;
+    loop {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | 0x0b | 0x0c) {
+            i += 1;
+        }
+        match scan_eol_bytes(&bytes[i..]) {
+            Some(eol_len) => {
+                i += eol_len;
+                newlines += 1;
+                if newlines > 1 {
+                    return None;
+                }
+            }
+            None => break,
+        }
+        let line_end = first_line_end(s, i);
+        let (consumed, indent_cols, current) = strip_expected_containers(&s[i..line_end], ctx);
+        if indent_cols < 4 {
+            let suffix = &s[i + consumed..];
+            if is_paragraph_interrupt(suffix, current) || is_setext_underline(suffix) {
+                return None;
+            }
+        }
+        i += consumed;
+    }
+    Some((i, newlines))
+}
+
+/// Зеркало `scan_refdef_title`: одна из форм `"…"`, `'…'`, `(…)`;
+/// многострочность без пустой строки, на continuation-строках —
+/// те же контейнеры и семантика `scan_space(4)`.
+fn scan_refdef_title(s: &str, start: usize, ctx: &LabelCtx) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let closing = match bytes.get(start)? {
+        b'\'' => b'\'',
+        b'"' => b'"',
+        b'(' => b')',
+        _ => return None,
+    };
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' if closing == b')' => return None,
+            b'\n' | b'\r' => {
+                i += scan_eol_bytes(&bytes[i..]).unwrap_or(1);
+                let line_end = first_line_end(s, i);
+                let (consumed, indent_cols, current) =
+                    strip_expected_containers(&s[i..line_end], ctx);
+                if indent_cols < 4 {
+                    let suffix = &s[i + consumed..];
+                    if is_paragraph_interrupt(suffix, current) || is_setext_underline(suffix) {
+                        return None;
+                    }
+                }
+                i += consumed;
+                if scan_blank_line_at(&s[i..]) {
+                    return None;
+                }
+            }
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() && bytes[i] != b'\r' && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            c if c == closing => return Some(i + 1 - start),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Зеркало `scan_refdef` + выбор метки `parse_refdef_total`
+/// (pulldown-cmark 0.13.6): форма `[label]: dest ["title"]` от `[`;
+/// возвращает байты спана без хвостовых пробелов. Валидность края —
+/// по `scan_refdef`: нет заголовка и мусор на той же строке после
+/// назначения — не определение; заголовок невалиден или хвост после
+/// него грязен при переводе строки между назначением и заголовком —
+/// спан заканчивается на назначении.
+fn scan_refdef_form(s: &str, ctx: &LabelCtx) -> Option<usize> {
+    if !s.starts_with('[') {
+        return None;
+    }
+    let label_end = scan_label_rest(&s[1..], ctx, true)?;
+    let mut pos = 1 + label_end;
+    if s.as_bytes().get(pos) != Some(&b':') {
+        return None;
+    }
+    pos += 1;
+    pos = scan_refdef_space(s, pos, ctx)?.0;
+    let dest_len = scan_dest(s, pos)?;
+    if dest_len == 0 {
+        return None;
+    }
+    pos += dest_len;
+    let backup = pos;
+    let (after_space, newlines) = match scan_refdef_space(s, pos, ctx) {
+        Some(value) => value,
+        None => return Some(backup),
+    };
+    if after_space == pos && newlines == 0 {
+        return None;
+    }
+    if newlines > 1 {
+        return Some(backup);
+    }
+    if let Some(title_len) = scan_refdef_title(s, after_space, ctx) {
+        let end = after_space + title_len;
+        if scan_blank_line_at(&s[end..]) {
+            return Some(end);
+        }
+    }
+    if newlines > 0 {
+        Some(backup)
+    } else {
+        None
+    }
+}
+
 /// Тот же мягкий разрыв для markdown-тел (#2397-overflow-2): адреса
 /// ссылок (`](…)`) копируются дословно — ZWSP внутри href ломал бы
 /// переход; синтаксические строки (разделители таблиц, тематические
 /// разрывы, setext) и метки сносок `[^…]` — тоже дословно (#2744):
 /// ZWSP там ломает распознавание таблицы/сноски у парсера; весь
 /// прочий текст (включая код) получает точки переноса как в
-/// `soft_breaks`.
+/// `soft_breaks`. Определения ссылок `[label]: dest` и метки
+/// использования без `(` за ними — тоже дословно (#2774): иначе
+/// bare-URL перезаписывает назначение, а ZWSP в метках использования
+/// рассинхронизирует их с определением у парсера.
 ///
 /// Bare-URL и автолинkeys (`<https://…>`) переписываются в явную
 /// форму `](<url>)` с мягко разорванным видимым текстом
@@ -670,10 +1742,12 @@ mod tests {
         // капов, где литерал нечитаем.
         let a16z = format!("{}\u{200b}", "a".repeat(16));
         let cases: &[(&str, &str)] = &[
-            // Пункт 6: word НЕ сбрасывается — ZWSP после 10-го `b`, а не 15-го.
+            // Пункт 6 (#2774): спан не следует за `(`, поэтому копируется
+            // дословно шагом меток использования — ZWSP внутри скобок нет,
+            // хвост после `]` идёт по симуляции `word` (ZWSP после 8-го `b`).
             (
                 "aaaaa[https://example.com/abc]bbbbbbbbbbbbbbbbbbbb",
-                "aaaaa[https://\u{200b}example.\u{200b}com/abc]bbbbbbbbbb\u{200b}bbbbbbbbbb",
+                "aaaaa[https://example.com/abc]bbbbbbbb\u{200b}bbbbbbbbbbbb",
             ),
             // Пункт 4: автолинк внутри текста ссылки подавлен (in_link_text).
             (
@@ -1186,6 +2260,268 @@ mod tests {
                 "\u{200b}"
             ),
             "метка сноски за капом парсера"
+        );
+    }
+
+    #[test]
+    fn soft_breaks_markdown_spares_reference_definitions() {
+        // Позитивная группа (#2774): вход равен выходу — определение и
+        // метки использования копируются дословно, ни одной конверсии.
+        let verbatim: &[&str] = &[
+            "[a]: https://example.com/x",
+            "[a]: https://example.com/a_very_long_destination_path_here/with_segments",
+            "[a]: www.example.com/a_very_long_path_here",
+            "[a]: <https://example.com/x>",
+            "[a]: aaaaaaaaaa/bbbbbbbbbb/cccccccccc",
+            "[my label]: https://example.com/x",
+            "[very_long_label_here]: https://example.com/x\n\nтекст [very_long_label_here] конец",
+            "текст [very_long_label_here] и [a]\n\n[very_long_label_here]: https://example.com/x\n[a]: https://example.com/y",
+            "[very_long\nlabel]: https://example.com/x\n\nсм [very_long\nlabel] конец",
+            "> [very_long\n> label]: https://example.com/x",
+            "[a\n    b]: https://example.com/x",
+            "[a]: https://example.com/x \"Title here\"",
+            "[a]: https://example.com/x 'T'",
+            "[a]: https://example.com/x (T)",
+            "[a]: https://example.com/x \"very_long_title_here_with_underscores\"",
+            "[a]:\n  https://example.com/x",
+            "[a]: https://example.com/x\n  \"T\"",
+            "[a]:\n  https://example.com/x\n  \"T\"",
+            "> [a]:\n>   https://example.com/x",
+            "- [a]:\n  https://example.com/x",
+            "> [a]: https://example.com/x\n>   \"T\"",
+            "текст\n\n[a]: https://example.com/x",
+            "[a]: https://a.example/x\n   \n[b]: https://b.example/y",
+            "# h\n[a]: https://example.com/x",
+            "# \n[a]: https://example.com/x",
+            "```\nкод\n```\n[a]: https://example.com/x",
+            "текст\n\n***\n[a]: https://example.com/x",
+            "текст\n===\n[a]: https://example.com/x",
+            "> текст\n> ===\n> [a]: https://example.com/x",
+            "- пункт\n  ===\n  [a]: https://example.com/x",
+            "    code\n[a]: https://example.com/x",
+            "\n    code\n[a]: https://example.com/x",
+            "    code\n    more\n[a]: https://example.com/x",
+            "текст\n>     code\n[a]: https://example.com/x",
+            "-     code\n[a]: https://example.com/x",
+            "[^1]:\n    [a]: https://example.com/x",
+            "> [^1]:\n>     [a]: https://example.com/x",
+            "[^1]:\n\t[a]: https://example.com/x",
+            "текст\n--\n[a]: https://example.com/x",
+            "текст\n-\n[a]: https://example.com/x",
+            "-\n[a]: https://example.com/x",
+            "- \n[a]: https://example.com/x",
+            "- пункт\n  --\n[a]: https://example.com/x",
+            "> текст\n> --\n[a]: https://example.com/x",
+            "> текст\n> --\n> [a]: https://example.com/x",
+            "текст\n- -\n[a]: https://example.com/x",
+            "текст\n* *\n[a]: https://example.com/x",
+            "[^1]:\n\n    [a]: https://example.com/x",
+            "[^1]: текст\n\n    [a]: https://example.com/x",
+            "[^1]:\n       [a]: https://example.com/x",
+            "[^1]:\n\t [a]: https://example.com/x",
+            "[a]: https://a.example/x\n[b]: https://b.example/y",
+            "[a]: https://a.example/x\n[b]: https://b.example/y\n[c]: https://c.example/z",
+            "[a]: https://a.example/x  \n[b]: https://b.example/y",
+            "[^1]:\n[a]: https://example.com/x",
+            "[a]:\n  https://example.com/x\n[b]: https://example.com/y",
+            "текст\n> [a]: https://example.com/x",
+            "- пункт\n- [a]: https://example.com/x",
+            " [a]: https://example.com/x",
+            "  [a]: https://example.com/x",
+            "   [a]: https://example.com/x",
+            "текст [very_long_label_here][] и [текст][very_long_label_here] и ![very_long_label_here] конец",
+            "`[very_long_label_here]`",
+            "[a]: https://example.com/x\r\n",
+            // Принятый остаток раунда 8 (решение владельца, комментарии
+            // 9045/9046): зеркало считает маркерную строку закрывающей
+            // безусловно, парсер определение в этих формах не собирает;
+            // поведение сканера зафиксировано, не «чинить» по ходу.
+            "текст\n* \n[a]: https://example.com/x",
+            "текст\n+ \n[a]: https://example.com/x",
+            "текст\n1.\n[a]: https://example.com/x",
+            "текст\n1)\n[a]: https://example.com/x",
+            "текст\n  * \n[a]: https://example.com/x",
+            "текст\n  1.\n[a]: https://example.com/x",
+            "- пункт\n  * \n[a]: https://example.com/x",
+        ];
+        for input in verbatim {
+            assert_eq!(soft_breaks_markdown(input), *input, "вход: {input:?}");
+        }
+
+        // Кап метки парсера: ASCII не считается (1200 букв — определение),
+        // кириллица считается байтами (499 букв — 998 байт, ниже капа 1000).
+        let a1200 = "a".repeat(1200);
+        let ascii_cap = format!("[{a1200}]: https://example.com/x\n\nсм [{a1200}] конец");
+        assert_eq!(
+            soft_breaks_markdown(&ascii_cap),
+            ascii_cap,
+            "метка из 1200 ASCII-символов"
+        );
+        let c499 = "\u{430}".repeat(499);
+        let cyr_ok = format!("[{c499}]: https://example.com/x\n\nсм [{c499}] конец");
+        assert_eq!(
+            soft_breaks_markdown(&cyr_ok),
+            cyr_ok,
+            "метка из 499 кириллических символов"
+        );
+
+        // Хвост после метки использования идёт по симуляции `word`:
+        // префикс из 16 `a` уже дал ZWSP и сбросил счётчик; внутри спана
+        // симуляция доходит до сброса на втором `_`, после `]` счётчик 11,
+        // поэтому ZWSP — после 5-го, а не 16-го `b` хвоста.
+        assert_eq!(
+            soft_breaks_markdown(&format!(
+                "{}[very_long_label_here]{}",
+                "a".repeat(16),
+                "b".repeat(20)
+            )),
+            format!(
+                "{}\u{200b}[very_long_label_here]{}\u{200b}{}",
+                "a".repeat(16),
+                "b".repeat(5),
+                "b".repeat(15)
+            ),
+            "симуляция word после метки использования"
+        );
+
+        // Негативные контроли: освобождения нет, вывод HEAD неизменен
+        // (ожидания сняты с кода до фикса; единственное исключение —
+        // первая строка смешанного кейса setext после определения).
+        let negatives: &[(&str, &str)] = &[
+            (
+                "текст\n[a]: https://example.com/x",
+                "текст\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "> текст\n> [a]: https://example.com/x",
+                "> текст\n> [a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "текст\n2. [a]: https://example.com/x",
+                "текст\n2. [a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "текст\n    code\n[a]: https://example.com/x",
+                "текст\n    code\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "===\n[a]: https://example.com/x",
+                "===\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "> текст\n===\n[a]: https://example.com/x",
+                "> текст\n===\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "- пункт\n===\n[a]: https://example.com/x",
+                "- пункт\n===\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "- пункт\n- ===\n[a]: https://example.com/x",
+                "- пункт\n- ===\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "|a|b|\n|-|-|\n|1|2|\n===\n[a]: https://example.com/x",
+                "|a|b|\n|-|-|\n|1|2|\n===\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "[a]: https://a.example/x\n===\n[b]: https://b.example/y",
+                "[a]: https://a.example/x\n===\n[b]: [https://\u{200b}b.example/\u{200b}y](<https://b.example/y>)",
+            ),
+            (
+                "[^1]: текст\n[a]: https://example.com/x",
+                "[^1]: текст\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "[^1]: текст\n    [a]: https://example.com/x",
+                "[^1]: текст\n    [a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "--\n[a]: https://example.com/x",
+                "--\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "текст\n_\n[a]: https://example.com/x",
+                "текст\n_\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "текст\n\t-\n[a]: https://example.com/x",
+                "текст\n\t-\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "#h\n[a]: https://example.com/x",
+                "#h\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "[^1]:\n        [a]: https://example.com/x",
+                "[^1]:\n        [a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "[^1]:\n    text\n    [a]: https://example.com/x",
+                "[^1]:\n    text\n    [a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "|a|b|\n|-|-|\n|1|2|\n[a]: https://example.com/x",
+                "|a|b|\n|-|-|\n|1|2|\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "[^1]: текст https://example.com/very_long_path",
+                "[^1]: текст [https://\u{200b}example.\u{200b}com/very_\u{200b}long_path](<https://example.com/very_long_path>)",
+            ),
+            (
+                "текст [a]: https://example.com/x",
+                "текст [a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "[a]: https://example.com/x junk",
+                "[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>) junk",
+            ),
+            (
+                "[]: https://example.com/x",
+                "[]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "[a: https://example.com/x",
+                "[a: https://\u{200b}example.\u{200b}com/x",
+            ),
+            (
+                "[a[b]: https://example.com/x",
+                "[a[b]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "[a\n\nb]: https://example.com/x",
+                "[a\n\nb]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "```\n[a]: https://example.com/x\n```",
+                "```\n[a]: https://\u{200b}example.\u{200b}com/x\n```",
+            ),
+            // Принятый остаток: HTML-блок как предыдущий блок зеркало не
+            // распознаёт — HEAD-вывод, ложное несрабатывание на экзотике.
+            (
+                "<!-- c -->\n[a]: https://example.com/x",
+                "<!-- c -->\n[a]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+        ];
+        for (input, expected) in negatives {
+            assert_eq!(soft_breaks_markdown(input), *expected, "вход: {input:?}");
+        }
+
+        // Метка из 500 кириллических символов (1000 байт — счётчик
+        // `codepoints` достигает капа) определением и меткой не является.
+        let c500 = "\u{430}".repeat(500);
+        let a15z = format!("{}\u{200b}", "\u{430}".repeat(15));
+        let a16z = format!("{}\u{200b}", "\u{430}".repeat(16));
+        let cyr500_expected = format!(
+            "[{}{}{}]: [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            a15z,
+            a16z.repeat(30),
+            "\u{430}".repeat(5)
+        );
+        assert_eq!(
+            soft_breaks_markdown(&format!("[{c500}]: https://example.com/x")),
+            cyr500_expected,
+            "метка за капом codepoints"
         );
     }
 }

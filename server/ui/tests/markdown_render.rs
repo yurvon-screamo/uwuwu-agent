@@ -6,7 +6,8 @@
 mod common;
 
 use common::{comment_row, task_card, UiTest};
-use egui_kittest::kittest::Queryable;
+use egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 const STATEMENT_TABLE: &str = "## Полный список проблем\n\n| Компонент | Проблема |\n|---|---|\n| K8s control plane | Истёкшие сертификаты |\n| VictoriaMetrics | Тома заполнены |";
 
@@ -49,6 +50,17 @@ fn has_label_contains(ui: &UiTest, needle: &str) -> bool {
         .query_all_by_label_contains(needle)
         .next()
         .is_some()
+}
+
+/// Лейблы узлов-ссылок, содержащих `needle` (#2774): определение
+/// ссылки собрано парсером — видимый текст становится Link-узлом;
+/// несобранное определение оставляет обычный текстовый узел.
+fn link_labels(ui: &UiTest, needle: &str) -> Vec<String> {
+    ui.harness
+        .query_all_by_label_contains(needle)
+        .filter(|n| n.accesskit_node().role() == Role::Link)
+        .filter_map(|n| n.accesskit_node().label().map(|s| s.to_string()))
+        .collect()
 }
 
 /// Геометрия таблицы (#2586): заголовки в одной строке и разнесены по
@@ -154,5 +166,52 @@ fn paragraph_after_blockquote_table_stays_outside_next_table() {
         "абзац после blockquote сдвинут в ячейку таблицы: left {} против {} (порог 1.0)",
         after.left(),
         before.left()
+    );
+}
+
+/// Reference-ссылки рендерятся ссылками (#2774): определение
+/// `[alpha]: https://example.com/x` не ломается предрендерной
+/// перезаписью bare-URL — shortcut-, collapsed- и full-использования
+/// становятся Link-узлами. Контрольные обратные формы: bare-URL в
+/// хвосте сноски остаётся кликабельной ссылкой, а строка
+/// `[gamma]: …` — продолжение абзаца сноски (определение не
+/// собирается, URL конвертируется сканером в ссылку).
+#[test]
+fn reference_links_render_in_card_statement() {
+    let ui = card(
+        "Ссылка [alpha] и полная [beta][alpha] и свёрнутая [alpha][] работают.\n\n[alpha]: https://example.com/x\n\nСноска[^note] тут.\n\n[^note]: текст https://example.com/very_long_path\n\n[^bad]: текст\n[gamma]: https://example.com/y\n\n[gamma] текстом и сноска[^bad].",
+        None,
+    );
+    let alpha_links = link_labels(&ui, "alpha");
+    assert!(
+        alpha_links.len() >= 2 && alpha_links.iter().all(|l| l == "alpha"),
+        "shortcut/collapsed [alpha] должны быть ссылками: {alpha_links:?}"
+    );
+    assert_eq!(
+        link_labels(&ui, "beta"),
+        vec!["beta".to_string()],
+        "full-reference [beta][alpha] должна быть ссылкой"
+    );
+    assert!(
+        link_labels(&ui, "gamma").is_empty(),
+        "определение-продолжение абзаца сноски не собирается: {:?}",
+        link_labels(&ui, "gamma")
+    );
+    assert!(
+        link_labels(&ui, "com/x").is_empty(),
+        "назначение определения не рендерится ссылкой: {:?}",
+        link_labels(&ui, "com/x")
+    );
+    let footnote_url = link_labels(&ui, "very_");
+    assert!(
+        footnote_url
+            .iter()
+            .any(|l| l.contains("very_") && l.contains("long_path")),
+        "bare-URL в хвосте сноски сконвертирован в ссылку: {footnote_url:?}"
+    );
+    let converted = link_labels(&ui, "https://");
+    assert!(
+        converted.iter().any(|l| l.ends_with("/y")),
+        "bare-URL строки-продолжения сконвертирован: {converted:?}"
     );
 }
