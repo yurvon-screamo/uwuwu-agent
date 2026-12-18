@@ -27,6 +27,7 @@ mod compaction;
 mod cup;
 mod degraded;
 mod dev_boundary;
+mod echo_role_mixed_tests;
 mod echo_role_slots_tests;
 mod echo_role_tests;
 mod fixtures;

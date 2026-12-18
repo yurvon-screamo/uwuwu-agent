@@ -139,7 +139,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 505
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1240
 "server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1862
-"server/crates/usecase/src/pipeline/tick_tests/fixtures.rs" = 402
+"server/crates/usecase/src/pipeline/tick_tests/fixtures.rs" = 422
 "server/crates/usecase/src/pipeline/tick_tests/harness.rs" = 481
 "server/crates/usecase/src/pipeline/tick_tests/kit.rs" = 1905
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201

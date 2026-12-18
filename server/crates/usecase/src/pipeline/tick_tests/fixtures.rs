@@ -375,6 +375,26 @@ pub(super) fn plan_review_task(n: u64, session: &str) -> Task {
     t
 }
 
+/// Комментарий хвоста будильника (#2682-тестер): id, штамп автора,
+/// канал, время создания и тело. Общий билдер для echo_role_*-пинов.
+pub(super) fn comment_ref(
+    id: &str,
+    actor_kind: &str,
+    channel: crate::ports::CommentChannel,
+    created_ms: u64,
+    body: &str,
+) -> CommentRef {
+    CommentRef {
+        actor_kind: actor_kind.into(),
+        actor_ref: None,
+        channel,
+        id: id.into(),
+        database_id: None,
+        created_ms,
+        body: body.into(),
+    }
+}
+
 /// uwuwu#1798: именованный фикстур моделей — явные значения, не второй
 /// источник из встроенного конфига.
 pub(super) const PEAK_PROVIDER: &str = "zai-coding-plan";

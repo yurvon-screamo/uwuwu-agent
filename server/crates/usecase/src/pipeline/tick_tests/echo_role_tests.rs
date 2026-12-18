@@ -1,70 +1,54 @@
-//! Пины тестера #2682 (главный сценарий заявки): пост держателя с
-//! ролевым штампом не порождает wakeup ему самому — ни в fresh-окне
-//! тика, ни после хода — и доставляется чужой сессии строки; чужие
-//! роли будят как прежде. Штамп берётся из фальшивого носителя как
-//! есть (на проводе его ставит api-пин mcp_factory_role_tests).
+//! Пины тестера #2682 (главный сценарий): собственный ролевой user-пост
+//! держателя не будит его ни в fresh-окне тика, ни после закрытия хода;
+//! курсор не съедает хвост следующему держателю. Чужой ролевой пост в
+//! той же геометрии будит как прежде. Штамп берётся из фальшивого
+//! носителя как есть (на проводе его ставит api-пин mcp_factory_role_tests).
 
 use super::*;
 
-pub(super) fn comment(
-    id: &str,
-    actor_kind: &str,
-    channel: crate::ports::CommentChannel,
-    created_ms: u64,
-    body: &str,
-) -> CommentRef {
-    CommentRef {
-        actor_kind: actor_kind.into(),
-        actor_ref: None,
-        channel,
-        id: id.into(),
-        database_id: None,
-        created_ms,
-        body: body.into(),
-    }
+fn dev_state(number: u64) -> Arc<MemState> {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_spawn("B", number, Slot::Dev, 500);
+    state.set_last_comment_id_for("B", number, Slot::Dev, "ses_dev_2682", "seen");
+    state
 }
 
-/// Держатель-дев постит с session в user-канале (вопрос владельцу /
-/// отчёт): в fresh-окне и после закрытия хода его текст не возвращается
-/// ему wakeup'ом, курсор не съедает хвост следующему держателю. Чужой
-/// ролевой пост в той же геометрии будит держателя как прежде.
-#[tokio::test]
-async fn dev_role_user_channel_post_sliced_in_fresh_and_idle_windows_2682() {
-    let own = vec![
-        comment(
+fn dev_own_tail() -> Vec<CommentRef> {
+    vec![
+        comment_ref(
             "seen",
             "",
             crate::ports::CommentChannel::System,
             1000,
             "старое",
         ),
-        comment(
+        comment_ref(
             "own-user",
             "developer",
             crate::ports::CommentChannel::User,
             3000,
             "вопрос владельца от держателя",
         ),
-    ];
-    let state = Arc::new(MemState(Mutex::default()));
-    state.mark_spawn("B", 2682, Slot::Dev, 500);
-    state.set_last_comment_id_for("B", 2682, Slot::Dev, "ses_dev_2682", "seen");
+    ]
+}
 
+#[tokio::test]
+async fn dev_role_own_user_post_sliced_in_fresh_window_2682() {
     // fresh-окно: активность (2000) старше поста (3000), реестр молчит.
-    let (u1, sessions1, state) = wake_usecase(
+    let (u, sessions, state) = wake_usecase(
         vec![dev_task(2682, "ses_dev_2682")],
-        own.clone(),
+        dev_own_tail(),
         Some(2000),
         true,
-        state,
+        dev_state(2682),
     );
-    let out1 = u1.run(&plan(Mode::Live, 7)).await.unwrap();
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
-        out1.wakeups, 0,
+        out.wakeups, 0,
         "ролевой пост держателя в user-канале не будит его в fresh-окне"
     );
     assert!(
-        sessions1.prompts.lock().unwrap().is_empty(),
+        sessions.prompts.lock().unwrap().is_empty(),
         "свой текст не возвращается держателю"
     );
     assert_eq!(
@@ -72,56 +56,56 @@ async fn dev_role_user_channel_post_sliced_in_fresh_and_idle_windows_2682() {
         Some("seen"),
         "курсор не съедает хвост следующему держателю (#1533)"
     );
+}
 
+#[tokio::test]
+async fn dev_role_own_user_post_sliced_after_turn_2682() {
     // после хода: активность (5000) новее поста (3000) → idle-ветка.
-    let (u2, sessions2, state) = wake_usecase(
+    let (u, sessions, state) = wake_usecase(
         vec![dev_task(2682, "ses_dev_2682")],
-        own,
+        dev_own_tail(),
         Some(5000),
         true,
-        state,
+        dev_state(2682),
     );
-    let out2 = u2.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out2.wakeups, 0, "ролевой пост не будит автора и после хода");
-    assert!(sessions2.prompts.lock().unwrap().is_empty());
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "ролевой пост не будит автора и после хода");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "свой текст не возвращается держателю после хода"
+    );
     assert_eq!(state.last_seen_id().as_deref(), Some("seen"));
+}
 
-    // Контроль: чужой ролевой пост в user-канале будит того же держателя.
-    let foreign = vec![
-        comment(
-            "seen",
-            "",
-            crate::ports::CommentChannel::System,
-            1000,
-            "старое",
-        ),
-        comment(
-            "foreign-user",
-            "plan-reviewer",
-            crate::ports::CommentChannel::User,
-            3000,
-            "чужой ролевой пост",
-        ),
-    ];
-    let control = Arc::new(MemState(Mutex::default()));
-    control.mark_spawn("B", 2682, Slot::Dev, 500);
-    control.set_last_comment_id_for("B", 2682, Slot::Dev, "ses_dev_2682", "seen");
-    let (u3, sessions3, _) = wake_usecase(
+#[tokio::test]
+async fn foreign_role_user_post_wakes_holder_2682() {
+    let (u, sessions, _) = wake_usecase(
         vec![dev_task(2682, "ses_dev_2682")],
-        foreign,
+        vec![
+            comment_ref(
+                "seen",
+                "",
+                crate::ports::CommentChannel::System,
+                1000,
+                "старое",
+            ),
+            comment_ref(
+                "foreign-user",
+                "plan-reviewer",
+                crate::ports::CommentChannel::User,
+                3000,
+                "чужой ролевой пост",
+            ),
+        ],
         Some(2000),
         true,
-        control,
+        dev_state(2682),
     );
-    let out3 = u3.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out3.wakeups, 1, "чужая роль будит держателя как прежде");
-    let sent = sessions3.prompts.lock().unwrap().join("\n");
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "чужая роль будит держателя как прежде");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
     assert!(
         sent.contains("чужой ролевой пост"),
         "чужой пост доставлен: {sent}"
-    );
-    assert!(
-        !sent.contains("вопрос владельца от держателя"),
-        "своего текста в чужой доставке нет: {sent}"
     );
 }
