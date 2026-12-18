@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// #2682 S1(a): стенд с поименованным клиентом и фабричным списком
 /// гейта — прямой пост без валидного `session` отклоняется до
 /// гарда канала и до записи, с рецептом в тексте отказа.
-async fn factory_named_app(
+pub(super) async fn factory_named_app(
     client_name: &str,
     factory_refs: &[&str],
 ) -> (Router, String, crate::api::oauth::support::TmpDir) {
@@ -50,7 +50,7 @@ async fn wire_text(app: &Router, token: &str, name: &str, args: Value) -> (bool,
     (body["result"]["isError"] == json!(true), text)
 }
 
-async fn wire_ok(app: &Router, token: &str, name: &str, args: Value) -> String {
+pub(super) async fn wire_ok(app: &Router, token: &str, name: &str, args: Value) -> String {
     let (is_error, text) = wire_text(app, token, name, args).await;
     assert!(!is_error, "{name} обязан пройти: {text}");
     text
