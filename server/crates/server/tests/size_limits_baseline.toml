@@ -42,8 +42,10 @@
 "server/crates/server/src/config.rs" = 2109
 "server/crates/server/src/db/mod.rs" = 246
 "server/crates/server/src/diag.rs" = 204
-"server/crates/server/src/executor/budget.rs" = 457
+"server/crates/server/src/executor/budget.rs" = 467
 "server/crates/server/src/executor/opencode/export.rs" = 288
+"server/crates/server/src/executor/opencode/mcp_surface_dead_tests.rs" = 540
+"server/crates/server/src/executor/opencode/mcp_surface_tests.rs" = 251
 "server/crates/server/src/executor/opencode/parse.rs" = 300
 "server/crates/server/src/executor/opencode_tests.rs" = 1845
 "server/crates/server/src/gherr.rs" = 239
@@ -52,7 +54,8 @@
 "server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 708
 "server/crates/server/src/github/prgate_tests.rs" = 951
-"server/crates/server/src/main.rs" = 1951
+"server/crates/server/src/main.rs" = 1980
+"server/crates/server/src/mcp_surface_boot_tests.rs" = 289
 "server/crates/server/src/mockhub.rs" = 2380
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
@@ -60,7 +63,7 @@
 "server/crates/server/src/search/pg_backend.rs" = 661
 "server/crates/server/src/search/semantic.rs" = 425
 "server/crates/server/src/secrets.rs" = 658
-"server/crates/server/src/state.rs" = 2887
+"server/crates/server/src/state.rs" = 2955
 "server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 1512
 "server/crates/server/src/wiki/postgres_wiki.rs" = 381
@@ -79,7 +82,7 @@
 "server/crates/server/tests/executor_form_contract.rs" = 528
 "server/crates/server/tests/mcp_2270_stand_e2e.rs" = 1115
 "server/crates/server/tests/migrations_matrix.rs" = 512
-"server/crates/server/tests/mock_route_coverage.rs" = 437
+"server/crates/server/tests/mock_route_coverage.rs" = 440
 "server/crates/server/tests/oauth_stand_e2e.rs" = 438
 "server/crates/server/tests/question_stand_e2e.rs" = 545
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 368
@@ -156,7 +159,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1390
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1425
-"server/crates/usecase/src/ports.rs" = 1688
+"server/crates/usecase/src/ports.rs" = 1711
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660
 "server/crates/usecase/src/router_tests.rs" = 949
@@ -241,7 +244,7 @@ lines = 255
 file = "server/crates/server/src/main.rs"
 name = "run"
 ordinal = 1
-lines = 412
+lines = 416
 
 [[functions]]
 file = "server/crates/server/src/main.rs"
