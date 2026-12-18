@@ -122,6 +122,12 @@ struct SoftBreakScanner<'a> {
     in_link_text: bool,
     at_token_start: bool,
     at_line_start: bool,
+    /// Переиспользуемый буфер сбора метки (#2774 ревью, High):
+    /// без аллокации на каждый `[` документа.
+    label_buf: String,
+    /// Метка в буфере валидна без полного скана (нет пробелов, `[`
+    /// и переполнения счётчика) — выставляет `fill_label_ahead`.
+    label_fast_ok: bool,
 }
 
 impl<'a> SoftBreakScanner<'a> {
@@ -136,6 +142,8 @@ impl<'a> SoftBreakScanner<'a> {
             in_link_text: false,
             at_token_start: true,
             at_line_start: true,
+            label_buf: String::new(),
+            label_fast_ok: false,
         }
     }
 
@@ -434,20 +442,49 @@ impl<'a> SoftBreakScanner<'a> {
         if self.in_fence || ch != '[' || self.chars.peek() == Some(&'^') {
             return false;
         }
+        // Дешёвые гейты до дорогого разбора (ревью #2774, High):
+        // префикс текущей строки — по слайсу выхода, форма метки с
+        // `:` — ограниченным сбором до первого `]`. Полный разбор
+        // предыдущих строк и ahead-скан формы — только для
+        // подтверждённых кандидатов `[label]:` на старте строки.
+        let (indent, quote_count, list_marker, segments_col, rest_empty) = {
+            let info = strip_line_info(self.cur_line_prefix());
+            (
+                info.indent,
+                info.quote_count,
+                info.list_marker,
+                info.segments_col,
+                info.rest.is_empty(),
+            )
+        };
+        if !rest_empty {
+            return false;
+        }
+        let ctx = LabelCtx {
+            quote_count,
+            list_col: list_marker.map(|_| segments_col),
+        };
+        let Some(close_idx) = self.fill_label_ahead(ch) else {
+            return false;
+        };
+        if !self.label_buf[close_idx + 1..].starts_with(':') {
+            return false;
+        }
+        if !self.label_fast_ok {
+            let Some(_label_end) = scan_label_rest(&self.label_buf[1..], &ctx, true) else {
+                return false;
+            };
+        }
         let (lines, cur) = self.out_lines();
         let cur_info = strip_line_info(&cur);
-        if !cur_info.rest.is_empty() {
-            return false;
-        }
         let footnote = Self::footnote_block_start(&lines, &cur_info);
-        if cur_info.indent > 3 && !footnote {
+        if indent > 3 && !footnote {
             return false;
         }
-        if !footnote && !Self::refdef_block_start(&lines, &cur_info) {
+        if !footnote && !Self::refdef_block_start(&lines, &cur_info, footnote) {
             return false;
         }
         let ahead = self.ahead_from(ch);
-        let ctx = ctx_from_info(&cur_info);
         let Some(consumed) = scan_refdef_form(&ahead, &ctx) else {
             return false;
         };
@@ -466,34 +503,133 @@ impl<'a> SoftBreakScanner<'a> {
         if self.in_fence || ch != '[' || self.chars.peek() == Some(&'^') {
             return false;
         }
-        let ahead = self.ahead_from(ch);
-        let (_lines, cur) = self.out_lines();
-        let ctx = ctx_from_info(&strip_line_info(&cur));
-        let Some(label_end) = scan_label_rest(&ahead[1..], &ctx, true) else {
+        // Ограниченный сбор до первого неэкранированного `]` (+1
+        // символ): явные ссылки `[text](url)` отпадают по символу
+        // после `]` без разбора выхода и без скана метки (ревью #2774, High).
+        let Some(close_idx) = self.fill_label_ahead(ch) else {
             return false;
         };
-        if ahead[1 + label_end..].starts_with('(') {
+        if self.label_buf[close_idx + 1..].starts_with('(') {
             return false;
         }
-        let span = ahead[..1 + label_end].to_string();
+        let label_end = if self.label_fast_ok {
+            close_idx
+        } else {
+            let ctx = ctx_from_info(&strip_line_info(self.cur_line_prefix()));
+            let Some(end) = scan_label_rest(&self.label_buf[1..], &ctx, true) else {
+                return false;
+            };
+            end
+        };
+        if self.label_buf[1 + label_end..].starts_with('(') {
+            return false;
+        }
+        let span = self.label_buf[..1 + label_end].to_string();
         self.emit_verbatim_span(&span);
         true
     }
 
     /// Дословный спан (#2774, прецедент сносок): печать без ZWSP,
-    /// `word` продвигается симуляцией дефолта по спану.
+    /// `word` продвигается симуляцией дефолта по спану. Состояние
+    /// кода синхронизируется с парностью backtick внутри спана
+    /// (ревью #2774, Common): fence-тройка в начале строки спана
+    /// переключает `in_fence` без продвижения `word` (как шаг fence
+    /// на HEAD), одиночные backtick вне fence — `in_code`.
     fn emit_verbatim_span(&mut self, span: &str) {
-        let count = span.chars().count();
+        let chars: Vec<char> = span.chars().collect();
         self.out.push_str(span);
-        consume_chars(&mut self.chars, count - 1);
+        consume_chars(&mut self.chars, chars.len() - 1);
         let mut scratch = String::new();
-        for c in span.chars() {
+        let mut line_start = false;
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '`'
+                && line_start
+                && chars.get(i + 1) == Some(&'`')
+                && chars.get(i + 2) == Some(&'`')
+            {
+                self.in_fence = !self.in_fence;
+                i += 3;
+                line_start = false;
+                continue;
+            }
+            if c == '`' && !self.in_fence {
+                self.in_code = !self.in_code;
+            }
             push_soft_break(&mut scratch, c, &mut self.word);
+            line_start = c == '\n';
+            i += 1;
         }
         self.in_link_text = false;
         self.mark_terminal();
     }
 
+    /// Текущая незавершённая строка выхода — слайс без клона (#2774 ревью, High).
+    fn cur_line_prefix(&self) -> &str {
+        match self.out.rfind('\n') {
+            Some(idx) => &self.out[idx + 1..],
+            None => &self.out,
+        }
+    }
+
+    /// Ограниченный сбор вперёд в переиспользуемый буфер до первого
+    /// неэкранированного `]` плюс один символ за ним; кап 8192 байта
+    /// без `]` — отказ шага. Возвращает байтовый индекс `]` в буфере.
+    /// Экранирование — как в `scan_label_rest`: `\` + пунктуация
+    /// экранирует следующий символ.
+    fn fill_label_ahead(&mut self, ch: char) -> Option<usize> {
+        let mut it = self.chars.clone();
+        self.label_buf.clear();
+        self.label_buf.push(ch);
+        let mut escaped = false;
+        // Быстрая валидация по ходу сбора: метка без пробельных
+        // символов, без неэкранированного `[` и ниже капа счётчика
+        // `codepoints` полный скан не требует (эквивалент веток
+        // `scan_label_rest` для этого подмножества).
+        let mut fast_ok = true;
+        let mut codepoints = 0usize;
+        let mut has_content = false;
+        while self.label_buf.len() < 8192 {
+            let c = it.next()?;
+            self.label_buf.push(c);
+            if escaped {
+                escaped = false;
+                codepoints += 2;
+                has_content = true;
+                continue;
+            }
+            match c {
+                '\\' => {
+                    if matches!(it.peek(), Some(&next) if is_ascii_punct(next)) {
+                        escaped = true;
+                    } else {
+                        has_content = true;
+                    }
+                }
+                '[' => fast_ok = false,
+                ']' => {
+                    let close_idx = self.label_buf.len() - 1;
+                    self.label_fast_ok = fast_ok && has_content && codepoints < 1000;
+                    if let Some(next) = it.next() {
+                        self.label_buf.push(next);
+                    }
+                    return Some(close_idx);
+                }
+                ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' => fast_ok = false,
+                _ => {
+                    has_content = true;
+                    if !c.is_ascii() {
+                        codepoints += c.len_utf8();
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Полный ahead-скан формы — только подтверждённый кандидат
+    /// определения после всех дешёвых гейтов (см. `step_refdef`).
     fn ahead_from(&self, ch: char) -> String {
         std::iter::once(ch)
             .chain(self.chars.clone())
@@ -502,7 +638,8 @@ impl<'a> SoftBreakScanner<'a> {
     }
 
     /// Напечатанный выход без ZWSP, разрезанный на завершённые строки,
-    /// и текущая незавершённая строка (префикс кандидата).
+    /// и текущая незавершённая строка (префикс кандидата). Дорогой путь:
+    /// только подтверждённые кандидаты `[label]:` после дешёвых гейтов.
     fn out_lines(&self) -> (Vec<String>, String) {
         let cleaned = self.out.replace('\u{200b}', "");
         let mut parts: Vec<String> = cleaned
@@ -513,8 +650,8 @@ impl<'a> SoftBreakScanner<'a> {
         (parts, cur)
     }
 
-    fn refdef_block_start(lines: &[String], cur_info: &LineInfo<'_>) -> bool {
-        if lines.is_empty() || Self::footnote_block_start(lines, cur_info) {
+    fn refdef_block_start(lines: &[String], cur_info: &LineInfo<'_>, footnote: bool) -> bool {
+        if lines.is_empty() || footnote {
             return true;
         }
         let prev_idx = lines.len() - 1;
@@ -2495,6 +2632,21 @@ mod tests {
             (
                 "```\n[a]: https://example.com/x\n```",
                 "```\n[a]: https://\u{200b}example.\u{200b}com/x\n```",
+            ),
+            // Backtick внутри дословного спана переключает `in_code`
+            // как на HEAD (ревью #2774, Common-2): парность после спана
+            // совпадает с дефолтным путём, конверсии не залипают.
+            (
+                "`[a`] https://example.com/x",
+                "`[a`] [https://\u{200b}example.\u{200b}com/x](<https://example.com/x>)",
+            ),
+            (
+                "[a`b] https://example.com/x",
+                "[a`b] https://\u{200b}example.\u{200b}com/x",
+            ),
+            (
+                "`[a`]` https://example.com/x",
+                "`[a`]` https://\u{200b}example.\u{200b}com/x",
             ),
             // Принятый остаток: HTML-блок как предыдущий блок зеркало не
             // распознаёт — HEAD-вывод, ложное несрабатывание на экзотике.

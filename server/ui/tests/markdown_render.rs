@@ -215,3 +215,43 @@ fn reference_links_render_in_card_statement() {
         "bare-URL строки-продолжения сконвертирован: {converted:?}"
     );
 }
+
+/// Фактический dest reference-ссылок (#2774, ревью Common-1): подсказка
+/// при наведении на узел ссылки несёт исходное назначение определения.
+/// На HEAD-выходе dest — мусорная перезапись
+/// `[https://…](<https://…>)`, и этот пин красный. Прямой рендер
+/// продового `widgets::markdown` (тот же вход, что у карточки), потому
+/// что клик по markdown-ссылкам в карточном харнессе не доходит до
+/// виджета, а стиль подсказки задаётся только в кадре.
+#[test]
+fn reference_link_destination_is_original_url() {
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        |ui, cache: &mut egui_commonmark::CommonMarkCache| {
+            ui.style_mut().url_in_tooltip = true;
+            uwuwu_ui::widgets::markdown(
+                ui,
+                cache,
+                "Ссылка [alpha] и полная [beta][alpha] работают.\n\n[alpha]: https://example.com/x",
+            );
+        },
+        egui_commonmark::CommonMarkCache::default(),
+    );
+    harness.set_size(egui::vec2(900.0, 700.0));
+    harness.run_steps(15);
+    for visible in ["alpha", "beta"] {
+        let node = harness
+            .query_all_by_label(visible)
+            .find(|n| n.accesskit_node().role() == Role::Link)
+            .unwrap_or_else(|| panic!("ссылка [{visible}] не отрендерена Link-узлом"));
+        node.hover();
+        harness.run_steps(8);
+        let tooltip: Vec<String> = harness
+            .query_all_by_label_contains("example.com/x")
+            .filter_map(|n| n.accesskit_node().value().map(|v| v.to_string()))
+            .collect();
+        assert!(
+            tooltip.iter().any(|v| v == "https://example.com/x"),
+            "dest [{visible}] — исходное назначение, подсказка: {tooltip:?}"
+        );
+    }
+}
