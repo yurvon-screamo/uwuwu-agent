@@ -118,13 +118,7 @@ async fn reviewer_verdict_wakes_live_tester_session() {
     // Метка рождения до вердикта + seen-курсор слота Test до вердикта:
     // хвост после курсора — ровно вердикт ревьюера.
     state.mark_spawn("Задачи uwuwu", 2695, Slot::Test, 2000);
-    state.set_last_comment_id_for(
-        "Задачи uwuwu",
-        2695,
-        Slot::Test,
-        "ses_tester_2695",
-        "c0",
-    );
+    state.set_last_comment_id_for("Задачи uwuwu", 2695, Slot::Test, "ses_tester_2695", "c0");
     let mut t = task(2695, Status::Testing);
     let mut f = TaskFields::default();
     f.set_session(
