@@ -128,6 +128,20 @@ struct SoftBreakScanner<'a> {
     /// Метка в буфере валидна без полного скана (нет пробелов, `[`
     /// и переполнения счётчика) — выставляет `fill_label_ahead`.
     label_fast_ok: bool,
+    /// Байтовый индекс начала текущей строки в `out` (ревью #2774
+    /// раунд 2): поддерживается при каждой печати `\n`, поиск назад
+    /// по выходу не нужен.
+    line_start: usize,
+    /// Кэш сбора метки для текущего `[`: длина выхода в момент
+    /// триггера монотонно растёт, поэтому совпадение ключа означает
+    /// тот же `[` (общий проход для обоих шагов синтаксиса).
+    label_cached_at: usize,
+    label_cached_close: Option<usize>,
+    /// Позиция конца последнего дословного спана определения в `out`.
+    last_refdef_end: Option<usize>,
+    /// Диапазоны строк текущего окна разбора блочного старта
+    /// (параллельно строкам окна в `step_refdef`).
+    win_ranges: Vec<(usize, usize)>,
 }
 
 impl<'a> SoftBreakScanner<'a> {
@@ -144,6 +158,11 @@ impl<'a> SoftBreakScanner<'a> {
             at_line_start: true,
             label_buf: String::new(),
             label_fast_ok: false,
+            line_start: 0,
+            label_cached_at: usize::MAX,
+            label_cached_close: None,
+            last_refdef_end: None,
+            win_ranges: Vec::new(),
         }
     }
 
@@ -464,7 +483,7 @@ impl<'a> SoftBreakScanner<'a> {
             quote_count,
             list_col: list_marker.map(|_| segments_col),
         };
-        let Some(close_idx) = self.fill_label_ahead(ch) else {
+        let Some(close_idx) = self.fill_label_ahead_cached(ch) else {
             return false;
         };
         if !self.label_buf[close_idx + 1..].starts_with(':') {
@@ -475,21 +494,26 @@ impl<'a> SoftBreakScanner<'a> {
                 return false;
             };
         }
-        let (lines, cur) = self.out_lines();
-        let cur_info = strip_line_info(&cur);
+        let lines = self.window_lines();
+        let cur_info = strip_line_info(self.cur_line_prefix());
         let footnote = Self::footnote_block_start(&lines, &cur_info);
         if indent > 3 && !footnote {
             return false;
         }
-        if !footnote && !Self::refdef_block_start(&lines, &cur_info, footnote) {
+        let prev_refdef = self
+            .win_ranges
+            .last()
+            .is_some_and(|&range| self.range_ends_with_refdef(range));
+        if !footnote && !self.refdef_block_start(&lines, &cur_info, footnote, prev_refdef) {
             return false;
         }
-        let ahead = self.ahead_from(ch);
+        let ahead = self.ahead_form(ch);
         let Some(consumed) = scan_refdef_form(&ahead, &ctx) else {
             return false;
         };
         let span = ahead[..consumed].to_string();
         self.emit_verbatim_span(&span);
+        self.last_refdef_end = Some(self.out.len());
         true
     }
 
@@ -506,7 +530,7 @@ impl<'a> SoftBreakScanner<'a> {
         // Ограниченный сбор до первого неэкранированного `]` (+1
         // символ): явные ссылки `[text](url)` отпадают по символу
         // после `]` без разбора выхода и без скана метки (ревью #2774, High).
-        let Some(close_idx) = self.fill_label_ahead(ch) else {
+        let Some(close_idx) = self.fill_label_ahead_cached(ch) else {
             return false;
         };
         if self.label_buf[close_idx + 1..].starts_with('(') {
@@ -537,7 +561,11 @@ impl<'a> SoftBreakScanner<'a> {
     /// на HEAD), одиночные backtick вне fence — `in_code`.
     fn emit_verbatim_span(&mut self, span: &str) {
         let chars: Vec<char> = span.chars().collect();
+        let mark = self.out.len();
         self.out.push_str(span);
+        if let Some(pos) = span.rfind('\n') {
+            self.line_start = mark + pos + 1;
+        }
         consume_chars(&mut self.chars, chars.len() - 1);
         let mut scratch = String::new();
         let mut line_start = false;
@@ -565,38 +593,61 @@ impl<'a> SoftBreakScanner<'a> {
         self.mark_terminal();
     }
 
-    /// Текущая незавершённая строка выхода — слайс без клона (#2774 ревью, High).
+    /// Текущая незавершённая строка выхода — слайс по поддерживаемому
+    /// индексу начала строки за O(1) (ревью #2774 раунд 2).
     fn cur_line_prefix(&self) -> &str {
-        match self.out.rfind('\n') {
-            Some(idx) => &self.out[idx + 1..],
-            None => &self.out,
+        &self.out[self.line_start..]
+    }
+
+    /// Сбор метки с кэшем на текущий `[` (ревью #2774, раунд 2):
+    /// шаги определения и метки использования делят один проход.
+    /// Ключ кэша — длина выхода в момент триггера: между двумя
+    /// соседними `[` выход строго растёт, а между шагами одного `[`
+    /// без эмиссии не меняется.
+    fn fill_label_ahead_cached(&mut self, ch: char) -> Option<usize> {
+        if self.label_cached_at == self.out.len() {
+            return self.label_cached_close;
         }
+        let result = self.fill_label_ahead(ch);
+        self.label_cached_at = self.out.len();
+        self.label_cached_close = result;
+        result
     }
 
     /// Ограниченный сбор вперёд в переиспользуемый буфер до первого
-    /// неэкранированного `]` плюс один символ за ним; кап 8192 байта
-    /// без `]` — отказ шага. Возвращает байтовый индекс `]` в буфере.
-    /// Экранирование — как в `scan_label_rest`: `\` + пунктуация
-    /// экранирует следующий символ.
+    /// неэкранированного `]` плюс один символ за ним. Кап 16384 байта
+    /// без `]` — отказ шага: граница названа явно и согласована с
+    /// прежним пределом ahead-скана (16K символов); метки длиннее
+    /// капа идут HEAD-поведением. Возвращает байтовый индекс `]` в
+    /// буфере. Экранирование — как в `scan_label_rest`: `\` +
+    /// пунктуация экранирует следующий символ. Ранние отсечения
+    /// (ревью раунда 2): неэкранированный `[` внутри метки и капа
+    /// счётчика `codepoints` до первого пробела обрекают скан —
+    /// сбор прерывается сразу, а не доходит до `]`/капа.
     fn fill_label_ahead(&mut self, ch: char) -> Option<usize> {
         let mut it = self.chars.clone();
         self.label_buf.clear();
         self.label_buf.push(ch);
+        self.label_fast_ok = false;
         let mut escaped = false;
         // Быстрая валидация по ходу сбора: метка без пробельных
         // символов, без неэкранированного `[` и ниже капа счётчика
         // `codepoints` полный скан не требует (эквивалент веток
         // `scan_label_rest` для этого подмножества).
         let mut fast_ok = true;
+        let mut saw_ws = false;
         let mut codepoints = 0usize;
         let mut has_content = false;
-        while self.label_buf.len() < 8192 {
+        while self.label_buf.len() < 16384 {
             let c = it.next()?;
             self.label_buf.push(c);
             if escaped {
                 escaped = false;
                 codepoints += 2;
                 has_content = true;
+                if !saw_ws && codepoints >= 1000 {
+                    return None;
+                }
                 continue;
             }
             match c {
@@ -607,7 +658,7 @@ impl<'a> SoftBreakScanner<'a> {
                         has_content = true;
                     }
                 }
-                '[' => fast_ok = false,
+                '[' => return None,
                 ']' => {
                     let close_idx = self.label_buf.len() - 1;
                     self.label_fast_ok = fast_ok && has_content && codepoints < 1000;
@@ -616,11 +667,17 @@ impl<'a> SoftBreakScanner<'a> {
                     }
                     return Some(close_idx);
                 }
-                ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' => fast_ok = false,
+                ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' => {
+                    fast_ok = false;
+                    saw_ws = true;
+                }
                 _ => {
                     has_content = true;
                     if !c.is_ascii() {
                         codepoints += c.len_utf8();
+                        if !saw_ws && codepoints >= 1000 {
+                            return None;
+                        }
                     }
                 }
             }
@@ -628,37 +685,135 @@ impl<'a> SoftBreakScanner<'a> {
         None
     }
 
-    /// Полный ahead-скан формы — только подтверждённый кандидат
-    /// определения после всех дешёвых гейтов (см. `step_refdef`).
-    fn ahead_from(&self, ch: char) -> String {
-        std::iter::once(ch)
-            .chain(self.chars.clone())
-            .take(16384)
-            .collect()
+    /// Ahead-скан формы ограничен размером формы (ревью #2774,
+    /// раунд 2): сбор идёт до конца включительно первой пустой
+    /// строки после `[` (строка из пробелов/табов/`>`): разбор метки,
+    /// назначения и заголовка не читает дальше пустой строки —
+    /// каждая ветка зеркал прерывается на ней. Кап 16384 символа —
+    /// названная граница как у прежнего ahead-скана.
+    fn ahead_form(&self, ch: char) -> String {
+        let mut it = self.chars.clone();
+        let mut buf = String::new();
+        buf.push(ch);
+        let mut seen_newline = false;
+        let mut line_ws_only = false;
+        while buf.len() < 16384 {
+            let Some(c) = it.next() else {
+                break;
+            };
+            buf.push(c);
+            if c == '\n' {
+                if seen_newline && line_ws_only {
+                    break;
+                }
+                seen_newline = true;
+                line_ws_only = true;
+            } else if !matches!(c, ' ' | '\t' | '\r' | '>') {
+                line_ws_only = false;
+            }
+        }
+        buf
     }
 
-    /// Напечатанный выход без ZWSP, разрезанный на завершённые строки,
-    /// и текущая незавершённая строка (префикс кандидата). Дорогой путь:
-    /// только подтверждённые кандидаты `[label]:` после дешёвых гейтов.
-    fn out_lines(&self) -> (Vec<String>, String) {
-        let cleaned = self.out.replace('\u{200b}', "");
-        let mut parts: Vec<String> = cleaned
-            .split('\n')
-            .map(|s| s.strip_suffix('\r').unwrap_or(s).to_string())
-            .collect();
-        let cur = parts.pop().unwrap_or_default();
-        (parts, cur)
+    /// Диапазон предыдущей завершённой строки перед позицией
+    /// `next_start` (началом следующей строки): `[start, content_end)`
+    /// без завершающего `\n`; поиск назад ограничен этой строкой.
+    fn prev_line_range(&self, next_start: usize) -> Option<(usize, usize)> {
+        if next_start == 0 {
+            return None;
+        }
+        let content_end = next_start - 1;
+        let start = self.out[..content_end].rfind('\n').map_or(0, |idx| idx + 1);
+        Some((start, content_end))
     }
 
-    fn refdef_block_start(lines: &[String], cur_info: &LineInfo<'_>, footnote: bool) -> bool {
+    fn clean_range(&self, range: (usize, usize)) -> String {
+        let raw = &self.out[range.0..range.1];
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        if raw.contains('\u{200b}') {
+            raw.replace('\u{200b}', "")
+        } else {
+            raw.to_string()
+        }
+    }
+
+    /// Нужен ли контекст выше этой строки окну разбора: indented-код
+    /// и содержимое сноски (отступ ≥ 4), пустая строка (сноска может
+    /// продолжаться), строка таблицы без разделителя, setext-форма.
+    fn line_needs_more_context(line: &str) -> bool {
+        let info = strip_line_info(line);
+        if info.indent >= 4 {
+            return true;
+        }
+        if info
+            .rest
+            .chars()
+            .all(|c| matches!(c, ' ' | '\t' | '\x0b' | '\x0c'))
+        {
+            return true;
+        }
+        if info.rest.contains('|') && !Self::is_table_delimiter(info.rest) {
+            return true;
+        }
+        let first = info.rest.chars().next().unwrap_or(' ');
+        (first == '=' || first == '-')
+            && info.indent <= 3
+            && info
+                .rest
+                .chars()
+                .all(|c| c == first || c == ' ' || c == '\t')
+    }
+
+    /// Окно предыдущих строк для разбора блочного старта (ревью #2774,
+    /// раунд 2): строки собираются назад от текущей только пока
+    /// предикатам нужен контекст выше; клон выхода целиком и сплит
+    /// всех строк на кандидата не выполняются. Диапазоны окна
+    /// сохраняются в `win_ranges` параллельно возвращённым строкам.
+    fn window_lines(&mut self) -> Vec<String> {
+        let mut rev: Vec<((usize, usize), String)> = Vec::new();
+        let mut end = self.line_start;
+        while let Some((s, e)) = self.prev_line_range(end) {
+            let line = self.clean_range((s, e));
+            let more = Self::line_needs_more_context(&line);
+            rev.push(((s, e), line));
+            if s == 0 || !more {
+                break;
+            }
+            end = s;
+        }
+        rev.reverse();
+        self.win_ranges = rev.iter().map(|(range, _)| *range).collect();
+        rev.into_iter().map(|(_, line)| line).collect()
+    }
+
+    /// Строка диапазона оканчивается дословным спаном определения:
+    /// конец последнего спана внутри строки, дальше — только пробелы.
+    fn range_ends_with_refdef(&self, range: (usize, usize)) -> bool {
+        let Some(end) = self.last_refdef_end else {
+            return false;
+        };
+        end >= range.0
+            && end <= range.1
+            && self.out[end..range.1]
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | b'\r'))
+    }
+
+    fn refdef_block_start(
+        &self,
+        lines: &[String],
+        cur_info: &LineInfo<'_>,
+        footnote: bool,
+        prev_refdef: bool,
+    ) -> bool {
         if lines.is_empty() || footnote {
             return true;
         }
         let prev_idx = lines.len() - 1;
         if Self::line_is_empty(&lines[prev_idx])
-            || Self::out_ends_with_refdef(lines, prev_idx)
-            || Self::prev_closes_block(lines, prev_idx)
-            || Self::is_indented_code_chain(lines, prev_idx)
+            || prev_refdef
+            || self.prev_closes_block(lines, prev_idx)
+            || self.is_indented_code_chain(lines, prev_idx)
         {
             return true;
         }
@@ -686,7 +841,7 @@ impl<'a> SoftBreakScanner<'a> {
     /// Предыдущая завершённая строка закрывает блок (#2774): ATX
     /// (1–6 `#` + пробел/таб/конец), fence, тематический разрыв,
     /// setext-подчёркивание в контексте, маркерные строки безусловно.
-    fn prev_closes_block(lines: &[String], idx: usize) -> bool {
+    fn prev_closes_block(&self, lines: &[String], idx: usize) -> bool {
         if Self::is_bare_marker_line(&lines[idx]) {
             return true;
         }
@@ -708,7 +863,7 @@ impl<'a> SoftBreakScanner<'a> {
             if first == '=' && rest.trim_end_matches([' ', '\t']).contains([' ', '\t']) {
                 return false;
             }
-            return Self::setext_context(lines, idx);
+            return self.setext_context(lines, idx);
         }
         false
     }
@@ -718,7 +873,7 @@ impl<'a> SoftBreakScanner<'a> {
     /// префикс `>`; пункт — колонка содержимого; новый маркер списка
     /// подчёркиванием не является), не пустая, не определение, не
     /// строка таблицы, не закрывающий блок и не indented-код.
-    fn setext_context(lines: &[String], idx: usize) -> bool {
+    fn setext_context(&self, lines: &[String], idx: usize) -> bool {
         if idx == 0 {
             return false;
         }
@@ -735,10 +890,10 @@ impl<'a> SoftBreakScanner<'a> {
             return false;
         }
         if Self::footnote_def_info(&lines[prev_idx]).is_some()
-            || Self::out_ends_with_refdef(lines, prev_idx)
+            || self.range_ends_with_refdef(self.win_ranges[prev_idx])
             || Self::is_table_context(lines, prev_idx)
-            || Self::is_indented_code_chain(lines, prev_idx)
-            || Self::prev_closes_block(lines, prev_idx)
+            || self.is_indented_code_chain(lines, prev_idx)
+            || self.prev_closes_block(lines, prev_idx)
         {
             return false;
         }
@@ -841,30 +996,6 @@ impl<'a> SoftBreakScanner<'a> {
         prev_idx == f_idx && tail_empty || Self::line_is_empty(&lines[prev_idx])
     }
 
-    /// Предыдущие строки оканчиваются валидным определением ссылки
-    /// (многострочное — его последней строкой, за спаном только
-    /// пробелы/табы): поиск по строкам, начинающим форму `[label]:`.
-    fn out_ends_with_refdef(lines: &[String], upto: usize) -> bool {
-        for start in (0..=upto).rev() {
-            let info = strip_line_info(&lines[start]);
-            if info.indent > 7 || !info.rest.starts_with('[') || info.rest.starts_with("[^") {
-                continue;
-            }
-            let mut text = String::from(info.rest);
-            for line in &lines[start + 1..=upto] {
-                text.push('\n');
-                text.push_str(line);
-            }
-            let ctx = ctx_from_info(&info);
-            if let Some(consumed) = scan_refdef_form(&text, &ctx) {
-                if text[consumed..].chars().all(|c| matches!(c, ' ' | '\t')) {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     fn is_code_line(line: &str) -> bool {
         let info = strip_line_info(line);
         info.indent >= 4
@@ -878,7 +1009,7 @@ impl<'a> SoftBreakScanner<'a> {
     /// строка цепочки — отступ не менее 4 от колонки содержимого;
     /// первая начинается после пустой строки, начала входа, строки,
     /// закрывающей блок, определения или границы контейнера.
-    fn is_indented_code_chain(lines: &[String], end_idx: usize) -> bool {
+    fn is_indented_code_chain(&self, lines: &[String], end_idx: usize) -> bool {
         if end_idx >= lines.len() {
             return false;
         }
@@ -901,8 +1032,8 @@ impl<'a> SoftBreakScanner<'a> {
             return true;
         }
         let before = first - 1;
-        if Self::out_ends_with_refdef(lines, before)
-            || Self::prev_closes_block(lines, before)
+        if self.range_ends_with_refdef(self.win_ranges[before])
+            || self.prev_closes_block(lines, before)
             || matches!(Self::footnote_def_info(&lines[before]), Some((true, _)))
         {
             return true;
@@ -944,6 +1075,9 @@ impl<'a> SoftBreakScanner<'a> {
             self.at_token_start = false;
         }
         self.at_line_start = ch == '\n';
+        if ch == '\n' {
+            self.line_start = self.out.len();
+        }
         true
     }
 
@@ -992,7 +1126,9 @@ impl<'a> SoftBreakScanner<'a> {
         }
         consume_chars(&mut self.chars, ahead.chars().count());
         self.chars.next(); // закрывающий '>'
+        let mark = self.out.len();
         emit_link(&mut self.out, &ahead);
+        self.refresh_line_start(mark);
         self.reset_word_terminal();
         true
     }
@@ -1023,8 +1159,10 @@ impl<'a> SoftBreakScanner<'a> {
             Some(stripped) => format!("https://www.{stripped}"),
             None => trimmed.to_string(),
         };
+        let mark = self.out.len();
         emit_link(&mut self.out, &href);
         self.out.push_str(&full[trimmed.len()..]);
+        self.refresh_line_start(mark);
         self.reset_word_terminal();
         true
     }
@@ -1046,9 +1184,11 @@ impl<'a> SoftBreakScanner<'a> {
         if !has_url_prefix(&ahead) {
             return false;
         }
+        let mark = self.out.len();
         self.out.push('[');
         self.out
             .push_str(&soft_breaks(&percent_decode_display(&ahead)));
+        self.refresh_line_start(mark);
         consume_chars(&mut self.chars, ahead.chars().count());
         self.in_link_text = true;
         self.mark_terminal();
@@ -1082,8 +1222,10 @@ impl<'a> SoftBreakScanner<'a> {
             format!("#{trimmed}")
         };
         let visible = soft_breaks(trimmed);
+        let mark = self.out.len();
         push_link(&mut self.out, &visible, &href);
         self.out.push_str(&full[trimmed.len()..]);
+        self.refresh_line_start(mark);
         self.reset_word_terminal();
         true
     }
@@ -1126,6 +1268,18 @@ impl<'a> SoftBreakScanner<'a> {
         push_soft_break(&mut self.out, ch, &mut self.word);
         self.at_token_start = ch.is_whitespace();
         self.at_line_start = ch == '\n';
+        if ch == '\n' {
+            self.line_start = self.out.len();
+        }
+    }
+
+    /// Пересчёт начала строки по только что напечатанному сегменту
+    /// `out[from..]` (видимый текст ссылок может содержать `\n` из
+    /// percent-декода); поиск ограничен сегментом, не всем выходом.
+    fn refresh_line_start(&mut self, from: usize) {
+        if let Some(pos) = self.out[from..].rfind('\n') {
+            self.line_start = from + pos + 1;
+        }
     }
 
     fn bare_guard(&self, ch: char) -> bool {
@@ -2500,6 +2654,15 @@ mod tests {
             soft_breaks_markdown(&cyr_ok),
             cyr_ok,
             "метка из 499 кириллических символов"
+        );
+        // Кап сбора метки — 16384 байта (паритет с прежним ahead):
+        // ASCII-метка длиннее 8192 остаётся определением и меткой.
+        let a9000 = "a".repeat(9000);
+        let long_label = format!("[{a9000}]: https://example.com/x\n\nсм [{a9000}] конец");
+        assert_eq!(
+            soft_breaks_markdown(&long_label),
+            long_label,
+            "метка из 9000 ASCII-символов"
         );
 
         // Хвост после метки использования идёт по симуляции `word`:
