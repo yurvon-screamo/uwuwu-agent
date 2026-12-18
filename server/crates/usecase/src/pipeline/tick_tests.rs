@@ -26,6 +26,8 @@ mod class_pair;
 mod compaction;
 mod cup;
 mod degraded;
+mod delivery_pair;
+mod delivery_pair_mark;
 mod dev_boundary;
 mod fixtures;
 mod harness;
