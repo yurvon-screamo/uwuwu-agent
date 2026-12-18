@@ -141,6 +141,9 @@ mod tests {
         }
         // чужой парный канал слоту не виден
         assert!(!CommentChannel::Test.visible_to_slot(Slot::Dev));
+        // #2695: доставка вердикта ревьюера тестеру живёт в точке wakeup
+        // (B2), доменное правило не расширено
+        assert!(!CommentChannel::Dev.visible_to_slot(Slot::Test));
         assert!(!CommentChannel::Analys.visible_to_slot(Slot::PlanReview));
         // дев-семья видит оба своих канала
         assert!(CommentChannel::Design.visible_to_slot(Slot::Dev));

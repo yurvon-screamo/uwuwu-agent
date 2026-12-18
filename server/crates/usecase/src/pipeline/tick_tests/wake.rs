@@ -108,6 +108,65 @@ async fn wakeup_prompt_filters_foreign_pair_channel() {
     );
 }
 
+/// #2695 (симметрия #2687): вердикт ревьюера результата (канал Dev) будит
+/// живую сессию тестера на входе в Testing — межпарная доставка B2 с
+/// меткой канала. На мастере до фикса: wakeups=0 (фильтр режет Dev,
+/// re-entry pending нет).
+#[tokio::test]
+async fn reviewer_verdict_wakes_live_tester_session() {
+    let state = Arc::new(MemState(Mutex::default()));
+    // Метка рождения до вердикта + seen-курсор слота Test до вердикта:
+    // хвост после курсора — ровно вердикт ревьюера.
+    state.mark_spawn("Задачи uwuwu", 2695, Slot::Test, 2000);
+    state.set_last_comment_id_for("Задачи uwuwu", 2695, Slot::Test, "ses_tester_2695", "c0");
+    let mut t = task(2695, Status::Testing);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Test,
+        uwuwu_domain::SessionRef::parse("ses_tester_2695").unwrap(),
+    );
+    t.apply_fields(f);
+    let mk = |id: &str, channel: crate::ports::CommentChannel, ms: u64, body: &str| CommentRef {
+        actor_kind: String::new(),
+        actor_ref: None,
+        channel,
+        id: id.into(),
+        database_id: None,
+        created_ms: ms,
+        body: body.into(),
+    };
+    let (u, sessions, _state) = wake_usecase(
+        vec![t],
+        vec![
+            mk("c0", crate::ports::CommentChannel::Test, 1000, "старый"),
+            mk(
+                "c-verdict",
+                crate::ports::CommentChannel::Dev,
+                3000,
+                "reviewer verdict: approve",
+            ),
+        ],
+        Some(1500),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "вердикт ревьюера будит тестера (#2695)");
+    let prompts = sessions.prompts.lock().unwrap();
+    let wake = prompts
+        .iter()
+        .find(|p| p.contains("Wakeup"))
+        .expect("wakeup-промпт доставлен");
+    assert!(
+        wake.contains("reviewer verdict: approve"),
+        "тело вердикта в промпте: {wake}"
+    );
+    assert!(
+        wake.contains("[channel dev]"),
+        "межпарный коммент помечен каналом: {wake}"
+    );
+}
+
 /// #2682 S1(g): дев-семья — держатели Design и Dev срезают оба штампа
 /// (`design` и `developer`) в fresh-окне, когда реестровый член молчит
 /// (активность старше коммента, пост своим не помечен — геометрия волны).

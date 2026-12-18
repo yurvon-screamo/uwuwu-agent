@@ -100,6 +100,36 @@ fn spawn_prompt_carries_data_marker_pointer_and_contract() {
     );
 }
 
+/// #2695 (решение владельца А, срез 3): спавн-промпт тестера ведёт за
+/// вердиктом ревьюера в канал dev; промпты прочих слотов указателя нет.
+#[test]
+fn spawn_prompt_tester_points_at_reviewer_verdict_in_dev_channel() {
+    let task = Task::new(7, "t".into(), Status::Design);
+    let hint = "reviewer verdict of this round is in the \"dev\" channel";
+    let prompt = spawn_prompt(&board(), &task, Slot::Test, "ses_pin");
+    assert!(
+        prompt.contains(hint),
+        "спавн тестера обязан вести за вердиктом ревьюера в канал dev: {prompt}"
+    );
+    assert!(
+        prompt.contains("comments_channel: \"dev\""),
+        "указатель называет чтение канала dev явно: {prompt}"
+    );
+    for slot in [
+        Slot::Design,
+        Slot::Dev,
+        Slot::PlanReview,
+        Slot::ResultReview,
+        Slot::TestReview,
+    ] {
+        let prompt = spawn_prompt(&board(), &task, slot, "ses_pin");
+        assert!(
+            !prompt.contains(hint),
+            "{slot:?}: указатель на вердикт — только слоту Test"
+        );
+    }
+}
+
 #[test]
 fn spawn_prompt_names_worktree_agents_md_priority() {
     // #2321 (срез 3Б): в промпте фабричной сессии живут две копии
