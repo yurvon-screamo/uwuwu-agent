@@ -1,5 +1,10 @@
+use super::factories::{comment_row, task_card};
 use super::inventory::seed_for_screen;
-use egui_kittest::{kittest::Queryable, Harness, SnapshotOptions};
+use egui::accesskit::Role;
+use egui_kittest::{
+    kittest::{NodeT, Queryable},
+    Harness, SnapshotOptions,
+};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, MutexGuard};
 use uwuwu_ui::{
@@ -284,4 +289,39 @@ pub fn run_snapshot_by_id(id: &str) {
         .and_then(|s| s.strip_suffix(".png"))
         .unwrap_or_else(|| panic!("у записи {id} нет снимка"));
     assert_snapshot(&mut harness, stem);
+}
+
+/// Карточка с заданными постановкой и опциональным комментарием
+/// (#2744, #2774): общий сид-сидер для рендер-пинов markdown в
+/// `markdown_render.rs` и `soft_breaks_reference.rs` — локальные
+/// копии были дословным дублем (qlty similar-code).
+pub fn card_with(number: i64, title: &str, statement: &str, comment: Option<&str>) -> UiTest {
+    let mut ui = UiTest::new(egui::vec2(1440.0, 1400.0));
+    let s = statement.to_string();
+    let c = comment.map(str::to_string);
+    let title = title.to_string();
+    ui.seed(move |app| {
+        let mut card = task_card(number, &title);
+        card.statement = s;
+        card.result = "Итог.".into();
+        if let Some(body) = c {
+            card.comments = vec![comment_row(1, "owner", &body)];
+        }
+        app.debug_seed_card(card);
+        app.debug_set_comment_filter("user");
+    });
+    ui.harness.run_steps(30);
+    ui.settle();
+    ui
+}
+
+/// Лейблы узлов-ссылок, содержащих `needle` (#2774): собранное
+/// парсером определение даёт Link-узел с видимым текстом; общий
+/// хелпер рендер-пинов markdown вместо локальных копий.
+pub fn link_labels(ui: &UiTest, needle: &str) -> Vec<String> {
+    ui.harness
+        .query_all_by_label_contains(needle)
+        .filter(|n| n.accesskit_node().role() == Role::Link)
+        .filter_map(|n| n.accesskit_node().label().map(|s| s.to_string()))
+        .collect()
 }

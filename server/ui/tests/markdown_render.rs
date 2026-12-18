@@ -5,7 +5,7 @@
 //! узлы доступности в одной строке и разных колонках.
 mod common;
 
-use common::{comment_row, task_card, UiTest};
+use common::{card_with, link_labels, UiTest};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -13,25 +13,6 @@ const STATEMENT_TABLE: &str = "## Полный список проблем\n\n| 
 
 const COMMENT_TABLE: &str =
     "Таблица в комментарии:\n\n| Сервис | Состояние |\n|---|---|\n| etcd | CrashLoop |";
-
-fn card(statement: &str, comment: Option<&str>) -> UiTest {
-    let mut ui = UiTest::new(egui::vec2(1440.0, 1400.0));
-    let s = statement.to_string();
-    let c = comment.map(str::to_string);
-    ui.seed(move |app| {
-        let mut card = task_card(2740, "Препрод после отложенного осеннего релиза");
-        card.statement = s;
-        card.result = "Итог.".into();
-        if let Some(body) = c {
-            card.comments = vec![comment_row(1, "owner", &body)];
-        }
-        app.debug_seed_card(card);
-        app.debug_set_comment_filter("user");
-    });
-    ui.harness.run_steps(30);
-    ui.settle();
-    ui
-}
 
 fn cell_rect(ui: &UiTest, label: &str) -> egui::Rect {
     let mut nodes = ui.harness.query_all_by_label(label);
@@ -50,17 +31,6 @@ fn has_label_contains(ui: &UiTest, needle: &str) -> bool {
         .query_all_by_label_contains(needle)
         .next()
         .is_some()
-}
-
-/// Лейблы узлов-ссылок, содержащих `needle` (#2774): определение
-/// ссылки собрано парсером — видимый текст становится Link-узлом;
-/// несобранное определение оставляет обычный текстовый узел.
-fn link_labels(ui: &UiTest, needle: &str) -> Vec<String> {
-    ui.harness
-        .query_all_by_label_contains(needle)
-        .filter(|n| n.accesskit_node().role() == Role::Link)
-        .filter_map(|n| n.accesskit_node().label().map(|s| s.to_string()))
-        .collect()
 }
 
 /// Геометрия таблицы (#2586): заголовки в одной строке и разнесены по
@@ -98,7 +68,12 @@ fn assert_table(ui: &UiTest, left: &str, right: &str, data_l: &str, data_r: &str
 
 #[test]
 fn compact_table_renders_in_card_statement() {
-    let ui = card(STATEMENT_TABLE, None);
+    let ui = card_with(
+        2740,
+        "Препрод после отложенного осеннего релиза",
+        STATEMENT_TABLE,
+        None,
+    );
     assert!(
         !has_label_contains(&ui, "|---|---|"),
         "разделитель таблицы остался сырым текстом"
@@ -114,7 +89,12 @@ fn compact_table_renders_in_card_statement() {
 
 #[test]
 fn compact_table_renders_in_card_comment() {
-    let ui = card("Постановка без таблицы.", Some(COMMENT_TABLE));
+    let ui = card_with(
+        2740,
+        "Препрод после отложенного осеннего релиза",
+        "Постановка без таблицы.",
+        Some(COMMENT_TABLE),
+    );
     assert!(
         !has_label_contains(&ui, "|---|---|"),
         "разделитель таблицы остался сырым текстом"
@@ -129,7 +109,7 @@ fn compact_table_renders_in_card_comment() {
 /// следующий top-level блок уходит в parse_table.
 #[test]
 fn paragraph_after_blockquote_table_stays_visible() {
-    let ui = card(
+    let ui = card_with(2740, "Препрод после отложенного осеннего релиза", 
         "До таблицы.\n\n> | Q | W |\n> |---|---|\n> | кью | даблъю |\n\nАбзац после таблицы обязан остаться.",
         None,
     );
@@ -145,7 +125,7 @@ fn paragraph_after_blockquote_table_stays_visible() {
 /// расхождения 1.0 px, опорный абзац — «До таблицы» той же карточки).
 #[test]
 fn paragraph_after_blockquote_table_stays_outside_next_table() {
-    let ui = card(
+    let ui = card_with(2740, "Препрод после отложенного осеннего релиза", 
         "До таблицы.\n\n> | Q | W |\n> |---|---|\n> | кью | даблъю |\n\nАбзац после цитаты.\n\n| A | B |\n|---|---|\n| один | два |",
         None,
     );
@@ -178,7 +158,7 @@ fn paragraph_after_blockquote_table_stays_outside_next_table() {
 /// собирается, URL конвертируется сканером в ссылку).
 #[test]
 fn reference_links_render_in_card_statement() {
-    let ui = card(
+    let ui = card_with(2740, "Препрод после отложенного осеннего релиза", 
         "Ссылка [alpha] и полная [beta][alpha] и свёрнутая [alpha][] работают.\n\n[alpha]: https://example.com/x\n\nСноска[^note] тут.\n\n[^note]: текст https://example.com/very_long_path\n\n[^bad]: текст\n[gamma]: https://example.com/y\n\n[gamma] текстом и сноска[^bad].",
         None,
     );

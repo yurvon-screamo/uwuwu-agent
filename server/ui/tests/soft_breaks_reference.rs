@@ -13,37 +13,10 @@
 //! подсказке), image-reference и дубли определений (dest — первое).
 mod common;
 
-use common::{comment_row, task_card, UiTest};
+use common::{card_with, link_labels};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use uwuwu_ui::soft_breaks::soft_breaks_markdown;
-
-fn card(statement: &str, comment: Option<&str>) -> UiTest {
-    let mut ui = UiTest::new(egui::vec2(1440.0, 1400.0));
-    let s = statement.to_string();
-    let c = comment.map(str::to_string);
-    ui.seed(move |app| {
-        let mut card = task_card(2774, "Reference-ссылки тестера");
-        card.statement = s;
-        card.result = "Итог.".into();
-        if let Some(body) = c {
-            card.comments = vec![comment_row(1, "owner", &body)];
-        }
-        app.debug_seed_card(card);
-        app.debug_set_comment_filter("user");
-    });
-    ui.harness.run_steps(30);
-    ui.settle();
-    ui
-}
-
-fn link_labels(ui: &UiTest, needle: &str) -> Vec<String> {
-    ui.harness
-        .query_all_by_label_contains(needle)
-        .filter(|n| n.accesskit_node().role() == Role::Link)
-        .filter_map(|n| n.accesskit_node().label().map(|s| s.to_string()))
-        .collect()
-}
 
 /// Дословные формы вне списка разработчика: вход равен выходу, ни
 /// конверсии назначения, ни ZWSP в метке/назначении. Механизм —
@@ -95,15 +68,20 @@ fn tester_lazy_quote_continuation_is_not_spared() {
     );
 }
 
-/// Раскритикованный вторично баг на рендер-слое (#2774): использование
-/// после длинного токена. На HEAD счётчик `word` в точке `[` уже
-/// сброшен ZWSP-префиксом, и метка использования получала ZWSP в
-/// другую позицию, чем метка определения от начала строки, — парсер
-/// метки не сопоставлял. Механизм — `step_ref_label`; его выключение
-/// краснит пин (узел перестаёт быть Link).
+/// Использование после длинного токена (#2774, вторичный баг):
+/// префикс из 16 `a` на границе `>= 16` в `push_soft_break`
+/// обнуляет счётчик `word` на последнем `a`, поэтому до фикса
+/// ZWSP в метке использования и метки определения встаёт в одну
+/// позицию (после `very_long_`), pulldown-cmark метки
+/// сопоставляет и ссылка рендерится — но с видимой меткой,
+/// содержащей ZWSP (`very_long_\u{200b}label_here`, проверено
+/// пробой на коде до фикса). Пин краснеет на точном ассерте
+/// чистой метки; при выключенном только `step_ref_label`
+/// (определение уже дословно) — уже на расхождении меток у
+/// парсера. Механизм — `step_ref_label`.
 #[test]
 fn tester_reference_usage_after_long_token_still_links() {
-    let ui = card(
+    let ui = card_with(2774, "Reference-ссылки тестера", 
         "aaaaaaaaaaaaaaaa[very_long_label_here] работает.\n\n[very_long_label_here]: https://example.com/x",
         None,
     );
@@ -153,26 +131,26 @@ fn tester_reference_multiline_dest_renders() {
 
 /// Image-reference: оба использования (full и shortcut) рендерятся
 /// картинками с исходным назначением в узле — назначение не
-/// переписано сканером. Лейбл узла загрузки содержит URL во всех
-/// состояниях (loading/failed), поэтому ассерт — по вхождению URL,
-/// а не по точному тексту.
+/// переписано сканером. Фикстура — data-URI без сети (ревью,
+/// Low-3): загрузчик байтов для data-схемы в харнессе не
+/// установлен, узел стабильно остается в failed-состоянии с URI
+/// в доступном имени (проверено пробой), поэтому ассерт — по
+/// вхождению URI назначения, а не по формулировке подсказки
+/// загрузки.
 #[test]
 fn tester_image_reference_keeps_original_destination() {
-    let ui = card(
-        "![alttext][alpha] и ![alpha] тут.\n\n[alpha]: https://example.com/x.png",
-        None,
-    );
+    const DATA_URI: &str =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+    let md = format!("![alttext][alpha] и ![alpha] тут.\n\n[alpha]: {DATA_URI}");
+    let ui = card_with(2774, "Reference-ссылки тестера", &md, None);
     let images: Vec<String> = ui
         .harness
-        .query_all_by_label_contains("example.com/x.png")
+        .query_all_by_label_contains("data:image/png;base64,")
         .filter(|n| n.accesskit_node().role() == Role::Image)
         .filter_map(|n| n.accesskit_node().label().map(|s| s.to_string()))
         .collect();
     assert!(
-        images.len() >= 2
-            && images
-                .iter()
-                .all(|l| l.contains("https://example.com/x.png")),
+        images.len() >= 2 && images.iter().all(|l| l.contains(DATA_URI)),
         "оба image-reference — узлы Image с исходным dest: {images:?}"
     );
 }
