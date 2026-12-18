@@ -40,6 +40,14 @@ describe("AGENTS.md — один чистый комментарий на рау
     expect(reportBullet).toContain("decisions stay with the owner")
   })
 
+  test("длинный отчёт — блоб-маршрут файлом, перенабор не маршрут (#2796)", () => {
+    expect(reportBullet).toContain("tens-of-KB report text does not go through the context: draft it as a file in `<env>/scratch`, scan that same file, `blob_put` without data,")
+    expect(reportBullet).toContain("`curl -X PUT --data-binary @file '<put_url>'`, then `uwuwu_task_comment({number, project, text_blob: key, session: <your session id>})`")
+    expect(reportBullet).toContain("verify with `uwuwu_task_get`")
+    expect(reportBullet).toContain("Base64 through the context, a JS template literal and retyping are not routes for the report (#2796)")
+    expect(reportBullet).toContain("the scanned file is the file sent as `text_blob`, after the scan the literal is not retyped")
+  })
+
   test("прежнее правило канала сохранено, текст клаузы без подмены письменности", () => {
     expect(reportBullet).toContain("**the user does not read your session** — all communication only in uwuwu")
     expect(reportBullet).not.toMatch(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/)
