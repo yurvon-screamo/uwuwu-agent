@@ -165,6 +165,7 @@ async fn reviewer_verdict_wakes_live_tester_session() {
         wake.contains("[channel dev]"),
         "межпарный коммент помечен каналом: {wake}"
     );
+}
 /// #2682 S1(g): дев-семья — держатели Design и Dev срезают оба штампа
 /// (`design` и `developer`) в fresh-окне, когда реестровый член молчит
 /// (активность старше коммента, пост своим не помечен — геометрия волны).

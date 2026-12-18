@@ -159,7 +159,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 833
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1215
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
-"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1478
+"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1477
 "server/crates/usecase/src/ports.rs" = 1735
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660
