@@ -44,6 +44,7 @@ pub mod modals_new_task;
 pub mod page;
 pub mod page_frame;
 pub mod public;
+pub mod soft_breaks;
 pub mod theme;
 #[cfg(target_arch = "wasm32")]
 pub mod web_transport;

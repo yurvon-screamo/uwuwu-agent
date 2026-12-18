@@ -771,7 +771,7 @@ pub(crate) fn pr_link_label(url: &str) -> String {
     }
     // Прочий URL: декодированный (кириллица вместо %D0…) и обрезанный
     // с многоточием в середине — полный текст остался в href (#2443).
-    let decoded = crate::widgets::percent_decode_display(url);
+    let decoded = crate::soft_breaks::percent_decode_display(url);
     let chars: Vec<char> = decoded.chars().collect();
     if chars.len() > 56 {
         let head: String = chars[..38].iter().collect();

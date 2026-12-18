@@ -89,6 +89,13 @@ struct HubState {
     session_owners: Vec<SessionOwner>,
     /// Слэг → markdown (вики стенда; seed UWUWU_MOCK_DOCS — JSON-карта).
     docs: HashMap<String, String>,
+    /// Fault-режим (#2733): посты комментариев падают ошибкой —
+    /// fail-open релея `owner_answer` запинен на падающем носителе.
+    fail_comment_posts: bool,
+    /// Скоуп-актор последнего поста (#2733 Low-2 ревью кода): мок не
+    /// моделирует журнал `task_events`, поэтому звено «адаптер зовёт
+    /// порт под `scoped_actor("owner")`» держит эта запись.
+    last_post_actor: Option<String>,
 }
 
 /// RFC3339 формата карточки (YYYY-MM-DDTHH:MM:SSZ) для журнала
@@ -298,6 +305,23 @@ impl MemoryHub {
             .map(|raw| parse_seeds(&raw))
             .unwrap_or_default();
         Self::with_seeds(seeds)
+    }
+
+    /// Fault-режим постов (#2733): дальнейшие `post_comment_authored`
+    /// падают ошибкой — пин fail-open релея на падающем носителе.
+    #[cfg(test)]
+    pub fn set_fail_comment_posts(&self, on: bool) {
+        self.state.lock().expect("mockhub lock").fail_comment_posts = on;
+    }
+
+    /// Скоуп-актор (`ACTOR_KIND`) последнего успешного поста (#2733).
+    #[cfg(test)]
+    pub fn last_comment_post_actor(&self) -> Option<String> {
+        self.state
+            .lock()
+            .expect("mockhub lock")
+            .last_post_actor
+            .clone()
     }
 
     /// Явный сид на доске проекта (топология инстанса #1812): строка видна
@@ -856,6 +880,15 @@ impl TaskBoardRepo for MemoryHub {
         channel: uwuwu_usecase::CommentChannel,
         author: Option<&uwuwu_usecase::CommentAuthor>,
     ) -> UsecaseResult<uwuwu_usecase::PostedComment> {
+        // Fault-режим постов (#2733): запись падает ошибкой носителя.
+        if self
+            .with_state(|state| Ok(state.fail_comment_posts))
+            .unwrap_or(false)
+        {
+            return Err(UsecaseError::Board(
+                "mockhub: fault-режим — пост комментария упал (#2733)".into(),
+            ));
+        }
         // Fault-режим phantom-записей (#1331): «успех» со стандартным id,
         // состояние носителя не меняется — контрольное чтение юзкейса
         // обязано отказывать громко. Не пустой id: пустой — отдельная
@@ -867,6 +900,7 @@ impl TaskBoardRepo for MemoryHub {
             });
         }
         self.with_state(|state| {
+            state.last_post_actor = Some(crate::board::current_actor());
             let counter = &mut state.counter;
             *counter += 1;
             let id = format!("mockc-{counter}");
