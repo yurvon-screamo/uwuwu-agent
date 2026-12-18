@@ -3,7 +3,7 @@
 use crate::error::UsecaseResult;
 use crate::pipeline::tick::TickUseCase;
 use crate::ports::{
-    AgentSessionGateway, Clock, CommentRef, PrState, QuotaProbe, TaskBoardRepo, TickStateStore,
+    AgentSessionGateway, Clock, CommentRef, QuotaProbe, TaskBoardRepo, TickStateStore,
 };
 use crate::router::SessionRouter;
 use async_trait::async_trait;
@@ -101,25 +101,8 @@ pub(super) fn tick_over(
     TickUseCase {
         board,
         sessions: Arc::new(SessionRouter::uniform(sessions)),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     }
 }
 
@@ -363,25 +346,11 @@ pub(super) fn quota_stall_usecase(
     TickUseCase {
         board,
         sessions: Arc::new(SessionRouter::uniform(sess)),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-        }),
         clock: Arc::new(BigClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
-        peak_continued_sessions: Default::default(),
         quota,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     }
 }
 

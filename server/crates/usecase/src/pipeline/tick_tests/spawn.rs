@@ -131,29 +131,12 @@ async fn dev_spawn_pins_the_developer_agent() {
     let u = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
         models: Arc::new(crate::spawn_models::SpawnModels::new(
             aliases,
             assignments,
             "zai-coding-plan".to_string(),
         )),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.spawns_done, 1);
