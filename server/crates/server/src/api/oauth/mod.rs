@@ -66,6 +66,20 @@ pub struct HostState {
     pub clock: Arc<dyn uwuwu_usecase::Clock>,
 }
 
+/// #2682: видимость молчаливого выпадения имени фабричного клиента
+/// из списка обязательна на старте (S5-критерий деплоя) — пустой
+/// список строку не печатает.
+fn log_factory_clients(refs: &[String]) {
+    if refs.is_empty() {
+        return;
+    }
+    tracing::info!(
+        event = "oauth.factory_clients",
+        refs = %refs.join(","),
+        "Фабричные OAuth-клиенты: прямой пост без session отклоняется (#2682)"
+    );
+}
+
 /// Сборка OAuth-контура: громкие ошибки — только конфиг/секреты.
 pub async fn build_oauth(
     cfg: &crate::config::OauthCfg,
@@ -157,6 +171,12 @@ pub async fn build_oauth(
     });
     service::spawn_sweeper(server.clone());
     let for_admin = server.clone();
-    let gate = Arc::new(OauthGate::new(server, cfg.resource.clone(), metadata_url));
+    log_factory_clients(&cfg.factory_actor_refs);
+    let gate = Arc::new(OauthGate::new(
+        server,
+        cfg.resource.clone(),
+        metadata_url,
+        cfg.factory_actor_refs.clone(),
+    ));
     Ok((routes::oauth_router(host), gate, for_admin))
 }

@@ -432,7 +432,7 @@ pub fn tool_descriptors() -> Value {
                                      escaping)"),
                 "reply_to": string("quote anchor for thread reply (optional): a numeric database_id from a comment receipt or task_get card resolves server-side to that comment's quote; a non-numeric value is quoted literally; an unknown numeric id is refused"),
                 "channel": string(&format!("comment channel (#2399): {}; verdicts go to your stage pair channel, owner questions to user; default — reply target's channel, else your session slot's pair channel, else user; system is refused", uwuwu_usecase::channel_enum_list())),
-                "session": string("your session id (ses_…): resolves the default channel from your slot role on this task and stamps your role as the comment author (slot, wave master role or dreamer, #2605)")
+                "session": string("your session id (ses_…): resolves the default channel from your slot role on this task and stamps your role as the comment author (slot, wave master role or dreamer, #2605); required for factory OAuth clients (#2682): a direct post from a factory client without a valid ses_… session is refused before writing (resolvability is not checked)")
             }))
         ),
         tool(

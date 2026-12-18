@@ -53,6 +53,7 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 # login_limit = 10
 # login_window_min = 15
 # client_ttl_days = 30
+# factory_actor_refs = ["opencode"]
 
 # Автокомпакт (#1221 + #1607 срез 4): тик супервизора при неактивности
 # ≥ idle_min и занятости окна контекста ≥ min_context_pct % лимита модели

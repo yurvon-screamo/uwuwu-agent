@@ -491,21 +491,31 @@ wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
 sleep 1
 rm -f "$STATE"
+# #2682 S4: фаза 5 — два клиента. Мок идёт именованным фабричным
+# клиентом (DCR client_name=uwuwu-stand, конфиг фазы несёт его в
+# factory_actor_refs) и передаёт session в постах; shell-вызовы
+# «владельца» остаются клиентом вне списка — прежние ожидания фаз.
+CONFIG_ECHO="$RUN_DIR/config.echo.toml"
+sed "s|http://127.0.0.1:8099|http://127.0.0.1:$PORT_MOCK|" \
+  ops/config.memory.toml > "$CONFIG_ECHO"
+stand_append_oauth_section "$CONFIG_ECHO" "$PORT_SRV" 'factory_actor_refs = ["uwuwu-stand"]'
+TOKEN_FILE_MOCK="$RUN_DIR/mcp-token-mock"
 # #2155: акт мока на 11 с при тике 10 с давал запас около секунды —
 # опоздавший тик терял срез, два опоздания роняли пре-регистр. Тик 5 с
 # недоступен: validate_runtime держит poll_sec >= 10; тот же запас 6 с
 # достигается сдвигом акта на 16 с. Ассерт и пре-регистр не трогаем.
 MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
-  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=16000 \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE_MOCK" MOCK_STEP_MS=16000 MOCK_MCP_WITH_SESSION=1 \
   "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
 MOCK_PID=$!
 sleep 1
-UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+UWUWU_SERVER_CONFIG=$CONFIG_ECHO UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
   UWUWU_MOCK_SEED="$SEED_N:Design" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_ECHO" 2>&1 &
 SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE_MOCK" "uwuwu-stand"
 stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
 # Цикл Design → … → Review на дефолтных approve с лагом актов: дев-сессия
 # продолжается в In Progress (семейная ячейка), собственные комменты
@@ -534,6 +544,11 @@ DELIVERED=$(grep -cE '"event":"(wakeup\.delivered|stage\.dev_boundary_prompt_del
 SLICED=$(grep -c '"event":"wakeup.self_echo_sliced"' "$LOG_SRV_ECHO" || true)
 [ "$SLICED" -ge 3 ] || fail "own-срезов: $SLICED (ожидалось >=3 — план-коммент + хвосты свежих result/тест-сессий)"
 [ "$DELIVERED" -eq 1 ] || fail "доставок: $DELIVERED (ожидается ровно 1 — вердикт план-ревью продолжающейся сессии; 0 = per-slot-регресс, >1 = эхо)"
+# #2682 S4 wiring: фабричный список поднялся на старте, а именованный
+# мок с session ни разу не получил отказ обязательности.
+grep -q '"event":"oauth.factory_clients"' "$LOG_SRV_ECHO" || fail "нет стартовой строки фабричных клиентов (список фазы 5 не поднялся)"
+SESSION_REQUIRED=$(grep -c '"event":"comment.session_required"' "$LOG_SRV_ECHO" || true)
+[ "$SESSION_REQUIRED" -eq 0 ] || fail "отказов session_required: $SESSION_REQUIRED (мок обязан передавать session)"
 say "фаза 5 ок: sliced=$SLICED, delivered=$DELIVERED — свой хвост срезается, чужой вердикт будит держащую сессию"
 
 # #1710: изоляция ревью-стадий на живом цикле — три независимых поля-носителя

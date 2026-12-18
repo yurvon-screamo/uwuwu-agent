@@ -149,6 +149,15 @@ async fn question_on_a_closed_row_reaches_the_role_session() {
             .any(|c| c.body.contains("Вопрос q-1 к роли author") && c.body.contains("грамматикой")),
         "вопрос лежит в карточке"
     );
+    // #2682: образец ответа в теле вопроса несёт session адресата —
+    // `answer` без валидного session отказывает, роль не тратит вызов.
+    assert!(
+        comments.iter().any(|c| c.body.contains(
+            "task_answer({number: 1, project: \"uwuwu\", qid: \"q-1\", session: \"ses_author\""
+        )),
+        "образец task_answer в теле вопроса несёт session адресата: {:?}",
+        comments.iter().map(|c| &c.body).collect::<Vec<_>>()
+    );
 }
 
 #[tokio::test]

@@ -184,6 +184,9 @@ fn spawn_prompt_examples_use_code_mode_call_form() {
         "tools.uwuwu.task_edit({number: 7, project:",
         "tools.uwuwu.task_comment({number: 7, text:",
         "tools.uwuwu.task_claim({number: 7, session:",
+        // #2682: образец task_comment несёт литерал сессии спавна —
+        // прямой пост фабричного клиента без неё отклоняется сервером
+        "task_comment({number: 7, text: …, session: \"ses_pin\"})",
     ] {
         assert!(
             prompt.contains(call),

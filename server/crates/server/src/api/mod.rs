@@ -44,6 +44,12 @@ pub(crate) mod test_support;
 mod collision_tests;
 
 #[cfg(test)]
+mod mcp_factory_tests;
+
+#[cfg(test)]
+mod mcp_factory_role_tests;
+
+#[cfg(test)]
 mod questions_tests;
 
 #[cfg(test)]

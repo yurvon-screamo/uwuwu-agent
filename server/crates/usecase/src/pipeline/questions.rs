@@ -65,13 +65,21 @@ pub(crate) fn pass_active(enabled: bool, mode: Mode) -> bool {
 }
 
 /// Промпт-вопрос роли: текст вопроса + контракт ответа + сохранение хода.
-pub fn question_prompt(project: &str, number: u64, record: &QuestionRecord, text: &str) -> String {
+/// Образец ответа несёт session адресата литералом (#2682): `answer`
+/// требует валидный `session`, а сессия доставки известна вызывающему.
+pub fn question_prompt(
+    project: &str,
+    number: u64,
+    record: &QuestionRecord,
+    text: &str,
+    target_session: &str,
+) -> String {
     let role = record.role().map(|r| r.wire()).unwrap_or(&record.role);
     format!(
         "Question {qid} to your role {role} on task #{number} (project {project}):\n\n\
          {text}\n\n\
          Answer with tools.uwuwu.task_answer({{number: {number}, project: \"{project}\", \
-         qid: \"{qid}\", text: …}}). Your stage contract is unchanged: if you hold this row's \
+         qid: \"{qid}\", session: \"{target_session}\", text: …}}). Your stage contract is unchanged: if you hold this row's \
          stage, close your transaction as usual; if you do not, do not transition the row.",
         qid = record.qid
     )
@@ -98,8 +106,9 @@ pub fn unanswered_prompt(
     format!(
         "No answer for {qid} on #{number} ({reason}). Answer it with a fresh read \
          (tools.uwuwu.task_answer({{number: {number}, project: \"{project}\", qid: \"{qid}\", \
-         by: \"fresh-read\", text: …}})) or escalate to the owner (Needs attention).",
-        qid = record.qid
+         by: \"fresh-read\", session: \"{asker}\", text: …}})) or escalate to the owner (Needs attention).",
+        qid = record.qid,
+        asker = record.asker_session
     )
 }
 
@@ -273,7 +282,7 @@ impl TickUseCase {
             return Ok(());
         }
         let text = self.comment_text(number, &record.comment_id).await?;
-        let prompt = question_prompt(&bp.project, number, record, &question_body(&text));
+        let prompt = question_prompt(&bp.project, number, record, &question_body(&text), &target);
         gateway.switch_agent(&target, role.agent()).await?;
         gateway.prompt(&target, &prompt).await?;
         let was_holder = ctx
