@@ -6,6 +6,7 @@ import {
   abortableSleep,
   buildUpstreamUrl,
   decide,
+  isRateLimitStatus,
   isRetryableStatus,
   isTransientFailure,
   parseRetryAfterMs,
@@ -54,16 +55,17 @@ describe("parseRetryAfterMs", () => {
 })
 
 describe("isRetryableStatus", () => {
-  test("retries 408, 429 and all 5xx", () => {
+  test("retries 408 and all 5xx, but not 429 (server owns fallback, #2786)", () => {
     expect(isRetryableStatus(408)).toBeTrue()
-    expect(isRetryableStatus(429)).toBeTrue()
+    expect(isRetryableStatus(429)).toBeFalse()
+    expect(isRateLimitStatus(429)).toBeTrue()
     for (let status = 500; status < 600; status += 1) {
       expect(isRetryableStatus(status)).toBeTrue()
     }
   })
 
   test("passes through success, redirects and deterministic client errors", () => {
-    for (const status of [200, 201, 204, 302, 400, 401, 403, 404, 409, 422]) {
+    for (const status of [200, 201, 204, 302, 400, 401, 403, 404, 409, 422, 429]) {
       expect(isRetryableStatus(status)).toBeFalse()
     }
   })
@@ -81,19 +83,19 @@ describe("decide", () => {
     expect(result).toEqual({ retry: true, delayMs: 180_000 })
   })
 
-  test("429 without Retry-After uses the schedule", () => {
-    expect(decide({ status: 429, attempt: 1 })).toEqual({ retry: true, delayMs: 60_000 })
+  test("429 is yielded without retry (#2786)", () => {
+    expect(decide({ status: 429, attempt: 1 })).toEqual({ retry: false, delayMs: 0 })
   })
 
   test("a Retry-After smaller than the schedule loses to the schedule", () => {
-    expect(decide({ status: 429, attempt: 4, retryAfterMs: 2_000 })).toEqual({
+    expect(decide({ status: 503, attempt: 4, retryAfterMs: 2_000 })).toEqual({
       retry: true,
       delayMs: 300_000,
     })
   })
 
   test("a larger Retry-After wins with the buffer added", () => {
-    expect(decide({ status: 429, attempt: 1, retryAfterMs: 120_000 })).toEqual({
+    expect(decide({ status: 503, attempt: 1, retryAfterMs: 120_000 })).toEqual({
       retry: true,
       delayMs: 120_000 + RETRY_AFTER_BUFFER_MS,
     })
@@ -107,17 +109,16 @@ describe("decide", () => {
   })
 
   test("non-retryable statuses pass through without delay", () => {
-    for (const status of [200, 302, 400, 401, 404]) {
+    for (const status of [200, 302, 400, 401, 404, 429]) {
       expect(decide({ status, attempt: 1 })).toEqual({ retry: false, delayMs: 0 })
     }
   })
 })
 
 describe("isTransientFailure", () => {
-  test("transport, rate-limit, timeout, stream and truncation error types are transient", () => {
+  test("transport, timeout, stream and truncation error types are transient", () => {
     for (const type of [
       "provider.transport",
-      "provider.rate-limit",
       "provider.timeout",
       "provider.overloaded",
       "provider.invalid-output",
@@ -127,6 +128,14 @@ describe("isTransientFailure", () => {
     ]) {
       expect(isTransientFailure({ type })).toBeTrue()
     }
+  })
+
+  test("rate-limit and quota failures are never auto-continued (#2786)", () => {
+    for (const type of ["provider.rate-limit", "provider.quota", "rate_limit_error", "Usage limit reached"]) {
+      expect(isTransientFailure({ type })).toBeFalse()
+    }
+    expect(isTransientFailure({ type: "unknown", status: 429 })).toBeFalse()
+    expect(isTransientFailure({ type: "provider.rate-limit", status: 429 })).toBeFalse()
   })
 
   test("deterministic request errors are not transient", () => {
@@ -139,7 +148,6 @@ describe("isTransientFailure", () => {
 
   test("transient HTTP statuses qualify regardless of the type string", () => {
     expect(isTransientFailure({ type: "unknown", status: 408 })).toBeTrue()
-    expect(isTransientFailure({ type: "unknown", status: 429 })).toBeTrue()
     expect(isTransientFailure({ type: "unknown", status: 503 })).toBeTrue()
   })
 })

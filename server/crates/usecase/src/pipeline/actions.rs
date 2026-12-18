@@ -459,6 +459,32 @@ impl TickUseCase {
                     );
                     return Ok(WakeAct::Deferred);
                 }
+                let fallback_model = peak_fb
+                    .clone()
+                    .or_else(|| self.models.fallback_for_stage(slot, complexity));
+                // #2786: терминальный 429 хода в журнале сессии (промпт
+                // отдаёт 200 сразу, отказ модели приходит асинхронно) —
+                // фолбэк алиаса и continuation в ту же сессию.
+                if let Some(act) = self
+                    .recover_rate_limited_turn(
+                        board,
+                        policy,
+                        task,
+                        slot,
+                        session,
+                        global_active,
+                        fallback_model.as_ref(),
+                    )
+                    .await?
+                {
+                    return Ok(act);
+                }
+                let journal_fb = self.journal_fallback_active(
+                    &board.board,
+                    task.number(),
+                    slot,
+                    self.clock.now_ms(),
+                );
                 // #1923: карта моделей сменилась (#1919) — живая сессия
                 // держит stale-модель с рождения. Актуализируем её по
                 // текущей карте ДО любого хода: раунд-промпта, re-entry
@@ -473,6 +499,8 @@ impl TickUseCase {
                 let streak = self.rate_limit_streak(&board.board, task.number(), slot);
                 let target_model = if let Some(fb) = &peak_fb {
                     fb.clone()
+                } else if journal_fb {
+                    fallback_model.clone().unwrap_or_else(|| slot_model.clone())
                 } else if streak >= crate::pipeline::tick::RATE_LIMIT_FALLBACK_THRESHOLD {
                     match self.models.fallback_for_stage(slot, complexity) {
                         Some(fb) => {

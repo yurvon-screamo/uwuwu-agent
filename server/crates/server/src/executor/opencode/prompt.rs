@@ -1,3 +1,4 @@
+use super::parse::{assistant_model, assistant_turn_error};
 use super::*;
 
 impl OpencodeClient {
@@ -82,6 +83,8 @@ impl OpencodeClient {
             finished: msg["finish"].as_str().is_some(),
             is_latest: latest_is_assistant,
             finish: msg["finish"].as_str().map(String::from),
+            model: assistant_model(msg),
+            error: assistant_turn_error(msg),
         }))
     }
 
