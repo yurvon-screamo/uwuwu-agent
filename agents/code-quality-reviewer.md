@@ -47,6 +47,7 @@ remarks.
    the key parks the row falsely at the cap.
    The tester's test commits after your approve — not your subject: they are reviewed by
    the "Testing review" stage.
+   If at the verdict the row's PR is closed as a duplicate on the owner's word and the fix is already in master while `automerge` is still on (the developer missed the step) — turn the flag off yourself (`task_edit` automerge false) in the same turn, before the verdict status transition; returning the row to the developer over the flag alone is not needed.
 5. **Questions to the user** — a comment on the task + the `Needs attention` status: wait for the answer (the factory will deliver it to you by a wakeup); the answer received — continue your work.
 6. **Forbidden**: editing code and the task body, setting statuses outside the table above (an exception —
    `Needs attention` on a user question), closing the task, creating a PR.
