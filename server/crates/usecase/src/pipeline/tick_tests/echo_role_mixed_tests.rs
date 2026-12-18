@@ -57,6 +57,20 @@ async fn run_mixed(
     (out.wakeups, sent, state.last_seen_id())
 }
 
+fn assert_foreign_delivered(wakeups: usize, sent: &str, cursor: Option<String>, last: &str) {
+    assert_eq!(wakeups, 1, "чужой вопрос владельца доставляется");
+    assert!(sent.contains(OWNER), "текст вопроса в промпте: {sent}");
+    assert!(
+        !sent.contains(OWN),
+        "свой пост не едет в теле доставки: {sent}"
+    );
+    assert_eq!(
+        cursor.as_deref(),
+        Some(last),
+        "курсор на фактическом последнем"
+    );
+}
+
 #[tokio::test]
 async fn mixed_tail_own_then_owner_delivers_foreign_in_fresh_window_2682() {
     // fresh-окно: свой пост 3000, чужой вопрос владельца 4000, активность 2000.
@@ -66,20 +80,7 @@ async fn mixed_tail_own_then_owner_delivers_foreign_in_fresh_window_2682() {
         Some(2000),
     )
     .await;
-    assert_eq!(
-        wakeups, 1,
-        "чужой вопрос владельца за своим постом доставляется"
-    );
-    assert!(sent.contains(OWNER), "текст вопроса в промпте: {sent}");
-    assert!(
-        !sent.contains(OWN),
-        "свой пост не едет в теле доставки: {sent}"
-    );
-    assert_eq!(
-        cursor.as_deref(),
-        Some("owner-q"),
-        "курсор на фактическом последнем"
-    );
+    assert_foreign_delivered(wakeups, &sent, cursor, "owner-q");
 }
 
 #[tokio::test]
@@ -91,20 +92,7 @@ async fn mixed_tail_owner_then_own_delivers_foreign_in_fresh_window_2682() {
         Some(2000),
     )
     .await;
-    assert_eq!(
-        wakeups, 1,
-        "свой последний пост не глушит чужой вопрос владельца"
-    );
-    assert!(sent.contains(OWNER), "текст вопроса в промпте: {sent}");
-    assert!(
-        !sent.contains(OWN),
-        "свой пост не едет в теле доставки: {sent}"
-    );
-    assert_eq!(
-        cursor.as_deref(),
-        Some("own-user"),
-        "курсор на фактическом последнем"
-    );
+    assert_foreign_delivered(wakeups, &sent, cursor, "own-user");
 }
 
 #[tokio::test]
@@ -116,18 +104,5 @@ async fn mixed_tail_owner_then_own_delivers_after_turn_2682() {
         Some(5000),
     )
     .await;
-    assert_eq!(
-        wakeups, 1,
-        "после хода свой последний пост не глушит чужой вопрос владельца"
-    );
-    assert!(sent.contains(OWNER), "текст вопроса в промпте: {sent}");
-    assert!(
-        !sent.contains(OWN),
-        "свой пост не едет в теле доставки: {sent}"
-    );
-    assert_eq!(
-        cursor.as_deref(),
-        Some("own-user"),
-        "курсор на фактическом последнем"
-    );
+    assert_foreign_delivered(wakeups, &sent, cursor, "own-user");
 }
