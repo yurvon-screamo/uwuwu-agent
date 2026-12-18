@@ -507,7 +507,7 @@ impl<'a> SoftBreakScanner<'a> {
         if !footnote && !self.refdef_block_start(&lines, &cur_info, footnote, prev_refdef) {
             return false;
         }
-        let ahead = self.ahead_form(ch);
+        let ahead = self.collect_form(close_idx, &ctx);
         let Some(consumed) = scan_refdef_form(&ahead, &ctx) else {
             return false;
         };
@@ -615,15 +615,16 @@ impl<'a> SoftBreakScanner<'a> {
     }
 
     /// Ограниченный сбор вперёд в переиспользуемый буфер до первого
-    /// неэкранированного `]` плюс один символ за ним. Кап 16384 байта
-    /// без `]` — отказ шага: граница названа явно и согласована с
-    /// прежним пределом ahead-скана (16K символов); метки длиннее
-    /// капа идут HEAD-поведением. Возвращает байтовый индекс `]` в
-    /// буфере. Экранирование — как в `scan_label_rest`: `\` +
-    /// пунктуация экранирует следующий символ. Ранние отсечения
-    /// (ревью раунда 2): неэкранированный `[` внутри метки и капа
-    /// счётчика `codepoints` до первого пробела обрекают скан —
-    /// сбор прерывается сразу, а не доходит до `]`/капа.
+    /// неэкранированного `]` плюс один символ за ним. Кап 16384
+    /// СИМВОЛА без `]` — отказ шага: граница названа явно и
+    /// согласована с прежним пределом ahead-скана (`take(16384)`
+    /// считал символы); метки длиннее капа идут HEAD-поведением.
+    /// Возвращает байтовый индекс `]` в буфере. Экранирование — как в
+    /// `scan_label_rest`: `\` + пунктуация экранирует следующий
+    /// символ. Ранние отсечения (ревью раунда 2): неэкранированный
+    /// `[` внутри метки и капа счётчика `codepoints` до первого
+    /// пробела обрекают скан — сбор прерывается сразу, а не доходит
+    /// до `]`/капа.
     fn fill_label_ahead(&mut self, ch: char) -> Option<usize> {
         let mut it = self.chars.clone();
         self.label_buf.clear();
@@ -638,8 +639,10 @@ impl<'a> SoftBreakScanner<'a> {
         let mut saw_ws = false;
         let mut codepoints = 0usize;
         let mut has_content = false;
-        while self.label_buf.len() < 16384 {
+        let mut chars_seen = 1usize;
+        while chars_seen < 16384 {
             let c = it.next()?;
+            chars_seen += 1;
             self.label_buf.push(c);
             if escaped {
                 escaped = false;
@@ -685,31 +688,34 @@ impl<'a> SoftBreakScanner<'a> {
         None
     }
 
-    /// Ahead-скан формы ограничен размером формы (ревью #2774,
-    /// раунд 2): сбор идёт до конца включительно первой пустой
-    /// строки после `[` (строка из пробелов/табов/`>`): разбор метки,
-    /// назначения и заголовка не читает дальше пустой строки —
-    /// каждая ветка зеркал прерывается на ней. Кап 16384 символа —
-    /// названная граница как у прежнего ahead-скана.
-    fn ahead_form(&self, ch: char) -> String {
+    /// Сбор формы до фактического конца формы (ревью #2774, раунд 3):
+    /// символы дотягиваются из клона итератора по одному, после каждой
+    /// завершённой строки (и каждые 512 символов на длинных строках)
+    /// пост-меточный статус-скан решает, может ли продолжение входа
+    /// изменить результат; стабильное решение останавливает сбор.
+    /// Кап 16384 символа — названная граница как у прежнего ahead.
+    /// Буфер стартует с уже собранной метки (`label_buf`, сразу после `[`).
+    fn collect_form(&self, close_idx: usize, ctx: &LabelCtx) -> String {
+        let mut buf = self.label_buf.clone();
+        let after_colon = close_idx + 2;
         let mut it = self.chars.clone();
-        let mut buf = String::new();
-        buf.push(ch);
-        let mut seen_newline = false;
-        let mut line_ws_only = false;
-        while buf.len() < 16384 {
+        for _ in 1..buf.chars().count() {
+            it.next();
+        }
+        let mut chars_seen = buf.chars().count();
+        while chars_seen < 16384 {
             let Some(c) = it.next() else {
                 break;
             };
             buf.push(c);
-            if c == '\n' {
-                if seen_newline && line_ws_only {
-                    break;
-                }
-                seen_newline = true;
-                line_ws_only = true;
-            } else if !matches!(c, ' ' | '\t' | '\r' | '>') {
-                line_ws_only = false;
+            chars_seen += 1;
+            if (buf.ends_with('\n') || chars_seen.is_multiple_of(512))
+                && matches!(
+                    scan_form_status(&buf, after_colon, ctx, false),
+                    FormStatus::Stable(_)
+                )
+            {
+                break;
             }
         }
         buf
@@ -740,7 +746,7 @@ impl<'a> SoftBreakScanner<'a> {
     /// Нужен ли контекст выше этой строки окну разбора: indented-код
     /// и содержимое сноски (отступ ≥ 4), пустая строка (сноска может
     /// продолжаться), строка таблицы без разделителя, setext-форма.
-    fn line_needs_more_context(line: &str) -> bool {
+    fn line_needs_more_context(&self, range: (usize, usize), line: &str) -> bool {
         let info = strip_line_info(line);
         if info.indent >= 4 {
             return true;
@@ -752,7 +758,13 @@ impl<'a> SoftBreakScanner<'a> {
         {
             return true;
         }
-        if info.rest.contains('|') && !Self::is_table_delimiter(info.rest) {
+        // Строка дословного определения не является табличным
+        // контекстом по одному `|` в метке/назначении/заголовке
+        // (ревью #2774, раунд 3).
+        if info.rest.contains('|')
+            && !Self::is_table_delimiter(info.rest)
+            && !self.range_ends_with_refdef(range)
+        {
             return true;
         }
         let first = info.rest.chars().next().unwrap_or(' ');
@@ -774,7 +786,7 @@ impl<'a> SoftBreakScanner<'a> {
         let mut end = self.line_start;
         while let Some((s, e)) = self.prev_line_range(end) {
             let line = self.clean_range((s, e));
-            let more = Self::line_needs_more_context(&line);
+            let more = self.line_needs_more_context((s, e), &line);
             rev.push(((s, e), line));
             if s == 0 || !more {
                 break;
@@ -891,7 +903,7 @@ impl<'a> SoftBreakScanner<'a> {
         }
         if Self::footnote_def_info(&lines[prev_idx]).is_some()
             || self.range_ends_with_refdef(self.win_ranges[prev_idx])
-            || Self::is_table_context(lines, prev_idx)
+            || self.is_table_context(lines, prev_idx)
             || self.is_indented_code_chain(lines, prev_idx)
             || self.prev_closes_block(lines, prev_idx)
         {
@@ -900,9 +912,12 @@ impl<'a> SoftBreakScanner<'a> {
         true
     }
 
-    fn is_table_context(lines: &[String], idx: usize) -> bool {
+    fn is_table_context(&self, lines: &[String], idx: usize) -> bool {
         let mut j = idx;
         loop {
+            if self.range_ends_with_refdef(self.win_ranges[j]) {
+                return false;
+            }
             let info = strip_line_info(&lines[j]);
             if Self::is_table_delimiter(info.rest) {
                 return true;
@@ -1952,6 +1967,256 @@ fn scan_refdef_title(s: &str, start: usize, ctx: &LabelCtx) -> Option<usize> {
         }
     }
     None
+}
+
+/// Итог статус-скана формы: `Stable` — решение по имеющемуся буферу
+/// не изменится от продолжения входа; `NeedMore` — решение зависит
+/// от конца буфера (усечение), нужно дособирать.
+enum FormStatus {
+    Stable(Option<usize>),
+    NeedMore,
+}
+
+enum SpaceStatus {
+    Ok(usize, usize),
+    FailStable,
+    NeedMore,
+}
+
+enum BlankStatus {
+    TrueStable,
+    TrueAmbiguous,
+    False,
+}
+
+/// Статусная версия `scan_blank_line`: истинность по переводу строки
+/// внутри буфера стабильна, по концу буфера — нет (кроме настоящего EOF).
+fn scan_blank_status(s: &str, eof: bool) -> BlankStatus {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    match scan_eol_bytes(&bytes[i..]) {
+        Some(len) if len > 0 => BlankStatus::TrueStable,
+        Some(_) => {
+            if eof {
+                BlankStatus::TrueStable
+            } else {
+                BlankStatus::TrueAmbiguous
+            }
+        }
+        None => BlankStatus::False,
+    }
+}
+
+/// Статусная версия `scan_refdef_space`: отказ прерывания стабилен,
+/// только если строка-триггер собрана целиком; конец буфера в
+/// пробелах/префиксе — `NeedMore`.
+fn scan_refdef_space_status(s: &str, start: usize, ctx: &LabelCtx, eof: bool) -> SpaceStatus {
+    let bytes = s.as_bytes();
+    let mut i = start;
+    let mut newlines = 0usize;
+    loop {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | 0x0b | 0x0c) {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return if eof {
+                SpaceStatus::FailStable
+            } else {
+                SpaceStatus::NeedMore
+            };
+        }
+        let Some(eol_len) = scan_eol_bytes(&bytes[i..]).filter(|n| *n > 0) else {
+            break;
+        };
+        i += eol_len;
+        newlines += 1;
+        if newlines > 1 {
+            return SpaceStatus::FailStable;
+        }
+        let line_end = first_line_end(s, i);
+        let line_complete = line_end < bytes.len();
+        let (consumed, indent_cols, current) = strip_expected_containers(&s[i..line_end], ctx);
+        if indent_cols < 4 {
+            let suffix = &s[i + consumed..];
+            if is_paragraph_interrupt(suffix, current) || is_setext_underline(suffix) {
+                return if eof || line_complete {
+                    SpaceStatus::FailStable
+                } else {
+                    SpaceStatus::NeedMore
+                };
+            }
+        }
+        i += consumed;
+    }
+    SpaceStatus::Ok(i, newlines)
+}
+
+/// Статусная версия `scan_dest`: стабильна при видимом терминаторе
+/// назначения в буфере; конец буфера посреди назначения — `NeedMore`.
+fn scan_dest_status(s: &str, start: usize, eof: bool) -> FormStatus {
+    let bytes = s.as_bytes();
+    if start < bytes.len() && bytes[start] == b'<' {
+        let mut i = start + 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' | b'\r' | b'<' => return FormStatus::Stable(None),
+                b'>' => return FormStatus::Stable(Some(i + 1 - start)),
+                b'\\' if i + 1 < bytes.len() && is_ascii_punct_byte(bytes[i + 1]) => {
+                    i += 2;
+                }
+                _ => i += 1,
+            }
+        }
+        return if eof {
+            FormStatus::Stable(None)
+        } else {
+            FormStatus::NeedMore
+        };
+    }
+    let mut nest = 0usize;
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            0x00..=0x20 => {
+                return FormStatus::Stable(if nest == 0 { Some(i - start) } else { None });
+            }
+            b'(' => {
+                if nest > 32 {
+                    return FormStatus::Stable(None);
+                }
+                nest += 1;
+                i += 1;
+            }
+            b')' => {
+                if nest == 0 {
+                    return FormStatus::Stable(Some(i - start));
+                }
+                nest -= 1;
+                i += 1;
+            }
+            b'\\' if i + 1 < bytes.len() && is_ascii_punct_byte(bytes[i + 1]) => {
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    if eof {
+        FormStatus::Stable(if nest == 0 { Some(i - start) } else { None })
+    } else {
+        FormStatus::NeedMore
+    }
+}
+
+/// Статусная версия `scan_refdef_title`.
+fn scan_refdef_title_status(s: &str, start: usize, ctx: &LabelCtx, eof: bool) -> FormStatus {
+    let bytes = s.as_bytes();
+    let Some(&first) = bytes.get(start) else {
+        return if eof {
+            FormStatus::Stable(None)
+        } else {
+            FormStatus::NeedMore
+        };
+    };
+    let closing = match first {
+        b'\'' => b'\'',
+        b'"' => b'"',
+        b'(' => b')',
+        _ => return FormStatus::Stable(None),
+    };
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' if closing == b')' => return FormStatus::Stable(None),
+            b'\n' | b'\r' => {
+                i += scan_eol_bytes(&bytes[i..]).unwrap_or(1);
+                let line_end = first_line_end(s, i);
+                let line_complete = line_end < bytes.len();
+                let (consumed, indent_cols, current) =
+                    strip_expected_containers(&s[i..line_end], ctx);
+                if indent_cols < 4 {
+                    let suffix = &s[i + consumed..];
+                    if is_paragraph_interrupt(suffix, current) || is_setext_underline(suffix) {
+                        return if eof || line_complete {
+                            FormStatus::Stable(None)
+                        } else {
+                            FormStatus::NeedMore
+                        };
+                    }
+                }
+                i += consumed;
+                match scan_blank_status(&s[i..], eof) {
+                    BlankStatus::TrueStable => return FormStatus::Stable(None),
+                    BlankStatus::TrueAmbiguous => return FormStatus::NeedMore,
+                    BlankStatus::False => {}
+                }
+            }
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() && bytes[i] != b'\r' && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            c if c == closing => return FormStatus::Stable(Some(i + 1 - start)),
+            _ => i += 1,
+        }
+    }
+    if eof {
+        FormStatus::Stable(None)
+    } else {
+        FormStatus::NeedMore
+    }
+}
+
+/// Статусная версия пост-меточной части `scan_refdef` (метка уже
+/// валидна, `after_colon` — позиция после `:`): решение стабильно,
+/// только если ни один подсканер не упёрся в конец буфера.
+fn scan_form_status(s: &str, after_colon: usize, ctx: &LabelCtx, eof: bool) -> FormStatus {
+    let (p1, _nl1) = match scan_refdef_space_status(s, after_colon, ctx, eof) {
+        SpaceStatus::Ok(p, nl) => (p, nl),
+        SpaceStatus::FailStable => return FormStatus::Stable(None),
+        SpaceStatus::NeedMore => return FormStatus::NeedMore,
+    };
+    let dest_len = match scan_dest_status(s, p1, eof) {
+        FormStatus::Stable(Some(len)) => len,
+        FormStatus::Stable(None) => return FormStatus::Stable(None),
+        FormStatus::NeedMore => return FormStatus::NeedMore,
+    };
+    if dest_len == 0 {
+        return FormStatus::Stable(None);
+    }
+    let backup = p1 + dest_len;
+    let (p2, nl2) = match scan_refdef_space_status(s, backup, ctx, eof) {
+        SpaceStatus::Ok(p, nl) => (p, nl),
+        SpaceStatus::FailStable => return FormStatus::Stable(Some(backup)),
+        SpaceStatus::NeedMore => return FormStatus::NeedMore,
+    };
+    if p2 == backup && nl2 == 0 {
+        return FormStatus::Stable(None);
+    }
+    if nl2 > 1 {
+        return FormStatus::Stable(Some(backup));
+    }
+    match scan_refdef_title_status(s, p2, ctx, eof) {
+        FormStatus::NeedMore => FormStatus::NeedMore,
+        FormStatus::Stable(None) => FormStatus::Stable(if nl2 > 0 { Some(backup) } else { None }),
+        FormStatus::Stable(Some(title_len)) => {
+            let end = p2 + title_len;
+            match scan_blank_status(&s[end..], eof) {
+                BlankStatus::TrueStable => FormStatus::Stable(Some(end)),
+                BlankStatus::TrueAmbiguous => {
+                    if eof {
+                        FormStatus::Stable(Some(end))
+                    } else {
+                        FormStatus::NeedMore
+                    }
+                }
+                BlankStatus::False => FormStatus::Stable(if nl2 > 0 { Some(backup) } else { None }),
+            }
+        }
+    }
 }
 
 /// Зеркало `scan_refdef` + выбор метки `parse_refdef_total`
