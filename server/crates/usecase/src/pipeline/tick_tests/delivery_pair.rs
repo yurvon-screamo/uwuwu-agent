@@ -5,23 +5,6 @@
 
 use super::*;
 
-pub(super) fn mk(
-    id: &str,
-    channel: crate::ports::CommentChannel,
-    ms: u64,
-    body: &str,
-) -> CommentRef {
-    CommentRef {
-        actor_kind: String::new(),
-        actor_ref: None,
-        channel,
-        id: id.into(),
-        database_id: None,
-        created_ms: ms,
-        body: body.into(),
-    }
-}
-
 pub(super) fn tester_task(number: u64, status: Status, slot: Slot, session: &str) -> Task {
     let mut t = task(number, status);
     let mut f = TaskFields::default();
@@ -52,9 +35,16 @@ async fn reviewer_verdict_wakes_tester_once_on_pending_reentry_entry() {
     let (u, sessions, _state) = wake_usecase(
         vec![t],
         vec![
-            mk("c0", crate::ports::CommentChannel::Test, 1000, "свой хвост"),
-            mk(
+            comment_ref(
+                "c0",
+                "",
+                crate::ports::CommentChannel::Test,
+                1000,
+                "свой хвост",
+            ),
+            comment_ref(
                 "c-verdict",
+                "",
                 crate::ports::CommentChannel::Dev,
                 3000,
                 "reviewer verdict: request_changes",
@@ -127,14 +117,16 @@ async fn dev_verdict_is_not_delivered_to_test_review_slot() {
     let (u, sessions, _state) = wake_usecase(
         vec![t],
         vec![
-            mk(
+            comment_ref(
                 "c0",
+                "",
                 crate::ports::CommentChannel::Test,
                 1000,
                 "старый хвост",
             ),
-            mk(
+            comment_ref(
                 "c-verdict",
+                "",
                 crate::ports::CommentChannel::Dev,
                 3000,
                 "reviewer verdict: approve",

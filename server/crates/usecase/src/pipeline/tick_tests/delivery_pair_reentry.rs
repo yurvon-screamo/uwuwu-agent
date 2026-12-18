@@ -3,7 +3,7 @@
 //! User идут без меток, Analys отрезан. Рост baseline-файла `reentry.rs`
 //! не нужен — сценарий прямой доставки живёт здесь.
 
-use super::delivery_pair::{mk, tester_task};
+use super::delivery_pair::tester_task;
 use super::*;
 
 /// #2695 (тестер): re-entry дельта тестера метит каналом только межпарный
@@ -22,26 +22,30 @@ async fn reentry_delta_marks_only_dev_verdict_in_mixed_tail() {
     let (u, _board, sessions, _) = fixture_usecase(
         vec![t.clone()],
         vec![
-            mk(
+            comment_ref(
                 "r-test",
+                "",
                 crate::ports::CommentChannel::Test,
                 5000,
                 "дельта тестовой пары",
             ),
-            mk(
+            comment_ref(
                 "r-dev",
+                "",
                 crate::ports::CommentChannel::Dev,
                 5100,
                 "вердикт ревьюера",
             ),
-            mk(
+            comment_ref(
                 "r-user",
+                "",
                 crate::ports::CommentChannel::User,
                 5200,
                 "слово владельца",
             ),
-            mk(
+            comment_ref(
                 "r-analys",
+                "",
                 crate::ports::CommentChannel::Analys,
                 5300,
                 "чужой коммент аналитики",
