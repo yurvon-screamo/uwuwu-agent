@@ -150,6 +150,12 @@ async fn question_is_delivered_to_the_role_session() {
         prompts[0]
     );
     assert!(prompts[0].contains("tools.uwuwu.task_answer("));
+    // #2682: образец ответа в промпте несёт session адресата литералом.
+    assert!(
+        prompts[0].contains("session: \"ses_tester\""),
+        "образец task_answer несёт session цели: {}",
+        prompts[0]
+    );
     assert!(prompts[0].contains("Что с грамматикой?"));
     assert!(
         !prompts[0].contains("_Ответ:"),
@@ -187,6 +193,12 @@ async fn dead_target_is_terminal_without_prompt() {
         "мёртвой цели не пишем, спрашивающему — исход"
     );
     assert!(prompts[0].contains("No answer for q-1"));
+    // #2682: образец fresh-read ответа несёт session спрашивающего.
+    assert!(
+        prompts[0].contains("session: \"ses_asker\""),
+        "образец fresh-read несёт session спрашивающего: {}",
+        prompts[0]
+    );
     drop(prompts);
     assert_eq!(out.questions_unanswered, 1);
     assert_eq!(active, 1, "исход спрашивающему — ход, слот занят");
@@ -439,6 +451,12 @@ async fn ttl_marks_silent_and_notifies_the_asker() {
     assert_eq!(prompts.len(), 1);
     assert!(prompts[0].contains("No answer for q-1"));
     assert!(prompts[0].contains("fresh-read"));
+    // #2682: образец fresh-read ответа несёт session спрашивающего.
+    assert!(
+        prompts[0].contains("session: \"ses_asker\""),
+        "образец fresh-read несёт session спрашивающего: {}",
+        prompts[0]
+    );
     drop(prompts);
     assert!(state.questions("B", 7)[0].answer_notified);
 }

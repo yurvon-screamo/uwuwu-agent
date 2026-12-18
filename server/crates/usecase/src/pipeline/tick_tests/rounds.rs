@@ -28,7 +28,7 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
     state.set_last_seen_status("Задачи uwuwu", 61, Status::ReviewPlan);
     let (u, sessions, state) = wake_usecase(
         vec![plan_review_task(61, "ses_rev_61")],
-        review_window_comments(),
+        review_window_comments("plan-reviewer"),
         Some(5000), // ход ревьюера закрылся после поста вердикта
         true,
         state,
@@ -50,7 +50,7 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
     // дев-сессии (её активность старше коммента) — доставляется.
     let (u2, sessions2, state2) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
-        review_window_comments(),
+        review_window_comments("plan-reviewer"),
         Some(1000), // активность держателя старше вердикта
         true,
         state,
@@ -67,13 +67,15 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
     assert_eq!(state2.last_seen_id().as_deref(), Some("verdict"));
 }
 
-/// #2016: вердикт, доставленный самому автору в окне «пост → перевод»,
-/// не должен съедать хвост следующего держателя. Курсор принадлежит
-/// паре «строка × слот», а не строке: дев получает вердикт текстом.
+/// #2016 + #2682 (финальная форма после family-identity): вердикт в окне
+/// «пост → перевод» НЕ возвращается автору wakeup'ом (срез по своей роли
+/// в fresh-окне) и не съедает хвост следующего держателя. Курсор
+/// принадлежит паре «строка × слот», а не строке: дев получает вердикт.
 #[tokio::test]
 async fn verdict_delivered_to_author_still_reaches_next_holder() {
     // Arrange — фаза 1: ревьюер ещё в ResultReview, активность старше
-    // вердикта → own-срез не режет коммент, wakeup уходит автору
+    // вердикта (fresh-окно): реестровый член own-среза молчит, режет
+    // только тождество роли автора держателю (#2682)
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("verdict", 10);
     state.set_last_comment_id_for(
@@ -93,7 +95,7 @@ async fn verdict_delivered_to_author_still_reaches_next_holder() {
     reviewer.apply_fields(f);
     let (u1, sessions1, state) = wake_usecase(
         vec![reviewer],
-        review_window_comments(),
+        review_window_comments("code-quality-reviewer"),
         Some(2000),
         true,
         state,
@@ -102,15 +104,19 @@ async fn verdict_delivered_to_author_still_reaches_next_holder() {
     // Act — тик в окне ещё видит старый статус
     let out1 = u1.run(&plan(Mode::Live, 7)).await.unwrap();
 
-    // Assert — автор получил свой вердикт wakeup'ом
-    assert_eq!(out1.wakeups, 1, "вердикт доставлен ревьюеру");
+    // Assert — фаза 1: автору wakeup'а нет (финальная форма #2682,
+    // согласована комментарием 8127 в #2687)
+    assert_eq!(out1.wakeups, 0, "своя роль срезает эхо в fresh-окне");
     let sent1 = sessions1.prompts.lock().unwrap().join("\n");
-    assert!(sent1.contains("request_changes ревьювера"), "{sent1}");
+    assert!(
+        sessions1.prompts.lock().unwrap().is_empty(),
+        "автор не получает свой текст обратно: {sent1}"
+    );
 
     // Act — фаза 2: статус переведён, заступила дев-сессия
     let (u2, sessions2, _) = wake_usecase(
         vec![dev_task(64, "ses_dev_64")],
-        review_window_comments(),
+        review_window_comments("code-quality-reviewer"),
         Some(2000),
         true,
         state,

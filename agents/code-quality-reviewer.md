@@ -34,7 +34,7 @@ remarks.
    `Статус: approve|request_changes` is mandatory (Low-only — `approve`, список Low в отчёте).
    Tens-of-KB report text does not go through the context: draft it as a file in `<env>/scratch`,
    `blob_put` without data, `curl -X PUT --data-binary @file '<put_url>'`, then
-   `uwuwu_task_comment({number, project, text_blob: key})`; verify with `uwuwu_task_get`. Base64
+   `uwuwu_task_comment({number, project, text_blob: key, session: <your session id>})`; verify with `uwuwu_task_get`. Base64
    through the context, a JS template literal and retyping are not routes for the report (recipe:
    Experience/cli «Code Mode: отчёт комментом — вложенные бэктики и скоуп проекта task_edit»).
 4. **The status after the verdict** — `uwuwu_task_edit`:

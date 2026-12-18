@@ -49,10 +49,12 @@ stand_append_runtime_sections() { # $1 — файл конфига стенда
   done
 }
 
-# stand_append_oauth_section FILE PORT — дописать loopback-[oauth] стенда
-# (issuer/resource на фактический порт сервера) в конфиг стенда. Секция
-# уже есть — пропуск (гард двойной записи, как у среза выше).
-stand_append_oauth_section() { # $1 — файл конфига, $2 — порт сервера
+# stand_append_oauth_section FILE PORT [EXTRA_LINE] — дописать loopback-[oauth]
+# стенда (issuer/resource на фактический порт сервера) в конфиг стенда.
+# EXTRA_LINE (#2682) — необязательная строка внутрь секции (например,
+# factory_actor_refs фазы 5). Секция уже есть — пропуск (гард двойной
+# записи, как у среза выше).
+stand_append_oauth_section() { # $1 — файл конфига, $2 — порт сервера, $3 — доп. строка секции
   if grep -q "^\[oauth\]" "$1"; then
     return 0
   fi
@@ -63,6 +65,9 @@ issuer = "http://127.0.0.1:$2"
 resource = "http://127.0.0.1:$2/mcp"
 password_env = "UWUWU_OAUTH_LOGIN_PASSWORD"
 EOF
+  if [ -n "${3:-}" ]; then
+    printf '%s\n' "$3" >> "$1"
+  fi
 }
 
 # stand_fetch_oauth_token PORT PASSWORD TOKEN_FILE — дождаться /health
@@ -70,7 +75,7 @@ EOF
 # OAuth-флоу (oauth_token.py рядом), записав access-токен в TOKEN_FILE
 # (мок читает файл на каждый вызов). Таймаут/отказ флоу — громкий
 # return 1: под set -e стенд умирает здесь, а не на позднем 401.
-stand_fetch_oauth_token() { # $1 — порт, $2 — пароль, $3 — файл токена
+stand_fetch_oauth_token() { # $1 — порт, $2 — пароль, $3 — файл токена, $4 — имя клиента (опц., #2682)
   local dir port tNow deadline
   dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   port="$1"
@@ -86,5 +91,9 @@ stand_fetch_oauth_token() { # $1 — порт, $2 — пароль, $3 — фа�
     fi
     sleep 1
   done
-  python3 "$dir/oauth_token.py" "http://127.0.0.1:$port" "$2" > "$3"
+  if [ -n "${4:-}" ]; then
+    python3 "$dir/oauth_token.py" "http://127.0.0.1:$port" "$2" "$4" > "$3"
+  else
+    python3 "$dir/oauth_token.py" "http://127.0.0.1:$port" "$2" > "$3"
+  fi
 }

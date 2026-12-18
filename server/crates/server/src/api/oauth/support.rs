@@ -89,6 +89,22 @@ pub async fn stand_with_limits(
     register_limit: u32,
     login_limit: u32,
 ) -> (axum::Router, Arc<OauthGate>, Arc<FakeClock>, TmpDir) {
+    stand_inner(register_limit, login_limit, Vec::new()).await
+}
+
+/// Стенд с поименованными фабричными клиентами (#2682): гейт знает
+/// список, прямой пост такого клиента без `session` обязан отклоняться.
+pub async fn stand_with_factory_refs(
+    refs: &[&str],
+) -> (axum::Router, Arc<OauthGate>, Arc<FakeClock>, TmpDir) {
+    stand_inner(1000, 1000, refs.iter().map(|r| r.to_string()).collect()).await
+}
+
+async fn stand_inner(
+    register_limit: u32,
+    login_limit: u32,
+    factory_actor_refs: Vec<String>,
+) -> (axum::Router, Arc<OauthGate>, Arc<FakeClock>, TmpDir) {
     let dir = tmpdir();
     let clock = Arc::new(FakeClock::new(1_700_000_000_000));
     let cfg = crate::config::OauthCfg {
@@ -101,6 +117,7 @@ pub async fn stand_with_limits(
         login_limit,
         login_window_min: 15,
         client_ttl_days: 30,
+        factory_actor_refs,
     };
     let (router, gate, _server) = super::build_oauth(
         &cfg,

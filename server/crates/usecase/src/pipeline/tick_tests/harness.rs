@@ -156,9 +156,10 @@ pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeS
     }
 }
 
-pub(super) fn review_window_comments() -> Vec<CommentRef> {
+pub(super) fn review_window_comments(verdict_actor: &str) -> Vec<CommentRef> {
     // литерал окна «вердикт опубликован → статус переведён» (#1533),
-    // общий для обеих фаз репродукции
+    // общий для обеих фаз репродукции; штамп автора вердикта — ролевой
+    // (#2682: пост прямым путём с обязательной session)
     vec![
         CommentRef {
             actor_kind: String::new(),
@@ -170,7 +171,7 @@ pub(super) fn review_window_comments() -> Vec<CommentRef> {
             body: "старое".into(),
         },
         CommentRef {
-            actor_kind: String::new(),
+            actor_kind: verdict_actor.into(),
             actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "verdict".into(),
