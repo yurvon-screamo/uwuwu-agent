@@ -2672,6 +2672,27 @@ async fn task_list_excludes_closed_unless_include_closed() {
     )
     .await
     .expect("delete с причиной (#2608)");
+    // #2733: причина удаления тем же механизмом уходит в ленту
+    // комментарием владельца со штампом релея (симметрия ui_repair).
+    let deleted_feed = memory
+        .latest_comments(deleted_n)
+        .await
+        .expect("лента удалённой строки");
+    let reason = deleted_feed
+        .iter()
+        .find(|c| c.body == "дубль")
+        .expect("причина удаления в ленте");
+    assert_eq!(reason.actor_kind, "owner", "актор строки — владелец");
+    assert_eq!(
+        reason.actor_ref.as_deref(),
+        Some("owner_answer"),
+        "штамп релея тот же"
+    );
+    assert_eq!(
+        reason.channel,
+        uwuwu_usecase::CommentChannel::User,
+        "канал — user"
+    );
 
     async fn titles(tools: &ToolHub, args: Value) -> Vec<String> {
         let list = call(tools, "task_list", args).await.expect("list");
@@ -5619,6 +5640,87 @@ async fn task_edit_owner_answer_reopens_needs_attention() {
     );
 }
 
+/// #2733 (вариант А): использованный на MCP-пути `owner_answer` сервер
+/// постит комментарием владельца в канал user — дословно, со штампом
+/// релея `owner_answer` (boot-загрузка реестра «своих» поднимает метку
+/// после рестарта), и называет пост в квитанции. До фикса на MCP-пути
+/// пост отсутствовал: слово было видно только записи поля вызова.
+#[tokio::test]
+async fn task_edit_used_owner_answer_posts_owner_comment_2733() {
+    let (tools, memory) = hub();
+    let n = needs_attention_task(&tools).await;
+    let answer = "владелец: делай так, как в чате";
+    let receipt = call(
+        &tools,
+        "task_edit",
+        json!({
+            "number": n,
+            "status": "In Progress",
+            "owner_answer": answer,
+        }),
+    )
+    .await
+    .expect("ответ владельца открывает возврат в стадию-источник");
+    assert!(
+        receipt.contains("relayed to the feed as owner comment"),
+        "квитанция называет пост релея: {receipt}"
+    );
+    let feed = memory.latest_comments(n).await.expect("лента носителя");
+    let relay = feed
+        .iter()
+        .find(|c| c.body == answer)
+        .expect("релейный комментарий в ленте");
+    assert_eq!(relay.actor_kind, "owner", "актор строки — владелец");
+    assert_eq!(
+        relay.actor_ref.as_deref(),
+        Some("owner_answer"),
+        "штамп релея — метка переживает рестарт serve"
+    );
+    assert_eq!(
+        relay.channel,
+        uwuwu_usecase::CommentChannel::User,
+        "канал — user"
+    );
+}
+
+/// #2733 UC-58 (fail-open): падающий пост релея не откатывает переход —
+/// квитанция несёт предупреждение, статус стоит.
+#[tokio::test]
+async fn task_edit_owner_answer_relay_failure_warns_transition_stands_2733() {
+    let (tools, memory) = hub();
+    let n = needs_attention_task(&tools).await;
+    memory.set_fail_comment_posts(true);
+    let receipt = call(
+        &tools,
+        "task_edit",
+        json!({
+            "number": n,
+            "status": "In Progress",
+            "owner_answer": "владелец: делай так",
+        }),
+    )
+    .await
+    .expect("провал поста не откатывает переход (fail-open)");
+    assert!(
+        receipt.contains("NOT relayed"),
+        "квитанция честно называет провал релея: {receipt}"
+    );
+    let card = call(&tools, "task_get", json!({ "number": n }))
+        .await
+        .expect("card после перехода");
+    assert!(
+        card.contains("— In Progress"),
+        "переход состоялся несмотря на провал поста: {card}"
+    );
+    let feed = memory.latest_comments(n).await.expect("лента носителя");
+    assert!(
+        !feed
+            .iter()
+            .any(|c| c.actor_kind == "owner" && c.body == "владелец: делай так"),
+        "поста нет — мок уронил запись: {feed:?}"
+    );
+}
+
 /// Без факта ответа снятие Needs attention остаётся запрещено; отказ
 /// называет ключ — самообучающий текст доходит до живого агента (#1619).
 #[tokio::test]
@@ -5680,6 +5782,13 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
         retry.contains("carrier confirms"),
         "повтор не лжёт о статусе: {retry}"
     );
+    // #2733: повтор идемпотентен и по посту — релей ровно один.
+    let feed = memory.latest_comments(n).await.expect("лента носителя");
+    let relays = feed
+        .iter()
+        .filter(|c| c.actor_kind == "owner" && c.body == "владелец: ок")
+        .count();
+    assert_eq!(relays, 1, "релей поста после повтора один: {feed:?}");
     // Обычный ход на строке, которая никогда не была в NA, — канон не
     // меняется, ключ помечен как проигнорированный.
     let created = call(
@@ -5717,6 +5826,17 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
     assert!(
         next.contains("not Review → In Progress"),
         "квитанция называет окна ключа: {next}"
+    );
+    // #2733: неиспользованный ключ комментария не пишет.
+    let feed_other = memory
+        .latest_comments(other)
+        .await
+        .expect("лента другой строки");
+    assert!(
+        !feed_other
+            .iter()
+            .any(|c| c.actor_kind == "owner" && c.body == "владелец: ок"),
+        "игнорированный ключ в ленту не попадает: {feed_other:?}"
     );
 }
 

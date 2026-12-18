@@ -141,15 +141,22 @@ async fn boot_locked(
     // kind целиком — комментарии несут разрешённую роль, а не только
     // легаси-«agent»; owner и внешние oauth сюда не входят (их
     // посты обязаны будить конвейер, а не глушиться как своё эхо).
+    // #2733: вторая ветка — релейные посты ответа владельца (kind
+    // `owner` со штампом `owner_answer`): метка «своих» переживает
+    // рестарт serve. Скобки вокруг OR обязательны — окно retention
+    // общее на обе ветки. UI-комментарии владельца без штампа сюда
+    // не входят и будят конвейер по правилу #2605.
+    let own_sql = format!(
+        "SELECT node_id FROM task_comments WHERE (actor_kind IN \
+         ('agent', 'tick', 'system', 'developer', 'design', 'plan-reviewer', \
+          'code-quality-reviewer', 'tester', 'test-reviewer', 'dreamer', \
+          'analyst', 'analyst-reviewer') \
+         OR (actor_kind = 'owner' AND actor_ref = '{}')) \
+         AND created_at >= to_timestamp($1::double precision / 1000.0)",
+        uwuwu_usecase::OWNER_ANSWER_RELAY_REF
+    );
     let own_rows = client
-        .query(
-            "SELECT node_id FROM task_comments WHERE actor_kind IN \
-             ('agent', 'tick', 'system', 'developer', 'design', 'plan-reviewer', \
-              'code-quality-reviewer', 'tester', 'test-reviewer', 'dreamer', \
-              'analyst', 'analyst-reviewer') \
-             AND created_at >= to_timestamp($1::double precision / 1000.0)",
-            &[&(own_since_ms as f64)],
-        )
+        .query(own_sql.as_str(), &[&(own_since_ms as f64)])
         .await
         .map_err(|e| e.to_string())?;
     let own_ids = own_rows.iter().map(|r| r.get::<_, String>(0)).collect();

@@ -824,6 +824,83 @@ async fn authored_oauth_and_tick_system_post_on_pg() {
     cleanup(pool, dbname, admin).await;
 }
 
+/// #2733: релейный вход фикса — `post_comment_authored` с автором
+/// `owner`+штамп под `scoped_actor("owner")`: строка в канале user,
+/// актор события журнала `owner` (journal пишется под скоупом актора,
+/// мок её не моделирует — звено адаптера держит этот пин), wake поднят.
+#[tokio::test]
+async fn owner_answer_relay_post_on_pg() {
+    let Some((board, pool, dbname, admin)) = pg_board("relay2733").await else {
+        return;
+    };
+    use board::inner::wakeup::{TickWait, TickWakeup};
+    use std::time::Duration;
+    let wake = TickWakeup::new();
+    let board = board.with_wakeup(wake.clone());
+    let zero = Duration::ZERO;
+    let n = board
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Релей owner_answer",
+            "## Постановка\n\nТело.",
+            Some("Feature"),
+        )
+        .await
+        .expect("create");
+    assert_eq!(wake.wait(zero).await, TickWait::Woken, "create_issue");
+
+    let relay = uwuwu_usecase::CommentAuthor {
+        kind: "owner".to_string(),
+        actor_ref: Some(uwuwu_usecase::OWNER_ANSWER_RELAY_REF.to_string()),
+    };
+    board::inner::scoped_actor(
+        "owner",
+        board.post_comment_authored(
+            n,
+            "владелец: строка из адаптера",
+            CommentChannel::User,
+            Some(&relay),
+        ),
+    )
+    .await
+    .expect("релейный пост");
+    assert_eq!(
+        wake.wait(zero).await,
+        TickWait::Woken,
+        "релейный пост будит тик"
+    );
+
+    let window = board
+        .comments_window_channel(n, 0, 10, CommentChannel::User)
+        .await
+        .expect("окно user");
+    assert_eq!(window.comments.len(), 1, "user-коммент один: {window:?}");
+    assert_eq!(window.comments[0].actor_kind, "owner");
+    assert_eq!(
+        window.comments[0].actor_ref.as_deref(),
+        Some(uwuwu_usecase::OWNER_ANSWER_RELAY_REF)
+    );
+    assert_eq!(window.comments[0].body, "владелец: строка из адаптера");
+
+    let client = pool.get().await.expect("client");
+    let ev = client
+        .query_one(
+            "SELECT actor_kind FROM task_events WHERE number = $1 AND op = 'comment' \
+             ORDER BY id DESC LIMIT 1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("событие comment");
+    assert_eq!(
+        ev.get::<_, String>(0),
+        "owner",
+        "журнал под скоупом актора owner"
+    );
+    drop(client);
+    cleanup(pool, dbname, admin).await;
+}
+
 /// #2399 (tester, дельта merges с вложениями): резолв канала
 /// владельческого PG-порта post_comment_as_channel — явный канал
 /// старше канала цели ответа, ответ без явного наследует цель,
