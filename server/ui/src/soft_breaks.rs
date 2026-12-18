@@ -215,8 +215,16 @@ impl<'a> SoftBreakScanner<'a> {
 
     fn is_syntax_line(line: &str) -> bool {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        let content = Self::strip_containers(line);
-        Self::is_table_delimiter(content) || Self::is_homogeneous_line(content)
+        let (quoted, content) = Self::strip_containers(line);
+        if Self::is_table_delimiter(content) {
+            // Таблица в blockquote: egui_commonmark 0.26 рендерит
+            // Tag::Table в цитате с потерей/склейкой следующего текста
+            // (пины тестировщика markdown_render) — для цитатных строк
+            // освобождение не работает, поведение как на master (ZWSP
+            // в разделителе, таблица абзацем, хвост на месте).
+            return !quoted;
+        }
+        Self::is_homogeneous_line(content)
     }
 
     /// Снятие сегментов контейнеров без потолка отступа: перед каждым
@@ -226,16 +234,19 @@ impl<'a> SoftBreakScanner<'a> {
     /// него. Сегменты повторяются. Потолка нет: колонку содержимого
     /// считает парсер (`scan_listitem`), сканер зеркалит эффект —
     /// синтаксис внутри пункта списка классифицируется по содержимому.
-    fn strip_containers(s: &str) -> &str {
+    /// Возвращает также флаг цитаты (был сегмент `>`).
+    fn strip_containers(s: &str) -> (bool, &str) {
         let mut rest = s;
+        let mut quoted = false;
         loop {
             let trimmed = rest.trim_start_matches([' ', '\t']);
             if let Some(after) = trimmed.strip_prefix('>') {
+                quoted = true;
                 rest = after.strip_prefix(' ').unwrap_or(after);
             } else if let Some(after) = Self::strip_list_marker(trimmed) {
                 rest = after;
             } else {
-                return trimmed;
+                return (quoted, trimmed);
             }
         }
     }
@@ -1031,7 +1042,6 @@ mod tests {
                 "1. | a | b |\n    |---|---|",
                 "1. | a | b |\n    |---|---|",
             ),
-            ("> |---|---|", "> |---|---|"),
             // Таблица из #2740: разделитель дословен, тело — вывод HEAD (ZWSP сохранены).
             (
                 "| Компонент | Проблема |\n|---|---|\n| K8s control plane — сертификаты | Все сертификаты mn2 и mn3 (apiserver, admin.conf, etcd-*, controller-manager, scheduler, front-proxy) истекли 2026-12-11 11:26-11:29 UTC. У mn1 валидны до 2027-05-06. CA живы до 2034 — нужен kubeadm certs renew, а не перевыпуск CA |",
@@ -1114,6 +1124,12 @@ mod tests {
                 "см [^метка]https:/\u{200b}/example.\u{200b}com/x",
             ),
             // Негативные контроли: освобождения нет, вывод HEAD неизменен.
+            // Таблица в blockquote: рендер egui_commonmark 0.26 таблицу в
+            // цитате ломает (хвост теряется/склеивается) — освобождение
+            // отключено, поведение master (пины тестировщика в
+            // tests/markdown_render.rs).
+            ("> |---|---|", "> |---|---\u{200b}|"),
+            ("> - |---|---|", "> - |---|---\u{200b}|"),
             (
                 "| just a very_long_paragraph_token_here |",
                 "| just a very_long_\u{200b}paragraph_\u{200b}token_here |",
