@@ -455,7 +455,11 @@ impl<'a> SoftBreakScanner<'a> {
     /// `scan_refdef_space`, `scan_refdef_title`, `scan_link_dest`,
     /// `scan_link_label_rest` целиком, включая счётчик `codepoints` и
     /// ветки `scan_space(4)`; при обновлении парсера в той же задаче
-    /// зеркало пересверяется с исходниками новой версии. Гард — только
+    /// зеркало пересверяется с исходниками новой версии. Статусный
+    /// слой сбора (`scan_form_status`, `scan_dest_status`,
+    /// `scan_refdef_space_status`, `scan_refdef_title_status`,
+    /// `scan_blank_status`) зеркалит те же функции с детектом
+    /// усечения буфера и пересверяется вместе с ними. Гард — только
     /// не fence; `^` в первой позиции метки — сноска, не определение.
     fn step_refdef(&mut self, ch: char) -> bool {
         if self.in_fence || ch != '[' || self.chars.peek() == Some(&'^') {
@@ -688,11 +692,12 @@ impl<'a> SoftBreakScanner<'a> {
         None
     }
 
-    /// Сбор формы до фактического конца формы (ревью #2774, раунд 3):
-    /// символы дотягиваются из клона итератора по одному, после каждой
-    /// завершённой строки (и каждые 512 символов на длинных строках)
+    /// Сбор формы до фактического конца формы (ревью #2774, раунды
+    /// 3–4): символы дотягиваются из клона итератора по одному;
     /// пост-меточный статус-скан решает, может ли продолжение входа
-    /// изменить результат; стабильное решение останавливает сбор.
+    /// изменить результат, и запускается по экспоненциальному графику
+    /// (128, 256, 512, … символов) — суммарная работа перезапусков
+    /// линейна по размеру формы, а не квадратична по числу её строк.
     /// Кап 16384 символа — названная граница как у прежнего ahead.
     /// Буфер стартует с уже собранной метки (`label_buf`, сразу после `[`).
     fn collect_form(&self, close_idx: usize, ctx: &LabelCtx) -> String {
@@ -703,19 +708,21 @@ impl<'a> SoftBreakScanner<'a> {
             it.next();
         }
         let mut chars_seen = buf.chars().count();
+        let mut next_check = 128usize;
         while chars_seen < 16384 {
             let Some(c) = it.next() else {
                 break;
             };
             buf.push(c);
             chars_seen += 1;
-            if (buf.ends_with('\n') || chars_seen.is_multiple_of(512))
-                && matches!(
+            if chars_seen >= next_check {
+                next_check = next_check.saturating_mul(2);
+                if matches!(
                     scan_form_status(&buf, after_colon, ctx, false),
                     FormStatus::Stable(_)
-                )
-            {
-                break;
+                ) {
+                    break;
+                }
             }
         }
         buf
@@ -2839,6 +2846,8 @@ mod tests {
             "[a]: https://example.com/x 'T'",
             "[a]: https://example.com/x (T)",
             "[a]: https://example.com/x \"very_long_title_here_with_underscores\"",
+            "[a]: https://example.com/x \"title line1\nline2\nline3\"",
+            "[a]: https://example.com/x \"t1\r\nt2\"",
             "[a]:\n  https://example.com/x",
             "[a]: https://example.com/x\n  \"T\"",
             "[a]:\n  https://example.com/x\n  \"T\"",
@@ -2920,7 +2929,7 @@ mod tests {
             cyr_ok,
             "метка из 499 кириллических символов"
         );
-        // Кап сбора метки — 16384 байта (паритет с прежним ahead):
+        // Кап сбора метки — 16384 символа (паритет с прежним ahead):
         // ASCII-метка длиннее 8192 остаётся определением и меткой.
         let a9000 = "a".repeat(9000);
         let long_label = format!("[{a9000}]: https://example.com/x\n\nсм [{a9000}] конец");
@@ -3103,5 +3112,58 @@ mod tests {
             cyr500_expected,
             "метка за капом codepoints"
         );
+    }
+
+    /// Граница сбора формы (ревью #2774, раунд 4, Common): статус-скан
+    /// на любом усечении входа либо просит ещё (`NeedMore`), либо его
+    /// `Stable` совпадает с обычным `scan_refdef_form` на этом же
+    /// усечении — ранняя остановка сбора не теряет и не выдумывает
+    /// форму. На полном входе (EOF) статус всегда стабилен.
+    #[test]
+    fn refdef_form_status_matches_plain_scan_on_truncations() {
+        let ctx = LabelCtx {
+            quote_count: 0,
+            list_col: None,
+        };
+        let inputs: &[&str] = &[
+            "[a]: https://example.com/x \"title line1\nline2\nline3\"",
+            "[a]: https://example.com/x \"unterminated title\nmore text",
+            "[a]: <https://example.com/x> 'title'\n\ntext",
+            "[a]:\n  https://example.com/x\n  \"T\"",
+            "[a]: https://example.com/x (ti(tle)",
+            "[a]: https://example.com/x junk after dest",
+            "[long label here]: www.example.com/path \"t\r\nt2\" tail",
+            "[a]: https://example.com/x\n  \"title\" junk",
+            "[a]: https://example.com/x\n[b]: https://example.com/y",
+        ];
+        for input in inputs {
+            let cuts: Vec<usize> = input
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain(std::iter::once(input.len()))
+                .collect();
+            for cut in cuts {
+                let prefix = &input[..cut];
+                let Some(colon) = prefix.find("]:") else {
+                    continue;
+                };
+                if let FormStatus::Stable(got) = scan_form_status(prefix, colon + 2, &ctx, false) {
+                    assert_eq!(
+                        got,
+                        scan_refdef_form(prefix, &ctx),
+                        "усечение {prefix:?} входа {input:?}"
+                    );
+                }
+            }
+            let colon = input.find("]:").unwrap();
+            match scan_form_status(input, colon + 2, &ctx, true) {
+                FormStatus::Stable(got) => {
+                    assert_eq!(got, scan_refdef_form(input, &ctx), "полный вход {input:?}")
+                }
+                FormStatus::NeedMore => {
+                    panic!("полный вход (EOF) не должен быть NeedMore: {input:?}")
+                }
+            }
+        }
     }
 }
