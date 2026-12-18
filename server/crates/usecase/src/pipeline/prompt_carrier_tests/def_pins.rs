@@ -518,3 +518,100 @@ fn tester_def_pins_body_number_recount_2436() {
         ],
     );
 }
+
+/// uwuwu#2751: скан открытых PR на триаже для строк из симптомного класса
+/// (симптом поименован вместе с конкретным файлом, любой тип) — дубль под
+/// уже идущий фикс не рождается на входе (инстанс foilcap#2704).
+#[test]
+fn analyst_def_pins_open_pr_scan_clause_2751() {
+    let analyst = agent_doc("analyst");
+    assert_clauses(
+        &analyst,
+        "analyst",
+        &[
+            "**Open-PR scan for symptom rows** (uwuwu#2751)",
+            "for a row whose symptom is named together with a concrete file (an error, debt, or gate in file X) — any row type — before the verdict, scan the result repository's open PRs for the named file",
+            "GitHub — `gh pr list --state open` plus the candidate branch diff (the full file list of a PR — `gh api repos/<owner>/<repo>/pulls/N/files --paginate`; the `files` field of `gh pr list` silently truncates at 100), Forgejo/Gitea — `gt pr list --host <url> --repo <owner>/<repo> --state open` plus the diff",
+            "plus active rows of the same pain via `task_list`. The source actually used (gh, gt, or git probes) is named in the analysis comment.",
+            "The same fix already sits in an open PR of a neighbour row — the row is not elaborated as a duplicate: a neighbour in Todo/Wait is absorbed per the merge rule; a neighbour in Analys, Review Analys, or already in work — a question to the owner (**Needs attention** with the PR link); a neighbour in Draft — a question to the owner (triage does not promote Draft). A silent second pass is forbidden.",
+            "Rows without a named file, and rows where the file is only an implementation target without a symptom in it, are outside this scan (the owner's word, comment 8842) — board dedup still runs.",
+        ],
+    );
+}
+
+/// uwuwu#2751: зеркало у ревьюера аналитики — дубль против открытого PR
+/// репозитория результата и отсутствие следа скана у симптомной строки.
+#[test]
+fn analyst_reviewer_def_pins_duplicates_open_pr_2751() {
+    let reviewer = agent_doc("analyst-reviewer");
+    assert_clauses(
+        &reviewer,
+        "analyst-reviewer",
+        &[
+            "A duplicate against an open PR of the result repository is also request_changes with the PR link; for a symptom-row (the symptom named together with a concrete file, any type) a missing scan trace (source and result) in the elaboration — request_changes.",
+            "Rows outside the class keep this checklist item unchanged.",
+        ],
+    );
+}
+
+/// uwuwu#2751: тот же скан разработчику перед стартом — отдельным
+/// предложением рядом с факт-проверкой строк без Design, середина
+/// запиненного предложения факт-проверки не тронута.
+#[test]
+fn developer_def_pins_pre_start_pr_scan_2751() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &[
+            "Before the first edit, a symptom-row (the symptom named together with a concrete file, any type, including rows with Design) gets the same open-PR scan as the analyst's",
+            "and a check that the fix is not merged into master and the symptom still reproduces; the same fix already in an open PR — stop and ask the owner (**Needs attention**) before any edit.",
+        ],
+    );
+}
+
+/// uwuwu#2751: рецепт закрытия своего PR как дубликата — флаг automerge
+/// гасится на шаге Result review до любого перехода, независимо от глубины.
+#[test]
+fn developer_def_pins_duplicate_close_automerge_off_2751() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &[
+            "**Closing your own PR as a duplicate** (uwuwu#2751): when your own PR is closed on the owner's verbatim word as a duplicate and the fix is already in master, turn `automerge` off (`task_edit` automerge false) at the Result review step before any status transition you or the reviewer set from your delta — regardless of depth.",
+            "A `full` row enters Review later from Testing already with the flag off; a `lite`/`fast` row turns the flag off in the same move as your own transition to Review.",
+            "Without this, the tick bounces the row back to In Progress with «PR closed without a merge» (own closed PR — variant B, #2613) — the instance foilcap#2704, 16 seconds after the transition.",
+            "A closed PR for another reason (cancelled, superseded) is not this recipe: the bounce there is correct.",
+        ],
+    );
+}
+
+/// uwuwu#2751: оговорка код-ревьюера — при включённом флаге и закрытом
+/// как дубликат PR ревьюер гасит флаг сам в том же ходе, до перехода.
+#[test]
+fn code_reviewer_def_pins_duplicate_close_automerge_caveat_2751() {
+    let reviewer = agent_doc("code-quality-reviewer");
+    assert_clauses(
+        &reviewer,
+        "code-quality-reviewer",
+        &[
+            "If at the verdict the row's PR is closed as a duplicate on the owner's word and the fix is already in master while `automerge` is still on (the developer missed the step) — turn the flag off yourself (`task_edit` automerge false) in the same turn, before the verdict status transition; returning the row to the developer over the flag alone is not needed.",
+        ],
+    );
+}
+
+/// uwuwu#2751: guard-клауза тестера перед переходом pass без коммитов
+/// в Review — третья точка выхода из поддубликата с включённым флагом.
+#[test]
+fn tester_def_pins_duplicate_guard_before_review_2751() {
+    let tester = agent_doc("tester");
+    assert_clauses(
+        &tester,
+        "tester",
+        &[
+            "Before the `Review` transition on this branch: if the row's PR is closed as a duplicate on the owner's word (the fix in master) and `automerge` is still on — the developer's and the reviewer's points were missed — turn the flag off yourself (`task_edit` automerge false) in the same turn, only then set `Review`.",
+            "The test-reviewer route (pass with commits) is deliberately not covered by this guard: by that point the flag must already be off at the two upstream points.",
+        ],
+    );
+}
