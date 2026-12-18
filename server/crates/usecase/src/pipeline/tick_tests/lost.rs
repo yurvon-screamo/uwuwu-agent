@@ -118,16 +118,7 @@ async fn direct_row_with_lost_session_is_never_resurrected() {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         prs,
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -504,25 +495,7 @@ async fn orphan_deleted_when_set_session_fails() {
     let u = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.actions_failed, 1, "отказ записи ячейки виден");

@@ -23,6 +23,7 @@ async fn stand(state_file: &std::path::Path) -> (Router, Arc<AppState>) {
         login_limit: 10,
         login_window_min: 15,
         client_ttl_days: 30,
+        factory_actor_refs: vec![],
     };
     let (oauth_routes, _gate, server) =
         super::super::super::oauth::build_oauth(&cfg, "pw", clock.clone(), state_file)

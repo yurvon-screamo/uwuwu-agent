@@ -173,9 +173,12 @@ async fn handle(
     let modern = era == Era::Modern;
     // #2605: снимок OAuth-клиента доступен только комментирующим
     // путям внутри диспетча (таск-локал usecase), аргументами тула
-    // не задаётся.
-    let result = uwuwu_usecase::scoped_comment_oauth_author(
+    // не задаётся. #2682: рядом — признак фабричного клиента по
+    // конфигу гейта; `session` прямым постом он обязателен.
+    let factory_client = gate.is_factory_actor(&oauth_author);
+    let result = uwuwu_usecase::scoped_comment_transport(
         &oauth_author,
+        factory_client,
         dispatch(state.clone(), &msg, method, modern),
     )
     .await;

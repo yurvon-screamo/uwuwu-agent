@@ -110,7 +110,7 @@ digest_chars = 4000
 comment_chars = 4000
 recent_issues_cap = 400
 query_overfetch_factor = 3
-sync_backoff_ms = 3600000
+sync_backoff_ms = 300000
 
 [db]
 # Пул 12 (#2448): при 4 доска/MCP/тик-волны вставали колом на wait без таймаута.
@@ -228,6 +228,10 @@ register_window_min = 15
 login_limit = 10
 login_window_min = 15
 client_ttl_days = 30
+# Фабричные OAuth-клиенты (#2682 UC-148): прямой пост такого клиента
+# без валидного session отклоняется на записи; пустой список
+# отключает обязательность целиком.
+factory_actor_refs = ["opencode"]
 
 # Хранилище секретов (#1892): redb-файл рядом со state.json на volume;
 # cache_size_bytes = 16 МиБ (16777216) — слово владельца 09.12.2026,

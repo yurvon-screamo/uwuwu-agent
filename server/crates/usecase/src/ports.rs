@@ -630,14 +630,24 @@ pub struct CommentRef {
     pub body: String,
     pub actor_kind: String,
     /// Снимок прикладной ссылки автора (#2605): имя OAuth-клиента
-    /// при kind `oauth`; у ролевых авторов — None.
+    /// при kind `oauth`; штамп релея `owner_answer` при kind `owner`
+    /// (#2733); у ролевых авторов — None.
     pub actor_ref: Option<String>,
     pub channel: CommentChannel,
 }
 
+/// Штамп релейного поста использованного `owner_answer` (#2733):
+/// серверный пост ответа владельца несёт `actor_ref == "owner_answer"`
+/// при kind `owner`. Boot-загрузка PG-реестра «своих» поднимает такие
+/// посты после рестарта serve; UI-комментарии владельца без штампа
+/// будят конвейер (#2605). Единственный источник значения: пост —
+/// `post_owner_answer_comment`, загрузка — `state_pg_worker`.
+pub const OWNER_ANSWER_RELAY_REF: &str = "owner_answer";
+
 /// Автор комментария одним типом (#2605): kind — роль или литерал
 /// `oauth`, `actor_ref` — снимок имени OAuth-клиента на момент
-/// записи (переименование клиента строки не переписывает).
+/// записи (переименование клиента строки не переписывает); при kind
+/// `owner` — штамп релея [`OWNER_ANSWER_RELAY_REF`] (#2733).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentAuthor {
     pub kind: String,
@@ -665,6 +675,10 @@ tokio::task_local! {
     /// ставит диспетчер /mcp после гейта, читает только резолв
     /// автора комментария. Никогда не берётся из аргументов тула.
     pub static COMMENT_OAUTH_AUTHOR: String;
+    /// Признак фабричного клиента транспорта (#2682 UC-148): ставит
+    /// диспетчер по конфигу гейта рядом со снимком имени. Читает
+    /// только проверка наличия `session` на прямом посте.
+    pub static COMMENT_FACTORY_CLIENT: bool;
 }
 
 /// Снимок OAuth-автора транспорта текущего вызова, если гейт его дал.
@@ -672,12 +686,22 @@ pub fn comment_oauth_author() -> Option<String> {
     COMMENT_OAUTH_AUTHOR.try_with(|s| s.clone()).ok()
 }
 
-/// Выполнить будущую работу под OAuth-автором транспорта (#2605).
-pub async fn scoped_comment_oauth_author<Fut: std::future::Future>(
+/// Признак фабричного клиента текущего вызова (#2682): вне скоупа
+/// диспетчера — false (обязательность выключена).
+pub fn comment_factory_client() -> bool {
+    COMMENT_FACTORY_CLIENT.try_with(|b| *b).unwrap_or(false)
+}
+
+/// Выполнить будущую работу под транспортом целиком (#2682): снимок
+/// имени плюс признак фабричного клиента одним скоупом диспетчера.
+pub async fn scoped_comment_transport<Fut: std::future::Future>(
     name: &str,
+    factory: bool,
     fut: Fut,
 ) -> Fut::Output {
-    COMMENT_OAUTH_AUTHOR.scope(name.to_string(), fut).await
+    COMMENT_OAUTH_AUTHOR
+        .scope(name.to_string(), COMMENT_FACTORY_CLIENT.scope(factory, fut))
+        .await
 }
 
 /// Результат публикации коммента (#2270): все три идентичности из
@@ -843,11 +867,11 @@ pub trait AgentSessionGateway: Send + Sync {
     /// watermark локации с surface_hash и при отставании выполняет
     /// connect-only re-init локации (POST .../mcp/uwuwu/connect —
     /// на подключённой локации это полный re-init снимка, mid-life
-    /// сессии видят свежий каталог). Ok(true) — переход выполнен,
-    /// watermark записан; Ok(false) — поверхность уже свежая (или
-    /// гейтвей без поверхности). Дефолт Ok(false) — фейки портов.
-    async fn mcp_surface_refresh(&self, _directory: &str) -> UsecaseResult<bool> {
-        Ok(false)
+    /// сессии видят свежий каталог). Исход — `McpSurfaceOutcome`
+    /// (#2684): переход выполнен / уже свежая (или гейтвей без
+    /// поверхности) / мёртвый каталог в реестре. Дефолт Fresh.
+    async fn mcp_surface_refresh(&self, _directory: &str) -> UsecaseResult<McpSurfaceOutcome> {
+        Ok(McpSurfaceOutcome::Fresh)
     }
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()>;
     /// Пин агента слота на живой сессии перед доставкой хода (#1300):
@@ -1208,6 +1232,29 @@ pub trait CronStateStore: Send + Sync {
 pub trait McpSurfaceStore: Send + Sync {
     fn mcp_surface_get(&self, base: &str, directory: &str) -> Option<String>;
     fn mcp_surface_set(&self, base: &str, directory: &str, surface_hash: &str);
+    /// Реестр мёртвых локаций (#2684): отметка per (base, directory)
+    /// переживает смену поверхности; пишет только boot-pass по
+    /// подтверждённому GET-404. Дефолты — отметок нет (фейки).
+    fn mcp_surface_dead_marked(&self, _base: &str, _directory: &str) -> bool {
+        false
+    }
+    fn mcp_surface_dead_mark(&self, _base: &str, _directory: &str) {}
+    fn mcp_surface_dead_clear(&self, _base: &str, _directory: &str) {}
+    /// Доказательство ручки `/mcp` базы: хотя бы один watermark базы.
+    fn mcp_surface_dead_proven(&self, _base: &str) -> bool {
+        false
+    }
+    /// Один персист отметок в конце boot-pass, если писались.
+    fn mcp_surface_flush_dead(&self) {}
+}
+
+/// Исход актуализации поверхности локации (#2684): вместо bool —
+/// переход / свежая / пропуск по реестру мёртвых.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpSurfaceOutcome {
+    Transitioned,
+    Fresh,
+    SkippedDead,
 }
 
 /// Часы: домен считает минуту UTC; оркестрация — эпоху.

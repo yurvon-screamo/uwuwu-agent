@@ -30,6 +30,29 @@ pub enum WakeAct {
     None,
 }
 
+/// Телеметрия хвоста одной строкой на точку (#2682): id комментариев
+/// и штампы авторов `kind:ref` через запятую — delivered и sliced
+/// называют, что именно уехало/было срезано (различение эха в S5).
+fn comment_stamps(comments: &[&CommentRef]) -> (String, String) {
+    let ids = comments
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    let stamps = comments
+        .iter()
+        .map(|c| {
+            format!(
+                "{}:{}",
+                c.actor_kind,
+                c.actor_ref.as_deref().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    (ids, stamps)
+}
+
 /// Итог маршрутизации потерянной сессии (#1288).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LostAct {
@@ -356,14 +379,15 @@ impl TickUseCase {
                 .addressed_comment(&board.board, task.number(), id)
         })
         .into_iter()
-        // Каналы (#2399): тестеру видны тестовая пара + пользовательский + системный.
-        .filter(|c| c.channel.visible_to_slot(Slot::Test))
+        // Каналы (#2399): тестеру видны тестовая пара + пользовательский +
+        // системный; плюс вердикт ревьюера (Dev) — межпарная доставка #2695.
+        .filter(|c| wakeup_delivers_to(c.channel, Slot::Test))
         .collect::<Vec<_>>();
         let mut prompt = tester_reentry_prompt(task.number());
         if !fresh.is_empty() {
             let body = fresh
                 .iter()
-                .map(|c| c.body.as_str())
+                .map(|c| wakeup_comment_text(c, Slot::Test))
                 .collect::<Vec<_>>()
                 .join("\n\n---\n\n");
             prompt.push_str(&format!(
@@ -739,7 +763,8 @@ impl TickUseCase {
             // застынет ниже коммента» заменена честным idle-критерием)
             let idle = !fresh && self.session_idle(board, session).await;
             if fresh || idle {
-                let foreign = self.slice_self_echo(task.number(), &tail, activity, spawned_at);
+                let foreign =
+                    self.slice_self_echo(task.number(), &tail, activity, spawned_at, slot);
                 // Адресованные комменты (#2007: вопрос/ответ роли) держателя
                 // не будят — он не адресат. Читаются карточкой; курсор за
                 // них уходит, иначе они всплывут следующим тиком.
@@ -750,10 +775,11 @@ impl TickUseCase {
                             .state
                             .addressed_comment(&board.board, task.number(), &c.id)
                     })
-                    // Каналы (#2399): в промпт слота едут только видимые
-                    // ему каналы (своя пара + пользовательский + системный);
+                    // Каналы (#2399): в промпт слота едут видимые ему каналы
+                    // (своя пара + пользовательский + системный) плюс
+                    // межпарное исключение доставки (#2687/#2695);
                     // курсор и решение о пробуждении — по полному хвосту.
-                    .filter(|c| c.channel.visible_to_slot(slot))
+                    .filter(|c| wakeup_delivers_to(c.channel, slot))
                     .collect();
                 if foreign.is_empty() {
                     let all_addressed = tail.iter().all(|c| {
@@ -822,7 +848,7 @@ impl TickUseCase {
                 }
                 let body = foreign
                     .iter()
-                    .map(|c| c.body.as_str())
+                    .map(|c| wakeup_comment_text(c, slot))
                     .collect::<Vec<_>>()
                     .join("\n\n---\n\n");
                 // Пин агента слота перед ходом (#1300): именованным слотам —
@@ -842,11 +868,14 @@ impl TickUseCase {
                         ),
                     )
                     .await?;
+                let (delivered_ids, delivered_actors) = comment_stamps(&foreign);
                 tracing::info!(
                     event = "wakeup.delivered",
                     number = task.number(),
                     tail = tail.len(),
                     idle,
+                    comment_ids = %delivered_ids,
+                    actors = %delivered_actors,
                     "Wakeup delivered"
                 );
                 self.state.set_last_comment_id_for(
@@ -870,43 +899,55 @@ impl TickUseCase {
         }
     }
 
-    /// Срез хвоста для держащей сессии (#1204, #1533, #2016): коммент,
-    /// изданный до рождения сессии, покрыт спавн-промптом и не приходит
-    /// wakeup'ом — независимо от реестра серверных постов. Реестровый пост
-    /// не свежее активности сессии — своё эхо, ход после поста двигает
-    /// активность (инвариант ADR-050). Чужие вердикты и свежие юзерские
-    /// комменты будят. Ни активность, ни рождение недоступны — без среза:
-    /// лишняя эхо-будка лучше потерянного коммента (fail-open).
+    /// Срез хвоста для держащей сессии (#1204, #1533, #2016, #2682):
+    /// коммент, изданный до рождения сессии, покрыт спавн-промптом и не
+    /// приходит wakeup'ом — независимо от реестра серверных постов.
+    /// Реестровый пост не свежее активности сессии — своё эхо, ход после
+    /// поста двигает активность (инвариант ADR-050). Тождество роли
+    /// автора держателю (#2682): штамп равен actor_kind слота (дев-семья
+    /// Design/Dev срезает оба штампа пары) — свой пост в любом окне,
+    /// включая fresh-окно тика ADR-122; доступность активности не нужна,
+    /// тождество роли достоверно. Чужие вердикты и свежие юзерские
+    /// комменты будят.
     fn slice_self_echo<'a>(
         &self,
         number: u64,
         tail: &'a [CommentRef],
         activity: Option<u64>,
         spawned_at: Option<u64>,
+        slot: Slot,
     ) -> Vec<&'a CommentRef> {
-        if activity.is_none() && spawned_at.is_none() {
-            return tail.iter().collect();
+        let own_kinds: &[&str] = match slot {
+            Slot::Design | Slot::Dev => &["design", "developer"],
+            s => &[s.actor_kind()],
+        };
+        let mut foreign: Vec<&CommentRef> = Vec::with_capacity(tail.len());
+        let mut sliced: Vec<&CommentRef> = Vec::new();
+        for c in tail {
+            // Рождение читателя (#2016, Low-4): коммент, изданный до
+            // спавна сессии, покрыт спавн-промптом (task_get в нём) —
+            // не приходит wakeup'ом, даже если это не реестровый пост.
+            let born_before = spawned_at.is_some_and(|at| c.created_ms <= at);
+            // Своя роль (#2682): автор — та же роль (семья у дев-пары).
+            let own_role = own_kinds.contains(&c.actor_kind.as_str());
+            // Own-эхо по реестру: пост, изданный в ходе этой сессии.
+            let own_registry =
+                self.state.own_comment(&c.id) && activity.is_some_and(|at| c.created_ms <= at);
+            if born_before || own_role || own_registry {
+                sliced.push(c);
+            } else {
+                foreign.push(c);
+            }
         }
-        let foreign: Vec<&CommentRef> = tail
-            .iter()
-            .filter(|c| {
-                // Рождение читателя (#2016, Low-4): коммент, изданный до
-                // спавна сессии, покрыт спавн-промптом (task_get в нём) —
-                // не приходит wakeup'ом, даже если это не реестровый пост.
-                if spawned_at.is_some_and(|at| c.created_ms <= at) {
-                    return false;
-                }
-                // Own-эхо: реестровый пост, изданный в ходе этой сессии.
-                !(self.state.own_comment(&c.id) && activity.is_some_and(|at| c.created_ms <= at))
-            })
-            .collect();
-        let own = tail.len() - foreign.len();
-        if own > 0 {
+        if !sliced.is_empty() {
+            let (sliced_ids, sliced_actors) = comment_stamps(&sliced);
             tracing::info!(
                 event = "wakeup.self_echo_sliced",
                 number,
-                own,
+                own = sliced.len(),
                 foreign = foreign.len(),
+                comment_ids = %sliced_ids,
+                actors = %sliced_actors,
                 "Self-echo sliced: own comments do not wake the holder"
             );
         }
@@ -1778,6 +1819,43 @@ pub(crate) fn tester_reentry_prompt(number: u64) -> String {
     )
 }
 
+/// Правило доставки wakeup'а (#2695, B2 симметрично #2687): видимый
+/// слоту канал — всегда; единственное межпарное исключение этой ветки —
+/// вердикт ревьюера результата (канал Dev) слоту Test на входе в Testing.
+/// Доменное `visible_to_slot` (US-30, чтение спавн-контекста) не тронуто:
+/// исключение живёт только в точке доставки. Симметричная клауза #2687
+/// (канал Test → слот Dev) добавится в эту же функцию при ребейзе второго
+/// по мержу — второго правила не заводится.
+pub(crate) fn wakeup_delivers_to(channel: CommentChannel, slot: Slot) -> bool {
+    channel.visible_to_slot(slot) || (slot == Slot::Test && channel == CommentChannel::Dev)
+}
+
+/// Текст коммента в wakeup-промпте (#2695): межпарно доставленный коммент
+/// помечается каналом — тело чужой пары без метки читается как свой
+/// контекст.
+fn wakeup_comment_text(c: &CommentRef, slot: Slot) -> String {
+    if c.channel.visible_to_slot(slot) {
+        c.body.clone()
+    } else {
+        format!("[channel {}]\n{}", naming::channel_name(c.channel), c.body)
+    }
+}
+
+/// Текст указателя спавн-среза (#2695, решение владельца А): свежий спавн
+/// тестера читает вердикт ревьюера в канале dev перед работой — спавн-
+/// контекст по-прежнему режется видимыми каналами слота, указатель ведёт
+/// отдельным чтением (образец — `tester_fail_hint` #2687). Предикат —
+/// сам слот Test: тестер спавнится только в Testing, куда строка попадает
+/// после вердикта ревьюера.
+fn reviewer_verdict_hint(slot: Slot) -> &'static str {
+    if slot == Slot::Test {
+        "Reviewer verdict: the latest reviewer verdict of this round is in the \"dev\" channel — \
+         read it (task_get(…, comments_channel: \"dev\")) before working.\n"
+    } else {
+        ""
+    }
+}
+
 /// Сессия известна фабрике до промпта — id уходит примером `task_claim`
 /// литералом: внутри Code Mode у агента нет `process.env` (#2116).
 pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: &str) -> String {
@@ -1802,6 +1880,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
     let own_channel = CommentChannel::of_slot(slot)
         .map(crate::naming::channel_name)
         .unwrap_or_default();
+    let reviewer_hint = reviewer_verdict_hint(slot);
     let finish = match slot {
         Slot::Design => "plan into the body → set the status to «Plan review»",
         Slot::Dev => "code/CI/PR/report ready → set the status to «Result review»",
@@ -1827,6 +1906,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          (the dev-family session cell resolves to Dev, so Design passes «design» explicitly);\n\
          questions/reports to the owner go to channel: \"user\". Read context with\n\
          task_get(…, comments_channel: \"{own_channel}\") for your pair and comments_channel: \"user\" for the owner thread.\n\
+         {reviewer_hint}\
          \n\
          ⚠ Turn contract: your session SLEEPS after the reply — the pipeline will not\n\
          continue until you close the transaction. Do not end the turn without one of:\n\
@@ -1857,7 +1937,7 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          - task body and comments: tools.uwuwu.task_get({{number: {number}, project: \"{project}\"}})\n\
          - owner persona (read first): tools.uwuwu.person_show()\n\
          - project canon docs: tools.uwuwu.docs_ls({{path: \"Projects/{project}\"}}), then tools.uwuwu.docs_read({{slug: \"<name from the listing>\"}}) for README, Design Spec, the deployment doc, and runbooks on the task topic. Never guess a slug: a doc absent from the folder is a normal skip\n\
-         - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}}) / tools.uwuwu.task_comment({{number: {number}, text: …}}) — the status call always names the board project; comment and claim are number-addressed{claim_hint}\n\
+         - run the task: tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: …}}) / tools.uwuwu.task_comment({{number: {number}, text: …, session: \"{session}\"}}) — the status call always names the board project; comment and claim are number-addressed{claim_hint}\n\
          \n\
          AGENTS.md priority (#2321): the task-worktree copy is canonical; the global master copy may lag — on conflict the worktree copy wins.\n\
          Work per the AGENTS.md canon; reports and questions go in comments (tools.uwuwu.task_comment).",

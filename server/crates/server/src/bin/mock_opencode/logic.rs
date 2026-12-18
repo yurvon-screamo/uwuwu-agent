@@ -110,12 +110,30 @@ pub(crate) struct McpCtx {
     pub(crate) base: String,
     pub(crate) token: String,
     pub(crate) project: String,
+    /// #2682: фаза 5 стенда гоняет мока фабричным клиентом — посты
+    /// обязаны нести `session` своей сессии, иначе сервер их отклоняет.
+    /// Остальные фазы флаг не ставят (штампы прежние).
+    pub(crate) with_session: bool,
+}
+
+/// Флаг фабричного мока из env процесса (#2682 стенд, фаза 5).
+pub(crate) fn mcp_with_session() -> bool {
+    std::env::var("MOCK_MCP_WITH_SESSION").is_ok_and(|v| v == "1")
 }
 
 impl McpCtx {
     pub(crate) fn project_of(&self, mut args: Value) -> Value {
         if !self.project.is_empty() {
             args["project"] = Value::String(self.project.clone());
+        }
+        args
+    }
+
+    /// Добавить `session` своей сессии в аргументы поста, когда мок
+    /// идёт фабричным клиентом (#2682).
+    pub(crate) fn session_of(&self, session_id: &str, mut args: Value) -> Value {
+        if self.with_session {
+            args["session"] = Value::String(session_id.to_string());
         }
         args
     }

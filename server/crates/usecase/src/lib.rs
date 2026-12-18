@@ -100,15 +100,16 @@ pub use pipeline::{
     STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
-    comment_oauth_author, scoped_comment_oauth_author, AgentSessionGateway, AppendOutcome,
-    AssistantReply, BodyEdit, BodyEdits, BranchDelivery, BranchDeliveryProbe, Clock, CommentAuthor,
-    CommentChannel, CommentRef, CommentsWindow, CronRow, CronRunTrack, CronStateStore, DeviceRoute,
-    DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark, FmMutator, IssueCommentDigest,
-    IssueDigest, IssueFieldStore, IssueIndexSource, IssueView, Liveness, MasterCiHead,
-    MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark, MasterRoleLookup,
-    McpSurfaceStore, PostCheck, PostedComment, PrGateway, PrProbe, PrState, QuestionMutator,
-    QuotaProbe, QuotaSnapshot, RowRef, SessionInfo, SessionOwner, SessionSpec, StatusDelivery,
-    TaskBoardRepo, TaskDream, TaskDreamerStore, TickStateStore, TurnError, WikiRepo,
+    comment_factory_client, comment_oauth_author, scoped_comment_transport, AgentSessionGateway,
+    AppendOutcome, AssistantReply, BodyEdit, BodyEdits, BranchDelivery, BranchDeliveryProbe, Clock,
+    CommentAuthor, CommentChannel, CommentRef, CommentsWindow, CronRow, CronRunTrack,
+    CronStateStore, DeviceRoute, DeviceRouteSource, DocDeleteCommit, DocSnapshot, DreamerMark,
+    FmMutator, IssueCommentDigest, IssueDigest, IssueFieldStore, IssueIndexSource, IssueView,
+    Liveness, MasterCiHead, MasterCiMark, MasterCiProbe, MasterCiVerdict, MasterCiVerdictMark,
+    MasterRoleLookup, McpSurfaceOutcome, McpSurfaceStore, PostCheck, PostedComment, PrGateway,
+    PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
+    SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore,
+    TickStateStore, TurnError, WikiRepo, OWNER_ANSWER_RELAY_REF,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL, PR_PENDING_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};

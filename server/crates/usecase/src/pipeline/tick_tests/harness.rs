@@ -3,7 +3,7 @@
 use crate::error::UsecaseResult;
 use crate::pipeline::tick::TickUseCase;
 use crate::ports::{
-    AgentSessionGateway, Clock, CommentRef, PrState, QuotaProbe, TaskBoardRepo, TickStateStore,
+    AgentSessionGateway, Clock, CommentRef, QuotaProbe, TaskBoardRepo, TickStateStore,
 };
 use crate::router::SessionRouter;
 use async_trait::async_trait;
@@ -101,25 +101,8 @@ pub(super) fn tick_over(
     TickUseCase {
         board,
         sessions: Arc::new(SessionRouter::uniform(sessions)),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     }
 }
 
@@ -173,9 +156,10 @@ pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeS
     }
 }
 
-pub(super) fn review_window_comments() -> Vec<CommentRef> {
+pub(super) fn review_window_comments(verdict_actor: &str) -> Vec<CommentRef> {
     // литерал окна «вердикт опубликован → статус переведён» (#1533),
-    // общий для обеих фаз репродукции
+    // общий для обеих фаз репродукции; штамп автора вердикта — ролевой
+    // (#2682: пост прямым путём с обязательной session)
     vec![
         CommentRef {
             actor_kind: String::new(),
@@ -187,7 +171,7 @@ pub(super) fn review_window_comments() -> Vec<CommentRef> {
             body: "старое".into(),
         },
         CommentRef {
-            actor_kind: String::new(),
+            actor_kind: verdict_actor.into(),
             actor_ref: None,
             channel: crate::ports::CommentChannel::System,
             id: "verdict".into(),
@@ -363,25 +347,11 @@ pub(super) fn quota_stall_usecase(
     TickUseCase {
         board,
         sessions: Arc::new(SessionRouter::uniform(sess)),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-        }),
         clock: Arc::new(BigClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
         boot_ms: NOW - 50 * 60_000,
-        peak_continued_sessions: Default::default(),
         quota,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     }
 }
 

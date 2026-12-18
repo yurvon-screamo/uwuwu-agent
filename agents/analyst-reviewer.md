@@ -37,7 +37,7 @@ requirement is a finding.
   source, or a decision silently omitted from the body — request_changes.
 - **Closed remarks** (uwuwu#2436) — the closing comment has no named list (remark → body section → anchor); or an anchor occurs not exactly once in the live body, sits outside the named section, is a paraphrase, or was already present before the edit — repeat the same count on the live body (`task_get` → temp file → `grep -o`: exactly 1, and the anchor after the named section heading) — request_changes. The list replaces a full re-read, not the counter-check.
 - **Duplicates** — `search` over the wiki and the board. A duplicate of a live row —
-  request_changes.
+  request_changes. A duplicate against an open PR of the result repository is also request_changes with the PR link; for a symptom-row (the symptom named together with a concrete file, any type) a missing scan trace (source and result) in the elaboration — request_changes. Rows outside the class keep this checklist item unchanged.
 - **Title** — specific. «Fix a bug» — request_changes.
 
 ## Contract
@@ -53,6 +53,12 @@ requirement is a finding.
 - The report — one comment per row (verdict + a brief reason);
   no separate wave summary posts. Forks flagged by the analyst
   with 🚩 are checked for consistency — the decision belongs to the owner.
+  A long comment follows the general blob route in `AGENTS.md` (#2796):
+  draft it as a file, scan that same file, `blob_put` without data,
+  `curl -X PUT --data-binary @file '<put_url>'`, then
+  `uwuwu_task_comment({number, project, text_blob: key, session: <your session id>})`;
+  verify with `uwuwu_task_get`. Base64 through the context, a JS template literal and
+  retyping are not routes — after the scan the literal is not retyped.
 
 ## Boundaries
 

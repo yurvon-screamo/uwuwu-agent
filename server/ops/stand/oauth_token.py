@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """OAuth-флоу стенда (#2318 S2): DCR -> login -> consent -> token.
 
-Использование: oauth_token.py BASE_URL PASSWORD
+Использование: oauth_token.py BASE_URL PASSWORD [CLIENT_NAME]
 BASE_URL — http://127.0.0.1:<port> живого стендового сервера с секцией
-[oauth]. Печатает access_token в stdout; любой отказ — stderr + exit 1.
+[oauth]. CLIENT_NAME (#2682) — необязательное имя DCR-регистрации:
+снимок автора гейта берёт его; фаза 5 именует мока фабричным клиентом.
+Печатает access_token в stdout; любой отказ — stderr + exit 1.
 Сжатая копия флоу Rust-харнеса (tests/common/stand.rs) для shell-стендов:
 сервер стенда получает свой [oauth] через stand_append_oauth_section.
 """
@@ -56,12 +58,16 @@ def hidden(page, name):
 
 def main():
     base, password = sys.argv[1].rstrip("/"), sys.argv[2]
+    client_name = sys.argv[3] if len(sys.argv) > 3 else None
 
-    status, _, body = request("POST", f"{base}/register", {
+    register_body = {
         "redirect_uris": [CALLBACK],
         "grant_types": ["authorization_code", "refresh_token"],
         "token_endpoint_auth_method": "none",
-    })
+    }
+    if client_name:
+        register_body["client_name"] = client_name
+    status, _, body = request("POST", f"{base}/register", register_body)
     if status != 201:
         raise SystemExit(f"DCR: статус {status}: {body}")
     client_id = json.loads(body)["client_id"]

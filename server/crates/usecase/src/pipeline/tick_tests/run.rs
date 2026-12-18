@@ -544,25 +544,7 @@ async fn enrichment_failure_skips_row() {
     let u = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.enrich_skipped, 1, "строка пропущена, не решена");
@@ -610,25 +592,7 @@ async fn executor_failure_lands_in_outcome_by_name() {
     let u = TickUseCase {
         board,
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(
@@ -649,18 +613,6 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
         ..FakeSessions::new()
     });
     let u = TickUseCase {
-        board: Arc::new(FakeBoard {
-            rows: std::sync::Mutex::new(vec![]),
-            log: Mutex::default(),
-            comments: Vec::default(),
-            fields_fails: false,
-            set_session_fails: false,
-            set_pr_fails: AtomicBool::new(false),
-            clear_session_fails: AtomicBool::new(false),
-            status_fails: AtomicBool::new(false),
-            comments_fails: AtomicBool::new(false),
-            comment_fails: AtomicBool::new(false),
-        }),
         sessions: Arc::new(SessionRouter::new(
             "node-a",
             default_gw.clone(),
@@ -673,25 +625,7 @@ async fn named_executor_failure_is_isolated_from_healthy_peer() {
                 named_gw.clone() as Arc<dyn AgentSessionGateway>,
             )]),
         )),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
-        state: Arc::new(MemState(Mutex::default())),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&routed_plan(Mode::Live)).await.unwrap();
     assert_eq!(

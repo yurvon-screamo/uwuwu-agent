@@ -197,12 +197,14 @@ async fn test_slot_reentry_keeps_master_session_and_delivers_delta_wake() {
     );
 }
 
-/// #2399 ревью: re-entry дельта тестера режется по видимым каналам
-/// слота Test — тестовая пара и пользовательский канал едут в промпт,
-/// чужой парный (Dev) отрезан даже при свежей активности. Прямой зов
-/// доставки: через тик эту ветку перехватывает wakeup-владение входом.
+/// #2399 ревью, переформулирован под #2695 (B2 симметрично #2687):
+/// re-entry дельта тестера доставляет канал Dev (вердикт ревьюера —
+/// предшественник входа в Testing) с меткой `[channel dev]`; тестовая
+/// пара и пользовательский канал едут как прежде; канал Analys по-прежнему
+/// отрезан. Прямой зов доставки: через тик эту ветку перехватывает
+/// wakeup-владение входом.
 #[tokio::test]
-async fn test_reentry_delta_filters_foreign_pair_channel() {
+async fn test_reentry_delta_delivers_dev_verdict_and_filters_analys() {
     let state = Arc::new(MemState(Mutex::default()));
     let mut t = task(62, Status::Testing);
     let mut f = TaskFields::default();
@@ -234,12 +236,17 @@ async fn test_reentry_delta_filters_foreign_pair_channel() {
             mk(
                 "r-dev",
                 crate::ports::CommentChannel::Dev,
-                "чужой коммент разработки",
+                "вердикт ревьюера",
             ),
             mk(
                 "r-user",
                 crate::ports::CommentChannel::User,
                 "слово владельца",
+            ),
+            mk(
+                "r-analys",
+                crate::ports::CommentChannel::Analys,
+                "чужой коммент аналитики",
             ),
         ],
         state,
@@ -263,9 +270,14 @@ async fn test_reentry_delta_filters_foreign_pair_channel() {
         .expect("re-entry промпт");
     assert!(delta.contains("дельта тестовой пары"), "{delta}");
     assert!(delta.contains("слово владельца"), "{delta}");
+    assert!(delta.contains("вердикт ревьюера"), "{delta}");
     assert!(
-        !delta.contains("чужой коммент разработки"),
-        "чужой парный канал отрезан фильтром re-entry: {delta}"
+        delta.contains("[channel dev]"),
+        "вердикт ревьюера помечен каналом доставки (#2695): {delta}"
+    );
+    assert!(
+        !delta.contains("чужой коммент аналитики"),
+        "канал Analys тестеру по-прежнему отрезан: {delta}"
     );
 }
 

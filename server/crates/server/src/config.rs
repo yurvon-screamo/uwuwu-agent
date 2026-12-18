@@ -139,6 +139,11 @@ pub struct OauthCfg {
     /// TTL регистраций без единой авторизации, сутки (дефолт 30).
     #[serde(default = "default_oauth_client_ttl_days")]
     pub client_ttl_days: u64,
+    /// Снимки имени фабричных OAuth-клиентов (#2682 UC-148): прямой
+    /// пост такого клиента без валидного `session` отклоняется на
+    /// записи. Пустой список (дефолт) — обязательность выключена.
+    #[serde(default)]
+    pub factory_actor_refs: Vec<String>,
 }
 
 /// Имя env с паролем владельца: значение ставит владелец, в доке —
@@ -1037,6 +1042,13 @@ impl Config {
                     "[oauth] {name} обязан быть > 0"
                 )));
             }
+        }
+        // #2682: пустое имя в списке фабричных клиентов — тихий пропуск
+        // обязательности, а не намеренный клиент; громкий старт.
+        if o.factory_actor_refs.iter().any(|r| r.trim().is_empty()) {
+            return Err(ConfigError::Validation(
+                "[oauth] factory_actor_refs: пустые имена запрещены".into(),
+            ));
         }
         Ok(())
     }

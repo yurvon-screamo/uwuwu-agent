@@ -108,6 +108,134 @@ async fn wakeup_prompt_filters_foreign_pair_channel() {
     );
 }
 
+/// #2695 (симметрия #2687): вердикт ревьюера результата (канал Dev) будит
+/// живую сессию тестера на входе в Testing — межпарная доставка B2 с
+/// меткой канала. На мастере до фикса: wakeups=0 (фильтр режет Dev,
+/// re-entry pending нет).
+#[tokio::test]
+async fn reviewer_verdict_wakes_live_tester_session() {
+    let state = Arc::new(MemState(Mutex::default()));
+    // Метка рождения до вердикта + seen-курсор слота Test до вердикта:
+    // хвост после курсора — ровно вердикт ревьюера.
+    state.mark_spawn("Задачи uwuwu", 2695, Slot::Test, 2000);
+    state.set_last_comment_id_for("Задачи uwuwu", 2695, Slot::Test, "ses_tester_2695", "c0");
+    let mut t = task(2695, Status::Testing);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Test,
+        uwuwu_domain::SessionRef::parse("ses_tester_2695").unwrap(),
+    );
+    t.apply_fields(f);
+    let mk = |id: &str, channel: crate::ports::CommentChannel, ms: u64, body: &str| CommentRef {
+        actor_kind: String::new(),
+        actor_ref: None,
+        channel,
+        id: id.into(),
+        database_id: None,
+        created_ms: ms,
+        body: body.into(),
+    };
+    let (u, sessions, _state) = wake_usecase(
+        vec![t],
+        vec![
+            mk("c0", crate::ports::CommentChannel::Test, 1000, "старый"),
+            mk(
+                "c-verdict",
+                crate::ports::CommentChannel::Dev,
+                3000,
+                "reviewer verdict: approve",
+            ),
+        ],
+        Some(1500),
+        true,
+        state,
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "вердикт ревьюера будит тестера (#2695)");
+    let prompts = sessions.prompts.lock().unwrap();
+    let wake = prompts
+        .iter()
+        .find(|p| p.contains("Wakeup"))
+        .expect("wakeup-промпт доставлен");
+    assert!(
+        wake.contains("reviewer verdict: approve"),
+        "тело вердикта в промпте: {wake}"
+    );
+    assert!(
+        wake.contains("[channel dev]"),
+        "межпарный коммент помечен каналом: {wake}"
+    );
+}
+
+/// #2682 S1(g): дев-семья — держатели Design и Dev срезают оба штампа
+/// (`design` и `developer`) в fresh-окне, когда реестровый член молчит
+/// (активность старше коммента, пост своим не помечен — геометрия волны).
+#[tokio::test]
+async fn dev_family_holders_slice_both_role_stamps_2682() {
+    for (number, holder_slot, holder_status, session, stamp) in [
+        (
+            442u64,
+            Slot::Design,
+            Status::Design,
+            "ses_design2682",
+            "developer",
+        ),
+        (
+            443u64,
+            Slot::Dev,
+            Status::InProgress,
+            "ses_dev2682",
+            "design",
+        ),
+    ] {
+        let state = Arc::new(MemState(Mutex::default()));
+        state.mark_spawn("Задачи uwuwu", number, holder_slot, 500);
+        state.set_last_comment_id_for("Задачи uwuwu", number, holder_slot, session, "old-seen");
+        let mut holder = task(number, holder_status);
+        let mut f = TaskFields::default();
+        f.set_session(
+            holder_slot,
+            uwuwu_domain::SessionRef::parse(session).unwrap(),
+        );
+        holder.apply_fields(f);
+        let (u, sessions, _state) = wake_usecase(
+            vec![holder],
+            vec![
+                CommentRef {
+                    actor_kind: String::new(),
+                    actor_ref: None,
+                    channel: crate::ports::CommentChannel::System,
+                    id: "old-seen".into(),
+                    created_ms: 1000,
+                    database_id: None,
+                    body: "старое".into(),
+                },
+                CommentRef {
+                    actor_kind: stamp.into(),
+                    actor_ref: None,
+                    channel: crate::ports::CommentChannel::Dev,
+                    id: "own-post".into(),
+                    created_ms: 3000,
+                    database_id: None,
+                    body: "свой пост семейной сессии".into(),
+                },
+            ],
+            Some(2000), // fresh-окно: активность старше поста
+            true,
+            state,
+        );
+        let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+        assert_eq!(
+            out.wakeups, 0,
+            "{holder_slot:?} срезает штамп {stamp} в fresh-окне (#2682)"
+        );
+        assert!(
+            sessions.prompts.lock().unwrap().is_empty(),
+            "{holder_slot:?}: семейный пост автору не возвращается"
+        );
+    }
+}
+
 #[tokio::test]
 async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     // #1204 (self-эхо): агент опубликовал коммент в свой ход, ход закрылся
@@ -656,16 +784,8 @@ async fn wakeup_held_when_cup_full() {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         prs: prs.clone(),
-        clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert!(
@@ -747,16 +867,8 @@ async fn wakeup_delivery_occupies_cup_slot() {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
         prs: prs.clone(),
-        clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 1)).await.unwrap();
     assert_eq!(
@@ -869,16 +981,8 @@ async fn undelivered_comment_is_not_marked_seen() {
             board: board.clone(),
             sessions: Arc::new(SessionRouter::uniform(sess.clone())),
             prs: prs.clone(),
-            clock: Arc::new(FixedClock),
             state: state.clone(),
-            models: Arc::new(crate::spawn_models::models_fixture()),
-            boot_ms: 0,
-            peak_continued_sessions: Default::default(),
-            quota: None,
-            master_ci: None,
-            writer: None,
-            rate_limit_streaks: Default::default(),
-            rate_limit_fallbacks: Default::default(),
+            ..base_usecase()
         };
         (uc, board, sess, prs)
     };
@@ -970,25 +1074,8 @@ async fn undelivered_comment_is_not_marked_seen() {
     let u2 = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sess2.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u2.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1, "коммент доставлен после завершения хода");
@@ -1100,25 +1187,8 @@ async fn multi_comment_tail_delivered_together() {
     let u = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sess.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
         state: state.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1);
@@ -1186,25 +1256,8 @@ async fn inflight_comment_delivered_after_agent_reply() {
     let u = TickUseCase {
         board: board.clone(),
         sessions: Arc::new(SessionRouter::uniform(sess.clone())),
-        prs: Arc::new(FakePrs {
-            state: PrState::Missing,
-            merges: Mutex::default(),
-            merge_fails: AtomicBool::new(false),
-            probes: Mutex::default(),
-            url: Mutex::default(),
-            head_sha: Mutex::default(),
-            probe_fails: AtomicBool::new(false),
-        }),
-        clock: Arc::new(FixedClock),
         state,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        boot_ms: 0,
-        peak_continued_sessions: Default::default(),
-        quota: None,
-        master_ci: None,
-        writer: None,
-        rate_limit_streaks: Default::default(),
-        rate_limit_fallbacks: Default::default(),
+        ..base_usecase()
     };
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1, "in-flight коммент доставлен после ответа");

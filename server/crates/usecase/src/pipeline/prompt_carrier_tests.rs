@@ -7,6 +7,7 @@
 //!
 //! Носители разнесены по потребителю пина и лимиту строк (#1858, #2013):
 //! - `def_pins` — пины конкретных дефов `agents/*.md`;
+//! - `def_pins_blob_route` — блоб-маршрут длинного отчёта (#2796);
 //! - `def_pins_dedup` — пины дедуп-срезов шага 5 дримера, вынесены отдельным файлом для читаемости;
 //! - `def_pins_test_review_return` — маршрут возврата после `request_changes` тест-ревьюера;
 //! - `gate_pins` — кросс-дефовые гейты спавна и корневой канон AGENTS.md;
@@ -15,6 +16,7 @@
 //! - `status_labels_2749` — метки статусов Low-only маршрута (#2749, тестер).
 
 mod def_pins;
+mod def_pins_blob_route;
 mod def_pins_dedup;
 mod def_pins_test_review_return;
 mod gate_pins;

@@ -1,5 +1,5 @@
 use super::agent_act::work_like_agent;
-use super::logic::McpCtx;
+use super::logic::{mcp_with_session, McpCtx};
 use super::*;
 
 pub(super) async fn prompt(
@@ -33,6 +33,7 @@ pub(super) async fn prompt(
                 base: mcp_url,
                 token: mcp_token,
                 project: String::new(),
+                with_session: mcp_with_session(),
             },
         },
         id.clone(),

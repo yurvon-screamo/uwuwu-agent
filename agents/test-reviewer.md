@@ -102,7 +102,12 @@ against the tester's methodology, not against your taste.
 2. **The report** — the whole round's report **as one summary comment** on the task
    (`uwuwu_task_comment`): the verdict, findings by severity, the required action, and the
    verification story. Do not split it into separate comments — one comment = one notification
-   to the owner.
+   to the owner. A long report follows the general blob route in `AGENTS.md` (#2796):
+   draft it as a file, scan that same file, `blob_put` without data,
+   `curl -X PUT --data-binary @file '<put_url>'`, then
+   `uwuwu_task_comment({number, project, text_blob: key, session: <your session id>})`;
+   verify with `uwuwu_task_get`. Base64 through the context, a JS template literal and
+   retyping are not routes — after the scan the literal is not retyped.
 
    ```markdown
    **Ревью тестов: [subject]**
