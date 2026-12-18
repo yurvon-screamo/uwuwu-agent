@@ -22,7 +22,7 @@
 "server/crates/server/src/api/test_support.rs" = 1039
 "server/crates/server/src/api/tools.rs" = 3870
 "server/crates/server/src/api/tools_pins_tests.rs" = 4953
-"server/crates/server/src/api/tools_tests.rs" = 7734
+"server/crates/server/src/api/tools_tests.rs" = 7761
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
@@ -56,7 +56,7 @@
 "server/crates/server/src/github/prgate_tests.rs" = 951
 "server/crates/server/src/main.rs" = 1980
 "server/crates/server/src/mcp_surface_boot_tests.rs" = 289
-"server/crates/server/src/mockhub.rs" = 2399
+"server/crates/server/src/mockhub.rs" = 2414
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700
@@ -93,7 +93,7 @@
 "server/crates/server/tests/semantic_live_probe.rs" = 379
 "server/crates/server/tests/size_limits.rs" = 972
 "server/crates/server/tests/stand_harness_contract.rs" = 337
-"server/crates/server/tests/state_pg_contract.rs" = 356
+"server/crates/server/tests/state_pg_contract.rs" = 372
 "server/crates/server/tests/toml_port_bind.rs" = 297
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 403
 "server/crates/server/tests/wiki_pg_contract.rs" = 451

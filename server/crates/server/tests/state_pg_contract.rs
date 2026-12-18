@@ -303,6 +303,18 @@ async fn own_registry_from_pg_comments() {
             )
             .await
             .expect("old relay comment");
+        // #2733 Low-1 ревью кода: та же старая строка конвейерного
+        // актора — скобки вокруг OR в boot-запросе держатся именно
+        // этим негативом (без скобок окно retention применилось бы
+        // только к ветке штампа, и старая строка поднялась бы).
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, body, created_at) \
+                 VALUES ('pg-old-agent',77,'agent','старый агент', to_timestamp(1600000000))",
+                &[],
+            )
+            .await
+            .expect("old pipeline comment");
         pool.close();
     }
     let store =
@@ -334,6 +346,10 @@ async fn own_registry_from_pg_comments() {
     assert!(
         !store.own_comment("pg-relay-old"),
         "релей за окном retention — не свой"
+    );
+    assert!(
+        !store.own_comment("pg-old-agent"),
+        "конвейерная строка за окном retention — не своя (скобки OR)"
     );
     store.mark_own_comment("live-1", 1_700_000_100_000);
     assert!(

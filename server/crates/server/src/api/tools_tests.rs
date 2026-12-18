@@ -5683,6 +5683,33 @@ async fn task_edit_used_owner_answer_posts_owner_comment_2733() {
     );
 }
 
+/// #2733 Low-2 ревью кода: звено «адаптер зовёт порт под
+/// `scoped_actor("owner")`» держит автотест — снятие обёртки в
+/// `relay_owner_answer` оставило бы строку `owner`, но актор журнала
+/// `task_events` стал бы `agent`. Мок записывает скоуп-актор поста;
+/// журнальную сторону под тем же скоупом пинит `owner_answer_relay_post_on_pg`.
+#[tokio::test]
+async fn task_edit_owner_answer_relay_posts_under_owner_actor_scope_2733() {
+    let (tools, memory) = hub();
+    let n = needs_attention_task(&tools).await;
+    call(
+        &tools,
+        "task_edit",
+        json!({
+            "number": n,
+            "status": "In Progress",
+            "owner_answer": "владелец: делай так",
+        }),
+    )
+    .await
+    .expect("ответ владельца открывает возврат в стадию-источник");
+    assert_eq!(
+        memory.last_comment_post_actor().as_deref(),
+        Some("owner"),
+        "пост релея выполнен под скоупом актора owner"
+    );
+}
+
 /// #2733 UC-58 (fail-open): падающий пост релея не откатывает переход —
 /// квитанция несёт предупреждение, статус стоит.
 #[tokio::test]

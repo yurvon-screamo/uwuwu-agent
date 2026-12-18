@@ -92,6 +92,10 @@ struct HubState {
     /// Fault-режим (#2733): посты комментариев падают ошибкой —
     /// fail-open релея `owner_answer` запинен на падающем носителе.
     fail_comment_posts: bool,
+    /// Скоуп-актор последнего поста (#2733 Low-2 ревью кода): мок не
+    /// моделирует журнал `task_events`, поэтому звено «адаптер зовёт
+    /// порт под `scoped_actor("owner")`» держит эта запись.
+    last_post_actor: Option<String>,
 }
 
 /// RFC3339 формата карточки (YYYY-MM-DDTHH:MM:SSZ) для журнала
@@ -308,6 +312,16 @@ impl MemoryHub {
     #[cfg(test)]
     pub fn set_fail_comment_posts(&self, on: bool) {
         self.state.lock().expect("mockhub lock").fail_comment_posts = on;
+    }
+
+    /// Скоуп-актор (`ACTOR_KIND`) последнего успешного поста (#2733).
+    #[cfg(test)]
+    pub fn last_comment_post_actor(&self) -> Option<String> {
+        self.state
+            .lock()
+            .expect("mockhub lock")
+            .last_post_actor
+            .clone()
     }
 
     /// Явный сид на доске проекта (топология инстанса #1812): строка видна
@@ -886,6 +900,7 @@ impl TaskBoardRepo for MemoryHub {
             });
         }
         self.with_state(|state| {
+            state.last_post_actor = Some(crate::board::current_actor());
             let counter = &mut state.counter;
             *counter += 1;
             let id = format!("mockc-{counter}");
