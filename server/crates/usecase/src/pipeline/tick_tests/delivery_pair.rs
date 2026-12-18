@@ -5,6 +5,17 @@
 
 use super::*;
 
+/// Короткий билдер сида: общий `comment_ref` из `fixtures.rs` (#2682)
+/// с пустым штампом автора (тело вердикта ревьюера штампуется явно).
+pub(super) fn mk(
+    id: &str,
+    channel: crate::ports::CommentChannel,
+    ms: u64,
+    body: &str,
+) -> CommentRef {
+    comment_ref(id, "", channel, ms, body)
+}
+
 pub(super) fn tester_task(number: u64, status: Status, slot: Slot, session: &str) -> Task {
     let mut t = task(number, status);
     let mut f = TaskFields::default();
@@ -35,16 +46,10 @@ async fn reviewer_verdict_wakes_tester_once_on_pending_reentry_entry() {
     let (u, sessions, _state) = wake_usecase(
         vec![t],
         vec![
-            comment_ref(
-                "c0",
-                "",
-                crate::ports::CommentChannel::Test,
-                1000,
-                "свой хвост",
-            ),
+            mk("c0", crate::ports::CommentChannel::Test, 1000, "свой хвост"),
             comment_ref(
                 "c-verdict",
-                "",
+                "code-quality-reviewer",
                 crate::ports::CommentChannel::Dev,
                 3000,
                 "reviewer verdict: request_changes",
@@ -117,16 +122,14 @@ async fn dev_verdict_is_not_delivered_to_test_review_slot() {
     let (u, sessions, _state) = wake_usecase(
         vec![t],
         vec![
-            comment_ref(
+            mk(
                 "c0",
-                "",
                 crate::ports::CommentChannel::Test,
                 1000,
                 "старый хвост",
             ),
-            comment_ref(
+            mk(
                 "c-verdict",
-                "",
                 crate::ports::CommentChannel::Dev,
                 3000,
                 "reviewer verdict: approve",

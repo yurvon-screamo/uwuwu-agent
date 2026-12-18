@@ -2,7 +2,7 @@
 //! чужие тестеру каналы не проходят исключение, а метка `[channel dev]`
 //! ставится только межпарному комменту в смешанном хвосте.
 
-use super::delivery_pair::tester_task;
+use super::delivery_pair::{mk, tester_task};
 use super::*;
 
 /// #2695 (тестер): чужие тестеру каналы Design и Analys исключение
@@ -25,23 +25,15 @@ async fn foreign_design_and_analys_comments_do_not_wake_tester() {
     let (u, sessions, _state) = wake_usecase(
         vec![t],
         vec![
-            comment_ref(
-                "c0",
-                "",
-                crate::ports::CommentChannel::Test,
-                1000,
-                "свой хвост",
-            ),
-            comment_ref(
+            mk("c0", crate::ports::CommentChannel::Test, 1000, "свой хвост"),
+            mk(
                 "c-design",
-                "",
                 crate::ports::CommentChannel::Design,
                 3000,
                 "чужой дизайнерский коммент",
             ),
-            comment_ref(
+            mk(
                 "c-analys",
-                "",
                 crate::ports::CommentChannel::Analys,
                 3500,
                 "чужой аналитический коммент",
@@ -81,30 +73,27 @@ async fn wakeup_marks_only_foreign_dev_comment_in_mixed_tail() {
     let (u, sessions, _state) = wake_usecase(
         vec![t],
         vec![
-            comment_ref(
+            mk(
                 "c0",
-                "",
                 crate::ports::CommentChannel::Test,
                 1000,
                 "старый хвост",
             ),
-            comment_ref(
+            mk(
                 "c-test",
-                "",
                 crate::ports::CommentChannel::Test,
                 3000,
                 "отчёт тестовой пары",
             ),
-            comment_ref(
+            mk(
                 "c-user",
-                "",
                 crate::ports::CommentChannel::User,
                 3200,
                 "слово владельца",
             ),
             comment_ref(
                 "c-verdict",
-                "",
+                "code-quality-reviewer",
                 crate::ports::CommentChannel::Dev,
                 3500,
                 "reviewer verdict: approve",
