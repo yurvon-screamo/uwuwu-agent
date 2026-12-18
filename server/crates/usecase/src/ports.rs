@@ -843,11 +843,11 @@ pub trait AgentSessionGateway: Send + Sync {
     /// watermark локации с surface_hash и при отставании выполняет
     /// connect-only re-init локации (POST .../mcp/uwuwu/connect —
     /// на подключённой локации это полный re-init снимка, mid-life
-    /// сессии видят свежий каталог). Ok(true) — переход выполнен,
-    /// watermark записан; Ok(false) — поверхность уже свежая (или
-    /// гейтвей без поверхности). Дефолт Ok(false) — фейки портов.
-    async fn mcp_surface_refresh(&self, _directory: &str) -> UsecaseResult<bool> {
-        Ok(false)
+    /// сессии видят свежий каталог). Исход — `McpSurfaceOutcome`
+    /// (#2684): переход выполнен / уже свежая (или гейтвей без
+    /// поверхности) / мёртвый каталог в реестре. Дефолт Fresh.
+    async fn mcp_surface_refresh(&self, _directory: &str) -> UsecaseResult<McpSurfaceOutcome> {
+        Ok(McpSurfaceOutcome::Fresh)
     }
     async fn prompt(&self, session: &str, text: &str) -> UsecaseResult<()>;
     /// Пин агента слота на живой сессии перед доставкой хода (#1300):
@@ -1208,6 +1208,29 @@ pub trait CronStateStore: Send + Sync {
 pub trait McpSurfaceStore: Send + Sync {
     fn mcp_surface_get(&self, base: &str, directory: &str) -> Option<String>;
     fn mcp_surface_set(&self, base: &str, directory: &str, surface_hash: &str);
+    /// Реестр мёртвых локаций (#2684): отметка per (base, directory)
+    /// переживает смену поверхности; пишет только boot-pass по
+    /// подтверждённому GET-404. Дефолты — отметок нет (фейки).
+    fn mcp_surface_dead_marked(&self, _base: &str, _directory: &str) -> bool {
+        false
+    }
+    fn mcp_surface_dead_mark(&self, _base: &str, _directory: &str) {}
+    fn mcp_surface_dead_clear(&self, _base: &str, _directory: &str) {}
+    /// Доказательство ручки `/mcp` базы: хотя бы один watermark базы.
+    fn mcp_surface_dead_proven(&self, _base: &str) -> bool {
+        false
+    }
+    /// Один персист отметок в конце boot-pass, если писались.
+    fn mcp_surface_flush_dead(&self) {}
+}
+
+/// Исход актуализации поверхности локации (#2684): вместо bool —
+/// переход / свежая / пропуск по реестру мёртвых.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpSurfaceOutcome {
+    Transitioned,
+    Fresh,
+    SkippedDead,
 }
 
 /// Часы: домен считает минуту UTC; оркестрация — эпоху.

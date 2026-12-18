@@ -1,7 +1,7 @@
 //! Пины boot-pass поверхности MCP (#2658, триггер 1): distinct-локации
 //! журнала, пустые пропущены, дедлайн — отложенные, ошибка не останавливает.
 
-use super::mcp_surface_boot_pass_executor;
+use super::{mcp_surface_boot_pass, mcp_surface_boot_pass_executor};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -15,19 +15,25 @@ use uwuwu_usecase::{
 enum Behavior {
     Fresh,
     Transitioned,
+    SkippedDead,
     Fail,
     Hang,
 }
 struct FakeGateway {
     calls: Arc<Mutex<Vec<String>>>,
     behaviors: HashMap<String, Behavior>,
+    listing: Vec<SessionInfo>,
 }
 
 impl FakeGateway {
     fn new(behaviors: &[(&str, Behavior)]) -> Arc<Self> {
+        Self::with_listing(behaviors, Vec::new())
+    }
+    fn with_listing(behaviors: &[(&str, Behavior)], listing: Vec<SessionInfo>) -> Arc<Self> {
         Arc::new(Self {
             calls: Arc::new(Mutex::new(Vec::new())),
             behaviors: behaviors.iter().map(|(d, b)| (d.to_string(), *b)).collect(),
+            listing,
         })
     }
     fn calls(&self) -> Vec<String> {
@@ -58,12 +64,15 @@ impl AgentSessionGateway for FakeGateway {
         Ok(None)
     }
     async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {
-        Ok(vec![])
+        Ok(self.listing.clone())
     }
     async fn export_session(&self, _s: &str) -> UsecaseResult<String> {
         Ok(String::new())
     }
-    async fn mcp_surface_refresh(&self, directory: &str) -> UsecaseResult<bool> {
+    async fn mcp_surface_refresh(
+        &self,
+        directory: &str,
+    ) -> UsecaseResult<uwuwu_usecase::McpSurfaceOutcome> {
         self.calls
             .lock()
             .expect("calls lock")
@@ -74,14 +83,15 @@ impl AgentSessionGateway for FakeGateway {
             .copied()
             .unwrap_or(Behavior::Fresh)
         {
-            Behavior::Fresh => Ok(false),
-            Behavior::Transitioned => Ok(true),
+            Behavior::Fresh => Ok(uwuwu_usecase::McpSurfaceOutcome::Fresh),
+            Behavior::Transitioned => Ok(uwuwu_usecase::McpSurfaceOutcome::Transitioned),
+            Behavior::SkippedDead => Ok(uwuwu_usecase::McpSurfaceOutcome::SkippedDead),
             Behavior::Fail => Err(UsecaseError::McpPreflight(format!(
                 "fake refresh failed ({directory})"
             ))),
             Behavior::Hang => {
                 tokio::time::sleep(Duration::from_millis(400)).await;
-                Ok(true)
+                Ok(uwuwu_usecase::McpSurfaceOutcome::Transitioned)
             }
         }
     }
@@ -102,10 +112,21 @@ fn info(directory: &str) -> SessionInfo {
 }
 #[tokio::test]
 async fn boot_pass_dedups_directories_skips_empty_and_counts() {
-    let fake = FakeGateway::new(&[("/a", Behavior::Transitioned), ("/b", Behavior::Fresh)]);
+    let fake = FakeGateway::new(&[
+        ("/a", Behavior::Transitioned),
+        ("/b", Behavior::Fresh),
+        ("/dead", Behavior::SkippedDead),
+    ]);
     let gw: uwuwu_usecase::Gateway = fake.clone();
-    let infos = vec![info(""), info("/a"), info("/a"), info("/b"), info("")];
-    let (applied, fresh, deferred) = mcp_surface_boot_pass_executor(
+    let infos = vec![
+        info(""),
+        info("/a"),
+        info("/a"),
+        info("/b"),
+        info(""),
+        info("/dead"),
+    ];
+    let counts = mcp_surface_boot_pass_executor(
         &gw,
         "fake-exec",
         &infos,
@@ -115,11 +136,19 @@ async fn boot_pass_dedups_directories_skips_empty_and_counts() {
     .await;
     assert_eq!(
         fake.calls(),
-        ["/a".to_string(), "/b".to_string()],
+        ["/a".to_string(), "/b".to_string(), "/dead".to_string()],
         "distinct-директории по разу, в порядке журнала"
     );
-    assert_eq!((applied, fresh), (1, 1), "transitioned и fresh посчитаны");
-    assert!(deferred.is_empty(), "отложенных нет: {deferred:?}");
+    assert_eq!(
+        (counts.applied, counts.fresh, counts.skipped_dead),
+        (1, 1, 1),
+        "transitioned, fresh и skipped_dead посчитаны раздельно (#2684)"
+    );
+    assert!(
+        counts.deferred.is_empty(),
+        "отложенных нет: {:?}",
+        counts.deferred
+    );
 }
 
 #[tokio::test]
@@ -130,7 +159,7 @@ async fn boot_pass_defers_all_locations_past_deadline_without_calls() {
     // без сна и без гонки с реальным временем.
     let started = Instant::now() - Duration::from_secs(70);
     let infos = vec![info("/a"), info("/b")];
-    let (applied, fresh, deferred) =
+    let counts =
         mcp_surface_boot_pass_executor(&gw, "fake-exec", &infos, started, Duration::from_secs(60))
             .await;
     assert_eq!(
@@ -138,9 +167,12 @@ async fn boot_pass_defers_all_locations_past_deadline_without_calls() {
         Vec::<String>::new(),
         "за дедлайном refresh не вызывается"
     );
-    assert_eq!((applied, fresh), (0, 0));
     assert_eq!(
-        deferred,
+        (counts.applied, counts.fresh, counts.skipped_dead),
+        (0, 0, 0)
+    );
+    assert_eq!(
+        counts.deferred,
         ["fake-exec:/a".to_string(), "fake-exec:/b".to_string()],
         "все локации отложены с именем исполнителя"
     );
@@ -151,7 +183,7 @@ async fn boot_pass_location_error_continues_with_next_location() {
     let fake = FakeGateway::new(&[("/a", Behavior::Fail), ("/b", Behavior::Transitioned)]);
     let gw: uwuwu_usecase::Gateway = fake.clone();
     let infos = vec![info("/a"), info("/b")];
-    let (applied, fresh, deferred) = mcp_surface_boot_pass_executor(
+    let counts = mcp_surface_boot_pass_executor(
         &gw,
         "fake-exec",
         &infos,
@@ -165,11 +197,15 @@ async fn boot_pass_location_error_continues_with_next_location() {
         "ошибка первой локации не останавливает проход"
     );
     assert_eq!(
-        (applied, fresh),
+        (counts.applied, counts.fresh),
         (1, 0),
         "успешная вторая локация применена"
     );
-    assert!(deferred.is_empty(), "отложенных нет: {deferred:?}");
+    assert!(
+        counts.deferred.is_empty(),
+        "отложенных нет: {:?}",
+        counts.deferred
+    );
 }
 
 #[tokio::test]
@@ -179,7 +215,7 @@ async fn boot_pass_hanging_location_is_deferred_within_remaining_budget() {
     // Wall-clock assert не нужен: без timeout остатка refresh завершился бы
     // Ok(true) после 400 мс сна фейка — applied=1 и пустой deferred. Исход
     // deferred сам доказывает срабатывание по бюджету, без тайминг-пина.
-    let (applied, fresh, deferred) = mcp_surface_boot_pass_executor(
+    let counts = mcp_surface_boot_pass_executor(
         &gw,
         "fake-exec",
         &[info("/hang")],
@@ -188,9 +224,66 @@ async fn boot_pass_hanging_location_is_deferred_within_remaining_budget() {
     )
     .await;
     assert_eq!(
-        deferred,
+        counts.deferred,
         ["fake-exec:/hang".to_string()],
         "висящий serve уходит в отложенные по остатку дедлайна"
     );
-    assert_eq!((applied, fresh), (0, 0));
+    assert_eq!(
+        (counts.applied, counts.fresh, counts.skipped_dead),
+        (0, 0, 0)
+    );
+}
+
+/// Стор-шпион (#2684): пишет flushDead в общий с гейтвеем журнал —
+/// порядок обязан быть «refresh последней локации, затем flush»
+/// (персист собирает отметки всего прохода; мутации удаления
+/// вызова и переноса flush до цикла краснеют).
+struct SpyStore {
+    order: Arc<Mutex<Vec<String>>>,
+}
+
+impl uwuwu_usecase::McpSurfaceStore for SpyStore {
+    fn mcp_surface_get(&self, _base: &str, _directory: &str) -> Option<String> {
+        None
+    }
+    fn mcp_surface_set(&self, _base: &str, _directory: &str, _surface_hash: &str) {}
+    fn mcp_surface_flush_dead(&self) {
+        self.order
+            .lock()
+            .expect("order lock")
+            .push("flush".to_string());
+    }
+}
+
+#[tokio::test]
+async fn boot_pass_flushes_dead_registry_once_at_end_of_pass() {
+    // Два исполнителя: flush внутри цикла по исполнителям дал бы
+    // ["/a", "flush", "/b", "flush"] — порядок ловит мутацию (#2684).
+    let order: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let gw_a: uwuwu_usecase::Gateway = Arc::new(FakeGateway {
+        calls: order.clone(),
+        behaviors: HashMap::from([("/a".to_string(), Behavior::SkippedDead)]),
+        listing: vec![info("/a")],
+    });
+    let gw_b: uwuwu_usecase::Gateway = Arc::new(FakeGateway {
+        calls: order.clone(),
+        behaviors: HashMap::from([("/b".to_string(), Behavior::SkippedDead)]),
+        listing: vec![info("/b")],
+    });
+    let router = uwuwu_usecase::SessionRouter::new(
+        "exec-a",
+        gw_a,
+        vec![("exec-b".to_string(), gw_b)],
+        HashMap::new(),
+    );
+    let spy = Arc::new(SpyStore {
+        order: order.clone(),
+    });
+    let store: Arc<dyn uwuwu_usecase::McpSurfaceStore> = spy.clone();
+    mcp_surface_boot_pass(&router, &store).await;
+    assert_eq!(
+        order.lock().expect("order lock").as_slice(),
+        ["/a".to_string(), "/b".to_string(), "flush".to_string()],
+        "один flushDead на проход после всех исполнителей"
+    );
 }

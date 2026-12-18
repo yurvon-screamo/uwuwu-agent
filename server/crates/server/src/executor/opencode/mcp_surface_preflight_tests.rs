@@ -70,8 +70,11 @@ async fn preflight_stale_location_connects_before_spawn_is_allowed() {
 async fn preflight_stale_connect_404_is_loud_session_without_watermark() {
     // Класс ошибки плана: 404 перехода (устройство без experimental-
     // ручки) — громкий Session из префлайта; спавн не разрешается.
+    // #2684: подтверждающий GET тоже 404, но префлайт-путь отметку
+    // не пишет (запрет записи) — класс прежний: громкий Session.
     let (base, _hits) = stub(vec![
         ("HTTP/1.1 200 OK", CONNECTED.into()),
+        ("HTTP/1.1 404 Not Found", "{}".into()),
         ("HTTP/1.1 404 Not Found", "{}".into()),
     ]);
     let store = Arc::new(FakeStore {
@@ -84,6 +87,7 @@ async fn preflight_stale_connect_404_is_loud_session_without_watermark() {
         "404 перехода в префлайте — громкий Session, факт: {err}"
     );
     assert_eq!(store.mcp_surface_get(&base, "/tmp/wd"), None);
+    assert!(!store.mcp_surface_dead_marked(&base, "/tmp/wd"));
 }
 
 #[tokio::test]
@@ -100,7 +104,10 @@ async fn ensure_connect_ok_but_poll_terminal_writes_no_watermark() {
         map: Mutex::new(HashMap::new()),
     });
     let client = client(base.clone(), store.clone());
-    let err = client.mcp_surface_ensure("/tmp/wd").await.unwrap_err();
+    let err = client
+        .mcp_surface_ensure("/tmp/wd", true)
+        .await
+        .unwrap_err();
     assert!(
         err.is_mcp_preflight(),
         "терминальный статус после connect — hold, факт: {err}"
@@ -126,11 +133,12 @@ async fn ensure_other_directory_watermark_does_not_satisfy_location() {
     });
     store.mcp_surface_set(&base, "/tmp/other", "35:old");
     let client = client(base.clone(), store.clone());
-    assert!(
+    assert_eq!(
         client
-            .mcp_surface_ensure("/tmp/wd")
+            .mcp_surface_ensure("/tmp/wd", true)
             .await
             .expect("переход для своей локации"),
+        uwuwu_usecase::McpSurfaceOutcome::Transitioned,
         "чужая локация записана — своя всё равно stale"
     );
     assert_eq!(

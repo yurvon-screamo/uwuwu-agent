@@ -61,12 +61,15 @@ impl AgentSessionGateway for HangListGateway {
     async fn export_session(&self, _s: &str) -> UsecaseResult<String> {
         Ok(String::new())
     }
-    async fn mcp_surface_refresh(&self, directory: &str) -> UsecaseResult<bool> {
+    async fn mcp_surface_refresh(
+        &self,
+        directory: &str,
+    ) -> UsecaseResult<uwuwu_usecase::McpSurfaceOutcome> {
         self.refreshed
             .lock()
             .expect("refreshed lock")
             .push(directory.to_string());
-        Ok(true)
+        Ok(uwuwu_usecase::McpSurfaceOutcome::Transitioned)
     }
 }
 
@@ -80,7 +83,13 @@ async fn boot_pass_listing_timeout_skips_refresh_without_hanging_boot() {
     // Под паузой виртуальное время идёт к ближнему таймеру: timeout
     // boot-pass (60 с) против сна листинга (3600 с) — boot возвращается
     // по таймауту листинга, не дождавшись списка.
-    mcp_surface_boot_pass(&router).await;
+    let clock: Arc<dyn uwuwu_usecase::Clock> = Arc::new(crate::clock::SystemClock);
+    let store = crate::state::StateStore::load(
+        std::env::temp_dir().join(format!("uwuwu-boot-listing-{}", std::process::id())),
+        clock,
+    );
+    let store: Arc<dyn uwuwu_usecase::McpSurfaceStore> = Arc::new(store);
+    mcp_surface_boot_pass(&router, &store).await;
     assert!(
         refreshed.lock().expect("refreshed lock").is_empty(),
         "листинг не уложился в дедлайн — refresh локаций не вызван, boot не завис"

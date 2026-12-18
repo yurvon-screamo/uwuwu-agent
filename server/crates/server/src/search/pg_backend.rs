@@ -30,6 +30,62 @@ enum DocSyncOutcome {
     Unchanged,
 }
 
+/// Предохранители прохода синка (uwuwu#2773, UC-1): подряд идущие
+/// неудачи единиц и суммарные неудачи за проход. Сбрасывает подряд
+/// только Reindexed; Unchanged нейтрален (не сбрасывает, не неудача).
+const MAX_CONSECUTIVE_FAILURES: usize = 3;
+const MAX_TOTAL_FAILURES: usize = 8;
+
+#[derive(Default)]
+struct SyncGuard {
+    consecutive_failed: usize,
+    failed: usize,
+}
+
+impl SyncGuard {
+    /// Потрачено попыток бюджета: changed (успехи, включая prune сверх
+    /// бюджета как прежде) плюс неудавшиеся попытки этого прохода.
+    fn spent(&self, changed: usize) -> usize {
+        changed + self.failed
+    }
+
+    fn on_reindexed(&mut self) {
+        self.consecutive_failed = 0;
+    }
+
+    /// Неудача одной единицы: warn `semantic.doc_failed` со слагом,
+    /// счётчики, Err при срабатывании любого предохранителя. Текст Err
+    /// называет последнюю ошибку и какой предохранитель сработал.
+    fn on_failed(&mut self, slug: &str, error: &uwuwu_usecase::UsecaseError) -> UsecaseResult<()> {
+        tracing::warn!(
+            event = "semantic.doc_failed",
+            slug,
+            error = %error,
+            "doc sync failed; will retry on the next pass"
+        );
+        self.failed += 1;
+        self.consecutive_failed += 1;
+        // Предохранитель — не ошибка PG: State напрямую, без префикса db
+        // (иначе триаж в semantic.backoff уходит в сторону базы).
+        if self.consecutive_failed >= MAX_CONSECUTIVE_FAILURES {
+            return Err(uwuwu_usecase::UsecaseError::State(format!(
+                "semantic sync: предохранитель подряд сработал после {} \
+                 неудач подряд (всего неудач за проход: {}); \
+                 последняя ошибка слага {slug}: {error}",
+                self.consecutive_failed, self.failed
+            )));
+        }
+        if self.failed >= MAX_TOTAL_FAILURES {
+            return Err(uwuwu_usecase::UsecaseError::State(format!(
+                "semantic sync: суммарный предохранитель сработал после {} \
+                 неудач за проход; последняя ошибка слага {slug}: {error}",
+                self.failed
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl PgSemanticBackend {
     pub async fn open(
         pool: Pool,
@@ -279,30 +335,37 @@ impl PgSemanticBackend {
     }
 
     /// Комментарии задач в тот же бюджет тика (uwuwu#2367): остаток
-    /// бюджета — limit источника, гард changed >= budget зеркалит
-    /// sync_issues (prune мог нарастить changed сверх бюджета), limit
+    /// бюджета — limit источника, гард по spent зеркалит sync_issues
+    /// (prune мог нарастить changed сверх бюджета; неудавшиеся попытки
+    /// прохода потребляют бюджет по попыткам, uwuwu#2773), limit
     /// считается saturating-вычитанием — андерфлоу невозможен.
     async fn sync_comments(
         &self,
         budget: usize,
         changed: usize,
         known: &HashMap<String, String>,
+        guard: &mut SyncGuard,
     ) -> UsecaseResult<usize> {
         let Some(issues) = &self.issues else {
             return Ok(changed);
         };
-        let limit = budget.saturating_sub(changed);
+        let limit = budget.saturating_sub(guard.spent(changed));
         if limit == 0 {
             return Ok(changed);
         }
         let mut changed = changed;
         for comment in issues.pending_issue_comments(limit).await? {
-            if changed >= budget {
+            if guard.spent(changed) >= budget {
                 break;
             }
-            match self.sync_issue_comment(&comment, known).await? {
-                DocSyncOutcome::Reindexed => changed += 1,
-                DocSyncOutcome::Unchanged => {}
+            let slug = comment_slug(comment.number, comment.comment_id);
+            match self.sync_issue_comment(&comment, known).await {
+                Ok(DocSyncOutcome::Reindexed) => {
+                    changed += 1;
+                    guard.on_reindexed();
+                }
+                Ok(DocSyncOutcome::Unchanged) => {}
+                Err(e) => guard.on_failed(&slug, &e)?,
             }
         }
         Ok(changed)
@@ -313,6 +376,7 @@ impl PgSemanticBackend {
         budget: usize,
         changed: usize,
         known: &HashMap<String, String>,
+        guard: &mut SyncGuard,
     ) -> UsecaseResult<usize> {
         let Some(issues) = &self.issues else {
             return Ok(changed);
@@ -322,12 +386,17 @@ impl PgSemanticBackend {
             .recent_issues(uwuwu_usecase::runtime_values::recent_issues_cap())
             .await?
         {
-            if changed >= budget {
+            if guard.spent(changed) >= budget {
                 break;
             }
-            match self.sync_issue_digest(&digest, known).await? {
-                DocSyncOutcome::Reindexed => changed += 1,
-                DocSyncOutcome::Unchanged => {}
+            let slug = format!("task-{}", digest.number);
+            match self.sync_issue_digest(&digest, known).await {
+                Ok(DocSyncOutcome::Reindexed) => {
+                    changed += 1;
+                    guard.on_reindexed();
+                }
+                Ok(DocSyncOutcome::Unchanged) => {}
+                Err(e) => guard.on_failed(&slug, &e)?,
             }
         }
         Ok(changed)
@@ -538,35 +607,53 @@ impl SemanticBackend for PgSemanticBackend {
         let shas: Vec<(String, String)> = self.wiki.doc_shas().await?;
         let known = self.known_hashes().await?;
         let mut changed = 0usize;
+        // Изоляция сбоя единицы (uwuwu#2773): ошибка одного дока не
+        // роняет проход, а уходит в guard; фатальны только источники
+        // списков выше и prune ниже.
+        let mut guard = SyncGuard::default();
         for (slug, sha) in &shas {
-            if changed >= budget {
+            if guard.spent(changed) >= budget {
                 break;
             }
             if known.get(slug).map(String::as_str) == Some(sha.as_str()) {
                 continue;
             }
-            match self.sync_wiki_doc(slug, &known).await? {
-                DocSyncOutcome::Reindexed => changed += 1,
-                DocSyncOutcome::Unchanged => {}
+            match self.sync_wiki_doc(slug, &known).await {
+                Ok(DocSyncOutcome::Reindexed) => {
+                    changed += 1;
+                    guard.on_reindexed();
+                }
+                Ok(DocSyncOutcome::Unchanged) => {}
+                Err(e) => guard.on_failed(slug, &e)?,
             }
         }
         let wiki_slugs: std::collections::HashSet<String> =
             shas.iter().map(|(slug, _)| slug.clone()).collect();
         let pruned = self.prune_deleted(&wiki_slugs).await?;
         let changed = changed + pruned;
-        let changed = self.sync_issues(budget, changed, &known).await?;
-        let changed = self.sync_comments(budget, changed, &known).await?;
+        let changed = self
+            .sync_issues(budget, changed, &known, &mut guard)
+            .await?;
+        let changed = self
+            .sync_comments(budget, changed, &known, &mut guard)
+            .await?;
         let (docs, chunks, comments) = self.index_state().await;
         tracing::info!(
             event = "semantic.index_state",
             docs,
             chunks,
             comments,
+            failed = guard.failed,
             dim = search_dims(),
             "PG index state"
         );
-        if changed > 0 {
-            tracing::info!(event = "semantic.sync", docs = changed, "PG index synced");
+        if changed > 0 || guard.failed > 0 {
+            tracing::info!(
+                event = "semantic.sync",
+                docs = changed,
+                failed = guard.failed,
+                "PG index synced"
+            );
             // VACUUM с тика убран (#2612): пробы на живом pgvector 0.8.7
             // показали, что свеже вставленные кортежи HNSW-скан находит
             // без VACUUM — кроме вырожденных нулевых векторов (косинус не

@@ -29,7 +29,7 @@ pub fn test_values() -> RuntimeValues {
         connect_secs: 2,
         query_total_secs: 15,
         batch_total_secs: 60,
-        sync_backoff_ms: 3_600_000,
+        sync_backoff_ms: 300_000,
         chunk_chars: 1200,
         digest_chars: 4000,
         comment_chars: 4000,
