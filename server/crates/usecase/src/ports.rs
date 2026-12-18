@@ -630,14 +630,24 @@ pub struct CommentRef {
     pub body: String,
     pub actor_kind: String,
     /// Снимок прикладной ссылки автора (#2605): имя OAuth-клиента
-    /// при kind `oauth`; у ролевых авторов — None.
+    /// при kind `oauth`; штамп релея `owner_answer` при kind `owner`
+    /// (#2733); у ролевых авторов — None.
     pub actor_ref: Option<String>,
     pub channel: CommentChannel,
 }
 
+/// Штамп релейного поста использованного `owner_answer` (#2733):
+/// серверный пост ответа владельца несёт `actor_ref == "owner_answer"`
+/// при kind `owner`. Boot-загрузка PG-реестра «своих» поднимает такие
+/// посты после рестарта serve; UI-комментарии владельца без штампа
+/// будят конвейер (#2605). Единственный источник значения: пост —
+/// `post_owner_answer_comment`, загрузка — `state_pg_worker`.
+pub const OWNER_ANSWER_RELAY_REF: &str = "owner_answer";
+
 /// Автор комментария одним типом (#2605): kind — роль или литерал
 /// `oauth`, `actor_ref` — снимок имени OAuth-клиента на момент
-/// записи (переименование клиента строки не переписывает).
+/// записи (переименование клиента строки не переписывает); при kind
+/// `owner` — штамп релея [`OWNER_ANSWER_RELAY_REF`] (#2733).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentAuthor {
     pub kind: String,

@@ -3737,6 +3737,42 @@ async fn oauth_scope_stamps_oauth_author() {
     );
 }
 
+/// #2733: релейный пост использованного `owner_answer` — комментарий
+/// владельца в канал user со штампом `owner_answer`, и маркировка
+/// «своих» сразу: boot-загрузка PG поднимает штамп после рестарта,
+/// живая метка гасит эхо сессии-вызывающей в процессе.
+#[tokio::test]
+async fn owner_answer_relay_post_stamps_and_marks_own() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: state.clone(),
+    };
+    let posted = u
+        .post_owner_answer_comment(7, "владелец: делай так")
+        .await
+        .expect("релейный пост");
+    assert_eq!(posted.channel, crate::ports::CommentChannel::User);
+    let comments = board.latest_comments(7).await.unwrap();
+    assert_eq!(comments.len(), 1, "комментарий доставлен: {comments:?}");
+    assert_eq!(comments[0].actor_kind, "owner", "актор строки — владелец");
+    assert_eq!(
+        comments[0].actor_ref.as_deref(),
+        Some(crate::ports::OWNER_ANSWER_RELAY_REF),
+        "штамп релея owner_answer"
+    );
+    assert_eq!(comments[0].channel, crate::ports::CommentChannel::User);
+    assert_eq!(comments[0].body, "владелец: делай так", "тело дословно");
+    assert!(
+        state.own_comment(&posted.node_id),
+        "релейный пост — свой сразу (эхо-будки нет)"
+    );
+}
+
 /// #2605 (пин тестера): мастер-роль волны сильнее OAuth-клиента
 /// транспорта — общий клиент конвейера не схлопывает роль волны.
 #[tokio::test]

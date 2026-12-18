@@ -6,7 +6,7 @@ use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::ports::{
     Clock, CommentAuthor, CommentChannel, CommentRef, IssueFieldStore, MasterRoleLookup,
-    PostedComment, StatusDelivery, TaskBoardRepo, TickStateStore,
+    PostedComment, StatusDelivery, TaskBoardRepo, TickStateStore, OWNER_ANSWER_RELAY_REF,
 };
 use crate::tasks::embedded_card;
 use crate::tasks::md_section;

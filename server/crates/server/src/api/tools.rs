@@ -390,7 +390,7 @@ pub fn tool_descriptors() -> Value {
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
                 "depth": string("full|lite|fast: pipeline depth on an existing row (#2163, replaces fact_track): switch full/lite/fast in one edit, no recreation, number/body/thread stay. Refused: a non-full value on a Draft row, on a row with Direct on, and inside Testing/Testing review; fast on a row in Design/Plan review (move it in one call with status: \"In Progress\"). In a combined depth+status edit both the pair and the transition are checked against the NEW values (patch value wins over the carrier)"),
                 "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row whose depth is not full (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
-                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed"),
+                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed. When actually used, the server relays it into the user feed as an owner comment stamped owner_answer (#2733) — echo-suppressed for the caller, restart included; a relay failure warns in the receipt without rolling the transition back"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
         ),
@@ -1881,6 +1881,9 @@ impl ToolHub {
             }
             _ => None,
         };
+        // Текст ответа до мутации: после подтверждённого `edit` сервер
+        // постит использованный ответ комментарием владельца (#2733).
+        let answer_text = owner_answer.clone();
         let patch = uwuwu_usecase::TaskPatch {
             status: status.map(|s| uwuwu_usecase::parse_status(&s)),
             kind,
@@ -1907,7 +1910,44 @@ impl ToolHub {
             .edit(project, number, patch)
             .await
             .map_err(|e| e.to_string())?;
-        ok_text(edit_receipt_text(number, &receipt))
+        let mut text = edit_receipt_text(number, &receipt);
+        // #2733: использованный ответ — в ленту комментарием владельца
+        // (гейт тот же, что у UI-пути #2395: любой Ok + не ignored +
+        // непустой текст; повтор идемпотентен — used=false).
+        if !receipt.owner_answer_ignored {
+            if let Some(answer) = answer_text.as_deref().filter(|t| !t.trim().is_empty()) {
+                text.push_str(&self.relay_owner_answer(number, answer).await);
+            }
+        }
+        ok_text(text)
+    }
+
+    /// Релей использованного `owner_answer` в user-ленту (#2733):
+    /// пост под актором `owner` (журнал `task_events` — актор владельца),
+    /// сам хвост квитанции возвращает вызывающему; провал поста —
+    /// предупреждение, не откат перехода (UC-58, fail-open).
+    async fn relay_owner_answer(&self, number: u64, text: &str) -> String {
+        match crate::board::scoped_actor(
+            "owner",
+            self.writer.post_owner_answer_comment(number, text),
+        )
+        .await
+        {
+            Ok(posted) => {
+                let id = posted
+                    .database_id
+                    .map(|id| format!("#{id} "))
+                    .unwrap_or_default();
+                format!(
+                    "; owner_answer relayed to the feed as owner comment {id}(channel: {})",
+                    uwuwu_usecase::channel_name(posted.channel)
+                )
+            }
+            Err(e) => format!(
+                "; warning: owner_answer was NOT relayed to the feed as a comment ({e}) \
+                 — the status transition stands; post the owner word yourself"
+            ),
+        }
     }
 
     async fn task_claim(&self, args: &Value) -> Result<Value, String> {

@@ -283,6 +283,38 @@ async fn own_registry_from_pg_comments() {
                 .await
                 .expect("kind comment");
         }
+        // #2733: релейный owner-коммент со штампом `owner_answer` —
+        // свой после перезагрузки; та же строка за окном retention
+        // (created_at старше окна) — нет: ветка штампа живёт внутри
+        // того же окна, что и список конвейерных акторов.
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, actor_ref, body) \
+                 VALUES ('pg-relay-owner',77,'owner','owner_answer','релей')",
+                &[],
+            )
+            .await
+            .expect("relay comment");
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, actor_ref, body, created_at) \
+                 VALUES ('pg-relay-old',77,'owner','owner_answer','старый релей', to_timestamp(1600000000))",
+                &[],
+            )
+            .await
+            .expect("old relay comment");
+        // #2733 Low-1 ревью кода: та же старая строка конвейерного
+        // актора — скобки вокруг OR в boot-запросе держатся именно
+        // этим негативом (без скобок окно retention применилось бы
+        // только к ветке штампа, и старая строка поднялась бы).
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, body, created_at) \
+                 VALUES ('pg-old-agent',77,'agent','старый агент', to_timestamp(1600000000))",
+                &[],
+            )
+            .await
+            .expect("old pipeline comment");
         pool.close();
     }
     let store =
@@ -304,6 +336,21 @@ async fn own_registry_from_pg_comments() {
             "{node_id} — не свой (owner/oauth исключены)"
         );
     }
+    // #2733: штамп релея поднимает релейный пост в реестр «своих»
+    // после перезагрузки — метка переживает рестарт serve; строка
+    // за окном retention не поднимается.
+    assert!(
+        store.own_comment("pg-relay-owner"),
+        "релейный owner-коммент со штампом — свой после load_pg"
+    );
+    assert!(
+        !store.own_comment("pg-relay-old"),
+        "релей за окном retention — не свой"
+    );
+    assert!(
+        !store.own_comment("pg-old-agent"),
+        "конвейерная строка за окном retention — не своя (скобки OR)"
+    );
     store.mark_own_comment("live-1", 1_700_000_100_000);
     assert!(
         store.own_comment("live-1"),

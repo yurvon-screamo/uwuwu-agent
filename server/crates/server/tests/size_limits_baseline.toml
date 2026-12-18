@@ -20,9 +20,9 @@
 "server/crates/server/src/api/questions_tests.rs" = 511
 "server/crates/server/src/api/secrets_tests.rs" = 940
 "server/crates/server/src/api/test_support.rs" = 1039
-"server/crates/server/src/api/tools.rs" = 3830
+"server/crates/server/src/api/tools.rs" = 3870
 "server/crates/server/src/api/tools_pins_tests.rs" = 4953
-"server/crates/server/src/api/tools_tests.rs" = 7614
+"server/crates/server/src/api/tools_tests.rs" = 7761
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 277
@@ -56,7 +56,7 @@
 "server/crates/server/src/github/prgate_tests.rs" = 951
 "server/crates/server/src/main.rs" = 1980
 "server/crates/server/src/mcp_surface_boot_tests.rs" = 289
-"server/crates/server/src/mockhub.rs" = 2380
+"server/crates/server/src/mockhub.rs" = 2414
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700
@@ -69,7 +69,7 @@
 "server/crates/server/src/wiki/postgres_wiki.rs" = 381
 "server/crates/server/tests/analyst_review_wave_stand_e2e.rs" = 284
 "server/crates/server/tests/board_pg_close_guard.rs" = 252
-"server/crates/server/tests/board_pg_contract.rs" = 1271
+"server/crates/server/tests/board_pg_contract.rs" = 1348
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
 "server/crates/server/tests/common/stand.rs" = 734
 "server/crates/server/tests/compaction_stall_stand_e2e.rs" = 234
@@ -93,7 +93,7 @@
 "server/crates/server/tests/semantic_live_probe.rs" = 379
 "server/crates/server/tests/size_limits.rs" = 972
 "server/crates/server/tests/stand_harness_contract.rs" = 337
-"server/crates/server/tests/state_pg_contract.rs" = 325
+"server/crates/server/tests/state_pg_contract.rs" = 372
 "server/crates/server/tests/toml_port_bind.rs" = 297
 "server/crates/server/tests/wakeup_model_stand_e2e.rs" = 403
 "server/crates/server/tests/wiki_pg_contract.rs" = 451
@@ -159,7 +159,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1215
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1350
-"server/crates/usecase/src/ports.rs" = 1711
+"server/crates/usecase/src/ports.rs" = 1721
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660
 "server/crates/usecase/src/router_tests.rs" = 949
@@ -178,7 +178,7 @@
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 341
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 4032
+"server/crates/usecase/src/tasks/write_tests.rs" = 4068
 "server/ui/src/api.rs" = 1192
 "server/ui/src/app.rs" = 1070
 "server/ui/src/app_board.rs" = 788
