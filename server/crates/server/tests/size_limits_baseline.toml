@@ -200,8 +200,9 @@
 "server/ui/src/icons.rs" = 792
 "server/ui/src/modals.rs" = 509
 "server/ui/src/modals_new_task.rs" = 349
+"server/ui/src/soft_breaks.rs" = 1191
 "server/ui/src/web_transport.rs" = 486
-"server/ui/src/widgets.rs" = 2202
+"server/ui/src/widgets.rs" = 1421
 "server/ui/src/wiki.rs" = 247
 
 [[functions]]
