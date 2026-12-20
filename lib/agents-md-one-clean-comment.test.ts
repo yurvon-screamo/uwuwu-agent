@@ -48,6 +48,10 @@ describe("AGENTS.md — один чистый комментарий на рау
     expect(reportBullet).toContain("the scanned file is the file sent as `text_blob`, after the scan the literal is not retyped")
   })
 
+  test("прямой task_comment передаёт session литералом из shell (#2791)", () => {
+    expect(reportBullet).toContain("every direct `task_comment` post (inline `text`) passes `session` — the literal from the shell `echo $OPENCODE_SESSION_ID` (a factory-client post without it is refused before writing, #2682)")
+  })
+
   test("прежнее правило канала сохранено, текст клаузы без подмены письменности", () => {
     expect(reportBullet).toContain("**the user does not read your session** — all communication only in uwuwu")
     expect(reportBullet).not.toMatch(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/)
