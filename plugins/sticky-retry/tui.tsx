@@ -149,7 +149,7 @@ const RetryFooter = (props: { sessionID?: string; store: RetryStore }) => {
   }
   return (
     <Show when={line()}>
-      {text => <text>{text()}</text>}
+      {(text: () => string) => <text>{text()}</text>}
     </Show>
   )
 }

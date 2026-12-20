@@ -200,9 +200,10 @@ jobs:
         run: cd plugins && bun install --frozen-lockfile
       - name: typecheck (tsc --noEmit, plugins)
         run: cd plugins && bun run typecheck
-      # юнит-тесты плагин-модулей (lib/*.test.ts): чистые функции без сети
+      # юнит-тесты плагин-модулей (lib/*.test.ts + тесты плагинов, #2818):
+      # чистые функции без сети; без plugins/sticky-retry/ пин 429-yield терялся вне CI
       - name: bun test
-        run: bun test lib/
+        run: bun test lib/ plugins/sticky-retry/
 
   stand-shell:
     # порт-контракт стендов (#1304): юнит stand_pick_ports + негатив-пины

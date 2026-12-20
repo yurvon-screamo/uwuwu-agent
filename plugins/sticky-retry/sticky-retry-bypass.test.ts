@@ -110,6 +110,7 @@ describe("opencode-go bypass", () => {
           sessionID: "ses_bypass",
           agent: "developer",
           model,
+          headers: {},
           error: { status: 500, type: "provider.transport" },
           attempt: 2,
           decision: {},
