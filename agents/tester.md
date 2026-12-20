@@ -52,7 +52,13 @@ of your sessions**: repeat entries (after the bug loop) arrive here by wakeup.
    Forgejo/Gitea)) matching the local
    `HEAD`, with that head's check-runs confirming it (#2667). `gh`/`gt` `--required --watch` watchers are
    the fallback only where the surface cannot answer (foreign vendor form, Gitea without token, project
-   without repo in the server config), with the reason in the report. The report in the body matches the checklist
+   without repo in the server config), with the reason in the report. On Forgejo/Gitea
+   without a required-check set on the base branch, `gt pr checks --required` fails
+   immediately (`requires no checks`, exit 1) — the working fallback form is
+   `gt pr checks <N> --host <url> --repo <owner>/<repo> --watch` without `--required`;
+   the refusal is the named fallback reason in the report. `pr_status` needs the PR
+   cell filled: `state=missing` before `task_edit(pr: …)` is not a probe answer and
+   never a reason for the fallback — fill the cell, then ask; `missing`/`foreign` are states alongside `pending`/`deferred`/`open`. The report in the body matches the checklist
    canon (`~/uwuwu-agent/TASK-TEMPLATE.md` — the agent's master-checkout file, not in the wiki);
    the project docs were not left lying: topology/commands/statuses from
    the change are reflected in the Stack/Runbooks, if they should be.
