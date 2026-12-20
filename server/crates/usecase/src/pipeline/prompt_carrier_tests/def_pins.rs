@@ -133,6 +133,24 @@ fn developer_live_run_gate_external_boundary_2795() {
     );
 }
 
+/// uwuwu#2825: аргумент `task-env` — числовой номер строки; slug-каталоги
+/// и ручной `git worktree add` в обход `task-env` запрещены (env-имена
+/// `livepeak`/`peakabort` не сопоставлялись строке и не старели).
+#[test]
+fn task_env_numeric_row_clause_2825() {
+    let agents = repo_file("AGENTS.md");
+    assert_clauses(
+        &agents,
+        "AGENTS.md",
+        &[
+            "The `task-env` argument is the numeric row number",
+            "bypassing `task-env` are forbidden",
+        ],
+    );
+    let dev = agent_doc("developer");
+    assert_clauses(&dev, "developer", &["numeric row number"]);
+}
+
 /// uwuwu#2600: у аналитика каталогов нет — клауза запрета пересоздания
 /// доменных каталогов вместо строки каталога #2317.
 #[test]
