@@ -40,7 +40,8 @@ straight from the tool: the session was known to the named task, every executor 
 dump snapshot exists (`snapshot: null`). Record «дамп недоступен: сессия снесена, снимка нет» in the run
 outcome and continue by the body, the PR cell and git state — no repeat exports, no per-executor probes per
 id. `cleared_at` in the verdict is the slot-clear fact, not the deletion time; the verdict names neither the
-deletion time nor the contour.
+deletion time nor the contour. A mutating tool's response shape is read from its schema
+(`search(namespace: "uwuwu")`), never probed by a live call on a live board (general clause: AGENTS.md, #2829).
 
 ### 2. Git state and PR (mandatory)
 
