@@ -883,7 +883,8 @@ const TRANSIENT_ERROR = /transport|timeout|overload|server|stream|network|econn|
  *  авто-продолжения — фолбэк-моделью этой сессии владеет uwuwu-сервер
  *  (#2786), самоповтор плагина только дрался бы с ним. */
 export const isRateLimitFailure = (error: { type: string; status?: number }): boolean =>
-  error.status === 429 || /rate[-_ ]?limit|usage[-_ ]?limit|quota/i.test(error.type)
+  isRateLimitStatus(error.status) ||
+  /rate[-_ ]?limit|usage[-_ ]?limit|quota/i.test(error.type)
 
 interface SessionStateEntry {
   handledAt: number
@@ -1030,9 +1031,10 @@ export default Plugin.define({
         try {
           bypass.note(event.sessionID, event.model.providerID)
           if (isBypassedProvider(event.model.providerID)) return
-          if (isRateLimitStatus(event.error.status)) {
-            // 429 не ретраится: терминальный отказ хода уходит в журнал
-            // сессии, uwuwu-сервер переводит её на фолбэк-модель (#2786).
+          if (isRateLimitFailure(event.error)) {
+            // Лимит (429 по статусу или по типу без status, #2816) не
+            // ретраится: терминальный отказ хода уходит в журнал сессии,
+            // uwuwu-сервер переводит её на фолбэк-модель (#2786).
             log(
               `rate-limit-yield session=${event.sessionID} type=${event.error.type} attempt=${event.attempt}`,
             )

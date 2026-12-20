@@ -79,6 +79,55 @@ describe("rate-limit yield (#2786)", () => {
     })
   })
 
+  test("хук retry на rate-limit без status останавливает ретрай (#2816)", async () => {
+    await isolateLogs(async lines => {
+      const hooks = new Map<string, (event: HookEvent) => void>()
+      const ctx = makeCtx(hooks, {
+        subscribe: ({ signal }: { signal: AbortSignal }) =>
+          (async function* () {
+            if (!signal.aborted) yield { type: "test.noop" }
+            while (!signal.aborted) await Bun.sleep(10)
+          })(),
+      })
+      const cleanup = await plugin.setup(ctx)
+      try {
+        const model = { providerID: "zai-coding-plan", id: "glm-5.4" }
+        const limitedNoStatus: HookEvent = {
+          sessionID: "ses_rl_nostatus",
+          agent: "code-quality-reviewer",
+          model,
+          headers: {},
+          error: { type: "provider.rate-limit" },
+          attempt: 1,
+          decision: {},
+        }
+        hooks.get("retry")?.(limitedNoStatus)
+        expect(limitedNoStatus.decision).toEqual({ retry: false })
+        expect(
+          lines.some(line =>
+            line.includes(
+              "rate-limit-yield session=ses_rl_nostatus type=provider.rate-limit attempt=1",
+            ),
+          ),
+        ).toBe(true)
+
+        const transportNoStatus: HookEvent = {
+          sessionID: "ses_rl_nostatus",
+          agent: "code-quality-reviewer",
+          model,
+          headers: {},
+          error: { type: "provider.transport" },
+          attempt: 1,
+          decision: {},
+        }
+        hooks.get("retry")?.(transportNoStatus)
+        expect(transportNoStatus.decision).toEqual({ retry: true, delay: 60_000 })
+      } finally {
+        await cleanup?.()
+      }
+    })
+  })
+
   test("auto-continue не репромптит rate-limit сессию", async () => {
     await isolateLogs(async lines => {
       const hooks = new Map<string, (event: HookEvent) => void>()
