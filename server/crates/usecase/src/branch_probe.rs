@@ -173,4 +173,4 @@ impl BranchDeliveryProbe for GatewayBranchProbe {
 
 #[cfg(test)]
 #[path = "branch_probe_tests.rs"]
-mod tests;
+pub(crate) mod tests;

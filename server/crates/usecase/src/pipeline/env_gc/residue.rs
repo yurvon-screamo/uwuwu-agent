@@ -1,5 +1,6 @@
-//! Эпизоды env-остатков (#2359): вердикты скрипта Dirty/NoRepo/
-//! Foreign по закрытым строкам, чей env автоснос не берёт. Ключ —
+//! Эпизоды env-остатков (#2359, FAIL — #2848): вердикты скрипта
+//! Dirty/NoRepo/Foreign/Fail по закрытым строкам, чей env автоснос не
+//! берёт. Ключ —
 //! (board, number, closed_at), как у EnvGcGone: закрытие отделяет
 //! новую жизнь строки после reopen от прежнего эпизода. Первый
 //! эпизод ключа в процессе — warn `env.gc_residue` вызывающего кода;
@@ -19,6 +20,7 @@ pub enum ResidueVerdict {
     Dirty,
     NoRepo,
     Foreign,
+    Fail,
 }
 
 impl ResidueVerdict {
@@ -28,6 +30,7 @@ impl ResidueVerdict {
             Self::Dirty => "DIRTY",
             Self::NoRepo => "NOREPO",
             Self::Foreign => "FOREIGN",
+            Self::Fail => "FAIL",
         }
     }
 }
@@ -160,5 +163,6 @@ mod tests {
         assert!(!residue.record("b", 7, None, ResidueVerdict::Foreign));
         assert_eq!(residue.snapshot("b"), (0, 0));
         assert_eq!(ResidueVerdict::Foreign.name(), "FOREIGN");
+        assert_eq!(ResidueVerdict::Fail.name(), "FAIL");
     }
 }

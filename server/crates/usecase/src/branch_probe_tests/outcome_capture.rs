@@ -10,16 +10,16 @@
 use std::sync::{Arc, Mutex};
 
 #[derive(Default, Clone)]
-pub(super) struct OutcomeCapture(pub(super) Arc<Mutex<Vec<Captured>>>);
+pub(crate) struct OutcomeCapture(pub(crate) Arc<Mutex<Vec<Captured>>>);
 
 #[derive(Debug, Clone)]
-pub(super) struct Captured {
-    pub(super) level: String,
+pub(crate) struct Captured {
+    pub(crate) level: String,
     fields: Vec<(String, String)>,
 }
 
 impl Captured {
-    pub(super) fn field(&self, name: &str) -> Option<&str> {
+    pub(crate) fn field(&self, name: &str) -> Option<&str> {
         self.fields
             .iter()
             .find(|(n, _)| n == name)
@@ -28,7 +28,7 @@ impl Captured {
 
     /// Строковое поле как есть: событие пишет строки через
     /// `record_str`, debug-формы у полей нет.
-    pub(super) fn field_norm(&self, name: &str) -> Option<String> {
+    pub(crate) fn field_norm(&self, name: &str) -> Option<String> {
         self.field(name).map(str::to_string)
     }
 }

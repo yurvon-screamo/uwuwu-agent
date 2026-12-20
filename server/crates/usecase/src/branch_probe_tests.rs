@@ -3,7 +3,7 @@
 //! прод-канал, Unknown-ветки, self-reap, env-фолбэк.
 use super::*;
 #[path = "branch_probe_tests/fake.rs"]
-mod fake;
+pub(crate) mod fake;
 use fake::{FakeGateway, FixedClock, ShellOutcome};
 
 const NOW: u64 = 1_000_000;

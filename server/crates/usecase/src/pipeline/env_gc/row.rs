@@ -9,7 +9,7 @@ use crate::router::Gateway;
 use uwuwu_domain::{sighting_is_live, SessionSighting, Task};
 
 /// Вердикт скрипта (грамматика «ENV-GC <row> <verb>»).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Verdict {
     Swept,
     Untracked,
@@ -17,7 +17,9 @@ enum Verdict {
     NoRepo,
     Foreign,
     Absent,
-    Fail,
+    /// Снос не доведён; деталь в скобках вердикт-строки («worktree
+    /// remove», «status», …) — поле `detail` события (#2848).
+    Fail(Option<String>),
 }
 
 impl Verdict {
@@ -29,7 +31,7 @@ impl Verdict {
             "NOREPO" => Some(Self::NoRepo),
             "FOREIGN" => Some(Self::Foreign),
             "ABSENT" => Some(Self::Absent),
-            "FAIL" => Some(Self::Fail),
+            "FAIL" => Some(Self::Fail(None)),
             _ => None,
         }
     }
@@ -40,12 +42,33 @@ impl Verdict {
 /// «ENV-GC 1431 SWEPT» (префиксные row-id одного батча).
 fn parse_verdict(text: &str, row: &str) -> Option<Verdict> {
     text.lines().find_map(|line| {
-        let mut parts = line.split_whitespace();
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some("ENV-GC"), Some(r), Some(verb)) if r == row => Verdict::parse(verb),
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        match (tokens.first(), tokens.get(1), tokens.get(2)) {
+            (Some(&"ENV-GC"), Some(&r), Some(&verb)) if r == row => {
+                Verdict::parse(verb).map(|v| match v {
+                    Verdict::Fail(_) => Verdict::Fail(verdict_detail(&tokens)),
+                    other => other,
+                })
+            }
             _ => None,
         }
     })
+}
+
+/// Деталь FAIL-вердикта: остаток строки после глагола, скобки сняты
+/// («ENV-GC 42 FAIL (worktree remove)» → «worktree remove», #2848).
+/// Без хвоста (или пустой хвост) — None.
+fn verdict_detail(tokens: &[&str]) -> Option<String> {
+    if tokens.len() <= 3 {
+        return None;
+    }
+    let joined = tokens[3..].join(" ");
+    let stripped = joined
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(&joined);
+    let detail = stripped.trim();
+    (!detail.is_empty()).then(|| detail.to_string())
 }
 
 /// Session sightings in the row's env: exact env root and repo paths.
@@ -347,13 +370,31 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                     "env уже отсутствует"
                 );
             }
-            Some(Verdict::Fail) | None => {
+            Some(Verdict::Fail(detail)) => {
+                // #2848: FAIL — эпизод остатка, как DIRTY/NOREPO/FOREIGN:
+                // warn с деталью только на первом проходе ключа, повторы
+                // молча в repeats completed-сводки (иначе строка без
+                // диагноза шумит warn'ом каждый проход, пока env жив).
+                out.failed += 1;
+                let first_episode =
+                    record_residue(ctx.residue, board_name, t, ResidueVerdict::Fail, ctx.now_ms);
+                if first_episode {
+                    tracing::warn!(
+                        event = "env.gc_fail",
+                        board = board_name,
+                        number = t.number(),
+                        detail = detail.as_deref().unwrap_or("без детали"),
+                        "Снос не доведён (FAIL скрипта) — переедет следующим проходом"
+                    );
+                }
+            }
+            None => {
                 out.failed += 1;
                 tracing::warn!(
                     event = "env.gc_fail",
                     board = board_name,
                     number = t.number(),
-                    "Снос не доведён (FAIL или вердикта нет в батч-сообщении) — переедет следующим проходом"
+                    "Снос не доведён (вердикта нет в батч-сообщении) — переедет следующим проходом"
                 );
             }
         }
@@ -370,8 +411,9 @@ fn record_residue(
     task: &Task,
     verdict: ResidueVerdict,
     now_ms: u64,
-) {
-    if residue.record(board_name, task.number(), task.closed_at(), verdict) {
+) -> bool {
+    let first_episode = residue.record(board_name, task.number(), task.closed_at(), verdict);
+    if first_episode {
         let age_hours = task
             .closed_at()
             .map(|closed_at| now_ms.saturating_sub(closed_at) / 3_600_000)
@@ -386,6 +428,7 @@ fn record_residue(
              (первый эпизод в процессе; размер даёт инвентаризация крона)"
         );
     }
+    first_episode
 }
 
 /// Команда батча: прямой вызов скрипта в cwd bootstrap-сессии (чекаут).
@@ -395,4 +438,40 @@ fn record_residue(
 fn batch_command(script: &str, targets: &[&Task]) -> String {
     let rows: Vec<String> = targets.iter().map(|t| t.number().to_string()).collect();
     format!("{script} sweep {}", rows.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fail_verdict_carries_parenthesized_detail() {
+        // #2848: деталь ветки FAIL доезжает до поля detail события.
+        assert_eq!(
+            parse_verdict("ENV-GC 42 FAIL (worktree remove)", "42"),
+            Some(Verdict::Fail(Some("worktree remove".to_string())))
+        );
+        assert_eq!(
+            parse_verdict("ENV-GC 42 FAIL (rm -rf не довёл)", "42"),
+            Some(Verdict::Fail(Some("rm -rf не довёл".to_string())))
+        );
+        assert_eq!(
+            parse_verdict("ENV-GC 42 FAIL", "42"),
+            Some(Verdict::Fail(None))
+        );
+    }
+
+    #[test]
+    fn verdict_tokens_stay_exact_and_other_verbs_ignore_tail() {
+        assert_eq!(
+            parse_verdict("ENV-GC 1431 SWEPT", "143"),
+            None,
+            "префиксный row-id чужой строки не матчится"
+        );
+        assert_eq!(
+            parse_verdict("ENV-GC 42 SWEPT extra", "42"),
+            Some(Verdict::Swept)
+        );
+        assert_eq!(parse_verdict("no verdicts here", "42"), None);
+    }
 }
