@@ -73,7 +73,7 @@
 "server/crates/server/tests/board_pg_close_guard.rs" = 252
 "server/crates/server/tests/board_pg_contract.rs" = 1348
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
-"server/crates/server/tests/common/stand.rs" = 734
+"server/crates/server/tests/common/stand.rs" = 786
 "server/crates/server/tests/compaction_stall_stand_e2e.rs" = 234
 "server/crates/server/tests/complexity_stand_e2e.rs" = 365
 "server/crates/server/tests/config_memory_observe_contract.rs" = 496

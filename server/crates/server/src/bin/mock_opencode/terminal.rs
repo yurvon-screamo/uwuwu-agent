@@ -16,7 +16,8 @@ pub(super) struct TerminalTurn {
 }
 
 /// POST /api/session/{id}/turn-outcome: {"form":"idle_failed"|"assistant_aborted",
-/// "ms": age, "error": {...}} — те же ручки-идиомы, что у компакции.
+/// "ms": age, "error": {...}} — те же ручки-идиомы, что у компакции;
+/// неизвестный/отсутствующий form — 400 без записи хвоста.
 /// {"clear": true} снимает терминальный хвост.
 pub(super) async fn set_terminal_turn(store: Arc<Store>, id: String, body: Value) -> Resp {
     {
@@ -33,7 +34,19 @@ pub(super) async fn set_terminal_turn(store: Arc<Store>, id: String, body: Value
             Json(json!({ "data": { "id": id, "cleared": true } })),
         );
     }
-    let form = body["form"].as_str().unwrap_or("idle_failed").to_string();
+    let form = match body["form"].as_str() {
+        Some(f) if f == "idle_failed" || f == "assistant_aborted" => f.to_string(),
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "status": "400",
+                    "error": "unknown form",
+                    "form": other,
+                })),
+            );
+        }
+    };
     let ms = body["ms"].as_u64().unwrap_or(0);
     let created_ms = now_ms().saturating_sub(ms);
     let default_error = if form == "assistant_aborted" {

@@ -455,6 +455,58 @@ pub fn log_tail(path: &Path) -> String {
     lines[start..].join("\n")
 }
 
+/// События JSON-лога сервера с именем `event` в порядке файла.
+pub fn log_events(log: &Path, event: &str) -> Vec<Value> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|v| v["fields"]["event"] == event)
+        .collect()
+}
+
+/// Последнее событие `event` в логе сервера.
+pub fn last_log_event(log: &Path, event: &str) -> Option<Value> {
+    log_events(log, event).pop()
+}
+
+/// События `event` строго после последней строки `anchor_event`.
+pub fn log_events_after(log: &Path, event: &str, anchor_event: &str) -> Vec<Value> {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    let mut after = false;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if v["fields"]["event"] == anchor_event {
+            after = true;
+            out.clear();
+        } else if after && v["fields"]["event"] == event {
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// Ждать условие по живому логу до deadline; таймаут — tail лога.
+pub async fn wait_log<F>(deadline: Instant, log: &Path, what: &str, mut cond: F)
+where
+    F: FnMut() -> bool,
+{
+    loop {
+        if cond() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{what} не наступило\n{}",
+            log_tail(log)
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 async fn health(http: &reqwest::Client, port: u16, deadline: Instant) -> bool {
     while Instant::now() < deadline {
         if let Ok(resp) = http

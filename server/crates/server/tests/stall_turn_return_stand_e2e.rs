@@ -2,16 +2,17 @@
 //! mock_opencode держит dev-сессию строки 903 с мёртвым ходом (ручка
 //! turn-outcome): эскалация возвращает строку в стадию комментарием
 //! (stall.turn_returned, turn_returned=1, без Needs attention) и сбрасывает
-//! раунд сталла (следующий эпизод снова идёт мягким пингом).
-//! Запуск: UWUWU_E2E=1 cargo test -p uwuwu-server --test stall_turn_return_stand_e2e
+//! раунд сталла — следующий эпизод после возврата снова идёт мягким
+//! пингом, а не парковкой. Запуск: UWUWU_E2E=1 cargo test -p uwuwu-server
+//! --test stall_turn_return_stand_e2e
 
 mod common;
 
 use common::stand::{
-    e2e_enabled, log_tail, mcp_call, spawn_stand_tweaked, stand_dir, StandOptions,
+    e2e_enabled, last_log_event, log_events, log_events_after, mcp_call, spawn_stand_tweaked,
+    stand_dir, wait_log, StandOptions,
 };
 use serde_json::{json, Value};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 const EV_SPAWN: &str = "spawn.done";
@@ -23,37 +24,10 @@ const TURN_FIELD: &str = "turn_returned";
 const SOFT_FIELD: &str = "soft_pings";
 const FLAG_FIELD: &str = "stall_flagged";
 
-fn last_event(log: &Path, event: &str) -> Option<Value> {
-    let text = std::fs::read_to_string(log).ok()?;
-    text.lines().rev().find_map(|line| {
-        let v: Value = serde_json::from_str(line).ok()?;
-        (v["fields"]["event"] == event).then_some(v)
-    })
+fn soft_tick(v: &Value) -> bool {
+    v["fields"][SOFT_FIELD].as_u64().unwrap_or(0) >= 1
 }
-fn all_events(log: &Path, event: &str) -> Vec<Value> {
-    std::fs::read_to_string(log)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|v| v["fields"]["event"] == event)
-        .collect()
-}
-async fn wait_for<F>(deadline: Instant, log: &Path, what: &str, mut cond: F)
-where
-    F: FnMut() -> bool,
-{
-    loop {
-        if cond() {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{what} не наступило\n{}",
-            log_tail(log)
-        );
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-}
+
 #[tokio::test]
 async fn dead_turn_returns_to_stage_instead_of_parking() {
     if !e2e_enabled() {
@@ -88,25 +62,22 @@ async fn dead_turn_returns_to_stage_instead_of_parking() {
     )
     .await;
     let http = reqwest::Client::new();
-    let server_log = stand.dir.join("server.log");
+    let log = stand.dir.join("server.log");
 
     // 1. Спавн dev-сессии строки 903.
     let deadline = Instant::now() + Duration::from_secs(30);
-    let session = loop {
-        if let Some(s) = all_events(&server_log, EV_SPAWN)
+    wait_log(deadline, &log, "дев-спавн строки 903", || {
+        log_events(&log, EV_SPAWN)
             .last()
             .and_then(|v| v["fields"]["session"].as_str())
-            .filter(|s| !s.is_empty())
-        {
-            break s.to_string();
-        }
-        assert!(
-            Instant::now() < deadline,
-            "дев-спавн строки 903 не наступил\n{}",
-            log_tail(&server_log)
-        );
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    };
+            .is_some_and(|s| !s.is_empty())
+    })
+    .await;
+    let session = log_events(&log, EV_SPAWN)
+        .last()
+        .and_then(|v| v["fields"]["session"].as_str())
+        .expect("сессия спавна")
+        .to_string();
 
     // 2. Терминальный мёртвый ход (idle failed + error; возраст 60 с —
     //    тишина глубока сразу).
@@ -128,14 +99,14 @@ async fn dead_turn_returns_to_stage_instead_of_parking() {
 
     // 3. Эскалация: возврат в стадию, не парковка.
     let deadline = Instant::now() + Duration::from_secs(60);
-    wait_for(deadline, &server_log, "stall.turn_returned", || {
-        let returned = all_events(&server_log, EV_TICK)
-            .iter()
-            .any(|v| v["fields"][TURN_FIELD].as_u64() == Some(1));
-        last_event(&server_log, EV_RETURN).is_some() && returned
+    wait_log(deadline, &log, "stall.turn_returned", || {
+        last_log_event(&log, EV_RETURN).is_some()
+            && log_events(&log, EV_TICK)
+                .iter()
+                .any(|v| v["fields"][TURN_FIELD].as_u64() == Some(1))
     })
     .await;
-    let returned = last_event(&server_log, EV_RETURN).expect("stall.turn_returned");
+    let returned = last_log_event(&log, EV_RETURN).expect("stall.turn_returned");
     assert_eq!(
         returned["fields"]["error_kind"], "aborted",
         "возврат называет класс ошибки пробы: {returned}"
@@ -145,7 +116,7 @@ async fn dead_turn_returns_to_stage_instead_of_parking() {
         "первый автоматический возврат эпизода: {returned}"
     );
     assert!(
-        all_events(&server_log, EV_ESC).is_empty(),
+        log_events(&log, EV_ESC).is_empty(),
         "парковки (stall.escalated) нет до возврата"
     );
     let row = mcp_call(
@@ -156,9 +127,10 @@ async fn dead_turn_returns_to_stage_instead_of_parking() {
         json!({ "number": 903, "project": "stand" }),
     )
     .await;
+    let header = row.lines().next().unwrap_or_default();
     assert!(
-        row.contains("In Progress") && !row.contains("Needs attention"),
-        "строка осталась в In Progress: {row}"
+        header.ends_with(" — In Progress"),
+        "шапка карточки не в In Progress (статус из шапки до комментариев): {header}"
     );
     assert!(
         row.contains("Continue the task from where you stopped"),
@@ -169,32 +141,44 @@ async fn dead_turn_returns_to_stage_instead_of_parking() {
         "коммент возврата называет класс и номер доставки: {row}"
     );
 
-    // 4. Раунд сталла сброшен: следующий эпизод снова идёт мягким
-    //    пингом, а не немедленной парковкой.
-    let deadline = Instant::now() + Duration::from_secs(40);
-    wait_for(
+    // 4. Раунд сталла сброшен: тик ПОСЛЕ возврата снова идёт мягким
+    //    пингом (soft_pings >= 1), а не немедленной парковкой. Ждём его
+    //    или эскалацию после возврата; ассертим именно на послерубежном
+    //    тике: turn_returned=0, stall_flagged=0, парковки нет.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    wait_log(
         deadline,
-        &server_log,
-        "мягкий пинг после сброса раунда",
+        &log,
+        "мягкий пинг после возврата",
         || {
-            all_events(&server_log, EV_TICK)
+            log_events_after(&log, EV_TICK, EV_RETURN)
                 .iter()
-                .any(|v| v["fields"][SOFT_FIELD].as_u64().unwrap_or(0) >= 1)
+                .any(soft_tick)
+                || !log_events_after(&log, EV_ESC, EV_RETURN).is_empty()
         },
     )
     .await;
+    let esc_after = log_events_after(&log, EV_ESC, EV_RETURN);
     assert!(
-        all_events(&server_log, EV_ESC).is_empty(),
-        "после возврата парковки нет — раунд сброшен"
+        esc_after.is_empty(),
+        "после возврата парковки нет — раунд сброшен: {esc_after:?}"
     );
-    let soft_tick = all_events(&server_log, EV_TICK)
+    let soft_tick = log_events_after(&log, EV_TICK, EV_RETURN)
         .into_iter()
-        .find(|v| v["fields"][SOFT_FIELD].as_u64().unwrap_or(0) >= 1)
-        .expect("тик мягкого пинга");
-    assert_eq!(soft_tick["fields"][TURN_FIELD].as_u64(), Some(0));
-    assert_eq!(soft_tick["fields"][FLAG_FIELD].as_u64(), Some(0));
+        .find(soft_tick)
+        .expect("тик мягкого пинга после возврата");
+    assert_eq!(
+        soft_tick["fields"][TURN_FIELD].as_u64(),
+        Some(0),
+        "тик после возврата без повторного возврата: {soft_tick}"
+    );
+    assert_eq!(
+        soft_tick["fields"][FLAG_FIELD].as_u64(),
+        Some(0),
+        "тик после возврата без парковки: {soft_tick}"
+    );
     assert!(
-        last_event(&server_log, EV_SOFT).is_some(),
-        "мягкий пинг после сброса раунда залогирован"
+        !log_events_after(&log, EV_SOFT, EV_RETURN).is_empty(),
+        "мягкий пинг после возврата залогирован"
     );
 }
