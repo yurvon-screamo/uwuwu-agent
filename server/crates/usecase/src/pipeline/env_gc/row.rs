@@ -378,7 +378,7 @@ pub(super) async fn collect_verdicts(ctx: &mut VerdictCtx<'_>) {
                 out.failed += 1;
                 let first_episode =
                     record_residue(ctx.residue, board_name, t, ResidueVerdict::Fail, ctx.now_ms);
-                if first_episode || t.closed_at().is_none() {
+                if first_episode {
                     tracing::warn!(
                         event = "env.gc_fail",
                         board = board_name,

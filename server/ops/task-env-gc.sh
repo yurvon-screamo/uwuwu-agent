@@ -110,15 +110,22 @@ sweep_one() {
   # remove отказал И есть инициализированные сабмодули (строки submodule
   # status без ведущего «-»): трекнутая грязь отсечена DIRTY выше, для
   # прочих причин отказа вторая грязь-защита plain remove остаётся.
+  # Stderr разведочного plain remove глушится: на сабмодульном пути его
+  # fatal — ожидаемый исход, а не отказ (вердикт решает removed ниже).
+  # Гейт сабмодулей читается в переменную: пайп cmd|grep -q под pipefail
+  # ловит SIGPIPE вместо статуса grep (SC2337).
   local removed=0
+  local sub_status=""
   if [ "$untracked_only" -eq 1 ]; then
     if git -C "$src" worktree remove --force "$repo"; then
       removed=1
     fi
-  elif git -C "$src" worktree remove "$repo"; then
+  elif git -C "$src" worktree remove "$repo" 2>/dev/null; then
     removed=1
-  elif git -C "$repo" submodule status 2>/dev/null | grep -Eq '^[ +U]'; then
-    if git -C "$src" worktree remove --force "$repo"; then
+  else
+    sub_status="$(git -C "$repo" submodule status 2>/dev/null || true)"
+    if grep -Eq '^[ +U]' <<< "$sub_status" \
+      && git -C "$src" worktree remove --force "$repo"; then
       removed=1
     fi
   fi
@@ -148,7 +155,8 @@ sweep_one() {
 # Цикл батча: страховка `||` — на не-ноль статуса per-row функции
 # (явный return ≠ 0; set -e внутри тела гасится — см. контракт выше).
 # В текущем теле не-ноль недостижим (все исходы явные) — страховка на
-# будущие правки; фикс-кейс FAIL живёт в ветке `if ! git worktree remove`.
+# будущие правки; фикс-кейс FAIL живёт в блоке снятия worktree
+# (removed=0 после plain/--force попыток) в sweep_one.
 for row in "$@"; do
   sweep_one "$row" || echo "ENV-GC $(safe_row "$row") FAIL (внезапный падеж строки)"
 done

@@ -164,4 +164,4 @@ pub(super) mod outcome_log_tests;
 
 /// Захват tracing-событий пина исхода пробы (#2709, Low раунда 1).
 #[path = "outcome_capture.rs"]
-pub(super) mod outcome_capture;
+pub(crate) mod outcome_capture;

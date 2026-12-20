@@ -77,7 +77,7 @@ pub struct EnvGcOutcome {
     pub revoked: usize,
     /// Уже исчезнувших env, отсеянных до батча.
     pub gone: usize,
-    /// Активных эпизодов остатков (Dirty/NoRepo/Foreign) в процессе
+    /// Активных эпизодов остатков (Dirty/NoRepo/Foreign/Fail) в процессе
     /// на момент completed-сводки (#2359 срез 2).
     pub residue: usize,
     /// Суммарные repeats по активным эпизодам остатков.
@@ -102,7 +102,7 @@ pub struct EnvGcCtx<'a> {
     pub task_dreams: &'a dyn crate::ports::TaskDreamerStore,
     /// Строки с уже исчезнувшим env — не занимают батч.
     pub gone: &'a EnvGcGone,
-    /// Эпизоды остатков (Dirty/NoRepo/Foreign) — warn на первом
+    /// Эпизоды остатков (Dirty/NoRepo/Foreign/Fail) — warn на первом
     /// эпизоде ключа и сводка residue в completed (#2359 срез 2).
     pub residue: &'a EnvGcResidue,
 }

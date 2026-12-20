@@ -587,11 +587,37 @@ async fn dirty_residue_repeats_count_across_passes() {
     assert_eq!((second.residue, second.residue_repeats), (1, 1));
 }
 
+/// Захват событий для пина событийного слоя FAIL-эпизода (#2848
+/// ревью): переиспользован `OutcomeCapture` пробы доставки ветки —
+/// второй слой-visitor qlty помечает similar-code; детерминизм
+/// интереса держит тот же глобальный роутер `.init_array`.
+use crate::branch_probe::tests::fake::outcome_capture::{Captured, OutcomeCapture};
+
+/// События с event=<name> и number=2848 из захвата теста FAIL-эпизода.
+fn gc_events(capture: &OutcomeCapture, event: &str) -> Vec<Captured> {
+    capture
+        .0
+        .lock()
+        .expect("захват событий env-gc")
+        .iter()
+        .filter(|e| {
+            e.field_norm("event").as_deref() == Some(event)
+                && e.field_norm("number").as_deref() == Some("2848")
+        })
+        .cloned()
+        .collect()
+}
+
 #[tokio::test]
 async fn fail_verdict_is_residue_episode_and_sweep_clears_it() {
     // #2848: FAIL скрипта (с деталью) заводит эпизод остатка, как
     // DIRTY: первый проход residue=1/repeats=0, повтор — repeats=1 без
-    // gone; последующий SWEPT эпизод снимает.
+    // gone; последующий SWEPT эпизод снимает. Событийный слой (ревью):
+    // warn env.gc_fail с detail — один на эпизод, не на проход.
+    use tracing_subscriber::prelude::*;
+    let capture = OutcomeCapture::default();
+    let dispatcher = tracing::Dispatch::new(tracing_subscriber::registry().with(capture.clone()));
+    let _guard = tracing::dispatcher::set_default(&dispatcher);
     let gw = fake(Vec::new());
     verdict_default(&gw, "FAIL (worktree remove)");
     let tasks = [done_closed(2848, THREE_DAYS, NOW)];
@@ -613,10 +639,27 @@ async fn fail_verdict_is_residue_episode_and_sweep_clears_it() {
     let second = run_pass(&pass).await;
     assert_eq!(second.failed, 1);
     assert_eq!((second.residue, second.residue_repeats), (1, 1));
+    // Два прохода FAIL — ровно один warn env.gc_fail (с деталью ветки)
+    // и один env.gc_residue: повтор молчит, мутация «warn каждый
+    // проход» и подмена detail краснеют здесь, не в счётчиках.
+    let gc_fails = gc_events(&capture, "env.gc_fail");
+    assert_eq!(gc_fails.len(), 1, "один warn env.gc_fail на эпизод FAIL");
+    assert_eq!(
+        gc_fails[0].field_norm("detail").as_deref(),
+        Some("worktree remove")
+    );
+    let residues = gc_events(&capture, "env.gc_residue");
+    assert_eq!(residues.len(), 1, "один warn env.gc_residue на эпизод");
+    assert_eq!(residues[0].field_norm("verdict").as_deref(), Some("FAIL"));
     verdict_default(&gw, "SWEPT");
     let third = run_pass(&pass).await;
     assert_eq!(third.swept, 1);
     assert_eq!((third.residue, third.residue_repeats), (0, 0));
+    assert_eq!(
+        gc_events(&capture, "env.gc_fail").len(),
+        1,
+        "снос не эмитит новых warn"
+    );
 }
 
 #[tokio::test]

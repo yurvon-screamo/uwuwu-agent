@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Shell-тест скрипта сноса env (#2848): worktree с инициализированным
 # сабмодулем обязан сноситься (SWEPT), а трекнутая грязь — DIRTY без
 # мутаций; ABSENT/NOREPO/FOREIGN-гарды не задеты.
@@ -90,6 +90,51 @@ check "tracked dirty blocks sweep" \
 check_exists "dirty env 43 untouched" "$ENV_ROOT/43/repo/f.txt"
 check "dirty content preserved" \
   "dirty" "$(tail -n1 "$ENV_ROOT/43/repo/f.txt")"
+
+# --- только untracked-грязь: UNTRACKED с --force --------------------------
+make_worktree 48 yes
+echo untracked > "$ENV_ROOT/48/repo/new.txt"
+check "untracked-only sweeps as UNTRACKED" \
+  "ENV-GC 48 UNTRACKED" "$(sweep "$TMP/src" 48)"
+check_absent "env 48 removed" "$ENV_ROOT/48"
+
+# --- гейт --force (#2848 ревью): plain-отказ без сабмодулей не форсится ---
+# Стаб git: plain worktree remove всегда отказывает без сноса, прочее —
+# настоящий git; FAKE_SUB_STATUS подменяет вывод submodule status.
+REAL_GIT="$(command -v git)"
+export REAL_GIT
+mkdir -p "$TMP/stubbin"
+cat > "$TMP/stubbin/git" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in
+  *" worktree remove "*)
+    case " $* " in *" --force "*) ;; *) exit 1 ;; esac ;;
+  *" submodule status "*)
+    if [ -n "${FAKE_SUB_STATUS:-}" ]; then
+      printf '%s\n' "$FAKE_SUB_STATUS"
+      exit 0
+    fi ;;
+esac
+exec "$REAL_GIT" "$@"
+STUB
+chmod +x "$TMP/stubbin/git"
+
+sweep_stub() {
+  # $1 = cwd, $2 = дополнительное env-присвоение (может быть пустым), $3.. = строки
+  local cwd="$1" extra="$2"
+  shift 2
+  (cd "$cwd" && PATH="$TMP/stubbin:$PATH" FAKE_SUB_STATUS="$extra" UWUWU_ENV_ROOT="$ENV_ROOT" bash "$SCRIPT" sweep "$@")
+}
+
+make_worktree 46 no
+check "plain-refusal without submodules is not forced" \
+  "ENV-GC 46 FAIL (worktree remove)" "$(sweep_stub "$TMP/src" "" 46)"
+check_exists "env 46 untouched after gate refusal" "$ENV_ROOT/46/repo/f.txt"
+
+make_worktree 47 no
+check "U-status submodule passes the gate" \
+  "ENV-GC 47 SWEPT" "$(sweep_stub "$TMP/src" " U0000000000000000000000000000000000000000 foilcap-spec" 47)"
+check_absent "env 47 removed via gated force" "$ENV_ROOT/47"
 
 # --- гарды ABSENT / NOREPO / FOREIGN -------------------------------------
 check "absent env" "ENV-GC 99 ABSENT" "$(sweep "$TMP/src" 99)"
