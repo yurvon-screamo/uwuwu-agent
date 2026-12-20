@@ -1,7 +1,7 @@
 //! Пины дефов: клауза мигрировала в конкретный деф `agents/*.md` —
 //! удаление клаузы из дефа должно сделать пин красным.
 
-use super::{agent_doc, assert_clauses};
+use super::{agent_doc, assert_clauses, repo_file};
 
 #[test]
 fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
@@ -89,6 +89,30 @@ fn analyst_sourcing_named_carrier_clause_2837() {
         &reviewer,
         "analyst-reviewer",
         &["named carrier opened live"],
+    );
+}
+
+/// uwuwu#2829: форма ответа мутирующего тула проверяется по схеме из
+/// `search(namespace:"uwuwu")` или на тестовом контуре — не боевым
+/// вызовом на живую доску (дример #2738 создал `test-should-not-create`
+/// ради формы `task_create`).
+#[test]
+fn mutating_tool_shape_probe_clause_2829() {
+    let agents = repo_file("AGENTS.md");
+    assert_clauses(
+        &agents,
+        "AGENTS.md",
+        &[
+            "search(namespace:",
+            "on a test contour",
+            "never by a live call on a live board",
+        ],
+    );
+    let dreamer = agent_doc("dreamer");
+    assert_clauses(
+        &dreamer,
+        "dreamer",
+        &["never probed by a live call on a live board"],
     );
 }
 
