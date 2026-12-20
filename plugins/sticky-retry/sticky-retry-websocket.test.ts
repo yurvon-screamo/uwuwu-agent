@@ -8,12 +8,12 @@ import { isolateLogs } from "./test-logs.ts"
 const startUpstreamWs = () => {
   const received: string[] = []
   let authSeen: string | null = null
-  const server = Bun.serve({
+  const server = Bun.serve<{ tag: string }>({
     hostname: "127.0.0.1",
     port: 0,
     fetch: (req, wsServer) => {
       authSeen = req.headers.get("x-probe-token")
-      const ok = wsServer.upgrade(req, { data: {} })
+      const ok = wsServer.upgrade(req, { data: { tag: "upstream" } })
       return ok ? undefined : new Response("upgrade failed", { status: 400 })
     },
     websocket: {

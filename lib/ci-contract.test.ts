@@ -40,6 +40,7 @@ const src = readFileSync(CI_PATH, "utf8")
 const changes = jobBlock(src, "changes")
 const deploy = jobBlock(src, "deploy")
 const aggregator = jobBlock(src, "CI")
+const pluginsJob = jobBlock(src, "plugins")
 
 describe("ci.yml — контракт автоматического CI (uwuwu#2314)", () => {
   test("триггеры: pull_request, push в master и ручной dispatch", () => {
@@ -102,5 +103,22 @@ describe("ci.yml — контракт автоматического CI (uwuwu#2
     expect(lastMapping(aggregator, "needs")).toBe(
       "[changes, fmt, rust, plugins, stand-shell, stand-prepare, stand-e2e, scripts-shell, design-sync, ui, qlty, migration-number-gate, sweep-merged-branches-test]",
     )
+  })
+
+  test("джоба plugins (bun) исполняет тесты плагинов sticky-retry (#2818)", () => {
+    const runs = [...pluginsJob.matchAll(/^\s+run:\s*(.+)$/gm)].map(m => m[1].trim())
+    const testRun = runs.find(cmd => cmd.startsWith("bun test"))
+    expect(testRun).toBeDefined()
+    const roots = (testRun ?? "").replace(/^bun test\s*/, "").split(/\s+/)
+    expect(roots).toContain("lib/")
+    expect(roots).toContain("plugins/sticky-retry/")
+  })
+
+  test("tsconfig плагинов типизирует тесты sticky-retry (#2818)", () => {
+    const tsconfig = readFileSync(
+      join(import.meta.dir, "..", "plugins", "tsconfig.json"),
+      "utf8",
+    )
+    expect(tsconfig).toContain('"sticky-retry/*.test.ts"')
   })
 })
