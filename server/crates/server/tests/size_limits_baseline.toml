@@ -126,7 +126,7 @@
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 398
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1476
-"server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 665
+"server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 682
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 437
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 315
 "server/crates/usecase/src/pipeline/questions.rs" = 648

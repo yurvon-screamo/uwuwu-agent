@@ -116,6 +116,23 @@ fn mutating_tool_shape_probe_clause_2829() {
     );
 }
 
+/// uwuwu#2795: Live-run gate девелопера покрывает механизм на внешней
+/// границе — живая проба фактического ответа границы до Result review
+/// (инстансы foilcap#2764, #2786: контракт принят по симуляции).
+#[test]
+fn developer_live_run_gate_external_boundary_2795() {
+    let dev = agent_doc("developer");
+    assert_clauses(
+        &dev,
+        "developer",
+        &[
+            "external boundary",
+            "actual boundary response",
+            "sticky-retry",
+        ],
+    );
+}
+
 /// uwuwu#2600: у аналитика каталогов нет — клауза запрета пересоздания
 /// доменных каталогов вместо строки каталога #2317.
 #[test]
