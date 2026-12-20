@@ -341,6 +341,54 @@ fn run_task_env(env_root: &Path, cwd: &Path, row: &str) -> std::process::Output 
         .unwrap_or_else(|e| panic!("bash вызывается: {bash}: {e}"))
 }
 
+/// #2841: прогон заданной копии скрипта — BASH_SOURCE копии задаёт каталог
+/// «хаба», рядом с которым ищется установщик драйвера снимка.
+fn run_task_env_at(script: &Path, env_root: &Path, cwd: &Path, row: &str) -> std::process::Output {
+    let (bash, mut cmd) = bash_cmd();
+    cmd.arg(script)
+        .arg(row)
+        .env("UWUWU_ENV_ROOT", env_root)
+        .current_dir(cwd)
+        .output()
+        .unwrap_or_else(|e| panic!("bash вызывается: {bash}: {e}"))
+}
+
+/// Копия task-env.sh в каталог «хаба» фикстуры; установщик (и его драйвер,
+/// если рядом есть) копируется при Some (#2841).
+fn hub_copy(hub_dir: &Path, installer: Option<&Path>) -> PathBuf {
+    std::fs::create_dir_all(hub_dir).expect("каталог хаба создан");
+    copy_script(&script_path(), &hub_dir.join("task-env.sh"));
+    if let Some(src) = installer {
+        copy_script(src, &hub_dir.join("install-size-limits-driver.sh"));
+        let driver_src = src
+            .parent()
+            .expect("родитель установщика")
+            .join("size-limits-merge-driver.sh");
+        if driver_src.is_file() {
+            copy_script(&driver_src, &hub_dir.join("size-limits-merge-driver.sh"));
+        }
+    }
+    hub_dir.join("task-env.sh")
+}
+
+/// Значение git-config без паники на отсутствующем ключе (в отличие от
+/// git_out, который требует успеха команды).
+fn git_config_get(dir: &Path, key: &str) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .arg("config")
+        .arg("--get")
+        .arg(key)
+        .output()
+        .expect("git config вызывается");
+    if out.status.success() {
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        None
+    }
+}
+
 fn cleanup(fx: Fixture) {
     let _ = std::fs::remove_dir_all(&fx.root);
 }
@@ -804,96 +852,62 @@ fn run_installer(installer: &Path, target: &Path) -> String {
 }
 
 #[test]
-fn task_env_installs_size_limits_merge_driver_when_carrier_has_it_and_warns_when_missing() {
+fn task_env_gates_size_limits_driver_by_merge_attr_2841() {
     if skip_if_no_bash() {
         return;
     }
-    // uwuwu#2465: task-env зовёт установщик драйвера снимка, когда носитель
-    // его несёт; конфиг после спавна виден из env-ворктри (он общий).
-    // uwuwu#2655 срез 4: отсутствующий или падающий установщик — громкая
-    // строка-предупреждение в stdout, спавн продолжается; успешный
-    // установщик строки не даёт (асерты ниже). Финальную строку пиним
-    // только подстрокой «env ready» (форма после соседа #2636 не зашивается).
+    // #2841: блок драйвера снимка работает только у проектов с
+    // `merge=size-limits` в .gitattributes, а установщик ищется рядом со
+    // скриптом (хаб), не в чекауте проекта. Дефолтная фикстура атрибута
+    // не несёт: спавн без единой строки драйвера и без конфига — даже
+    // при живом установщике рядом с настоящим скриптом.
     let fx = fixture();
     let env_root = fx.root.join("env");
-
-    // Установщика нет в носителе (дефолтная фикстура его не несёт).
-    let out = run_task_env(&env_root, &fx.carrier, "2655absent");
-    assert!(
-        out.status.success(),
-        "task-env без установщика не падает: stderr={}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(
-        stdout.contains("size-limits merge driver: предупреждение"),
-        "предупреждение об отсутствии установщика в stdout: {stdout}"
-    );
-    assert!(
-        stdout.contains("env ready"),
-        "спавн дошёл до конца: {stdout}"
-    );
-
-    // Установщик есть, исполняем и завершается ненулевым кодом.
-    let warn_ops_dst = fx.carrier.join("server/ops");
-    std::fs::create_dir_all(&warn_ops_dst).expect("ops-каталог носителя создан");
-    let failing_src = fx.root.join("failing-installer.sh");
-    std::fs::write(&failing_src, "#!/usr/bin/env bash\nexit 1\n")
-        .expect("падающий установщик записан");
-    copy_script(
-        &failing_src,
-        &warn_ops_dst.join("install-size-limits-driver.sh"),
-    );
-    git_out(&fx.carrier, &["add", "server/ops"]);
-    git_out(
-        &fx.carrier,
-        &["commit", "-q", "-m", "carrier failing installer"],
-    );
-    git_out(&fx.carrier, &["push", "-q", "origin", "master"]);
-    git_out(&fx.carrier, &["fetch", "-q", "origin"]);
-    let out = run_task_env(&env_root, &fx.carrier, "2655failing");
-    assert!(
-        out.status.success(),
-        "task-env с падающим установщиком не падает: stderr={}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(
-        stdout.contains("size-limits merge driver: предупреждение"),
-        "предупреждение о падающем установщике в stdout: {stdout}"
-    );
-    assert!(
-        stdout.contains("env ready"),
-        "спавн дошёл до конца: {stdout}"
-    );
-
     let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops");
-    let ops_dst = fx.carrier.join("server/ops");
-    std::fs::create_dir_all(&ops_dst).expect("ops-каталог носителя создан");
-    for name in [
-        "install-size-limits-driver.sh",
-        "size-limits-merge-driver.sh",
-    ] {
-        copy_script(&ops_src.join(name), &ops_dst.join(name));
-    }
-    git_out(&fx.carrier, &["add", "server/ops"]);
-    git_out(
-        &fx.carrier,
-        &["commit", "-q", "-m", "carrier driver scripts"],
+    let real_installer = ops_src.join("install-size-limits-driver.sh");
+
+    let out = run_task_env(&env_root, &fx.carrier, "2841gateoff");
+    assert!(
+        out.status.success(),
+        "task-env без merge=size-limits зелёный: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
     );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        !stdout.contains("size-limits merge driver"),
+        "гейт выключен — строки драйвера нет вовсе: {stdout}"
+    );
+    assert!(
+        stdout.contains("env ready"),
+        "спавн дошёл до конца: {stdout}"
+    );
+    let repo_off = env_root.join("2841gateoff").join("repo");
+    assert_eq!(
+        git_config_get(&repo_off, "merge.size-limits.driver"),
+        None,
+        "конфиг драйвера без merge=size-limits не ставится"
+    );
+
+    // Гейт включён: .gitattributes носителя несёт merge=size-limits.
+    std::fs::write(
+        fx.carrier.join(".gitattributes"),
+        "server/crates/server/tests/size_limits_baseline.toml merge=size-limits\n",
+    )
+    .expect(".gitattributes записан");
+    git_out(&fx.carrier, &["add", ".gitattributes"]);
+    git_out(&fx.carrier, &["commit", "-q", "-m", "carrier merge attr"]);
     git_out(&fx.carrier, &["push", "-q", "origin", "master"]);
     git_out(&fx.carrier, &["fetch", "-q", "origin"]);
 
-    // uwuwu#2518: установщик из носителя обязан писать стабильный путь —
-    // драйвер в носителе, не в эфемерном env, иначе после сноса env путь
-    // в общем конфиге висячий.
-    let out = run_task_env(&env_root, &fx.carrier, "2465fx");
+    // Установщик из хаба (копия скрипта): драйвер пишется стабильным
+    // путём в хабе, не в эфемерном env (#2518), предупреждения нет.
+    let hub_script = hub_copy(&fx.root.join("hub-ok"), Some(&real_installer));
+    let out = run_task_env_at(&hub_script, &env_root, &fx.carrier, "2841gateon");
     assert!(
         out.status.success(),
-        "task-env с драйвером в носителе зелёный: stderr={}",
+        "task-env с гейтом и установщиком зелёный: stderr={}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // uwuwu#2655: успешная установка предупреждающей строки не даёт.
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(
         !stdout.contains("size-limits merge driver: предупреждение"),
@@ -903,14 +917,20 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it_and_warns_when
         stdout.contains("env ready"),
         "спавн дошёл до конца: {stdout}"
     );
-    let repo = env_root.join("2465fx").join("repo");
-    let (driver_cmd, _) = git_out(&repo, &["config", "merge.size-limits.driver"]);
-    let driver_cmd = driver_cmd.trim().to_owned();
-    let carrier_driver = fx.carrier.join("server/ops/size-limits-merge-driver.sh");
+    let repo = env_root.join("2841gateon").join("repo");
+    let driver_cmd = git_config_get(&repo, "merge.size-limits.driver")
+        .expect("конфиг драйвера поставлен при merge=size-limits");
+    let hub_driver = std::fs::canonicalize(
+        hub_script
+            .parent()
+            .expect("каталог хаба")
+            .join("size-limits-merge-driver.sh"),
+    )
+    .expect("драйвер хаба канонизирован");
     assert!(
-        driver_cmd.contains(carrier_driver.to_str().expect("utf8"))
+        driver_cmd.contains(hub_driver.to_str().expect("utf8"))
             && driver_cmd.contains("%O %A %B %L %P"),
-        "путь драйвера — в носителе: {driver_cmd}"
+        "путь драйвера — у установщика хаба: {driver_cmd}"
     );
     assert!(
         !driver_cmd.contains(env_root.to_str().expect("utf8")),
@@ -924,7 +944,7 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it_and_warns_when
     std::fs::remove_dir_all(&env_root).expect("env-ворктри снесён");
     assert!(
         driver_path.is_file(),
-        "путь из конфига указывает на файл: {}",
+        "путь из конфига указывает на файл после сноса env: {}",
         driver_path.display()
     );
     #[cfg(unix)]
@@ -942,12 +962,53 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it_and_warns_when
         );
     }
 
+    // Гейт включён, установщик падает: громкое предупреждение, спавн цел.
+    let failing_src = fx.root.join("failing-installer.sh");
+    std::fs::write(&failing_src, "#!/usr/bin/env bash\nexit 1\n")
+        .expect("падающий установщик записан");
+    let hub_fail = hub_copy(&fx.root.join("hub-fail"), Some(&failing_src));
+    let out = run_task_env_at(&hub_fail, &env_root, &fx.carrier, "2841failing");
+    assert!(
+        out.status.success(),
+        "task-env с падающим установщиком не падает: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        stdout.contains("size-limits merge driver: предупреждение"),
+        "предупреждение о падающем установщике в stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("env ready"),
+        "спавн дошёл до конца: {stdout}"
+    );
+
+    // Гейт включён, установщика рядом со скриптом нет: предупреждение
+    // называет путь, спавн цел.
+    let hub_none = hub_copy(&fx.root.join("hub-empty"), None);
+    let out = run_task_env_at(&hub_none, &env_root, &fx.carrier, "2841noinst");
+    assert!(
+        out.status.success(),
+        "task-env без установщика не падает: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        stdout.contains("size-limits merge driver: предупреждение")
+            && stdout.contains("установщик не найден"),
+        "предупреждение об отсутствии установщика в stdout: {stdout}"
+    );
+    assert!(
+        stdout.contains("env ready"),
+        "спавн дошёл до конца: {stdout}"
+    );
+
     // Цель без драйвера: путь берётся из места самого установщика,
     // конфиг ставится в целевой репозиторий.
     let plain = fx.root.join("plain");
     std::fs::create_dir_all(&plain).expect("целевой каталог создан");
     git_out(&plain, &["init", "-q", "-b", "master", "."]);
-    let fallback_cmd = run_installer(&ops_src.join("install-size-limits-driver.sh"), &plain);
+    let fallback_cmd = run_installer(&real_installer, &plain);
     assert!(
         fallback_cmd.contains(
             std::fs::canonicalize(ops_src.join("size-limits-merge-driver.sh"))
@@ -958,12 +1019,16 @@ fn task_env_installs_size_limits_merge_driver_when_carrier_has_it_and_warns_when
         "путь — собственный драйвер установщика целиком, конфиг в целевой репозиторий: {fallback_cmd}"
     );
 
-    // Идемпотентность: тот же установщик носителя на другой целевой
+    // Идемпотентность: тот же установщик хаба на другой целевой
     // репозиторий даёт ту же строку команды, что спавн выше.
     let plain2 = fx.root.join("plain2");
     std::fs::create_dir_all(&plain2).expect("целевой каталог создан");
     git_out(&plain2, &["init", "-q", "-b", "master", "."]);
-    let again_cmd = run_installer(&ops_dst.join("install-size-limits-driver.sh"), &plain2);
+    let hub_installer = hub_script
+        .parent()
+        .expect("каталог хаба")
+        .join("install-size-limits-driver.sh");
+    let again_cmd = run_installer(&hub_installer, &plain2);
     assert_eq!(again_cmd, driver_cmd, "повторная установка — тот же путь");
     cleanup(fx);
 }

@@ -203,15 +203,23 @@ fi
 # ворктри (common dir) — вливание master в ветку этой row не будет платным
 # bless-циклом за чужой дрейф. Одна реализация установки — установщик
 # (квотинг пути с пробелами там); task-env только зовёт его best-effort:
-# нет установщика в src (ветка ещё не в master) или он упал — громкая
-# строка-предупреждение в stdout, спавн не падает никогда (uwuwu#2655).
-size_limits_installer="$src/server/ops/install-size-limits-driver.sh"
-if [ -x "$size_limits_installer" ]; then
-  if ! "$size_limits_installer" "$repo" >/dev/null 2>&1; then
-    echo "size-limits merge driver: предупреждение: установщик завершился с ошибкой — драйвер не установлен, мерж снимка может дать текстовый конфликт (спавн продолжается)"
+# нет установщика рядом со скриптом (ветка ещё не в master) или он упал —
+# громкая строка-предупреждение в stdout, спавн не падает никогда (#2655).
+# Установщик ищется рядом с самим task-env.sh (хаб), а не в чекауте
+# проекта-исполнителя: у проектов без снимка size_limits установщика в их
+# чекауте нет по построению, и спавн печатал ложное предупреждение
+# (#2841). Проекты без `merge=size-limits` у снимка в .gitattributes
+# блок пропускают молча — драйвер им не нужен.
+if git -C "$repo" check-attr merge -- server/crates/server/tests/size_limits_baseline.toml 2>/dev/null | grep -q ': merge: size-limits$'; then
+  hub_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || hub_dir=""
+  size_limits_installer="$hub_dir/install-size-limits-driver.sh"
+  if [ -x "$size_limits_installer" ]; then
+    if ! "$size_limits_installer" "$repo" >/dev/null 2>&1; then
+      echo "size-limits merge driver: предупреждение: установщик завершился с ошибкой — драйвер не установлен, мерж снимка может дать текстовый конфликт (спавн продолжается)"
+    fi
+  else
+    echo "size-limits merge driver: предупреждение: установщик не найден ($size_limits_installer) — драйвер не установлен, мерж снимка может дать текстовый конфликт (спавн продолжается)"
   fi
-else
-  echo "size-limits merge driver: предупреждение: установщик не найден ($size_limits_installer) — драйвер не установлен, мерж снимка может дать текстовый конфликт (спавн продолжается)"
 fi
 
 echo "env ready: $repo (branch $branch) [source: $(describe_repo "$(canon_dir "$source_dir")" "$source_origin_raw")]"
