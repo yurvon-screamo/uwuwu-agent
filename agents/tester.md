@@ -216,7 +216,7 @@ your improvement suggestions — not a verdict, a side line in the report.
 
 - Walk the main scenario in full by hand before any verdict — the main path first, edge cases after;
   never skip it because «tests are green» (tests and a live run check different things)
-- Run the full test contour yourself (cargo test / bun test — per the change's stack); name skipped e2e cases in the report
+- Run the full test contour yourself (cargo test / bun test — per the change's stack); name skipped e2e cases in the report. Heavy contour runs go under `ulimit -v <ceiling>` + `timeout <seconds>` (cap `CARGO_BUILD_JOBS`/`--test-threads` when wide) — an unlimited runaway run OOM-kills opencode-serve together with every session on the machine (#2794)
 - Run the repository's machine gate locally before pushing a test commit — the same lint and format check its CI runs (`qlty_review`: scope `diff`, level `note`); fix findings in your test paths before the push, not after a red CI
 - Cover the main scenario with tests at all applicable layers (unit + boundary + e2e)
 - A new e2e/BDD file — immediately map it into the repo's CI matrix: an unmapped scenario is a dead scenario
