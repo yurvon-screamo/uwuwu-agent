@@ -1685,3 +1685,41 @@ async fn turn_return_bound_pruned_for_left_rows() {
         "ушедшая строка вычищена из карты границы"
     );
 }
+
+#[test]
+fn turn_return_prune_uses_board_snapshot_and_full_sight_guard() {
+    // #2793 ревью Low-1 раунда 2: прунинг строится по снапшоту досок до
+    // дебаг-фильтра кандидатов (прецедент question_live_rows) и не ходит
+    // при неполном зрении.
+    use crate::pipeline::stall_gates::{TurnBoundKey, TurnReturnRecord};
+    use crate::pipeline::tick::prune_turn_returns;
+    use std::collections::HashMap;
+    let plan = board_plan();
+    let rec = TurnReturnRecord {
+        handled_death_created_ms: Some(1),
+        count: 1,
+        episode_entry_ms: 0,
+    };
+    let boards = vec![(&plan, vec![dev_task(64, "ses_dev_64")])];
+
+    let mut map: HashMap<TurnBoundKey, TurnReturnRecord> =
+        [(dead_turn_key(64), rec), (dead_turn_key(65), rec)]
+            .into_iter()
+            .collect();
+    prune_turn_returns(&mut map, &boards, &[]);
+    assert!(
+        map.contains_key(&dead_turn_key(64)),
+        "строка снапшота остаётся"
+    );
+    assert!(
+        !map.contains_key(&dead_turn_key(65)),
+        "отсутствующая в снапшоте снята"
+    );
+
+    let mut guarded: HashMap<TurnBoundKey, TurnReturnRecord> =
+        [(dead_turn_key(64), rec), (dead_turn_key(65), rec)]
+            .into_iter()
+            .collect();
+    prune_turn_returns(&mut guarded, &boards, &["B".to_string()]);
+    assert_eq!(guarded.len(), 2, "неполное зрение — пруна нет");
+}

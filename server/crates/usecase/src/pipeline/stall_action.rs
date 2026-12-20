@@ -236,7 +236,7 @@ impl TickUseCase {
     /// Шаг границы эпизода (#2793) под локом: (доставки для подписи
     /// парковки, номер следующей разрешённой доставки). Запись здесь
     /// НЕ снимается: снятие — только после успешной парковки в
-    /// `stall_action` (ревью Common-1 — отказ `set_status` не должен
+    /// `escalation_after_alive` (ревью Common-1 — отказ `set_status` не должен
     /// терять границу). Смена входа в статус (цикл статусов через тот
     /// же статус) обнуляет эпизод; ключи того же слота с иным
     /// статусом чистятся.
@@ -295,12 +295,7 @@ impl TickUseCase {
         );
         let mut suffix = String::new();
         if let Some(err) = probe.as_ref().and_then(|p| p.error.as_ref()) {
-            let kind = if err.kind.is_empty() {
-                "unknown"
-            } else {
-                err.kind.as_str()
-            };
-            suffix.push_str(&format!(" Last turn error: {kind}."));
+            suffix.push_str(&format!(" Last turn error: {}.", err.kind_label()));
         }
         if let Some(deliveries) = bound_deliveries {
             suffix.push_str(&format!(
@@ -348,13 +343,9 @@ impl TickUseCase {
             .error
             .as_ref()
             .expect("returnable_turn гарантирует ошибку пробы");
-        // Пустой kind нормализуется как в подписи парковки (#2793 ревью
-        // Low-3): классификатор достижим по статусу/сообщению без kind.
-        let kind = if error.kind.is_empty() {
-            "unknown"
-        } else {
-            error.kind.as_str()
-        };
+        // Пустой kind нормализуется аксессором (#2793 ревью Low-2/3):
+        // классификатор достижим по статусу/сообщению без kind.
+        let kind = error.kind_label();
         tracing::warn!(
             event = "stall.turn_returned",
             number = task.number(),

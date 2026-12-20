@@ -35,7 +35,8 @@ mod types;
 
 pub(crate) use row::{RowContext, RowEffects, RowView, SpawnAttempt};
 pub(crate) use state::{
-    collect_candidates, question_live_rows, CupGate, PreemptCandidate, PreemptPool, SpawnHold,
+    collect_candidates, prune_turn_returns, question_live_rows, CupGate, PreemptCandidate,
+    PreemptPool, SpawnHold,
 };
 pub use types::{BoardPlan, Mode, TickOutcome, TickPlan};
 
@@ -148,20 +149,14 @@ impl TickUseCase {
         if plan.mode == Mode::Live {
             self.master_ci_pass(&boards, now_ms, &mut out).await;
         }
-        let rows = collect_candidates(&mut boards, only);
-        // Граница возвратов мёртвого хода (#2793): записи строк, ушедших
-        // из контура, чистятся на полном зрении досок (прецедент
-        // prune_questions выше) — карта процесса не растёт безгранично.
-        if out.boards_failed.is_empty() {
-            let live: std::collections::HashSet<(String, u64)> = rows
-                .iter()
-                .map(|(_, _, b, t)| (b.board.clone(), t.number()))
-                .collect();
-            self.turn_returns
-                .lock()
-                .unwrap()
-                .retain(|k, _| live.contains(&(k.0.clone(), k.1)));
+        // Граница возвратов мёртвого хода (#2793): прунинг карты по
+        // снапшоту досок до дебаг-фильтра кандидатов — фильтр
+        // UWUWU_ONLY_TASK не должен стирать границы прочих строк.
+        {
+            let mut map = self.turn_returns.lock().unwrap();
+            prune_turn_returns(&mut map, &boards, &out.boards_failed);
         }
+        let rows = collect_candidates(&mut boards, only);
         let holders = self.stage_holders(&rows);
         // Вопросы агентов (#2007): проход до обхода строк — слот из общего
         // active_now, правило порядка по карте держателей стадий. Исключение

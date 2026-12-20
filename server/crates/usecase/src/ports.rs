@@ -840,6 +840,17 @@ impl TurnError {
         text.contains("interrupted repeatedly") || text.contains("will not be resumed")
     }
 
+    /// Метка класса ошибки для подписей (#2793): пустой kind
+    /// нормализован — единственная точка правила для коммента возврата
+    /// и подписи парковки.
+    pub fn kind_label(&self) -> &str {
+        if self.kind.is_empty() {
+            "unknown"
+        } else {
+            self.kind.as_str()
+        }
+    }
+
     /// Исключения транзиентности (#2793 вариант B) с приоритетом над
     /// позитивными маркерами: auth/invalid credential, no-route/model
     /// unavailable, биллинговый provider.quota без 429.
