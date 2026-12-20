@@ -1,0 +1,113 @@
+#!/bin/bash
+# Shell-тест скрипта сноса env (#2848): worktree с инициализированным
+# сабмодулем обязан сноситься (SWEPT), а трекнутая грязь — DIRTY без
+# мутаций; ABSENT/NOREPO/FOREIGN-гарды не задеты.
+set -u
+
+SCRIPT="$(cd "$(dirname "$0")" && pwd)/task-env-gc.sh"
+FAILURES=0
+
+check() {
+  local desc="$1" expected="$2" actual="$3"
+  if [ "$actual" = "$expected" ]; then
+    echo "ok: $desc"
+  else
+    echo "FAIL: $desc"
+    echo "  expected: $expected"
+    echo "  actual:   $actual"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+
+check_exists() {
+  local desc="$1" path="$2"
+  if [ -e "$path" ]; then echo "ok: $desc"; else
+    echo "FAIL: $desc (missing: $path)"; FAILURES=$((FAILURES + 1))
+  fi
+}
+
+check_absent() {
+  local desc="$1" path="$2"
+  if [ ! -e "$path" ]; then echo "ok: $desc"; else
+    echo "FAIL: $desc (still present: $path)"; FAILURES=$((FAILURES + 1))
+  fi
+}
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+git_init() {
+  git init -q -b main "$1"
+  git -C "$1" config user.email t@t
+  git -C "$1" config user.name t
+  git -C "$1" config protocol.file.allow always
+}
+
+# --- фикстуры: сабмодуль-источник и чекаут проекта с сабмодулем ---------
+git_init "$TMP/sub-src"
+echo sub > "$TMP/sub-src/sub.txt"
+git -C "$TMP/sub-src" add . && git -C "$TMP/sub-src" commit -qm sub
+
+git_init "$TMP/src"
+echo base > "$TMP/src/f.txt"
+git -C "$TMP/src" add . && git -C "$TMP/src" commit -qm base
+git -C "$TMP/src" -c protocol.file.allow=always submodule add -q "$TMP/sub-src" foilcap-spec
+git -C "$TMP/src" commit -qm "add submodule"
+
+ENV_ROOT="$TMP/envs"
+mkdir -p "$ENV_ROOT"
+
+sweep() {
+  # $1 = чекаут (cwd), $2.. = строки; UWUWU_ENV_ROOT изолирует env-корень.
+  local cwd="$1"; shift
+  (cd "$cwd" && UWUWU_ENV_ROOT="$ENV_ROOT" bash "$SCRIPT" sweep "$@")
+}
+
+make_worktree() {
+  # $1 = row, $2 = инициализировать сабмодуль (yes/no)
+  local row="$1"
+  git -C "$TMP/src" worktree add -q -b "work/task-$row" "$ENV_ROOT/$row/repo" HEAD
+  if [ "$2" = "yes" ]; then
+    git -C "$ENV_ROOT/$row/repo" -c protocol.file.allow=always submodule update --init -q
+  fi
+}
+
+# --- сабмодуль инициализирован: SWEPT (баг #2848) ------------------------
+make_worktree 42 yes
+check "submodule init in worktree 42 (leading space = initialized)" \
+  " " "$(git -C "$ENV_ROOT/42/repo" submodule status | cut -c1)"
+check "clean porcelain with initialized submodule" \
+  "" "$(git -C "$ENV_ROOT/42/repo" status --porcelain)"
+check "initialized submodule sweeps" \
+  "ENV-GC 42 SWEPT" "$(sweep "$TMP/src" 42)"
+check_absent "env 42 removed" "$ENV_ROOT/42"
+
+# --- трекнутая грязь: DIRTY без мутаций ----------------------------------
+make_worktree 43 yes
+echo dirty >> "$ENV_ROOT/43/repo/f.txt"
+check "tracked dirty blocks sweep" \
+  "ENV-GC 43 DIRTY" "$(sweep "$TMP/src" 43)"
+check_exists "dirty env 43 untouched" "$ENV_ROOT/43/repo/f.txt"
+check "dirty content preserved" \
+  "dirty" "$(tail -n1 "$ENV_ROOT/43/repo/f.txt")"
+
+# --- гарды ABSENT / NOREPO / FOREIGN -------------------------------------
+check "absent env" "ENV-GC 99 ABSENT" "$(sweep "$TMP/src" 99)"
+
+mkdir -p "$ENV_ROOT/44/repo"
+check "no repo/.git is NOREPO" "ENV-GC 44 NOREPO" "$(sweep "$TMP/src" 44)"
+check_exists "norepo env untouched" "$ENV_ROOT/44/repo"
+
+git_init "$TMP/foreign-src"
+echo f > "$TMP/foreign-src/f.txt"
+git -C "$TMP/foreign-src" add . && git -C "$TMP/foreign-src" commit -qm f
+mkdir -p "$ENV_ROOT/45"
+git clone -q "$TMP/foreign-src" "$ENV_ROOT/45/repo"
+check "foreign worktree" "ENV-GC 45 FOREIGN" "$(sweep "$TMP/src" 45)"
+check_exists "foreign env untouched" "$ENV_ROOT/45/repo/f.txt"
+
+if [ "$FAILURES" -gt 0 ]; then
+  echo "task-env-gc.test.sh: $FAILURES failures"
+  exit 1
+fi
+echo "task-env-gc.test.sh: all green"

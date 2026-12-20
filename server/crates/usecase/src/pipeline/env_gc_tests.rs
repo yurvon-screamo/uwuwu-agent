@@ -588,6 +588,38 @@ async fn dirty_residue_repeats_count_across_passes() {
 }
 
 #[tokio::test]
+async fn fail_verdict_is_residue_episode_and_sweep_clears_it() {
+    // #2848: FAIL скрипта (с деталью) заводит эпизод остатка, как
+    // DIRTY: первый проход residue=1/repeats=0, повтор — repeats=1 без
+    // gone; последующий SWEPT эпизод снимает.
+    let gw = fake(Vec::new());
+    verdict_default(&gw, "FAIL (worktree remove)");
+    let tasks = [done_closed(2848, THREE_DAYS, NOW)];
+    let board = FakeBoard::all_done();
+    let gone = EnvGcGone::default();
+    let residue = EnvGcResidue::default();
+    let pass = Pass {
+        tasks: &tasks,
+        gw: &gw,
+        board: &board,
+        now: NOW,
+        observe: false,
+        gone: &gone,
+        residue: &residue,
+    };
+    let first = run_pass(&pass).await;
+    assert_eq!(first.failed, 1);
+    assert_eq!((first.residue, first.residue_repeats), (1, 0));
+    let second = run_pass(&pass).await;
+    assert_eq!(second.failed, 1);
+    assert_eq!((second.residue, second.residue_repeats), (1, 1));
+    verdict_default(&gw, "SWEPT");
+    let third = run_pass(&pass).await;
+    assert_eq!(third.swept, 1);
+    assert_eq!((third.residue, third.residue_repeats), (0, 0));
+}
+
+#[tokio::test]
 async fn row_closed_within_hour_is_never_a_candidate() {
     // Граница 59 мин против боевого порога 1 ч (решение владельца 27.11)
     let gw = fake(Vec::new());

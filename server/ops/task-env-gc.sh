@@ -103,12 +103,26 @@ sweep_one() {
   # отказывает («contains modified or untracked files»), а разрушительная
   # сила форса ограничена проверкой «трекутой грязи нет» за миг до remove
   # в том же проходе (#2359).
+  # Исключение (#2848): дерево с инициализированным сабмодулем git без
+  # --force не снимает даже при пустом porcelain («fatal: working trees
+  # containing submodules cannot be moved or removed»); деинициализация
+  # сабмодулей отказ не снимает. Повтор с --force — только когда plain
+  # remove отказал И есть инициализированные сабмодули (строки submodule
+  # status без ведущего «-»): трекнутая грязь отсечена DIRTY выше, для
+  # прочих причин отказа вторая грязь-защита plain remove остаётся.
+  local removed=0
   if [ "$untracked_only" -eq 1 ]; then
-    if ! git -C "$src" worktree remove --force "$repo"; then
-      echo "ENV-GC $safe FAIL (worktree remove)"
-      return 0
+    if git -C "$src" worktree remove --force "$repo"; then
+      removed=1
     fi
-  elif ! git -C "$src" worktree remove "$repo"; then
+  elif git -C "$src" worktree remove "$repo"; then
+    removed=1
+  elif git -C "$repo" submodule status 2>/dev/null | grep -Eq '^[ +U]'; then
+    if git -C "$src" worktree remove --force "$repo"; then
+      removed=1
+    fi
+  fi
+  if [ "$removed" -ne 1 ]; then
     echo "ENV-GC $safe FAIL (worktree remove)"
     return 0
   fi
