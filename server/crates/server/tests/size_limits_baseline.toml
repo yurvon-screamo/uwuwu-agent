@@ -125,7 +125,7 @@
 "server/crates/usecase/src/pipeline/dreamer.rs" = 980
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 477
-"server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1534
+"server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1577
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 711
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 438
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 315
