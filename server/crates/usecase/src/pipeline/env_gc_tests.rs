@@ -1364,9 +1364,15 @@ impl TaskDreamerStore for Dreamed {
         Some(TaskDream {
             pos: u64::MAX,
             dreamer: None,
+            final_pending: false,
+            no_final_retries: 0,
         })
     }
     fn mark_task_dream(&self, _row: &str, _pos: u64) {}
+    fn resolve_task_final(&self, _row: &str) {}
+    fn bump_task_no_final_retry(&self, _row: &str) -> u32 {
+        0
+    }
     fn link_task_dreamer(&self, _row: &str, _dreamer: &str) {}
     fn prune_task_dreams(&self, _live_rows: &HashSet<String>, _now_ms: u64) {}
 }
@@ -1378,7 +1384,15 @@ struct DreamMarks(Mutex<BTreeMap<String, TaskDream>>);
 impl DreamMarks {
     fn with(row: &str, pos: u64) -> Self {
         let mut rows = BTreeMap::new();
-        rows.insert(row.to_string(), TaskDream { pos, dreamer: None });
+        rows.insert(
+            row.to_string(),
+            TaskDream {
+                pos,
+                dreamer: None,
+                final_pending: false,
+                no_final_retries: 0,
+            },
+        );
         Self(Mutex::new(rows))
     }
 }
@@ -1392,12 +1406,24 @@ impl TaskDreamerStore for DreamMarks {
         self.0.lock().unwrap().get(row).cloned()
     }
     fn mark_task_dream(&self, row: &str, pos: u64) {
-        self.0
-            .lock()
-            .unwrap()
-            .entry(row.to_string())
-            .or_default()
-            .pos = pos;
+        let mut g = self.0.lock().unwrap();
+        let entry = g.entry(row.to_string()).or_default();
+        if entry.pos != pos {
+            entry.pos = pos;
+            entry.final_pending = true;
+            entry.no_final_retries = 0;
+        }
+    }
+    fn resolve_task_final(&self, row: &str) {
+        if let Some(entry) = self.0.lock().unwrap().get_mut(row) {
+            entry.final_pending = false;
+        }
+    }
+    fn bump_task_no_final_retry(&self, row: &str) -> u32 {
+        let mut g = self.0.lock().unwrap();
+        let entry = g.entry(row.to_string()).or_default();
+        entry.no_final_retries = entry.no_final_retries.saturating_add(1);
+        entry.no_final_retries
     }
     fn link_task_dreamer(&self, row: &str, dreamer: &str) {
         self.0

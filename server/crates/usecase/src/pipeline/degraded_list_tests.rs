@@ -248,3 +248,67 @@ fn router_is_installed_before_test_threads() {
         "роутер поставлен лениво — окно установки открыто"
     );
 }
+
+/// Ревью-раунд #2826 (Common): посессионная сверка финала шага 10 на
+/// неполном скане не снимает pending как carrier_gone — носитель вне
+/// видимости частичного списка невидим, а не мёртв; повтор уходит
+/// первым полным тиком.
+#[tokio::test]
+async fn dreamer_final_check_defers_on_partial_scan() {
+    let state = empty_tick_state();
+    state.mark_dreamer_sessions_seeded();
+    // Частичный скан: источник виден живому, носитель (ses_new) в список
+    // не входит — на неполном скане его «отсутствие» ничего не значит.
+    let live = RecordingGw::new(false, vec![dreamer_target()]);
+    let partial = dreamer(
+        router(live.clone(), RecordingGw::new(true, Vec::new())),
+        state.clone(),
+    );
+    assert_eq!(partial.tick().await.unwrap(), 1, "ран по цели через живого");
+    assert_eq!(
+        state.dreamer_final("ses_target"),
+        (false, 0),
+        "финал ожидает сверки"
+    );
+    assert_eq!(
+        partial.tick().await.unwrap(),
+        0,
+        "частичный скан — сверка отложена, действий нет"
+    );
+    assert_eq!(
+        state.dreamer_final("ses_target"),
+        (false, 0),
+        "pending жив: carrier_gone на неполном скане запрещён"
+    );
+    assert_eq!(
+        live.prompted.lock().unwrap().len(),
+        1,
+        "повтора в деградации нет"
+    );
+
+    // Полный скан: носитель на месте idle, хода с финалом не было
+    // (мок отвечает Ok(None)) — повторный wakeup уходит сейчас.
+    let mut carrier = dreamer_target();
+    carrier.id = "ses_new".into();
+    carrier.agent = "dreamer".into();
+    let live_full = RecordingGw::new(false, vec![dreamer_target(), carrier]);
+    let full = dreamer(
+        router(live_full.clone(), RecordingGw::new(false, Vec::new())),
+        state.clone(),
+    );
+    assert_eq!(full.tick().await.unwrap(), 1, "полный скан — повтор");
+    assert_eq!(
+        state.dreamer_final("ses_target"),
+        (false, 1),
+        "повтор досчитан после полного тика"
+    );
+    assert!(
+        live_full
+            .prompted
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s == "ses_new"),
+        "wakeup ушёл носителю"
+    );
+}

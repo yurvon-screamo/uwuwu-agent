@@ -1555,6 +1555,13 @@ pub trait TickStateStore: Send + Sync {
     /// Связка «исходная → её дример-сессия» (инвариант 1:1 — ADR-005).
     fn dreamer_session(&self, source: &str) -> Option<String>;
     fn link_dreamer_session(&self, source: &str, dreamer: &str);
+    /// Финал шага 10 посессионного рана (uwuwu#2826): (проверено, повторов
+    /// без финала). Дефолт — проверено: заглушки и легаси без контура
+    /// проверки живут прежней семантикой.
+    fn dreamer_final(&self, _source: &str) -> (bool, u32) {
+        (true, 0)
+    }
+    fn set_dreamer_final(&self, _source: &str, _checked: bool, _retries: u32) {}
     /// Гигиена: метки и линки сессий, которых нет в живом union-скане,
     /// сносятся по удержанию 30 суток (рост state ограничен, #1306, #2320):
     /// свежая мёртвая метка удерживается, Forever вне скана сносится сразу.
@@ -1851,6 +1858,12 @@ pub trait TickStateStore: Send + Sync {
 pub struct TaskDream {
     pub pos: u64,
     pub dreamer: Option<String>,
+    /// Ран запущен (промпт доставлен), но финал шага 10 носителя ещё не
+    /// сверен (uwuwu#2826). Легаси-метки без поля — false: ретро-проверки
+    /// старых прогонов нет, pending ставит только новый ран.
+    pub final_pending: bool,
+    /// Повторные wakeup из-за отсутствия финала шага 10 (кап — в дример-юните).
+    pub no_final_retries: u32,
 }
 
 /// Персистентное состояние задачного рана дримера (#1956): метки Done-
@@ -1868,8 +1881,15 @@ pub trait TaskDreamerStore: Send + Sync {
     /// Метка рана строки «{board}#{number}»: None — строка ещё не дримилась.
     fn task_dream(&self, row: &str) -> Option<TaskDream>;
     /// Продвинуть позицию метки (факт доставленного рана). Существующий
-    /// линк носителя сохраняется.
+    /// линк носителя сохраняется; смена позиции открывает новый цикл:
+    /// `final_pending` взводится, счётчик повторов без финала сбрасывается
+    /// (uwuwu#2826).
     fn mark_task_dream(&self, row: &str, pos: u64);
+    /// Финал рана сверен (или недоступен fail-open): pending снят (#2826).
+    fn resolve_task_final(&self, row: &str);
+    /// Финала нет: счётчик повторов +1, возвращает новое значение;
+    /// pending остаётся до следующего вердикта (#2826).
+    fn bump_task_no_final_retry(&self, row: &str) -> u32;
     /// Связать строку с носителем рана (пишется ДО промпта: окно
     /// «create ok / prompt упал» не плодит сирот на следующем тике).
     fn link_task_dreamer(&self, row: &str, dreamer: &str);

@@ -73,7 +73,7 @@ impl DreamerUseCase {
     /// (#2741): пик-резолв в обе стороны — в пик-окне сессия уходит
     /// на фолбэк-модель алиаса, после окна возвращается на основную
     /// (switch идемпотентен в адаптере: та же модель — без POST).
-    async fn actualize_dreamer_model(
+    pub(super) async fn actualize_dreamer_model(
         &self,
         gateway: &crate::router::Gateway,
         session: &str,
@@ -155,6 +155,10 @@ impl DreamerUseCase {
         if self.task_pass(&list, &live, failed.is_empty()).await? {
             return Ok(1);
         }
+        // Сверка финала шага 10 посессионных ранов (#2826) — как у задачного.
+        if self.session_final_pass(&list, failed.is_empty()).await? {
+            return Ok(1);
+        }
         // Последовательный обход вместо `find`: живой джоб и ход с тулой —
         // асинхронные пробы, поэтому «первый подходящий кандидат»
         // проверяется целиком, а следующий берётся, если первый удержан
@@ -185,6 +189,8 @@ impl DreamerUseCase {
             .await?;
         self.state
             .mark_dreamer(&target.id, DreamerMark::UpTo(target.updated_ms));
+        // Финал шага 10 этого рана сверится на следующих тиках (#2826).
+        self.state.set_dreamer_final(&target.id, false, 0);
         self.save_state();
         match &carrier {
             DreamerCarrier::Woke(session) => {
@@ -227,7 +233,7 @@ impl DreamerUseCase {
     /// Save сразу после метки дримера: спавн уже состоялся, откат
     /// невозможен — ошибка логируется паттерном state.save_failed
     /// тика (tick.rs), а не пробрасывается (#2320).
-    fn save_state(&self) {
+    pub(super) fn save_state(&self) {
         if let Err(e) = self.state.save() {
             tracing::error!(event = "state.save_failed", error = %e, "Failed to save dreamer state");
         }
@@ -269,6 +275,11 @@ impl DreamerUseCase {
                 "Дример: задачный ран отложен — неполный скан сессий"
             );
             return Ok(false);
+        }
+        // Сверка финала шага 10 уже запущенных ранов (#2826) — раньше
+        // новых кандидатов: повтор оборванного рана важнее свежего.
+        if self.task_final_pass(deps, &rows, list).await? {
+            return Ok(true);
         }
         for cand in self.task_candidates(deps, &rows, now) {
             if self.try_task_run(deps, list, live, &cand, now).await? {
@@ -686,7 +697,7 @@ struct TaskCandidate<'a> {
 
 /// Ключ метки задачного рана: доска + номер строки (номер уникален только
 /// в пределах issue-пространства доски — #1812).
-fn row_key(b: &DreamerBoard, number: u64) -> String {
+pub(super) fn row_key(b: &DreamerBoard, number: u64) -> String {
     format!("{}#{}", b.board, number)
 }
 
@@ -694,7 +705,7 @@ fn row_key(b: &DreamerBoard, number: u64) -> String {
 /// закрытие (closed_at больше позиции прошлого рана). Строка Done без даты
 /// закрытия после рана не переигрывается: дата не появится задним числом,
 /// кроме как от реопена, а реопен принесёт closed_at больше метки.
-fn task_due(mark: Option<TaskDream>, closed_at: Option<u64>) -> bool {
+pub(super) fn task_due(mark: Option<TaskDream>, closed_at: Option<u64>) -> bool {
     match mark {
         None => true,
         Some(d) => closed_at.is_some_and(|c| c > d.pos),
@@ -714,7 +725,7 @@ pub fn task_dream_pending(mark: Option<TaskDream>, closed_at: Option<u64>) -> bo
 /// быть снята переходом с доски, но остаться в env). Пустышки (0 токенов,
 /// без финала) в пакет не идут. Сайдкар-агенты (дример, аналитик) не
 /// источники опыта.
-fn task_package(
+pub(super) fn task_package(
     list: &[SessionInfo],
     boards: &[DreamerBoard],
     bi: usize,
@@ -872,7 +883,7 @@ fn repeat_prompt(target: &str) -> String {
 
 /// Дампы пакета: по одной команде экспорта на сессию (форма MCP-вызова
 /// методички; dreamer читает их в Code Mode).
-fn dump_lines(package: &[SessionInfo]) -> String {
+pub(super) fn dump_lines(package: &[SessionInfo]) -> String {
     package
         .iter()
         .map(|s| {
@@ -886,7 +897,7 @@ fn dump_lines(package: &[SessionInfo]) -> String {
 
 /// Клауза пустого пакета (#2286/#2320): атрибутированных дампов нет,
 /// работа идёт по карточке задачи, PR и git-состоянию.
-fn empty_package_clause() -> &'static str {
+pub(super) fn empty_package_clause() -> &'static str {
     "No attributed session dumps for this task (empty package): work from the task card, the PR cell, and git state instead.\n"
 }
 
@@ -909,6 +920,41 @@ fn task_run_prompt(b: &DreamerBoard, task: &Task, package: &[SessionInfo]) -> St
         board = b.board,
         project = b.project,
         dumps = dumps,
+    )
+}
+
+/// Повтор задачного рана без финальной строки шага 10 (uwuwu#2826):
+/// предыдущий ход оборвался («Received» и т.п.) и ничего не записал —
+/// носитель переделывает ран целиком, а не «только дельту».
+pub(super) fn task_no_final_prompt(
+    b: &DreamerBoard,
+    task: &Task,
+    package: &[SessionInfo],
+    snippet: &str,
+) -> String {
+    let dumps = if package.is_empty() {
+        empty_package_clause().to_string()
+    } else {
+        dump_lines(package)
+    };
+    format!(
+        "Retry task run: the previous dream run of task #{number} «{title}» (board «{board}», project {project}) ended without the mandatory final line of step 10 (agents/dreamer.md); last reply: \"{snippet}\". That run recorded nothing. Redo the run now — re-read the card and the sessions, perform the transfer per methodology, and finish with exactly one step-10 line: «записал: …», «окружение: …», «нечего взять» or «вики недоступна: <причина>».\n\
+         - uwuwu_task_get {{number: {number}, project: \"{project}\"}}\n{dumps}\
+         Methodology: agents/dreamer.md. Outcome — one brief line.",
+        number = task.number(),
+        title = task.title(),
+        board = b.board,
+        project = b.project,
+        dumps = dumps,
+        snippet = snippet,
+    )
+}
+
+/// Повтор посессионного рана без финальной строки шага 10 (uwuwu#2826).
+pub(super) fn session_no_final_prompt(target: &str, snippet: &str) -> String {
+    format!(
+        "Retry run: the previous dream run of session {target} ended without the mandatory final line of step 10 (agents/dreamer.md); last reply: \"{snippet}\". That run recorded nothing. Redo it now — re-read the export (uwuwu_session_export {{session: \"{target}\", compact: true}}), process the session per methodology, and finish with exactly one step-10 line: «записал: …», «окружение: …», «нечего взять» or «вики недоступна: <причина>».\n\
+         Methodology: agents/dreamer.md. Outcome — one brief line.",
     )
 }
 

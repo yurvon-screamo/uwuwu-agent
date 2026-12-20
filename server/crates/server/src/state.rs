@@ -116,6 +116,10 @@ pub(crate) struct StateFile {
     /// «исходная → дример-сессия» — инвариант 1:1 ADR-005 (#1306).
     #[serde(default)]
     dreamer_links: BTreeMap<String, String>,
+    /// «исходная → (финал шага 10 проверен, повторов без финала)» —
+    /// посессионный контур проверки финала дример-рана (uwuwu#2826).
+    #[serde(default)]
+    dreamer_finals: BTreeMap<String, (bool, u32)>,
     /// Задачный ран дримера (#1956): seed-миграция и метки Done-циклов
     /// строк «{board}#{number}» → {pos, dreamer}.
     #[serde(default)]
@@ -534,6 +538,7 @@ impl StateFile {
         enc_map("rows", &self.rows, &mut out)?;
         enc_map("dreamer", &self.dreamer, &mut out)?;
         enc_map("dreamer_links", &self.dreamer_links, &mut out)?;
+        enc_map("dreamer_finals", &self.dreamer_finals, &mut out)?;
         out.push((
             "dreamer_tasks".to_string(),
             vec![(String::new(), enc(&self.dreamer_tasks)?)],
@@ -591,6 +596,7 @@ impl StateFile {
                 "rows" => state.rows = dec_map(section, rows),
                 "dreamer" => state.dreamer = dec_map(section, rows),
                 "dreamer_links" => state.dreamer_links = dec_map(section, rows),
+                "dreamer_finals" => state.dreamer_finals = dec_map(section, rows),
                 "dreamer_tasks" => {
                     if let Some((_, json)) = rows.first() {
                         match serde_json::from_str(json) {
@@ -1032,6 +1038,24 @@ impl TickStateStore for StateStore {
             .insert(source.to_string(), dreamer.to_string());
     }
 
+    fn dreamer_final(&self, source: &str) -> (bool, u32) {
+        self.state
+            .lock()
+            .expect("state lock")
+            .dreamer_finals
+            .get(source)
+            .copied()
+            .unwrap_or((true, 0))
+    }
+
+    fn set_dreamer_final(&self, source: &str, checked: bool, retries: u32) {
+        self.state
+            .lock()
+            .expect("state lock")
+            .dreamer_finals
+            .insert(source.to_string(), (checked, retries));
+    }
+
     fn prune_dreamer(&self, live: &std::collections::HashSet<String>, now_ms: u64) {
         let mut guard = self.state.lock().expect("state lock");
         guard.dreamer.retain(|id, mark| {
@@ -1046,6 +1070,9 @@ impl TickStateStore for StateStore {
         let kept_marks: std::collections::HashSet<String> = guard.dreamer.keys().cloned().collect();
         guard
             .dreamer_links
+            .retain(|source, _| live.contains(source) || kept_marks.contains(source));
+        guard
+            .dreamer_finals
             .retain(|source, _| live.contains(source) || kept_marks.contains(source));
     }
 
@@ -1701,6 +1728,12 @@ struct TaskDreamRow {
     /// Носитель рана (ADR-005 1:1): wakeup вместо второго спавна.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dreamer: Option<String>,
+    /// Финал шага 10 не сверен (uwuwu#2826); легаси без поля — false.
+    #[serde(default)]
+    final_pending: bool,
+    /// Повторы без финала исчерпанного рана (uwuwu#2826).
+    #[serde(default)]
+    no_final_retries: u32,
 }
 
 /// Секция задачного дримера: seed-миграция + метки строк.
@@ -1732,13 +1765,34 @@ impl TaskDreamerStore for StateStore {
             .map(|r| TaskDream {
                 pos: r.pos,
                 dreamer: r.dreamer.clone(),
+                final_pending: r.final_pending,
+                no_final_retries: r.no_final_retries,
             })
     }
 
     fn mark_task_dream(&self, row: &str, pos: u64) {
         let mut guard = self.state.lock().expect("state lock");
         let entry = guard.dreamer_tasks.rows.entry(row.to_string()).or_default();
-        entry.pos = pos;
+        // Новый Done-цикл: финал обязан свериться заново (#2826).
+        if entry.pos != pos {
+            entry.pos = pos;
+            entry.final_pending = true;
+            entry.no_final_retries = 0;
+        }
+    }
+
+    fn resolve_task_final(&self, row: &str) {
+        let mut guard = self.state.lock().expect("state lock");
+        if let Some(entry) = guard.dreamer_tasks.rows.get_mut(row) {
+            entry.final_pending = false;
+        }
+    }
+
+    fn bump_task_no_final_retry(&self, row: &str) -> u32 {
+        let mut guard = self.state.lock().expect("state lock");
+        let entry = guard.dreamer_tasks.rows.entry(row.to_string()).or_default();
+        entry.no_final_retries = entry.no_final_retries.saturating_add(1);
+        entry.no_final_retries
     }
 
     fn link_task_dreamer(&self, row: &str, dreamer: &str) {
