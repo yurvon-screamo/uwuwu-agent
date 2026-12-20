@@ -1528,3 +1528,160 @@ async fn turn_probe_not_called_before_escalation() {
         "проба хода до эскалации не ходит"
     );
 }
+
+/// Ключ границы рига (#2793): доска «B» фикстуры, дев-слот, In Progress.
+fn dead_turn_key(number: u64) -> (String, u64, String, String) {
+    (
+        "B".to_string(),
+        number,
+        crate::naming::slot_key(Slot::Dev).to_string(),
+        crate::naming::status_name(Status::InProgress).to_string(),
+    )
+}
+
+#[tokio::test]
+async fn bound_record_survives_failed_park() {
+    // #2793 ревью Common-1: запись границы снимается ТОЛЬКО после
+    // успешной парковки. Отказ set_status на третьей смерти не теряет
+    // границу: следующий тик паркует повторно с прежним счётом доставок,
+    // а не раздаёт возвраты с нуля.
+    let (u, board, sess, state) = dead_turn_rig(64, true, Some(dead_probe(1000)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1);
+    reseed_round(&state, 64, Status::InProgress);
+    *sess.turn_probe.lock().unwrap() = Some(dead_probe(2000));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1, "граница: два возврата в эпизоде");
+
+    reseed_round(&state, 64, Status::InProgress);
+    *sess.turn_probe.lock().unwrap() = Some(dead_probe(3000));
+    board
+        .status_fails
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let _out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("NeedsAttention")),
+        "парковка не состоялась (set_status отказал)"
+    );
+    let rec = u
+        .turn_returns
+        .lock()
+        .unwrap()
+        .get(&dead_turn_key(64))
+        .copied();
+    assert_eq!(
+        rec.map(|r| r.count),
+        Some(2),
+        "запись границы пережила отказ парковки с прежним счётом"
+    );
+
+    board
+        .status_fails
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.stall_flagged, 1, "повторная попытка паркует");
+    assert_eq!(out.turn_returned, 0, "возвратов с нуля не раздано");
+    assert!(
+        board_comment(&board, 64).contains("Automatic turn returns delivered in this episode: 2"),
+        "парковка с прежним числом доставок: {}",
+        board_comment(&board, 64)
+    );
+    assert!(
+        u.turn_returns
+            .lock()
+            .unwrap()
+            .get(&dead_turn_key(64))
+            .is_none(),
+        "успешная парковка снимает запись"
+    );
+}
+
+#[tokio::test]
+async fn status_reentry_resets_turn_return_bound() {
+    // #2793 ревью Low-1: цикл статусов через тот же статус (In Progress →
+    // Result review → In Progress) даёт тот же ключ границы; новый вход
+    // в статус (status_entry_ms) обнуляет эпизод — первая смерть нового
+    // раунда возвращается, а не паркует с прежним счётом.
+    let (u, board, sess, state) = dead_turn_rig(64, true, Some(dead_probe(1000)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1);
+    reseed_round(&state, 64, Status::InProgress);
+    *sess.turn_probe.lock().unwrap() = Some(dead_probe(2000));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1, "граница исчерпана в первом эпизоде");
+
+    state.mark_status_entry("B", 64, DEAD_TURN_NOW - 10 * 60_000);
+    reseed_round(&state, 64, Status::InProgress);
+    *sess.turn_probe.lock().unwrap() = Some(dead_probe(3000));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.turn_returned, 1,
+        "новый вход в статус — граница с нуля, возврат снова работает"
+    );
+    assert_eq!(
+        out.stall_flagged, 0,
+        "парковки по счёту прошлого эпизода нет"
+    );
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("NeedsAttention")),
+        "строка не парковалась"
+    );
+}
+
+#[tokio::test]
+async fn empty_kind_transient_returns_with_unknown_label() {
+    // #2793 ревью Low-3: транзиент по статусу 503 при пустом kind —
+    // коммент возврата называет класс «unknown», а не пустую строку.
+    let probe = crate::ports::TurnProbe {
+        error: Some(crate::ports::TurnError {
+            kind: String::new(),
+            status: Some(503),
+            message: "upstream down".into(),
+        }),
+        idle_outcome: Some("failed".into()),
+        superseded: false,
+        death_created_ms: Some(777),
+    };
+    let (u, board, _sess, _state) = dead_turn_rig(64, true, Some(probe));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1, "503 без kind — транзиент, возврат");
+    let comment = board_comment(&board, 64);
+    assert!(
+        comment.contains("error kind: unknown"),
+        "пустой kind нормализован в unknown: {comment}"
+    );
+    assert!(
+        !comment.contains("error kind: )"),
+        "пустого kind в комменте нет: {comment}"
+    );
+}
+
+#[tokio::test]
+async fn turn_return_bound_pruned_for_left_rows() {
+    // #2793 ревью Low-1: записи строк, ушедших из контура, чистятся на
+    // полном зрении досок — карта процесса не растёт безгранично.
+    let (u, board, _sess, _state) = dead_turn_rig(64, true, Some(dead_probe(1000)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1);
+    assert_eq!(
+        u.turn_returns.lock().unwrap().len(),
+        1,
+        "запись эпизода есть"
+    );
+    *board.rows.lock().unwrap() = Vec::new();
+    let _out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert!(
+        u.turn_returns.lock().unwrap().is_empty(),
+        "ушедшая строка вычищена из карты границы"
+    );
+}

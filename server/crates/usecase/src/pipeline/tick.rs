@@ -2,7 +2,7 @@
 //! через порты. Оркестрация знает слова (логи/промпты) — домен нет.
 
 use super::actions::{AutomergeOutcome, LostAct, WakeAct};
-use super::stall_gates::{StallAct, TurnReturnRecord};
+use super::stall_gates::{StallAct, TurnBoundKey, TurnReturnRecord};
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::ports::{Clock, MasterCiProbe, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
@@ -86,11 +86,11 @@ pub struct TickUseCase {
     >,
     /// Граница возвратов мёртвого хода (#2793): (доска, задача, слот,
     /// статус) → обработанная смерть и число доставок в эпизоде.
-    /// Память процесса (рестарт сбрасывает, как `rate_limit_fallbacks`)
-    /// — деградация к парковке, не к шторму возвратов.
-    pub turn_returns: std::sync::Mutex<
-        std::collections::HashMap<(String, u64, String, String), TurnReturnRecord>,
-    >,
+    /// Память процесса: рестарт сбрасывает карту, эпизод стартует с
+    /// нуля — мёртвый ход после рестарта снова получает до двух
+    /// возвратов до парковки (деградация к повторным возвратам, как у
+    /// `rate_limit_fallbacks`; не к парковке).
+    pub turn_returns: std::sync::Mutex<std::collections::HashMap<TurnBoundKey, TurnReturnRecord>>,
 }
 
 /// Порог подряд идущих 429-отказов доставки живой сессии, после
@@ -149,6 +149,19 @@ impl TickUseCase {
             self.master_ci_pass(&boards, now_ms, &mut out).await;
         }
         let rows = collect_candidates(&mut boards, only);
+        // Граница возвратов мёртвого хода (#2793): записи строк, ушедших
+        // из контура, чистятся на полном зрении досок (прецедент
+        // prune_questions выше) — карта процесса не растёт безгранично.
+        if out.boards_failed.is_empty() {
+            let live: std::collections::HashSet<(String, u64)> = rows
+                .iter()
+                .map(|(_, _, b, t)| (b.board.clone(), t.number()))
+                .collect();
+            self.turn_returns
+                .lock()
+                .unwrap()
+                .retain(|k, _| live.contains(&(k.0.clone(), k.1)));
+        }
         let holders = self.stage_holders(&rows);
         // Вопросы агентов (#2007): проход до обхода строк — слот из общего
         // active_now, правило порядка по карте держателей стадий. Исключение

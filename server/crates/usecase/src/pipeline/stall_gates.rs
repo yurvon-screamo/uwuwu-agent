@@ -48,13 +48,29 @@ pub(crate) enum StallAct {
 }
 
 /// Граница автоматических возвратов мёртвого хода (#2793): обработанная
-/// смерть (`death_created_ms` пробы) и число доставок в эпизоде.
-/// Ключ карты на `TickUseCase` — (доска, номер, slot_key, status_name):
-/// смена статуса обнуляет эпизод, как раунд сталла.
+/// смерть (`death_created_ms` пробы), число доставок в эпизоде и вход
+/// в статус эпизода (`status_entry_ms` носителя): цикл статусов через
+/// тот же статус даёт новый вход — эпизод обнулён. Ключ карты на
+/// `TickUseCase` — (доска, номер, slot_key, status_name).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TurnReturnRecord {
     pub handled_death_created_ms: Option<u64>,
     pub count: u32,
+    pub episode_entry_ms: u64,
+}
+
+/// Ключ границы эпизода (#2793): (доска, номер, slot_key, status_name).
+pub type TurnBoundKey = (String, u64, String, String);
+
+/// Решение шага границы на эскалации (#2793): ключ эпизода, доставки
+/// для подписи парковки при исчерпанной границе, номер следующей
+/// разрешённой доставки и вход в статус эпизода.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnBoundDecision {
+    pub key: TurnBoundKey,
+    pub bound_deliveries: Option<u32>,
+    pub next_delivery: Option<u32>,
+    pub episode_entry_ms: u64,
 }
 
 impl TickUseCase {
