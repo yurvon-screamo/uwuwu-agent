@@ -14,7 +14,7 @@ pub(crate) struct OutcomeCapture(pub(crate) Arc<Mutex<Vec<Captured>>>);
 
 #[derive(Debug, Clone)]
 pub(crate) struct Captured {
-    pub(super) level: String,
+    pub(crate) level: String,
     fields: Vec<(String, String)>,
 }
 

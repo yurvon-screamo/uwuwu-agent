@@ -110,17 +110,19 @@ sweep_one() {
   # remove отказал И есть инициализированные сабмодули (строки submodule
   # status без ведущего «-»): трекнутая грязь отсечена DIRTY выше, для
   # прочих причин отказа вторая грязь-защита plain remove остаётся.
-  # Stderr разведочного plain remove глушится: на сабмодульном пути его
-  # fatal — ожидаемый исход, а не отказ (вердикт решает removed ниже).
+  # Stderr разведочного plain remove собирается в переменную: на
+  # сабмодульном пути его fatal — ожидаемый исход, а не отказ; при
+  # итоговом FAIL причина (locked, права) печатается в stderr ниже.
   # Гейт сабмодулей читается в переменную: пайп cmd|grep -q под pipefail
   # ловит SIGPIPE вместо статуса grep (SC2337).
   local removed=0
   local sub_status=""
+  local plain_err=""
   if [ "$untracked_only" -eq 1 ]; then
     if git -C "$src" worktree remove --force "$repo"; then
       removed=1
     fi
-  elif git -C "$src" worktree remove "$repo" 2>/dev/null; then
+  elif plain_err="$(git -C "$src" worktree remove "$repo" 2>&1 >/dev/null)"; then
     removed=1
   else
     sub_status="$(git -C "$repo" submodule status 2>/dev/null || true)"
@@ -130,6 +132,9 @@ sweep_one() {
     fi
   fi
   if [ "$removed" -ne 1 ]; then
+    if [ -n "$plain_err" ]; then
+      printf '%s\n' "$plain_err" >&2
+    fi
     echo "ENV-GC $safe FAIL (worktree remove)"
     return 0
   fi

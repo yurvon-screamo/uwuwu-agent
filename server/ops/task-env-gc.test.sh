@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shell-тест скрипта сноса env (#2848): worktree с инициализированным
 # сабмодулем обязан сноситься (SWEPT), а трекнутая грязь — DIRTY без
-# мутаций; ABSENT/NOREPO/FOREIGN-гарды не задеты.
+# мутаций; UNTRACKED-кейс и стаб git (plain-отказ always) пинят гейт
+# --force; ABSENT/NOREPO/FOREIGN-гарды не задеты.
 set -u
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/task-env-gc.sh"
@@ -120,7 +121,7 @@ STUB
 chmod +x "$TMP/stubbin/git"
 
 sweep_stub() {
-  # $1 = cwd, $2 = дополнительное env-присвоение (может быть пустым), $3.. = строки
+  # $1 = cwd, $2 = вывод submodule status от стаба (пусто = настоящий), $3.. = строки
   local cwd="$1" extra="$2"
   shift 2
   (cd "$cwd" && PATH="$TMP/stubbin:$PATH" FAKE_SUB_STATUS="$extra" UWUWU_ENV_ROOT="$ENV_ROOT" bash "$SCRIPT" sweep "$@")
@@ -133,8 +134,19 @@ check_exists "env 46 untouched after gate refusal" "$ENV_ROOT/46/repo/f.txt"
 
 make_worktree 47 no
 check "U-status submodule passes the gate" \
-  "ENV-GC 47 SWEPT" "$(sweep_stub "$TMP/src" " U0000000000000000000000000000000000000000 foilcap-spec" 47)"
+  "ENV-GC 47 SWEPT" "$(sweep_stub "$TMP/src" "U0000000000000000000000000000000000000000 foilcap-spec" 47)"
 check_absent "env 47 removed via gated force" "$ENV_ROOT/47"
+
+make_worktree 49 no
+git -C "$TMP/src" worktree lock "$ENV_ROOT/49/repo"
+check "locked worktree is FAIL" \
+  "ENV-GC 49 FAIL (worktree remove)" "$(sweep "$TMP/src" 49)"
+locked_err="$(sweep "$TMP/src" 49 2>&1 >/dev/null)"
+case "$locked_err" in
+  *locked*) echo "ok: plain-refusal reason printed on FAIL" ;;
+  *) echo "FAIL: plain-refusal reason printed on FAIL (stderr: $locked_err)"; FAILURES=$((FAILURES + 1)) ;;
+esac
+check_exists "locked env 49 untouched" "$ENV_ROOT/49/repo/f.txt"
 
 # --- гарды ABSENT / NOREPO / FOREIGN -------------------------------------
 check "absent env" "ENV-GC 99 ABSENT" "$(sweep "$TMP/src" 99)"

@@ -648,8 +648,14 @@ async fn fail_verdict_is_residue_episode_and_sweep_clears_it() {
         gc_fails[0].field_norm("detail").as_deref(),
         Some("worktree remove")
     );
+    assert_eq!(gc_fails[0].level, "WARN", "env.gc_fail — warn, не info");
+    assert_eq!(
+        gc_fails[0].field_norm("board").as_deref(),
+        Some("Задачи uwuwu")
+    );
     let residues = gc_events(&capture, "env.gc_residue");
     assert_eq!(residues.len(), 1, "один warn env.gc_residue на эпизод");
+    assert_eq!(residues[0].level, "WARN");
     assert_eq!(residues[0].field_norm("verdict").as_deref(), Some("FAIL"));
     verdict_default(&gw, "SWEPT");
     let third = run_pass(&pass).await;
