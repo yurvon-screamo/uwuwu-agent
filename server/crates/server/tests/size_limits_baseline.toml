@@ -124,8 +124,8 @@
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
 "server/crates/usecase/src/pipeline/dreamer.rs" = 980
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
-"server/crates/usecase/src/pipeline/env_gc/row.rs" = 398
-"server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1502
+"server/crates/usecase/src/pipeline/env_gc/row.rs" = 477
+"server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1534
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 711
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 438
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 315
@@ -333,7 +333,7 @@ lines = 173
 file = "server/crates/usecase/src/pipeline/env_gc/row.rs"
 name = "collect_verdicts"
 ordinal = 1
-lines = 149
+lines = 167
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/questions.rs"
