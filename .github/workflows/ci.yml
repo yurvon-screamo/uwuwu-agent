@@ -98,6 +98,8 @@ jobs:
                 server/ops/wiki-backup/*) scripts=true ;;
                 # Проба доставки ветки (#2610): shell-тест в scripts-shell.
                 server/ops/branch-delivery-probe.*) scripts=true ;;
+                # pg-test.sh (#2794): shell-тест лимитов в scripts-shell.
+                server/ops/pg-test.*) scripts=true ;;
                 # adr-naming-canon.test.ts читает skills/**/*.md (#2760):
                 # паттерн *.md в case накрывает вложенные .md на любой глубине;
                 # не-md файлы скиллов остаются scripts-only (принцип C1 #2651).
@@ -253,6 +255,8 @@ jobs:
         run: bash server/ops/wiki-backup/backup.test.sh
       - name: branch-delivery-probe tests
         run: bash server/ops/branch-delivery-probe.test.sh
+      - name: pg-test.sh resource-limit tests (#2794)
+        run: bash server/ops/pg-test.test.sh
       - name: uwu-text-scan tests
         run: bash scripts/uwu-text-scan.test.sh
       - name: use-railway analyze-postgres tests (2635)

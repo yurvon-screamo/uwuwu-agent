@@ -2,6 +2,9 @@
 # PG-тесты вики/поиска (uwuwu#2216) против локального pgvector/pgvector:pg18.
 # Каждый тест создаёт свою БД на этом инстансе; боевой инстанс не трогается.
 # Без аргументов гоняет PG-наборы семантики; аргументы пробрасываются в cargo test.
+# Лимиты прогона (#2794): PG_TEST_TIMEOUT (секунды, дефолт 1800),
+# PG_TEST_ULIMIT_V (KiB виртуальной памяти на процесс, дефолт 8388608),
+# PG_TEST_NO_LIMIT=1 — снять оба лимита осознанно.
 set -euo pipefail
 
 NAME="uwuwu-pg-test-$$"
@@ -93,8 +96,22 @@ done
 
 export TEST_DATABASE_URL="postgres://postgres:testpass123@127.0.0.1:$PORT/postgres"
 cd "$(dirname "$0")/.."
+# Лимит дочернему прогону (#2794): процессы агента делят cgroup с
+# opencode-serve — безлимитный зависший или бесконечно растущий тест
+# кладёт serve OOM-киллом со всеми сессиями машины. Дефолты env —
+# PG_TEST_TIMEOUT / PG_TEST_ULIMIT_V выше в шапке; 8 GiB замерен
+# 20.12.2026: сборка тест-таргетов usecase/server и прогон бинаря
+# проходят с запасом (бинарь укладывается в ≤2 GiB).
+run_cargo_test() {
+  if [ "${PG_TEST_NO_LIMIT:-0}" = "1" ]; then
+    cargo test "$@"
+  else
+    # shellcheck disable=SC2016 # одинарные кавычки намеренно: $1/$@ — аргументы bash -c, не внешние
+    timeout "${PG_TEST_TIMEOUT:-1800}" bash -c 'ulimit -v "$1"; shift; exec cargo test "$@"' _ "${PG_TEST_ULIMIT_V:-8388608}" "$@"
+  fi
+}
 if [ "$#" -eq 0 ]; then
-  cargo test --test semantic_contract --test semantic_slug_escape --test semantic_fts_honesty --test wiki_pg_contract --test migrations_matrix --test migrations_filled_upgrade --test wiki_route_pg
+  run_cargo_test --test semantic_contract --test semantic_slug_escape --test semantic_fts_honesty --test wiki_pg_contract --test migrations_matrix --test migrations_filled_upgrade --test wiki_route_pg
 else
-  cargo test "$@"
+  run_cargo_test "$@"
 fi

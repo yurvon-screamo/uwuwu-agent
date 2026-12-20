@@ -183,7 +183,10 @@ verdict comments on tasks are user-facing content the owner reads and replies to
 - Verify the plan against primary sources: the project docs in uwuwu, live code, live checks
   of the board (`uwuwu_task_get`/`uwuwu_task_list`) and the PR feed (`gh pr list`; its `files`
   field is capped at 100 silently — `gh api repos/<owner>/<repo>/pulls/<N>/files --paginate`, or
-  `gt pr list --host <url> --repo <owner>/<repo> --state all` on Forgejo/Gitea) — a link number is not evidence
+  `gt pr list --host <url> --repo <owner>/<repo> --state all` on Forgejo/Gitea) — a link number is not evidence.
+  Heavy checks you run yourself (full `cargo test` contour, builds) go under
+  `ulimit -v <ceiling>` + `timeout <seconds>` — an unlimited runaway run OOM-kills
+  opencode-serve together with every session on the machine (#2794)
 - Group problems by severity, fill every format slot
 - Provide a clear summary with counts and a recommendation
 - If unsure about something — say so directly and suggest research instead of guessing

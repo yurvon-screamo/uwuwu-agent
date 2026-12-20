@@ -151,6 +151,17 @@ fn task_env_numeric_row_clause_2825() {
     assert_clauses(&dev, "developer", &["numeric row number"]);
 }
 
+/// uwuwu#2794: тяжёлые прогоны под `ulimit -v` + `timeout` — дочерние
+/// процессы делят cgroup с opencode-serve, безлимитный ушедший в разнос
+/// прогон кладёт serve со всеми сессиями машины OOM-киллом.
+#[test]
+fn heavy_runs_resource_limits_clause_2794() {
+    for agent in ["developer", "tester", "code-quality-reviewer"] {
+        let doc = agent_doc(agent);
+        assert_clauses(&doc, agent, &["ulimit -v", "OOM-kills opencode-serve"]);
+    }
+}
+
 /// uwuwu#2600: у аналитика каталогов нет — клауза запрета пересоздания
 /// доменных каталогов вместо строки каталога #2317.
 #[test]

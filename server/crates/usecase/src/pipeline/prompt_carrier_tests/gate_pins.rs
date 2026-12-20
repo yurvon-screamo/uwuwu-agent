@@ -24,6 +24,7 @@ fn ui_architecture_gate_clauses_are_present_in_agent_defs() {
             &[
                 "Scope growth from a point fix to a rewrite without the owner's verbatim sanction is High. A `lite`/`fast` row whose scope grew into a structural rewrite goes to the owner as a question before approval (the grown-scope decision is the owner's word — `AGENTS.md:60` gives the analyst the right to change any field except `status`, including `depth` of a live row, regardless of status, within the server-side class gate).",
                 "A UI plan with manual geometry is High (the class “violations of the project's architecture”).",
+                "ulimit -v",
             ],
         ),
         (
