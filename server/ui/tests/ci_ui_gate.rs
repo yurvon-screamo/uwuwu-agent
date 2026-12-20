@@ -323,8 +323,14 @@ fn lavapipe_ppa_fetches_retry_transient_errors() {
     }
     // Зависшая попытка обязана умирать по --max-time и доходить до повтора
     // (#2792): у индекса бюджет мал, у дебов — по живому замеру размера.
-    assert!(!has_flag_token("curl --max-time 100 -fsSL", "--max-time 10"));
-    assert!(!has_flag_token("curl --connect-timeout 100 -fsSL", "--connect-timeout 10"));
+    assert!(!has_flag_token(
+        "curl --max-time 100 -fsSL",
+        "--max-time 10"
+    ));
+    assert!(!has_flag_token(
+        "curl --connect-timeout 100 -fsSL",
+        "--connect-timeout 10"
+    ));
     let packages = fetches
         .iter()
         .find(|l| l.contains("kisak-packages.gz"))
@@ -400,7 +406,10 @@ fn qlty_installer_fetches_with_retry_and_executes_downloaded_file() {
         );
     }
     // Граница токена на max-time: значение 100 не засчитывается за 10 (#2792).
-    assert!(!has_flag_token("curl --max-time 100 -fsSL", "--max-time 10"));
+    assert!(!has_flag_token(
+        "curl --max-time 100 -fsSL",
+        "--max-time 10"
+    ));
     let fetch_tokens: Vec<&str> = fetch.split_whitespace().collect();
     let out_at = fetch_tokens
         .iter()
