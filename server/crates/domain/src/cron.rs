@@ -90,27 +90,84 @@ impl Schedule {
                 let now_minute_of_day = hr * 60 + mi;
                 d_now == on.day && mo_now == on.month && now_minute_of_day >= at.minute_of_day()
             }
-            ScheduleKind::Cron(cron) => {
+            ScheduleKind::Cron(_) => {
                 // Дрейф-иммунный матч: последняя матчащая минута в окне
-                // [now − 24ч, now] (тик ~3 мин — минута матча между тиками
-                // не теряется). Файр = эта минута новее факта — сравнение
-                // по jst-минутам, не по raw-эпохе: суб-минутные остатки
-                // разных тиков не файрят повтор (Д1, Sentry 05:00→05:06),
-                // поздний файр гасит свою минуту (09:00 гасит 08:30).
+                // [now − late_fire_window, now] (тик ~3 мин — минута матча
+                // между тиками не теряется). Файр = эта минута новее факта —
+                // сравнение по jst-минутам, не по raw-эпохе: суб-минутные
+                // остатки разных тиков не файрят повтор (Д1, Sentry
+                // 05:00→05:06), поздний файр гасит свою минуту (09:00 гасит
+                // 08:30).
                 let Some(ts) = last else {
                     return false;
                 };
-                let step = 60_000;
-                let horizon = now.saturating_sub(late_fire_window_ms);
-                let mut probe = now;
+                match self.latest_match_minute(now, late_fire_window_ms) {
+                    Some(minute) => minute > jst_minute_index(ts),
+                    None => false,
+                }
+            }
+        }
+    }
+
+    /// Последняя плановая минута ≤ now как jst-индекс минуты: Cron — матч
+    /// в окне [now − window, now]; Daily — таргет сегодняшнего/вчерашнего
+    /// дня; Once и Interval — None (у Once одна плановая минута — вытеснять
+    /// нечего, истечение окна юзкейс видит по метке отложения; у Interval
+    /// календарной минуты нет: due считается от факта, удержание ловит
+    /// пороговый детект юзкейса). Юзкейс ведёт по индексу
+    /// отложенную плановую минуту: её вытеснение следующей минутой при
+    /// долгом отложении — потерянный файр, который виден только так
+    /// (#2828: окно позднего запуска всегда отдаёт свежайшую минуту,
+    /// промежуточные минуты гаснут молча).
+    pub fn latest_match_minute(&self, now_ms: u64, window_ms: u64) -> Option<u64> {
+        match &self.kind {
+            ScheduleKind::Cron(cron) => {
+                let horizon = now_ms.saturating_sub(window_ms);
+                let mut probe = now_ms;
                 while probe >= horizon {
                     if cron.matches_ms(probe) {
-                        return jst_minute_index(probe) > jst_minute_index(ts);
+                        return Some(jst_minute_index(probe));
                     }
-                    probe -= step;
+                    probe -= 60_000;
                 }
-                false
+                None
             }
+            ScheduleKind::Daily(at) => {
+                let (mi, hr, _, _, _) = jst_fields(now_ms);
+                let day = jst_day_index(now_ms) * 1440 + at.minute_of_day() as u64;
+                if (hr * 60 + mi) >= at.minute_of_day() {
+                    Some(day)
+                } else {
+                    Some(day - 1440)
+                }
+            }
+            ScheduleKind::Once { .. } | ScheduleKind::Interval(_) => None,
+        }
+    }
+
+    /// Число потерянных плановых минут в [from_idx, to_idx) — минут,
+    /// которые ≥ отложенной и < свежайшей (сама свежайшая ещё жива).
+    /// Cron — перебор матчей; Daily — дни между таргетами; Once — одна
+    /// минута на день; Interval — 0 (календарных минут нет).
+    pub fn missed_minutes_between(&self, from_idx: u64, to_idx: u64) -> u64 {
+        if to_idx <= from_idx {
+            return 0;
+        }
+        match &self.kind {
+            ScheduleKind::Cron(cron) => {
+                let mut count = 0;
+                let mut idx = from_idx;
+                while idx < to_idx {
+                    let ms = idx.saturating_mul(60_000).saturating_sub(9 * 3_600_000);
+                    if cron.matches_ms(ms) {
+                        count += 1;
+                    }
+                    idx += 1;
+                }
+                count
+            }
+            ScheduleKind::Daily(_) => (to_idx - from_idx) / 1440,
+            ScheduleKind::Once { .. } | ScheduleKind::Interval(_) => 0,
         }
     }
 
@@ -608,6 +665,40 @@ mod tests {
             !s.is_due(ms(20817, 19, 0), Some(fact), LATE_MS),
             "тот же jst-день — повтора нет"
         );
+    }
+
+    /// #2828 (ревью): Daily ведёт отложенную минуту так же, как Cron —
+    /// таргет ≤ now; пропуски за трое суток считаются по дням.
+    #[test]
+    fn daily_pending_minute_and_missed_count() {
+        let s = Schedule::new(ScheduleKind::Daily(JstTime::new(7, 30).unwrap()));
+        // 06:00 JST 15.11: последняя плановая — вчерашняя 07:30.
+        let before = s
+            .latest_match_minute(ms(20771, 21, 0), LATE_MS)
+            .expect("daily pending");
+        // 08:00 JST 16.11: сегодняшняя 07:30 — двое суток от before.
+        let after = s
+            .latest_match_minute(ms(20772, 23, 0), LATE_MS)
+            .expect("daily pending");
+        assert_eq!(after - before, 2880, "двое суток между таргетами");
+        assert_eq!(s.missed_minutes_between(before, after), 2);
+        let third = s
+            .latest_match_minute(ms(20773, 23, 0), LATE_MS)
+            .expect("daily pending");
+        assert_eq!(s.missed_minutes_between(before, third), 3);
+    }
+
+    /// Once не ведёт отложенную минуту (#2828, ревью раунд 2): одна
+    /// плановая минута не вытесняется; истечение её окна юзкейс видит
+    /// по метке отложения, а не по индексу минуты.
+    #[test]
+    fn once_has_no_pending_minute() {
+        let s = Schedule::new(ScheduleKind::Once {
+            at: JstTime::new(6, 0).unwrap(),
+            on: JstDate::new(15, 11).unwrap(),
+        });
+        assert_eq!(s.latest_match_minute(ms(20771, 21, 5), LATE_MS), None);
+        assert_eq!(s.missed_minutes_between(100, 200), 0);
     }
 
     #[test]

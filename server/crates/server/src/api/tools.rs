@@ -594,7 +594,7 @@ pub fn tool_descriptors() -> Value {
         ),
         tool(
             "cron_list",
-            "Returns a string: Cron inventory (masters under [pipeline] cron_dir: schedule + machine accounting — last fire, fail counter)",
+            "Returns a string: Cron inventory (masters under [pipeline] cron_dir: schedule + machine accounting — last fire, fail counter, last fail/last miss with reason and JST stamp)",
             object(json!({
                 "project": string("filter by project (master fm project); without it — all crons")
             }))
@@ -1600,8 +1600,26 @@ impl ToolHub {
                 .last_fire_ms
                 .map(uwuwu_usecase::jst_stamp)
                 .unwrap_or_else(|| "never".into());
+            // Причина последнего отказа (#2828): счётчик без причины не
+            // отвечает, какой файр и почему потерян.
+            let last_fail = match (&row.last_fail_ms, &row.last_fail_reason) {
+                (Some(ms), Some(reason)) => {
+                    format!(" · last fail {} ({reason})", uwuwu_usecase::jst_stamp(*ms))
+                }
+                (Some(ms), None) => format!(" · last fail {}", uwuwu_usecase::jst_stamp(*ms)),
+                _ => String::new(),
+            };
+            // Потерянная плановая минута — отдельный слот (#2828, ревью):
+            // видна дольше периодических причин эпизода отложения.
+            let last_miss = match (&row.last_miss_ms, &row.last_miss_reason) {
+                (Some(ms), Some(reason)) => {
+                    format!(" · last miss {} ({reason})", uwuwu_usecase::jst_stamp(*ms))
+                }
+                (Some(ms), None) => format!(" · last miss {}", uwuwu_usecase::jst_stamp(*ms)),
+                _ => String::new(),
+            };
             out.push_str(&format!(
-                "{} [{}] — `{}` · last fire {} · fails {}\n",
+                "{} [{}] — `{}` · last fire {} · fails {}{last_fail}{last_miss}\n",
                 m.title,
                 m.project,
                 uwuwu_usecase::schedule_label(&m.schedule),
