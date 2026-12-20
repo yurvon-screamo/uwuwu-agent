@@ -2,7 +2,7 @@
 //! через порты. Оркестрация знает слова (логи/промпты) — домен нет.
 
 use super::actions::{AutomergeOutcome, LostAct, WakeAct};
-use super::stall_gates::StallAct;
+use super::stall_gates::{StallAct, TurnBoundKey, TurnReturnRecord};
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::ports::{Clock, MasterCiProbe, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
@@ -35,7 +35,8 @@ mod types;
 
 pub(crate) use row::{RowContext, RowEffects, RowView, SpawnAttempt};
 pub(crate) use state::{
-    collect_candidates, question_live_rows, CupGate, PreemptCandidate, PreemptPool, SpawnHold,
+    collect_candidates, prune_turn_returns, question_live_rows, CupGate, PreemptCandidate,
+    PreemptPool, SpawnHold,
 };
 pub use types::{BoardPlan, Mode, TickOutcome, TickPlan};
 
@@ -84,6 +85,13 @@ pub struct TickUseCase {
             super::rate_limit_recovery::RateLimitFallback,
         >,
     >,
+    /// Граница возвратов мёртвого хода (#2793): (доска, задача, слот,
+    /// статус) → обработанная смерть и число доставок в эпизоде.
+    /// Память процесса: рестарт сбрасывает карту, эпизод стартует с
+    /// нуля — мёртвый ход после рестарта снова получает до двух
+    /// возвратов до парковки (деградация к повторным возвратам, как у
+    /// `rate_limit_fallbacks`; не к парковке).
+    pub turn_returns: std::sync::Mutex<std::collections::HashMap<TurnBoundKey, TurnReturnRecord>>,
 }
 
 /// Порог подряд идущих 429-отказов доставки живой сессии, после
@@ -91,6 +99,11 @@ pub struct TickUseCase {
 /// один 429 — транзиентный шум провайдера, два подряд — модель
 /// реально недоступна, сессия переводится на резерв.
 pub(crate) const RATE_LIMIT_FALLBACK_THRESHOLD: u32 = 2;
+
+/// Лимит автоматических возвратов мёртвого хода в одном эпизоде
+/// сталл-раунда (#2793): собственное значение, не настройка пингов.
+/// Та же смерть повторно или `count >= MAX_TURN_RETURNS` — парковка.
+pub(crate) const MAX_TURN_RETURNS: u32 = 2;
 
 impl TickUseCase {
     pub async fn run(&self, plan: &TickPlan) -> UsecaseResult<TickOutcome> {
@@ -135,6 +148,13 @@ impl TickUseCase {
         // смотрит в живой снапшот досок. Только Live.
         if plan.mode == Mode::Live {
             self.master_ci_pass(&boards, now_ms, &mut out).await;
+        }
+        // Граница возвратов мёртвого хода (#2793): прунинг карты по
+        // снапшоту досок до дебаг-фильтра кандидатов — фильтр
+        // UWUWU_ONLY_TASK не должен стирать границы прочих строк.
+        {
+            let mut map = self.turn_returns.lock().unwrap();
+            prune_turn_returns(&mut map, &boards, &out.boards_failed);
         }
         let rows = collect_candidates(&mut boards, only);
         let holders = self.stage_holders(&rows);

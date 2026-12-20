@@ -1,5 +1,5 @@
 use super::*;
-use uwuwu_usecase::TurnError;
+use uwuwu_usecase::{TurnError, TurnProbe};
 
 /// Активность сообщения (ms): opencode 2.3 не несёт `time.updated` в
 /// message-ответе — живые поля created/firstToken/streamed/completed
@@ -272,6 +272,54 @@ pub(crate) fn assistant_turn_error(msg: &serde_json::Value) -> Option<TurnError>
         status,
         message: message.chars().take(600).collect(),
     })
+}
+
+/// Проба терминального хода из хвоста журнала (#2793, формы среза 0):
+/// хвост desc; ошибка — ошибка первой сверху idle при
+/// `outcome="failed"`, иначе ошибка первого сверху ассистента с
+/// ошибкой; смерть — `time.created` записи-источника выбранной ошибки;
+/// `superseded` — первый сверху ассистент новее записи ошибки
+/// (завершён он или ещё стримится — новый ход пошёл, ошибка позади).
+/// User-записи superseded не ставят.
+pub(crate) fn turn_probe_of(msgs: &[Value]) -> TurnProbe {
+    let created = |m: &Value| m["time"]["created"].as_u64();
+    let idle_idx = msgs
+        .iter()
+        .position(|m| m["type"] == "idle" && m["outcome"].as_str().is_some());
+    let idle_outcome = idle_idx
+        .and_then(|i| msgs[i]["outcome"].as_str())
+        .map(str::to_string);
+    let mut error: Option<TurnError> = None;
+    let mut error_idx: Option<usize> = None;
+    let mut death_created_ms: Option<u64> = None;
+    if let Some(i) = idle_idx.filter(|&i| msgs[i]["outcome"] == "failed") {
+        if let Some(e) = assistant_turn_error(&msgs[i]) {
+            error_idx = Some(i);
+            death_created_ms = created(&msgs[i]);
+            error = Some(e);
+        }
+    }
+    if error.is_none() {
+        if let Some(i) = msgs
+            .iter()
+            .position(|m| m["type"] == "assistant" && m["error"].is_object())
+        {
+            error_idx = Some(i);
+            death_created_ms = created(&msgs[i]);
+            error = assistant_turn_error(&msgs[i]);
+        }
+    }
+    let first_assistant_idx = msgs.iter().position(|m| m["type"] == "assistant");
+    let superseded = matches!(
+        (first_assistant_idx, error_idx),
+        (Some(a), Some(e)) if a < e
+    );
+    TurnProbe {
+        error,
+        idle_outcome,
+        superseded,
+        death_created_ms,
+    }
 }
 
 /// Токены assistant-поворота (Session.Message.Assistant.tokens): сумма

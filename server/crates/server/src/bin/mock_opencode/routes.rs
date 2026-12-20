@@ -175,4 +175,16 @@ fn routes_session_meta(ctx: &RouteCtx) -> Router {
                 }
             }),
         )
+        .route(
+            // Терминальный хвост #2793: {"form":"idle_failed"|"assistant_aborted",
+            // "ms": age, "error": {...}} — мёртвый/прерванный ход на стенде
+            // без реального рестарта serve; {"clear": true} — снят.
+            "/api/session/{id}/turn-outcome",
+            post({
+                let store = store.clone();
+                move |Path(id): Path<String>, Json(body): Json<Value>| {
+                    super::terminal::set_terminal_turn(store, id, body)
+                }
+            }),
+        )
 }

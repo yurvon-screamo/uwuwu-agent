@@ -56,6 +56,7 @@ mod run;
 mod spawn;
 mod stall;
 mod stall_jobs;
+mod stall_turn_edges;
 mod tester_gate;
 mod tester_gate_extra;
 mod wake;

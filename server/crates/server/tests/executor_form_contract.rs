@@ -489,6 +489,16 @@ fn pin_carries_every_contract_axis() {
         .assistant_streaming_time
         .contains(&"streamed".to_string()));
     assert_eq!(pin.idle_time, vec!["created".to_string()]);
+    assert_eq!(
+        pin.idle_failed_axes,
+        vec!["outcome".to_string(), "error".to_string()],
+        "оси терминального idle (#2793): outcome и error — проба хода читает оба"
+    );
+    assert_eq!(
+        pin.assistant_error_axes,
+        vec!["finish".to_string(), "error".to_string()],
+        "оси терминального ассистента (#2793): finish:error и error"
+    );
     assert!(
         pin.item_time.contains(&"busy".to_string()) && pin.item_time.contains(&"idle".to_string())
     );

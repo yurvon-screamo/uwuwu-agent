@@ -1,10 +1,10 @@
 //! Действие сталл-раунда: мягкий пинг/автопинг, эскалация владельцу.
 
-use super::stall_gates::StallAct;
-use super::tick::{BoardPlan, CupGate, TickUseCase};
+use super::stall_gates::{StallAct, TurnBoundDecision, TurnBoundKey, TurnReturnRecord};
+use super::tick::{BoardPlan, CupGate, TickUseCase, MAX_TURN_RETURNS};
 use crate::error::UsecaseResult;
 use crate::naming;
-use crate::ports::Liveness;
+use crate::ports::{Liveness, TurnProbe};
 use uwuwu_domain::{Agent, Priority, Slot, Status, Task};
 
 /// Мягкий пинг учит тому же вызову, что и спавн-промпт: проект доски и
@@ -113,6 +113,178 @@ impl TickUseCase {
                 return Ok(StallAct::None);
             }
         }
+        self.escalation_after_alive(board, task, slot, session, silence, count, now)
+            .await
+    }
+
+    /// Хвост эскалации после живой пробы сессии (#2793): проба хода,
+    /// граница эпизода, возврат в стадию или парковка.
+    #[allow(clippy::too_many_arguments)]
+    async fn escalation_after_alive(
+        &self,
+        board: &BoardPlan,
+        task: &Task,
+        slot: Slot,
+        session: &str,
+        silence: u64,
+        count: u32,
+        now: u64,
+    ) -> UsecaseResult<StallAct> {
+        // Проба терминального хода (#2793): сессия жива, но ход мог
+        // оборваться (рестарты serve) или завершиться транзиентным
+        // отказом провайдера и сам не продолжится. Проба недостоверна
+        // (Err) — эскалация отложена, как Unknown выше.
+        let Ok(probe) = self.escalation_turn_probe(board, task, slot, session).await else {
+            return Ok(StallAct::ProbeFailed);
+        };
+        // Граница эпизода (#2793): ключ (доска, номер, слот, статус);
+        // та же смерть или count >= MAX — парковка (turn_bound_step).
+        let decision = self.turn_bound_context(board, task, slot, &probe);
+        if let (Some(p), Some(delivery)) = (probe.as_ref(), decision.next_delivery) {
+            if p.returnable_turn() {
+                return self
+                    .return_dead_turn(
+                        board,
+                        task,
+                        slot,
+                        p,
+                        decision.key,
+                        delivery,
+                        decision.episode_entry_ms,
+                    )
+                    .await;
+            }
+        }
+        let act = self
+            .park_escalated_row(
+                board,
+                task,
+                slot,
+                silence,
+                count,
+                now,
+                &probe,
+                decision.bound_deliveries,
+            )
+            .await?;
+        // Запись границы снимается ТОЛЬКО после успешной парковки
+        // (#2793 ревью Common-1): отказ set_status/коммента оставляет
+        // запись целой — следующий тик паркует повторно, а не раздаёт
+        // возвраты с нуля.
+        self.turn_returns.lock().unwrap().remove(&decision.key);
+        Ok(act)
+    }
+
+    /// Проба терминального хода на эскалации (#2793): транспортный Err
+    /// логируется здесь; вызывающий трактует Err как ProbeFailed
+    /// эскалации (отказ, повтор на следующем тике).
+    async fn escalation_turn_probe(
+        &self,
+        board: &BoardPlan,
+        task: &Task,
+        slot: Slot,
+        session: &str,
+    ) -> UsecaseResult<Option<TurnProbe>> {
+        match self
+            .sessions
+            .project(&board.project)
+            .last_turn_probe(session)
+            .await
+        {
+            Ok(probe) => Ok(probe),
+            Err(e) => {
+                tracing::warn!(
+                    event = "stall.escalation_turn_probe_failed",
+                    number = task.number(),
+                    slot = naming::slot_key(slot),
+                    error = %e,
+                    "Эскалация отложена: проба хода недостоверна"
+                );
+                Err(e)
+            }
+        }
+    }
+
+    /// Контекст границы эпизода (#2793): ключ (доска, номер, slot_key,
+    /// status_name), вход в статус и шаг карты одним вызовом.
+    fn turn_bound_context(
+        &self,
+        board: &BoardPlan,
+        task: &Task,
+        slot: Slot,
+        probe: &Option<TurnProbe>,
+    ) -> TurnBoundDecision {
+        let key = (
+            board.board.clone(),
+            task.number(),
+            naming::slot_key(slot).to_string(),
+            naming::status_name(task.status()).to_string(),
+        );
+        let episode_entry_ms = self
+            .state
+            .status_entry_ms(&board.board, task.number())
+            .unwrap_or(0);
+        let (bound_deliveries, next_delivery) = self.turn_bound_step(&key, probe, episode_entry_ms);
+        TurnBoundDecision {
+            key,
+            bound_deliveries,
+            next_delivery,
+            episode_entry_ms,
+        }
+    }
+
+    /// Шаг границы эпизода (#2793) под локом: (доставки для подписи
+    /// парковки, номер следующей разрешённой доставки). Запись здесь
+    /// НЕ снимается: снятие — только после успешной парковки в
+    /// `escalation_after_alive` (ревью Common-1 — отказ `set_status` не должен
+    /// терять границу). Смена входа в статус (цикл статусов через тот
+    /// же статус) обнуляет эпизод; ключи того же слота с иным
+    /// статусом чистятся.
+    fn turn_bound_step(
+        &self,
+        key: &(String, u64, String, String),
+        probe: &Option<TurnProbe>,
+        episode_entry_ms: u64,
+    ) -> (Option<u32>, Option<u32>) {
+        let mut bound_deliveries: Option<u32> = None;
+        let mut next_delivery: Option<u32> = None;
+        let mut map = self.turn_returns.lock().unwrap();
+        map.retain(|k, _| !(k.0 == key.0 && k.1 == key.1 && k.2 == key.2 && k.3 != key.3));
+        if let Some(p) = probe.as_ref().filter(|p| p.returnable_turn()) {
+            let rec = map.entry(key.clone()).or_default();
+            if rec.episode_entry_ms != episode_entry_ms {
+                *rec = TurnReturnRecord {
+                    episode_entry_ms,
+                    ..TurnReturnRecord::default()
+                };
+            }
+            let same_death =
+                p.death_created_ms.is_some() && rec.handled_death_created_ms == p.death_created_ms;
+            if same_death || rec.count >= MAX_TURN_RETURNS {
+                bound_deliveries = Some(rec.count);
+            } else {
+                next_delivery = Some(rec.count + 1);
+            }
+        }
+        (bound_deliveries, next_delivery)
+    }
+
+    /// Парковка эскалации владельцу (#1281, подпись — действенный
+    /// diagnose-сигнал): класс ЛЮБОЙ наблюдаемой ошибки хода
+    /// (включая superseded и idle-only, #2793) суффиксом; граница
+    /// исчерпана — с числом доставок в эпизоде.
+    #[allow(clippy::too_many_arguments)]
+    async fn park_escalated_row(
+        &self,
+        board: &BoardPlan,
+        task: &Task,
+        slot: Slot,
+        silence: u64,
+        count: u32,
+        now: u64,
+        probe: &Option<TurnProbe>,
+        bound_deliveries: Option<u32>,
+    ) -> UsecaseResult<StallAct> {
         // пинги исчерпаны, сессия жива и молчит — мяч владельцу
         tracing::warn!(
             event = "stall.escalated",
@@ -121,6 +293,15 @@ impl TickUseCase {
             round_pings = count,
             "Сталл: агент молчит при живой сессии после раунда автопингов"
         );
+        let mut suffix = String::new();
+        if let Some(err) = probe.as_ref().and_then(|p| p.error.as_ref()) {
+            suffix.push_str(&format!(" Last turn error: {}.", err.kind_label()));
+        }
+        if let Some(deliveries) = bound_deliveries {
+            suffix.push_str(&format!(
+                " Automatic turn returns delivered in this episode: {deliveries}."
+            ));
+        }
         self.board
             .set_status(&board.board, task.number(), Status::NeedsAttention)
             .await?;
@@ -131,7 +312,7 @@ impl TickUseCase {
                     "⚠︎ Stall detect: the `{}` stage session has been silent for {} min \
                      with the session alive — the agent is not completing the status \
                      transaction (executor probe: alive; auto-pings in the round: {count}). \
-                     The row is in Needs attention, owner's triage.",
+                     The row is in Needs attention, owner's triage.{suffix}",
                     naming::slot_key(slot),
                     silence / 60_000
                 ),
@@ -140,6 +321,69 @@ impl TickUseCase {
         self.state
             .mark_stall_ping(&board.board, task.number(), task.status(), now);
         Ok(StallAct::Flagged)
+    }
+
+    /// Возврат мёртвого/транзиентно отказавшего хода в стадию (#2793,
+    /// правило владельца 11.12.2026): коммент-причина с инструкцией
+    /// продолжения, сброс раунда сталла, запись границы — только после
+    /// успешной публикации (отказ публикации — Err наружу, граница не
+    /// двигается). Доставка — wakeup следующего тика в ту же сессию.
+    #[allow(clippy::too_many_arguments)]
+    async fn return_dead_turn(
+        &self,
+        board: &BoardPlan,
+        task: &Task,
+        slot: Slot,
+        probe: &TurnProbe,
+        key: TurnBoundKey,
+        delivery: u32,
+        episode_entry_ms: u64,
+    ) -> UsecaseResult<StallAct> {
+        let error = probe
+            .error
+            .as_ref()
+            .expect("returnable_turn гарантирует ошибку пробы");
+        // Пустой kind нормализуется аксессором (#2793 ревью Low-2/3):
+        // классификатор достижим по статусу/сообщению без kind.
+        let kind = error.kind_label();
+        tracing::warn!(
+            event = "stall.turn_returned",
+            number = task.number(),
+            slot = naming::slot_key(slot),
+            error_kind = kind,
+            idle_outcome = probe.idle_outcome.as_deref().unwrap_or("none"),
+            delivery,
+            "Мёртвый ход возвращён в стадию комментарием вместо парковки владельцу"
+        );
+        self.board
+            .post_comment(
+                task.number(),
+                &format!(
+                    "⚠︎ Stall detect: the last turn of the `{}` stage session was \
+                     interrupted or ended with a transient provider failure \
+                     (error kind: {}) and will not resume on its own. The row stays \
+                     at status «{}»; the stall round is reset and the turn is \
+                     returned to the stage without owner triage (automatic turn \
+                     return {delivery} of {MAX_TURN_RETURNS}). \
+                     Continue the task from where you stopped; check the result \
+                     of your last completed action before repeating it; close the \
+                     turn with the status transition.",
+                    naming::slot_key(slot),
+                    kind,
+                    naming::status_name(task.status()),
+                ),
+            )
+            .await?;
+        self.state.clear_stall(&board.board, task.number());
+        self.turn_returns.lock().unwrap().insert(
+            key,
+            TurnReturnRecord {
+                handled_death_created_ms: probe.death_created_ms,
+                count: delivery,
+                episode_entry_ms,
+            },
+        );
+        Ok(StallAct::TurnReturned)
     }
 
     /// Один раунд пинга: мягкий — прямым промптом в сессию (мгновенное

@@ -86,6 +86,7 @@ fn usecase(board: Arc<MemoryHub>) -> TickUseCase {
         writer: None,
         rate_limit_streaks: Default::default(),
         rate_limit_fallbacks: Default::default(),
+        turn_returns: Default::default(),
     }
 }
 

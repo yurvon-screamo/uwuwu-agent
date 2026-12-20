@@ -80,6 +80,10 @@ pub(super) struct Store {
     /// в порядке вызовов — наблюдаемость стенд-пинов актуализации
     /// снимка (GET /api/mcp/transitions).
     pub(super) mcp_transitions: Mutex<Vec<(String, String, String)>>,
+    /// Терминальный хвост хода (#2793): ручка POST
+    /// /api/session/{id}/turn-outcome; отдельная карта — структура
+    /// MockSession не растёт, старые тесты формы не затронуты.
+    pub(super) terminal_turns: Mutex<HashMap<String, super::terminal::TerminalTurn>>,
 }
 
 pub(super) fn now_ms() -> u64 {

@@ -35,6 +35,7 @@ impl TickUseCase {
             soft_pings = out.soft_pings,
             soft_pings_deferred = out.soft_pings_deferred,
             stall_flagged = out.stall_flagged,
+            turn_returned = out.turn_returned,
             compaction_running = out.compaction_running,
             limit_paused = out.limit_paused,
             live_job_suppressed = out.live_job_suppressed,

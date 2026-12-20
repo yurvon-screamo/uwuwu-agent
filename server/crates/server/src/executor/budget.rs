@@ -8,7 +8,9 @@
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{Agent, BudgetVerdict, SpawnBudget};
-use uwuwu_usecase::{AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec};
+use uwuwu_usecase::{
+    AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec, TurnProbe,
+};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 pub struct BudgetedSessions {
@@ -179,6 +181,12 @@ impl AgentSessionGateway for BudgetedSessions {
 
     async fn last_assistant_reply(&self, session: &str) -> UsecaseResult<Option<AssistantReply>> {
         self.inner.last_assistant_reply(session).await
+    }
+
+    /// Проба терминального хода (#2793): чтение журнала — форвард на
+    /// внутренний гейтвей (прецедент `last_assistant_reply`).
+    async fn last_turn_probe(&self, session: &str) -> UsecaseResult<Option<TurnProbe>> {
+        self.inner.last_turn_probe(session).await
     }
 
     async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>> {

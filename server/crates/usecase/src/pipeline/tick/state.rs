@@ -167,3 +167,24 @@ pub(crate) fn question_live_rows(
             .collect(),
     )
 }
+
+/// Прунинг карты границы возвратов мёртвого хода (#2793): записи строк,
+/// отсутствующих в снапшоте досок, снимаются. Набор строится по
+/// `boards` до `collect_candidates` и дебаг-фильтра `UWUWU_ONLY_TASK`
+/// (прецедент `question_live_rows`): отладочный фильтр одного тика не
+/// должен стирать границы прочих строк. Неполное зрение
+/// (`boards_failed`) — пруна нет.
+pub(crate) fn prune_turn_returns(
+    map: &mut std::collections::HashMap<TurnBoundKey, TurnReturnRecord>,
+    boards: &[(&BoardPlan, Vec<Task>)],
+    boards_failed: &[String],
+) {
+    if !boards_failed.is_empty() {
+        return;
+    }
+    let live: std::collections::HashSet<(&str, u64)> = boards
+        .iter()
+        .flat_map(|(bp, tasks)| tasks.iter().map(move |t| (bp.board.as_str(), t.number())))
+        .collect();
+    map.retain(|k, _| live.contains(&(k.0.as_str(), k.1)));
+}

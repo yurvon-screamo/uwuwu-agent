@@ -1,5 +1,10 @@
-use super::parse::{assistant_model, assistant_turn_error};
+use super::parse::{assistant_model, assistant_turn_error, turn_probe_of};
 use super::*;
+
+/// Глубина скана пробы хода (#2793): константа адаптера, не
+/// `poll_limit`=5 — поверх ошибки в эпизоде лежат user-записи мягких
+/// пингов, wakeup-промптов и коммента-причины.
+const TURN_PROBE_LIMIT: usize = 25;
 
 impl OpencodeClient {
     pub(super) async fn prompt_op(&self, session: &str, text: &str) -> UsecaseResult<()> {
@@ -86,6 +91,26 @@ impl OpencodeClient {
             model: assistant_model(msg),
             error: assistant_turn_error(msg),
         }))
+    }
+
+    /// Проба терминального хода (#2793): скан хвоста desc одним GET с
+    /// лимитом пробы `TURN_PROBE_LIMIT`; разбор — `turn_probe_of`.
+    /// Терминальной записи в окне нет — `error: None` внутри пробы
+    /// (парковка как прежде — честный остаток границы скана).
+    pub(super) async fn last_turn_probe_op(
+        &self,
+        session: &str,
+    ) -> UsecaseResult<Option<TurnProbe>> {
+        let (status, resp) = self
+            .call(
+                None,
+                &format!("/session/{session}/message?limit={TURN_PROBE_LIMIT}&order=desc"),
+                reqwest::Method::GET,
+                None,
+            )
+            .await?;
+        Self::check(status, &format!("message tail {session}"))?;
+        Ok(message_array(&resp).map(|msgs| turn_probe_of(msgs)))
     }
 
     /// Прямой shell без LLM-поворота (#1526: вырезаем slash-команду

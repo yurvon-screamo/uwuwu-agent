@@ -87,6 +87,9 @@ impl TickUseCase {
                 }
                 Ok(StallAct::Deferred) => out.soft_pings_deferred += 1,
                 Ok(StallAct::Flagged) => out.stall_flagged += 1,
+                // возврат мёртвого хода в стадию (#2793): ход запустит
+                // wakeup следующего тика по комменту-причине
+                Ok(StallAct::TurnReturned) => out.turn_returned += 1,
                 Ok(StallAct::ProbeFailed) => out.probe_failed += 1,
                 // лимитная пауза учтена гейтом (out.limit_paused), сигнал
                 // массовости — tick_loop (main.rs)

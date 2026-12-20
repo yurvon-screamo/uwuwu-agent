@@ -827,6 +827,121 @@ impl TurnError {
             || text.contains("usage limit")
             || text.contains("too many requests")
     }
+
+    /// Прерванный ход (#2793): kind `aborted` без регистра или фраза
+    /// про невозобновляемость в сообщении. Матчит также ручные и
+    /// пик-interrupt — поведение то же (возврат комментарием), текст
+    /// коммента причину не обещает.
+    pub fn is_interrupted(&self) -> bool {
+        if self.kind.eq_ignore_ascii_case("aborted") {
+            return true;
+        }
+        let text = self.message.to_lowercase();
+        text.contains("interrupted repeatedly") || text.contains("will not be resumed")
+    }
+
+    /// Метка класса ошибки для подписей (#2793): пустой kind
+    /// нормализован — единственная точка правила для коммента возврата
+    /// и подписи парковки.
+    pub fn kind_label(&self) -> &str {
+        if self.kind.is_empty() {
+            "unknown"
+        } else {
+            self.kind.as_str()
+        }
+    }
+
+    /// Исключения транзиентности (#2793 вариант B) с приоритетом над
+    /// позитивными маркерами: auth/invalid credential, no-route/model
+    /// unavailable, биллинговый provider.quota без 429.
+    fn is_owner_park(&self) -> bool {
+        let kind = self.kind.to_lowercase();
+        let text = self.message.to_lowercase();
+        if kind.contains("auth") || text.contains("invalid credential") {
+            return true;
+        }
+        if kind.contains("no-route") {
+            return true;
+        }
+        if text.contains("model unavailable") || text.contains("no route") {
+            return true;
+        }
+        kind.contains("quota") && self.status != Some(429)
+    }
+
+    /// Транзиентный отказ провайдера — ход завершился, но сам не
+    /// продолжится (#2793, слово владельца 20.12.2026 вариант B):
+    /// статус 429/5xx, kind transport/timeout/overloaded/rate-limit,
+    /// сообщение про таймаут/перегрузку. Исключения с приоритетом над
+    /// транзиентностью: auth/invalid credential, no-route/model
+    /// unavailable, биллинговый provider.quota без 429 — те паркуются
+    /// владельцу.
+    pub fn is_transient(&self) -> bool {
+        !self.is_owner_park() && self.has_transient_marker()
+    }
+
+    /// Позитивные маркеры транзиентности (#2793): статус 429/5xx или
+    /// kind/message с транспортным маркером.
+    fn has_transient_marker(&self) -> bool {
+        if self.status == Some(429) {
+            return true;
+        }
+        if self.status.is_some_and(|s| (500..600).contains(&s)) {
+            return true;
+        }
+        let kind = self.kind.to_lowercase();
+        let kind_hit = [
+            "transport",
+            "timeout",
+            "overloaded",
+            "rate-limit",
+            "rate_limit",
+        ]
+        .iter()
+        .any(|m| kind.contains(m));
+        if kind_hit {
+            return true;
+        }
+        let text = self.message.to_lowercase();
+        text.contains("timed out") || text.contains("overloaded")
+    }
+}
+
+/// Проба терминального состояния последнего хода сессии (#2793):
+/// liveness видит сессию, а не ход — после рестартов serve ход мог
+/// оборваться (idle `failed` + aborted-ошибка или ассистент с
+/// aborted/транзиентной провайдерной ошибкой, срез 0) при живой
+/// сессии. Эскалация сталла по пробе решает: вернуть строку в стадию
+/// комментарием или парковаться владельцу.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnProbe {
+    /// Ошибка терминального хода из носителя журнала (idle при
+    /// `outcome="failed"`, иначе ассистентское сообщение); None —
+    /// терминальной ошибки в хвосте нет.
+    pub error: Option<TurnError>,
+    /// Исход последнего завершённого хода из idle-записи листинга
+    /// хвоста («failed»|«interrupted»|…), если запись найдена.
+    pub idle_outcome: Option<String>,
+    /// После записи ошибки ход продолжился: первый сверху ассистент
+    /// новее записи ошибки (завершён или ещё стримится). User-промпт
+    /// сам по себе superseded не ставит (пинги/wakeup — user-записи).
+    pub superseded: bool,
+    /// `time.created` записи-источника выбранной ошибки (idle при
+    /// ошибке из idle, иначе ассистентского сообщения) — метка смерти
+    /// для границы возвратов.
+    pub death_created_ms: Option<u64>,
+}
+
+impl TurnProbe {
+    /// Ход мёртв или транзиентно отказал и не superseded: эскалация
+    /// возвращает строку в стадию вместо парковки (#2793).
+    pub fn returnable_turn(&self) -> bool {
+        !self.superseded
+            && self
+                .error
+                .as_ref()
+                .is_some_and(|e| e.is_interrupted() || e.is_transient())
+    }
 }
 
 /// Устройство-исполнитель из реестра (#2475): маршрут спавна живёт
@@ -987,6 +1102,23 @@ pub trait AgentSessionGateway: Send + Sync {
     }
     /// Последний ассистентский ответ сессии (для ботов: ожидание реплая).
     async fn last_assistant_reply(&self, session: &str) -> UsecaseResult<Option<AssistantReply>>;
+    /// Проба терминального состояния последнего хода (#2793): ошибка,
+    /// idle-исход, superseded и метка смерти. Дефолт через
+    /// `last_assistant_reply` (фейки не переопределяют): ошибка оттуда,
+    /// `idle_outcome: None`, `superseded: false` — ошибка в самом
+    /// последнем ответе, новее нечего; смерть — его `created_ms`.
+    /// Прод-клиент опенкода читает оба носителя журнала (idle+assistant).
+    async fn last_turn_probe(&self, session: &str) -> UsecaseResult<Option<TurnProbe>> {
+        Ok(self
+            .last_assistant_reply(session)
+            .await?
+            .map(|reply| TurnProbe {
+                error: reply.error,
+                idle_outcome: None,
+                superseded: false,
+                death_created_ms: Some(reply.created_ms),
+            }))
+    }
     /// Список сессий исполнителя (для дримера: idle-детект).
     async fn list_sessions(&self) -> UsecaseResult<Vec<SessionInfo>>;
     /// Экспорт сессии (сообщения/сводка) — контент для дримера.

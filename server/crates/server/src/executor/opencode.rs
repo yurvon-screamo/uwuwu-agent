@@ -5,7 +5,9 @@
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use uwuwu_domain::ModelRef;
-use uwuwu_usecase::{AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec};
+use uwuwu_usecase::{
+    AgentSessionGateway, AssistantReply, Liveness, SessionInfo, SessionSpec, TurnProbe,
+};
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
 // Пауза опроса ленты сессии — константа user_msg_poll_ms (uwuwu#1798, #2318 S1; #2475 — код, не конфиг).
@@ -198,3 +200,7 @@ mod tests;
 #[cfg(test)]
 #[path = "gate_timeout_pin_tests.rs"]
 mod gate_timeout_pin;
+
+#[cfg(test)]
+#[path = "opencode/turn_probe_live_tails_tests.rs"]
+mod turn_probe_live_tails;

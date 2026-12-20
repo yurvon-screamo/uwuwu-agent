@@ -1,0 +1,196 @@
+{
+  "source": "живая проба #2793 20.12.2026: одноразовый opencode serve 2.6.4 (порт 51993, скретч HOME/XDG, БД под скретчем), GET /api/session/{id}/message?limit=25&order=desc; формы: interrupt (POST interrupt посреди sleep-хода), succeeded (обычный ход), provider_no_route (сессия с model openai/gpt-4o)",
+  "interrupt": {
+    "data": [
+      {
+        "id": "msg_2917cb295001W1VtenLT5PtKTT",
+        "time": {
+          "created": 1797737198229
+        },
+        "type": "idle",
+        "outcome": "interrupted"
+      },
+      {
+        "id": "msg_2917caa51001bJDHWI45A6W4ic",
+        "time": {
+          "created": 1797737196116,
+          "firstToken": 1797737197011,
+          "streamed": 1797737197183,
+          "completed": 1797737198225
+        },
+        "type": "assistant",
+        "agent": "build",
+        "model": {
+          "id": "deepseek-v4.1-flash-free",
+          "providerID": "opencode"
+        },
+        "content": [
+          {
+            "type": "reasoning",
+            "text": "The user wants me to run `sleep 45` using the bash tool. I have a `shell` tool, not \"bash\", but that's the equivalent. Run it with a timeout above 45s (default foreground wait is 120000ms, fine). Then reply \"done\".",
+            "native": {
+              "reasoningField": "reasoning_content"
+            },
+            "time": {
+              "created": 1797737197012,
+              "completed": 1797737197179
+            }
+          },
+          {
+            "type": "tool",
+            "id": "call-882a8979-e1e0-409a-91be-1cdaa008153d",
+            "name": "shell",
+            "executed": false,
+            "state": {
+              "status": "error",
+              "input": {
+                "command": "sleep 45",
+                "timeout": 60000
+              },
+              "error": {
+                "type": "tool.execution",
+                "message": "[no output; output file: /tmp/opencode/2793-live/xdg-data/opencode/shell/5631e8074ae1482b52262c1e972d76abb27e9f69/sh_2917cae82001EEe0251yt1EOtF.out]\n\nCommand interrupted by the user (shell ID: sh_2917cae82001EEe0251yt1EOtF)."
+              },
+              "metadata": {
+                "shellID": "sh_2917cae82001EEe0251yt1EOtF",
+                "interrupted": true,
+                "truncated": false,
+                "notice": "[no output; output file: /tmp/opencode/2793-live/xdg-data/opencode/shell/5631e8074ae1482b52262c1e972d76abb27e9f69/sh_2917cae82001EEe0251yt1EOtF.out]\n\nCommand interrupted by the user (shell ID: sh_2917cae82001EEe0251yt1EOtF)."
+              }
+            },
+            "time": {
+              "created": 1797737197173,
+              "ran": 1797737197182,
+              "completed": 1797737198222
+            }
+          }
+        ],
+        "finish": "error",
+        "rawFinish": "tool_calls",
+        "cost": 0,
+        "tokens": {
+          "input": 3619,
+          "output": 58,
+          "reasoning": 60,
+          "cache": {
+            "read": 2688,
+            "write": 0
+          }
+        },
+        "error": {
+          "type": "aborted",
+          "message": "Step interrupted"
+        }
+      },
+      {
+        "id": "msg_2917ca8f4001To0WWgSrE08CVC",
+        "time": {
+          "created": 1797737196108
+        },
+        "text": "Use the bash tool to run the shell command `sleep 45` (exactly this, wait for it to finish), then reply with the word done. Do not skip the command.",
+        "type": "user"
+      }
+    ],
+    "cursor": {
+      "previous": "eyJpZCI6Im1zZ18yOTE3Y2IyOTUwMDFXMVZ0ZW5MVDVQdEtUVCIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6InByZXZpb3VzIn0",
+      "next": "eyJpZCI6Im1zZ18yOTE3Y2E4ZjQwMDFUbzBXV2dTckUwOENWQyIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6Im5leHQifQ"
+    }
+  },
+  "succeeded": {
+    "data": [
+      {
+        "id": "msg_2917ccea90019s31itkWTED71B",
+        "time": {
+          "created": 1797737205417
+        },
+        "type": "idle",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "msg_2917cbe77001ryjUxLhrVIRCQR",
+        "time": {
+          "created": 1797737201275,
+          "firstToken": 1797737205395,
+          "streamed": 1797737205408,
+          "completed": 1797737205410
+        },
+        "type": "assistant",
+        "agent": "build",
+        "model": {
+          "id": "gemini-helium",
+          "providerID": "google"
+        },
+        "content": [
+          {
+            "type": "reasoning",
+            "text": "",
+            "native": {
+              "interactionSignature": "EoICCv8BAVjVB3sBLSyAGhmjPFC14VHhFfzjmWNDC7DgzRqLgh/u3aqBQaMPzmEJxfon6HNYdRQHWwicJ9YBqifidCGaQg2U9Ugru2Qexl/rNbpPSZtyWxPhY98E75NONHxAhS2AZgz47s9jTPYuJZq5wDbS+j9Ln+ZE7SMeUxAOqy8ANyc11CRyEpClYH4+/eYhhWiXnitE9m4USVCiiQpp6InEe4ZCIh6k5bTTZothKv1nYNlS20RyH5lDl5TJ4A+eaJMPuJPfJW6+27VaRKHSTd4dtOCEAk0JHCGodoyMaRQg+KUZj4elxLqlp8YLTMCNEZgW5lxrVR0DEIZzFCqiKcuR"
+            },
+            "time": {
+              "created": 1797737205397,
+              "completed": 1797737205400
+            }
+          },
+          {
+            "type": "text",
+            "text": "Hi! How can I help you today?"
+          }
+        ],
+        "finish": "stop",
+        "rawFinish": "completed",
+        "native": {},
+        "cost": 0.0093465,
+        "tokens": {
+          "input": 6101,
+          "output": 10,
+          "reasoning": 16,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        }
+      },
+      {
+        "id": "msg_2917cbe600012UkTy0TkfUnpE0",
+        "time": {
+          "created": 1797737201259
+        },
+        "text": "say hi",
+        "type": "user"
+      }
+    ],
+    "cursor": {
+      "previous": "eyJpZCI6Im1zZ18yOTE3Y2NlYTkwMDE5czMxaXRrV1RFRDcxQiIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6InByZXZpb3VzIn0",
+      "next": "eyJpZCI6Im1zZ18yOTE3Y2JlNjAwMDEyVWtUeTBUa2ZVbnBFMCIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6Im5leHQifQ"
+    }
+  },
+  "provider_no_route": {
+    "data": [
+      {
+        "id": "msg_2917cd30b001e312MKNwKg4Jm0",
+        "time": {
+          "created": 1797737206539
+        },
+        "type": "idle",
+        "outcome": "failed",
+        "error": {
+          "type": "provider.no-route",
+          "message": "Model unavailable: openai/gpt-4o"
+        }
+      },
+      {
+        "id": "msg_2917cd2f3001z4isslJvM9BLOB",
+        "time": {
+          "created": 1797737206534
+        },
+        "text": "say hi",
+        "type": "user"
+      }
+    ],
+    "cursor": {
+      "previous": "eyJpZCI6Im1zZ18yOTE3Y2QzMGIwMDFlMzEyTUtOd0tnNEptMCIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6InByZXZpb3VzIn0",
+      "next": "eyJpZCI6Im1zZ18yOTE3Y2QyZjMwMDF6NGlzc2xKdk05QkxPQiIsIm9yZGVyIjoiZGVzYyIsImRpcmVjdGlvbiI6Im5leHQifQ"
+    }
+  }
+}
