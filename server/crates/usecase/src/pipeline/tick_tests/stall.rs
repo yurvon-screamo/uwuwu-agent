@@ -1218,7 +1218,7 @@ async fn busy_session_not_pinged_early() {
 
 const DEAD_TURN_NOW: u64 = 100_000_000;
 
-fn dead_probe(death: u64) -> crate::ports::TurnProbe {
+pub(super) fn dead_probe(death: u64) -> crate::ports::TurnProbe {
     crate::ports::TurnProbe {
         error: Some(crate::ports::TurnError {
             kind: "aborted".into(),
@@ -1235,7 +1235,7 @@ fn dead_probe(death: u64) -> crate::ports::TurnProbe {
 /// завершён), раунд из двух пингов заработан текущим процессом —
 /// тик сразу эскалирует. `seeded=false` — свежий раунд (пинг, не
 /// эскалация).
-fn dead_turn_rig(
+pub(super) fn dead_turn_rig(
     number: u64,
     seeded: bool,
     probe: Option<crate::ports::TurnProbe>,
@@ -1303,7 +1303,7 @@ fn reseed_round(state: &MemState, number: u64, status: Status) {
     ]);
 }
 
-fn board_comment(board: &FakeBoard, number: u64) -> String {
+pub(super) fn board_comment(board: &FakeBoard, number: u64) -> String {
     board
         .log
         .lock()
