@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::pipeline::dreamer::{DreamerBoard, DreamerUseCase, TaskDreamerDeps};
-use crate::ports::{Clock, SessionInfo, TaskDreamerStore};
+use crate::ports::{AssistantReply, Clock, SessionInfo, TaskDreamerStore};
 use uwuwu_domain::UtcMinute;
 use uwuwu_domain::{Status, Task};
 
@@ -617,5 +617,170 @@ async fn empty_package_repeat_prompt_carries_clause() {
     assert!(
         prompts[0].contains("No attributed session dumps"),
         "клауза в повторном промпте: {prompts:?}"
+    );
+}
+
+// Финал шага 10 (uwuwu#2826): ход носителя без финальной строки — не
+// успешный ран: warn + повтор с капом; строка на месте — как раньше.
+
+fn settled_reply(text: &str) -> AssistantReply {
+    AssistantReply {
+        created_ms: DREAM_NOW - 1000,
+        text: text.into(),
+        finished: true,
+        is_latest: true,
+        finish: Some("stop".into()),
+        model: None,
+        error: None,
+    }
+}
+
+#[test]
+fn final_marker_pins_step10_lines() {
+    use crate::pipeline::dreamer_final::has_final_marker;
+    assert!(
+        !has_final_marker("Received"),
+        "«Received» — не финал шага 10"
+    );
+    assert!(!has_final_marker(""));
+    assert!(!has_final_marker("записал опыт без двоеточия"));
+    assert!(has_final_marker("записал: опыт «X»"));
+    assert!(has_final_marker("Записал: опыт «X»"));
+    assert!(has_final_marker("окружение: чисто"));
+    assert!(has_final_marker("нечего взять"));
+    assert!(has_final_marker("вики недоступна: креды"));
+    assert!(has_final_marker("работа выполнена\nнечего взять"));
+    assert!(!has_final_marker("я записал: маркер не в начале строки"));
+}
+
+#[tokio::test]
+async fn task_run_without_final_line_is_retried_then_capped() {
+    use crate::pipeline::degraded_list_support::{has_exact_field, trap_events};
+
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    // Носитель завершает ход текстом «Received» — финала шага 10 нет.
+    *sessions.assistant_reply.lock().unwrap() = Some(settled_reply("Received"));
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(env_session("ses_dev", 77));
+    let closed_at = DREAM_NOW - 60_000;
+    let (u, _) = task_uc(
+        state.clone(),
+        sessions.clone(),
+        vec![done_row(77, closed_at)],
+    );
+
+    let (guard, records) = trap_events();
+    assert_eq!(u.tick().await.unwrap(), 1, "первый ран по Done-строке");
+    let row = format!("{BOARD}#77");
+    assert!(
+        state.task_dream(&row).is_some_and(|d| d.final_pending),
+        "ран запущен — финал ожидает сверки"
+    );
+    assert_eq!(u.tick().await.unwrap(), 1, "без финала — повторный wakeup");
+    assert_eq!(u.tick().await.unwrap(), 1, "второй повтор до капа");
+    assert_eq!(u.tick().await.unwrap(), 0, "кап исчерпан — действий нет");
+    assert_eq!(u.tick().await.unwrap(), 0, "дальше тики пусты");
+    drop(guard);
+
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 3, "первый ран + два повтора: {prompts:?}");
+    assert!(
+        prompts[1].contains("without the mandatory final line"),
+        "повтор называет причину: {prompts:?}"
+    );
+    assert!(
+        prompts[1].contains("Received"),
+        "повтор цитирует последний ответ: {prompts:?}"
+    );
+    drop(prompts);
+    let mark = state.task_dream(&row).expect("метка на месте");
+    assert!(!mark.final_pending, "после капа pending снят");
+    assert_eq!(mark.no_final_retries, 2, "два повтора израсходовано");
+    let records = records.lock().unwrap();
+    assert!(
+        has_exact_field(&records, "event", "dreamer.no_final"),
+        "warn повтора в логе: {records:?}"
+    );
+    assert!(
+        has_exact_field(&records, "event", "dreamer.no_final_exhausted"),
+        "warn исчерпания капа в логе: {records:?}"
+    );
+}
+
+#[tokio::test]
+async fn task_run_with_final_line_is_not_retried() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    *sessions.assistant_reply.lock().unwrap() = Some(settled_reply("нечего взять"));
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(env_session("ses_dev", 77));
+    let closed_at = DREAM_NOW - 60_000;
+    let (u, _) = task_uc(
+        state.clone(),
+        sessions.clone(),
+        vec![done_row(77, closed_at)],
+    );
+
+    assert_eq!(u.tick().await.unwrap(), 1, "первый ран");
+    assert_eq!(u.tick().await.unwrap(), 0, "финал на месте — повтора нет");
+    assert_eq!(u.tick().await.unwrap(), 0);
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "один промпт за все тики: {prompts:?}");
+    drop(prompts);
+    let mark = state
+        .task_dream(&format!("{BOARD}#77"))
+        .expect("метка на месте");
+    assert!(!mark.final_pending, "pending снят сверкой");
+    assert_eq!(mark.no_final_retries, 0, "повторов не было");
+}
+
+#[tokio::test]
+async fn session_run_without_final_line_is_retried() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    *sessions.assistant_reply.lock().unwrap() = Some(settled_reply("Received"));
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(cron_session("ses_cron"));
+    let (u, _) = task_uc(state.clone(), sessions.clone(), vec![]);
+
+    assert_eq!(u.tick().await.unwrap(), 1, "посессионный ран");
+    assert_eq!(
+        state.dreamer_final("ses_cron"),
+        (false, 0),
+        "финал ожидает сверки"
+    );
+    assert_eq!(u.tick().await.unwrap(), 1, "без финала — повторный wakeup");
+    let prompts = sessions.prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 2, "ран + повтор: {prompts:?}");
+    assert!(
+        prompts[1].contains("without the mandatory final line") && prompts[1].contains("ses_cron"),
+        "повтор называет сессию и причину: {prompts:?}"
+    );
+
+    // Повторный ход завершается штатной финальной строкой.
+    *sessions.assistant_reply.lock().unwrap() = Some(settled_reply("нечего взять"));
+    assert_eq!(u.tick().await.unwrap(), 0, "финал на месте — тик пуст");
+    assert_eq!(
+        state.dreamer_final("ses_cron"),
+        (true, 1),
+        "проверено после одного повтора"
+    );
+    assert_eq!(
+        sessions.prompts.lock().unwrap().len(),
+        2,
+        "дальше промптов нет"
     );
 }
