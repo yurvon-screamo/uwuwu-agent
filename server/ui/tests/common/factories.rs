@@ -149,6 +149,11 @@ pub fn cron_row(name: &str, title: &str, schedule: &str) -> CronRow {
         agent: Some("developer".into()),
         last_fire_ms: None,
         next_fire_ms: None,
+        fails: 0,
+        last_fail_ms: None,
+        last_fail_reason: None,
+        last_miss_ms: None,
+        last_miss_reason: None,
         body: String::new(),
     }
 }
