@@ -124,6 +124,7 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
             // #2788: канон релея (#2733) во всех слотах — фрагмент сервера
             // и ветки (б) NOT relayed и (в) слово вне перехода.
             "the server itself posts the reply verbatim",
+            "do not post your own copy",
             "NOT relayed",
             "as a comment in the user channel as before",
             // Элементы четвёртого пункта Turn contract (uwuwu#2316) — по фрагменту

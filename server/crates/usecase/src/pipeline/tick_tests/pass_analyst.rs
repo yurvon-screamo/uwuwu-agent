@@ -888,6 +888,7 @@ fn analyst_wave_prompts_teach_owner_answer() {
         // #2788: канон релея — фрагмент, ветки (б)/(в), без старого пре-поста.
         for fragment in [
             "the server itself posts the reply verbatim",
+            "do not post your own copy",
             "NOT relayed",
             "you record as a comment in the user channel as before",
         ] {

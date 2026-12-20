@@ -56,6 +56,7 @@ async fn soft_ping_prompt_routes_to_project_executor() {
         named_prompts
             .iter()
             .any(|p| p.contains("the server itself posts the reply verbatim")
+                && p.contains("do not post your own copy")
                 && p.contains("NOT relayed")
                 && !p.contains("body/thread")),
         "#2788: мягкий пинг потерял канон релея: {named_prompts:?}"

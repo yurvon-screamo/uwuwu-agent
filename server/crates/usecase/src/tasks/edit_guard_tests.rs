@@ -1209,6 +1209,7 @@ async fn owner_word_edge_cached_legal_carrier_needs_attention_without_answer_rej
     // #2788: отказ несёт канон релея — сервер постит слово, пре-поста нет.
     assert!(
         text.contains("the server itself posts the reply verbatim")
+            && text.contains("do not post your own copy")
             && !text.contains("fixed in the body/thread first"),
         "отказ потерял канон релея: {text}"
     );

@@ -429,6 +429,11 @@ pub(crate) fn analyst_prompt(project: &str, rows: &[&Task]) -> String {
          stamps the wave role as the comment author (#2605).\n\
          Act per that methodology for every row.\n\
          After an owner reply in chat, fix the reply in the body and pass\n\
-         owner_answer with the source status when clearing Needs attention — the server itself posts the reply verbatim as the owner's comment in the user channel; do not post your own copy of the owner's reply. If the receipt reports NOT relayed, post the owner word yourself; a word not passed as owner_answer you record as a comment in the user channel as before."
+         owner_answer with the source status when clearing Needs attention — \
+         the server itself posts the reply verbatim as the owner's comment in the \
+         user channel; do not post your own copy of the owner's reply. If the \
+         receipt reports NOT relayed, post the owner word yourself; a word not \
+         passed as owner_answer you record as a comment in the user channel \
+         as before."
     )
 }

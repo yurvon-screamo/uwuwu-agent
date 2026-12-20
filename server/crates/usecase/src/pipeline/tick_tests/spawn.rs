@@ -443,6 +443,7 @@ async fn spawn_prompt_demands_finish_transaction() {
     // #2788: канон релея — фрагмент сервера и ветки (б)/(в), без пре-поста.
     assert!(
         prompt.contains("the server itself posts the reply verbatim")
+            && prompt.contains("do not post your own copy")
             && prompt.contains("NOT relayed")
             && prompt.contains("as a comment in the user channel as before")
             && !prompt.contains("body or thread"),

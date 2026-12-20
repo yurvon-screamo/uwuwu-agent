@@ -4205,6 +4205,7 @@ fn task_edit_descriptor_owner_answer_carries_relay_canon() {
         .expect("owner_answer description");
     for fragment in [
         "the server itself posts the reply verbatim",
+        "do not post your own copy",
         "NOT relayed",
         "if the owner word is not in the feed yet, record it yourself",
     ] {

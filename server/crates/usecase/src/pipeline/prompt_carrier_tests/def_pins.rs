@@ -510,6 +510,7 @@ fn chat_owner_word_clause_is_pinned_in_stage_defs() {
                 "The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment.",
                 // #2788: продолжение канона — релей сервера, ветки (б)/(в).
                 "the server itself posts the reply verbatim as the owner's comment",
+                "post no copy of your own",
                 "If the receipt reports NOT relayed",
                 "you record yourself as before",
             ],

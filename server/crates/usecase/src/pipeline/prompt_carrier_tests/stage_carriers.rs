@@ -285,6 +285,7 @@ fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
         // постит сервер, своей копии нет; ветки (б) и (в) на месте.
         for fragment in [
             "the server itself posts the reply verbatim",
+            "do not post your own copy",
             "NOT relayed",
             "you record as a comment in the user channel as before",
         ] {

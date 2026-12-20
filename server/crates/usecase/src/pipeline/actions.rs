@@ -1929,7 +1929,13 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          «Worked and went silent» = the row hangs until the pipeline auto-ping\n\
          (15 min after a finished turn, up to 60 min while the turn is in progress).\n\
          \n\
-         After the owner answers a question in Needs attention: fix the reply in the body and call tools.uwuwu.task_edit with owner_answer set to that reply and the source status — the gate requires it. When the transition uses owner_answer, the server itself posts the reply verbatim as the owner's comment in the user channel — do not post your own copy of the owner's reply. If the receipt reports NOT relayed, post the owner word yourself. A word that does not clear Needs attention through owner_answer: record it as a comment in the user channel as before.\n\
+         After the owner answers a question in Needs attention: fix the reply in the body \
+         and call tools.uwuwu.task_edit with owner_answer set to that reply and the source \
+         status — the gate requires it. When the transition uses owner_answer, the server \
+         itself posts the reply verbatim as the owner's comment in the user channel — \
+         do not post your own copy of the owner's reply. If the receipt reports NOT \
+         relayed, post the owner word yourself. A word that does not clear Needs \
+         attention through owner_answer: record it as a comment in the user channel as before.\n\
          \n\
          The platform goes through the uwuwu server MCP tools (Code Mode: tools.uwuwu.*):\n\
          - task body and comments: tools.uwuwu.task_get({{number: {number}, project: \"{project}\"}})\n\

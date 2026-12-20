@@ -190,6 +190,7 @@ async fn test_slot_reentry_keeps_master_session_and_delivers_delta_wake() {
     // #2788: канон релея — фрагмент сервера и ветка (б), без пре-поста.
     assert!(
         prompts[0].contains("the server itself posts the reply verbatim")
+            && prompts[0].contains("do not post your own copy")
             && prompts[0].contains("NOT relayed")
             && !prompts[0].contains("body/thread"),
         "#2788: re-entry потеряла канон релея: {prompts:?}"
