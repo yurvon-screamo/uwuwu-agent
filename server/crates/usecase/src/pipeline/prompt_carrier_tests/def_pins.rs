@@ -149,6 +149,7 @@ fn task_env_numeric_row_clause_2825() {
     );
     let dev = agent_doc("developer");
     assert_clauses(&dev, "developer", &["numeric row number"]);
+}
 
 /// uwuwu#2794: тяжёлые прогоны под `ulimit -v` + `timeout` — дочерние
 /// процессы делят cgroup с opencode-serve, безлимитный ушедший в разнос
