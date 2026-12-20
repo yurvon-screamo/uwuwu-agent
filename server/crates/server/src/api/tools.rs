@@ -536,7 +536,10 @@ pub fn tool_descriptors() -> Value {
              refusal without a write. `old` not found — refused with the current \
              doc_hash; more than one occurrence without replace_all — refused with \
              the count and line numbers; old == new — refused as no-op. Empty `new` \
-             deletes the fragment deliberately. Slug is sanitized like docs_read; \
+             deletes the fragment deliberately. The fm `lastmod` is refreshed at \
+             edit when the header is readable; without fm the header is not \
+             invented, and an unreadable fm block is reported without blocking \
+             the edit. Slug is sanitized like docs_read; \
              a missing doc is refused with suffix and possibly-migrated candidates",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
@@ -1384,23 +1387,36 @@ impl ToolHub {
         if let Some(d) = uwuwu_usecase::docs_insert::duplicate_worsening(content, &next) {
             return Err(uwuwu_usecase::docs_insert::duplicate_message(&slug, &d));
         }
+        // #2839: точечная правка освежает fm `lastmod` моментом записи —
+        // тот же контракт, что у `docs_append` (#2154): штамп до записи,
+        // квитанция называет ветку; шапка не изобретается.
+        let now = jst_stamp(crate::clock::SystemClock.now_ms());
+        let (stamped, fm) = fm_guard::stamp_lastmod(&next, &now);
         let expected_sha = (!snapshot.blob_sha.is_empty()).then_some(snapshot.blob_sha.as_str());
         self.wiki
-            .write_doc_checked(&slug, &next, &message, expected_sha)
+            .write_doc_checked(&slug, &stamped, &message, expected_sha)
             .await
             .map_err(|e| write_refusal_error(&e))?;
-        let hash_after = crate::db::doc_hash(&next);
-        ok_text(format!(
+        let hash_after = crate::db::doc_hash(&stamped);
+        let mut fact = format!(
             "edited «{slug}» — replacements: {}; bytes {}→{}; lines {}→{}; \
              doc_hash {}→{}",
             hits.len(),
             content.len(),
-            next.len(),
+            stamped.len(),
             doc_lines(content),
-            doc_lines(&next),
+            doc_lines(&stamped),
             hash_before,
             hash_after
-        ))
+        );
+        match fm {
+            fm_guard::AppendFm::Refreshed => fact.push_str("; lastmod refreshed"),
+            fm_guard::AppendFm::NoHeader => fact.push_str("; no fm header — lastmod not refreshed"),
+            fm_guard::AppendFm::Unreadable => {
+                fact.push_str("; lastmod not refreshed — fm block unreadable")
+            }
+        }
+        ok_text(fact)
     }
 
     /// Атомарная вставка строки с серверной выдачей ID (#2614): тонкий
