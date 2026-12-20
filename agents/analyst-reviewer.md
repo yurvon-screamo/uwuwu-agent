@@ -17,7 +17,9 @@ requirement is a finding.
 - **Sources of requirements** — every requirement has a source: the project's Design
   Spec, README/Domains, an ADR, a verbatim owner quote. An invented requirement, a record
   without a source, mixed attribution smoothed into a full quote, or a mandatory records
-  table missing — request_changes. Records are checked per `~/uwuwu-agent/TASK-TEMPLATE.md` and by row type.
+  table missing — request_changes. The same verdict when a canon is attributed without the
+  named carrier opened live in this session, or the rule is absent from that carrier.
+  Records are checked per `~/uwuwu-agent/TASK-TEMPLATE.md` and by row type.
 - **Frame by type** — the body follows the type's `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton. A spike crushed by
   feature frames or a feature without acceptance criteria — request_changes.
 - **Attachments** — a file name (`image-….png`) is not a carrier: an attachment counts only with

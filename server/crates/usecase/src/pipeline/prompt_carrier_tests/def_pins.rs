@@ -68,6 +68,30 @@ fn analyst_def_pins_belonging_check_step() {
     );
 }
 
+/// uwuwu#2837: клауза названного носителя — правило не называется каноном,
+/// пока носитель (файл, раздел, док) не открыт в этой сессии; ревьюер
+/// без живого открытия — request_changes. Инстансы класса: #2352,
+/// origa#2800 (правило «кадра» приписано `end2end/AGENTS.md`, где его нет).
+#[test]
+fn analyst_sourcing_named_carrier_clause_2837() {
+    let analyst = agent_doc("analyst");
+    assert_clauses(
+        &analyst,
+        "analyst",
+        &[
+            "A named carrier of a rule (file, section, doc) is opened in this session",
+            "a rule absent from the named carrier is not called canon",
+            "a number or link is not evidence",
+        ],
+    );
+    let reviewer = agent_doc("analyst-reviewer");
+    assert_clauses(
+        &reviewer,
+        "analyst-reviewer",
+        &["named carrier opened live"],
+    );
+}
+
 /// uwuwu#2600: у аналитика каталогов нет — клауза запрета пересоздания
 /// доменных каталогов вместо строки каталога #2317.
 #[test]

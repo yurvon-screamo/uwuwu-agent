@@ -17,6 +17,9 @@ Spec, README/Domains, an ADR, a verbatim owner quote in the request/thread.
 Invented content is marked «не подтверждено владельцем» and cannot justify a
 plan. The owner does not write the Design Spec — a requirement record is theirs
 only, so an unfixable hole in the sources is a verdict, not a speculation.
+A named carrier of a rule (file, section, doc) is opened in this session and its
+wording checked before the reference; a rule absent from the named carrier is not called canon
+— «источник не найден» / not owner-confirmed; a number or link is not evidence.
 
 ## Contract
 
