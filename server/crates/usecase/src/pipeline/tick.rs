@@ -2,7 +2,7 @@
 //! через порты. Оркестрация знает слова (логи/промпты) — домен нет.
 
 use super::actions::{AutomergeOutcome, LostAct, WakeAct};
-use super::stall_gates::StallAct;
+use super::stall_gates::{StallAct, TurnReturnRecord};
 use crate::error::{UsecaseError, UsecaseResult};
 use crate::naming;
 use crate::ports::{Clock, MasterCiProbe, PrGateway, QuotaProbe, TaskBoardRepo, TickStateStore};
@@ -84,6 +84,13 @@ pub struct TickUseCase {
             super::rate_limit_recovery::RateLimitFallback,
         >,
     >,
+    /// Граница возвратов мёртвого хода (#2793): (доска, задача, слот,
+    /// статус) → обработанная смерть и число доставок в эпизоде.
+    /// Память процесса (рестарт сбрасывает, как `rate_limit_fallbacks`)
+    /// — деградация к парковке, не к шторму возвратов.
+    pub turn_returns: std::sync::Mutex<
+        std::collections::HashMap<(String, u64, String, String), TurnReturnRecord>,
+    >,
 }
 
 /// Порог подряд идущих 429-отказов доставки живой сессии, после
@@ -91,6 +98,11 @@ pub struct TickUseCase {
 /// один 429 — транзиентный шум провайдера, два подряд — модель
 /// реально недоступна, сессия переводится на резерв.
 pub(crate) const RATE_LIMIT_FALLBACK_THRESHOLD: u32 = 2;
+
+/// Лимит автоматических возвратов мёртвого хода в одном эпизоде
+/// сталл-раунда (#2793): собственное значение, не настройка пингов.
+/// Та же смерть повторно или `count >= MAX_TURN_RETURNS` — парковка.
+pub(crate) const MAX_TURN_RETURNS: u32 = 2;
 
 impl TickUseCase {
     pub async fn run(&self, plan: &TickPlan) -> UsecaseResult<TickOutcome> {

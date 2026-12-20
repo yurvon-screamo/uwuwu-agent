@@ -436,6 +436,16 @@ pub(super) struct FakeSessions {
     /// Переопределение хвоста assistant-сообщения (#2150): реальная форма
     /// `finish="tool-calls"` при ходе с тулой; None — старый `idle_reply`.
     pub(super) assistant_reply: Mutex<Option<crate::ports::AssistantReply>>,
+
+    /// Проба терминального хода (#2793): значение `last_turn_probe`;
+    /// None — терминальной ошибки нет (парковка как прежде).
+    pub(super) turn_probe: Mutex<Option<crate::ports::TurnProbe>>,
+    /// Отказ пробы хода (Err — `ProbeFailed` эскалации, #2793).
+    pub(super) turn_probe_fails: AtomicBool,
+    /// Счётчик вызовов пробы хода (#2793): контракт «проба живёт только
+    /// на эскалации» — до исчерпания пингов вызовов быть не должно
+    /// (прецедент compaction_calls #1857).
+    pub(super) turn_probe_calls: std::sync::atomic::AtomicUsize,
 }
 
 /// Слепок живой сессии в фейке: (id, agent, directory, outcome, updated).
@@ -497,6 +507,9 @@ impl FakeSessions {
             jobs_calls: std::sync::atomic::AtomicUsize::new(0),
             background_busy_by_session: Mutex::default(),
             assistant_reply: Mutex::default(),
+            turn_probe: Mutex::default(),
+            turn_probe_fails: AtomicBool::new(false),
+            turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
         }
     }
     pub(super) fn with_live(agent: &str) -> Self {
@@ -730,6 +743,15 @@ impl AgentSessionGateway for FakeSessions {
                 error: None,
             })
         }))
+    }
+    async fn last_turn_probe(&self, _s: &str) -> UsecaseResult<Option<crate::ports::TurnProbe>> {
+        self.turn_probe_calls.fetch_add(1, Ordering::SeqCst);
+        if self.turn_probe_fails.load(Ordering::SeqCst) {
+            return Err(UsecaseError::Session(
+                "turn probe недоступен (мок #2793)".into(),
+            ));
+        }
+        Ok(self.turn_probe.lock().unwrap().clone())
     }
     async fn context_usage_pct(
         &self,

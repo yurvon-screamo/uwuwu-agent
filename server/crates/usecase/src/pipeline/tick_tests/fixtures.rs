@@ -100,6 +100,7 @@ pub(super) fn usecase_with_state(
         writer: None,
         rate_limit_streaks: Default::default(),
         rate_limit_fallbacks: Default::default(),
+        turn_returns: Default::default(),
     };
     (u, board, sessions, prs)
 }

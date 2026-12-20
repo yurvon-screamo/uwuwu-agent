@@ -1213,3 +1213,318 @@ async fn busy_session_not_pinged_early() {
     );
     assert!(sess.prompts.lock().unwrap().is_empty());
 }
+
+// --- Мёртвый/транзиентно отказавший ход: возврат вместо парковки (#2793) ---
+
+const DEAD_TURN_NOW: u64 = 100_000_000;
+
+fn dead_probe(death: u64) -> crate::ports::TurnProbe {
+    crate::ports::TurnProbe {
+        error: Some(crate::ports::TurnError {
+            kind: "aborted".into(),
+            status: None,
+            message: "Execution was interrupted repeatedly".into(),
+        }),
+        idle_outcome: Some("failed".into()),
+        superseded: false,
+        death_created_ms: Some(death),
+    }
+}
+
+/// Риг эскалации сталла (#2793): дев-строка молчит 25 мин (ход
+/// завершён), раунд из двух пингов заработан текущим процессом —
+/// тик сразу эскалирует. `seeded=false` — свежий раунд (пинг, не
+/// эскалация).
+fn dead_turn_rig(
+    number: u64,
+    seeded: bool,
+    probe: Option<crate::ports::TurnProbe>,
+) -> (
+    TickUseCase,
+    Arc<FakeBoard>,
+    Arc<FakeSessions>,
+    Arc<MemState>,
+) {
+    struct BigClock;
+    impl Clock for BigClock {
+        fn utc_minute(&self) -> UtcMinute {
+            UtcMinute {
+                minute_of_day: 100,
+                weekday: 3,
+            }
+        }
+        fn now_ms(&self) -> u64 {
+            DEAD_TURN_NOW
+        }
+    }
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(number, &format!("ses_dev_{number}"))]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(DEAD_TURN_NOW - 25 * 60_000),
+        idle_reply: true,
+        turn_probe: Mutex::new(probe),
+        ..Default::default()
+    });
+    let mut inner = MemStateInner::default();
+    if seeded {
+        inner.stalls = vec![
+            (number, Status::InProgress, DEAD_TURN_NOW - 40 * 60_000),
+            (number, Status::InProgress, DEAD_TURN_NOW - 35 * 60_000),
+        ];
+    }
+    let state = Arc::new(MemState(Mutex::new(inner)));
+    let u = TickUseCase {
+        board: board.clone(),
+        sessions: Arc::new(SessionRouter::uniform(sess.clone())),
+        clock: Arc::new(BigClock),
+        state: state.clone(),
+        boot_ms: DEAD_TURN_NOW - 50 * 60_000,
+        ..base_usecase()
+    };
+    (u, board, sess, state)
+}
+
+/// Перезасев раунда сталла после возврата (тик между эпизодами не
+/// двигает часы): два пинга, последний — за пределами интервала.
+fn reseed_round(state: &MemState, number: u64, status: Status) {
+    state.0.lock().unwrap().stalls.extend([
+        (number, status, DEAD_TURN_NOW - 40 * 60_000),
+        (number, status, DEAD_TURN_NOW - 35 * 60_000),
+    ]);
+}
+
+fn board_comment(board: &FakeBoard, number: u64) -> String {
+    board
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|l| l.starts_with(&format!("comment#{number}=")))
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn dead_turn_returns_instead_of_parking() {
+    // #2793: aborted-ход при живой сессии — возврат в стадию комментом,
+    // без Needs attention; раунд сталла сброшен, счётчик тика растёт.
+    let (u, board, _sess, state) = dead_turn_rig(64, true, Some(dead_probe(777)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1, "ход возвращён в стадию");
+    assert_eq!(out.stall_flagged, 0, "парковки нет");
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("status#64=NeedsAttention")),
+        "статус не тронут"
+    );
+    let comment = board_comment(&board, 64);
+    assert!(
+        comment.contains("Continue the task from where you stopped"),
+        "инструкция продолжения в комменте-причине: {comment}"
+    );
+    assert!(
+        comment.contains("check the result of your last completed action"),
+        "проверка последнего действия перед повтором: {comment}"
+    );
+    assert!(
+        state.0.lock().unwrap().stalls.is_empty(),
+        "раунд сталла сброшен clear_stall"
+    );
+}
+
+#[tokio::test]
+async fn turn_probe_err_defers_escalation() {
+    // #2793: проба хода недостоверна (Err) → ProbeFailed, ни парковки,
+    // ни возврата — эскалация отложена на следующий тик.
+    let (u, board, sess, _state) = dead_turn_rig(64, true, Some(dead_probe(777)));
+    sess.turn_probe_fails
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.probe_failed, 1, "ProbeFailed учтён");
+    assert_eq!(out.stall_flagged, 0);
+    assert_eq!(out.turn_returned, 0);
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("NeedsAttention")),
+        "ни парковки, ни статуса"
+    );
+}
+
+#[tokio::test]
+async fn auth_turn_error_parks_with_kind_suffix() {
+    // #2793: auth-ошибка хода (вариант B — владельцу) → парковка как
+    // прежде, подпись называет класс ошибки.
+    let probe = crate::ports::TurnProbe {
+        error: Some(crate::ports::TurnError {
+            kind: "provider.auth".into(),
+            status: Some(401),
+            message: "Unauthorized".into(),
+        }),
+        idle_outcome: Some("failed".into()),
+        superseded: false,
+        death_created_ms: Some(777),
+    };
+    let (u, board, _sess, _state) = dead_turn_rig(64, true, Some(probe));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.stall_flagged, 1, "auth паркуется владельцу");
+    assert_eq!(out.turn_returned, 0);
+    assert!(
+        board_comment(&board, 64).contains("Last turn error: provider.auth"),
+        "суффикс класса ошибки в подписи парковки"
+    );
+}
+
+#[tokio::test]
+async fn transient_503_turn_returns_like_aborted() {
+    // #2793 вариант B: 503/transport — та же ветка возврата, что aborted.
+    let probe = crate::ports::TurnProbe {
+        error: Some(crate::ports::TurnError {
+            kind: "provider.transport".into(),
+            status: Some(503),
+            message: "Timed out waiting for response headers".into(),
+        }),
+        idle_outcome: Some("failed".into()),
+        superseded: false,
+        death_created_ms: Some(777),
+    };
+    let (u, board, _sess, _state) = dead_turn_rig(64, true, Some(probe));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1, "транзиентный ход возвращён");
+    assert_eq!(out.stall_flagged, 0);
+    assert!(
+        board_comment(&board, 64).contains("transient provider failure"),
+        "причина в комменте называет класс: {}",
+        board_comment(&board, 64)
+    );
+}
+
+#[tokio::test]
+async fn superseded_error_parks_with_kind_suffix() {
+    // #2793: старая aborted-ошибка + ход продолжился (superseded) →
+    // парковка с суффиксом, возврата нет.
+    let mut probe = dead_probe(777);
+    probe.superseded = true;
+    let (u, board, _sess, _state) = dead_turn_rig(64, true, Some(probe));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.stall_flagged, 1);
+    assert_eq!(out.turn_returned, 0);
+    assert!(
+        board_comment(&board, 64).contains("Last turn error: aborted"),
+        "superseded-ошибка всё равно в подписи"
+    );
+}
+
+#[tokio::test]
+async fn two_dead_turns_return_third_parks_at_bound() {
+    // #2793: граница эпизода — два возврата (разные смерти), третья → парковка.
+    let (u, board, sess, state) = dead_turn_rig(64, true, Some(dead_probe(1000)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1, "первая смерть возвращена");
+    reseed_round(&state, 64, Status::InProgress);
+    *sess.turn_probe.lock().unwrap() = Some(dead_probe(2000));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1, "вторая смерть возвращена");
+    assert_eq!(out.stall_flagged, 0);
+    reseed_round(&state, 64, Status::InProgress);
+    *sess.turn_probe.lock().unwrap() = Some(dead_probe(3000));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 0, "граница исчерпана — возврата нет");
+    assert_eq!(out.stall_flagged, 1, "третья смерть паркует");
+    assert!(
+        board_comment(&board, 64).contains("Automatic turn returns delivered in this episode: 2"),
+        "парковка с числом доставок: {}",
+        board_comment(&board, 64)
+    );
+}
+
+#[tokio::test]
+async fn same_dead_turn_twice_parks() {
+    // #2793: та же смерть (death_created_ms повторно) — возврат уже
+    // был, повторно не будим: парковка с числом доставок 1.
+    let (u, board, _sess, state) = dead_turn_rig(64, true, Some(dead_probe(1000)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1);
+    reseed_round(&state, 64, Status::InProgress);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 0, "та же смерть не возвращается дважды");
+    assert_eq!(out.stall_flagged, 1);
+    assert!(
+        board_comment(&board, 64).contains("Automatic turn returns delivered in this episode: 1"),
+        "парковка с числом доставок: {}",
+        board_comment(&board, 64)
+    );
+}
+
+#[tokio::test]
+async fn status_change_resets_turn_return_bound() {
+    // #2793: граница по ключу (доска, номер, слот, статус): граница
+    // In Progress исчерпана, смена статуса (Design) — новый эпизод,
+    // третья смерть возвращается, а не паркует.
+    let (u, board, sess, state) = dead_turn_rig(64, true, Some(dead_probe(1000)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1);
+    reseed_round(&state, 64, Status::InProgress);
+    *sess.turn_probe.lock().unwrap() = Some(dead_probe(2000));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.turn_returned, 1, "граница In Progress: два возврата");
+
+    let mut design = task(64, Status::Design);
+    let mut f = TaskFields::default();
+    f.set_session(
+        Slot::Design,
+        uwuwu_domain::SessionRef::parse("ses_design_64").unwrap(),
+    );
+    design.apply_fields(f);
+    *board.rows.lock().unwrap() = vec![design];
+    reseed_round(&state, 64, Status::Design);
+    *sess.turn_probe.lock().unwrap() = Some(dead_probe(3000));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.turn_returned, 1,
+        "новый статус — граница с нуля, возврат снова работает"
+    );
+    assert_eq!(out.stall_flagged, 0, "парковки по чужой границе нет");
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("NeedsAttention")),
+        "строка не парковалась ни разу"
+    );
+}
+
+#[tokio::test]
+async fn turn_probe_not_called_before_escalation() {
+    // #2793: проба хода живёт только на эскалации — свежий раунд
+    // (мягкий пинг) пробу не вызывает.
+    let (u, _board, sess, _state) = dead_turn_rig(64, false, Some(dead_probe(777)));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.soft_pings, 1, "обычный раунд пинга");
+    assert_eq!(
+        sess.turn_probe_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "проба хода до эскалации не ходит"
+    );
+}

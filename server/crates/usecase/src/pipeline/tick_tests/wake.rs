@@ -967,6 +967,9 @@ async fn undelivered_comment_is_not_marked_seen() {
             jobs_calls: std::sync::atomic::AtomicUsize::new(0),
             background_busy_by_session: Mutex::default(),
             assistant_reply: Mutex::default(),
+            turn_probe: Mutex::default(),
+            turn_probe_fails: std::sync::atomic::AtomicBool::new(false),
+            turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
         });
         let prs = Arc::new(FakePrs {
             state: PrState::Missing,
@@ -1070,6 +1073,9 @@ async fn undelivered_comment_is_not_marked_seen() {
         jobs_calls: std::sync::atomic::AtomicUsize::new(0),
         background_busy_by_session: Mutex::default(),
         assistant_reply: Mutex::default(),
+        turn_probe: Mutex::default(),
+        turn_probe_fails: std::sync::atomic::AtomicBool::new(false),
+        turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u2 = TickUseCase {
         board: board.clone(),
@@ -1183,6 +1189,9 @@ async fn multi_comment_tail_delivered_together() {
         jobs_calls: std::sync::atomic::AtomicUsize::new(0),
         background_busy_by_session: Mutex::default(),
         assistant_reply: Mutex::default(),
+        turn_probe: Mutex::default(),
+        turn_probe_fails: std::sync::atomic::AtomicBool::new(false),
+        turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
     });
     let u = TickUseCase {
         board: board.clone(),

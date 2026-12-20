@@ -8,7 +8,7 @@ const OVERRIDE_FIELDS: &str = "board sessions prs clock state models boot_ms quo
 /// Поля с единственным литеральным присваиванием в `tick_tests`:
 /// `master_ci`/`writer` сцены ставят мутацией после сборки.
 const SINGLETON_FIELDS: &str =
-    "master_ci writer rate_limit_streaks peak_continued_sessions rate_limit_fallbacks";
+    "master_ci writer rate_limit_streaks peak_continued_sessions rate_limit_fallbacks turn_returns";
 const PRIMITIVE_PATH: &str = "tick_tests/fixtures.rs";
 
 fn classified(list: &str, field: &str) -> bool {
@@ -136,7 +136,7 @@ mod unit {
     fn clean_sources() -> Vec<(String, String)> {
         vec![file(
             "tick_tests/fixtures.rs",
-            "        master_ci: None,\n        writer: None,\n        rate_limit_streaks: Default::default(),\n        peak_continued_sessions: Default::default(),\n        rate_limit_fallbacks: Default::default(),\n",
+            "        master_ci: None,\n        writer: None,\n        rate_limit_streaks: Default::default(),\n        peak_continued_sessions: Default::default(),\n        rate_limit_fallbacks: Default::default(),\n        turn_returns: Default::default(),\n",
         )]
     }
 
