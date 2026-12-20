@@ -54,7 +54,9 @@ pub(super) fn routes_message(ctx: &RouteCtx) -> Router {
                         if mode == "gate" {
                             return gate_stub();
                         }
-                        message_tail_q(store, id, q).await.into_response()
+                        super::terminal::message_tail_or_terminal(store, id, q)
+                            .await
+                            .into_response()
                     }
                 }
             }),

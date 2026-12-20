@@ -200,3 +200,7 @@ mod tests;
 #[cfg(test)]
 #[path = "gate_timeout_pin_tests.rs"]
 mod gate_timeout_pin;
+
+#[cfg(test)]
+#[path = "opencode/turn_probe_live_tails_tests.rs"]
+mod turn_probe_live_tails;

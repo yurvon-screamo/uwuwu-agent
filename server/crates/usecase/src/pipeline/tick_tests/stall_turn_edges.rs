@@ -1,5 +1,6 @@
 //! Граничные пины возврата мёртвого хода (#2793): отказ публикации
-//! коммента возврата и гвард liveness на эскалации.
+//! коммента возврата, гвард liveness, адресация прунинга и суффикс
+//! парковки при пустом kind.
 
 use super::stall::{board_comment, dead_probe, dead_turn_rig};
 use super::*;
@@ -47,10 +48,9 @@ async fn failed_return_comment_keeps_bound_untouched() {
 }
 
 #[tokio::test]
-async fn liveness_unknown_or_dead_skips_turn_probe() {
+async fn liveness_unknown_skips_turn_probe() {
     // #2793 гвард: проба хода живёт только после liveness=Alive.
-    // Unknown — ProbeFailed без вызова пробы; Dead — None без вызова
-    // пробы, без парковки и без возврата.
+    // Unknown — ProbeFailed без вызова пробы, без записи границы.
     let (u, board, sess, _state) = dead_turn_rig(64, true, Some(dead_probe(1000)));
     sess.unknown_sessions
         .lock()
@@ -70,19 +70,35 @@ async fn liveness_unknown_or_dead_skips_turn_probe() {
             .any(|l| l.contains("NeedsAttention") || l.starts_with("comment#64=")),
         "Unknown: ни статуса, ни коммента: {log:?}"
     );
+}
 
-    sess.unknown_sessions.lock().unwrap().clear();
+#[tokio::test]
+async fn dead_session_goes_wakeup_respawn_without_escalation() {
+    // #2793 (ревью High): мёртвая сессия стадии в наблюдаемом тике
+    // уходит в wakeup-респавн (ADR-107) до stall_action — до ветки
+    // пробы хода дело не доходит. Строка уже наблюдена в этом статусе
+    // (last_seen_status), поэтому тик идёт в Observe, а не в
+    // transition-clear-spawn. Пин держит фактический маршрут: респавн
+    // есть, эффектов эскалации нет, проба хода не вызывается.
+    let (u, board, sess, state) = dead_turn_rig(64, true, Some(dead_probe(1000)));
     sess.dead_sessions
         .lock()
         .unwrap()
         .push("ses_dev_64".to_string());
+    state
+        .0
+        .lock()
+        .unwrap()
+        .statuses
+        .push((64, Status::InProgress));
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
-    assert_eq!(out.stall_flagged, 0, "Dead — парковки нет");
-    assert_eq!(out.turn_returned, 0, "Dead — возврата нет");
+    assert_eq!(out.spawns_done, 1, "dead-сессию респавнит wakeup-путь");
+    assert_eq!(out.stall_flagged, 0, "парковки нет");
+    assert_eq!(out.turn_returned, 0, "возврата нет");
     assert_eq!(
         sess.turn_probe_calls.load(Ordering::SeqCst),
         0,
-        "проба хода при Dead не ходит"
+        "проба хода на dead-маршруте не вызывается"
     );
     assert!(
         !board
@@ -91,6 +107,74 @@ async fn liveness_unknown_or_dead_skips_turn_probe() {
             .unwrap()
             .iter()
             .any(|l| l.contains("NeedsAttention")),
-        "Dead: статус не тронут"
+        "dead-маршрут: статус не тронут"
+    );
+}
+
+#[test]
+fn prune_turn_returns_keeps_board_identity() {
+    // #2793 ревью Low: граница «доска» в прунинге обязательна — запись
+    // другой доски с тем же номером строки снимается, своя остаётся.
+    use crate::pipeline::stall_gates::{TurnBoundKey, TurnReturnRecord};
+    use crate::pipeline::tick::prune_turn_returns;
+    use std::collections::HashMap;
+
+    let plan = board_plan();
+    let boards = vec![(&plan, vec![dev_task(64, "ses_dev_64")])];
+    let rec = TurnReturnRecord {
+        handled_death_created_ms: Some(1),
+        count: 1,
+        episode_entry_ms: 0,
+    };
+    let key = |board: &str, n: u64| -> TurnBoundKey {
+        (
+            board.to_string(),
+            n,
+            "dev".to_string(),
+            "In Progress".to_string(),
+        )
+    };
+    let mut map: HashMap<TurnBoundKey, TurnReturnRecord> = [
+        (key("B", 64), rec),
+        (key("B", 65), rec),
+        (key("OTHER", 64), rec),
+    ]
+    .into_iter()
+    .collect();
+    prune_turn_returns(&mut map, &boards, &[]);
+    assert!(map.contains_key(&key("B", 64)), "строка снапшота остаётся");
+    assert!(!map.contains_key(&key("B", 65)), "ушедшая строка снята");
+    assert!(
+        !map.contains_key(&key("OTHER", 64)),
+        "та же номерная строка чужой доски снята — доска в ключе"
+    );
+}
+
+#[tokio::test]
+async fn park_signature_uses_normalized_kind_label() {
+    // #2793 ревью Low-2: подпись парковки печатает класс через kind_label
+    // (пустой kind нормализован в unknown), а не сырой пустой kind.
+    let empty_kind_park = crate::ports::TurnProbe {
+        error: Some(crate::ports::TurnError {
+            kind: String::new(),
+            status: Some(400),
+            message: "bad request".into(),
+        }),
+        idle_outcome: Some("failed".into()),
+        superseded: false,
+        death_created_ms: Some(777),
+    };
+    let (u, board, _sess, _state) = dead_turn_rig(64, true, Some(empty_kind_park));
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.stall_flagged, 1, "неклассовая ошибка паркуется");
+    assert_eq!(out.turn_returned, 0);
+    let comment = board_comment(&board, 64);
+    assert!(
+        comment.contains("Last turn error: unknown."),
+        "подпись нормализует пустой kind в unknown: {comment}"
+    );
+    assert!(
+        !comment.contains("Last turn error: ."),
+        "пустой kind не печатается сырьём: {comment}"
     );
 }

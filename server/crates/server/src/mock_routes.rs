@@ -18,6 +18,9 @@ pub const MOCK_ROUTES: &[(&str, &str)] = &[
     // Контроль-ручка #1857 (незавершённая компакция) — в манифесте на
     // равных с /age: pin-проба гоняет её живьём на каждом прогоне
     ("POST", "/api/session/{id}/compaction"),
+    // Терминальный хвост #2793 (idle failed + error / assistant aborted):
+    // стендовая ручка мёртвого хода, тоже в манифесте на равных
+    ("POST", "/api/session/{id}/turn-outcome"),
     ("POST", "/api/session/{id}/interrupt"),
     ("POST", "/api/session/{id}/prompt"),
     ("POST", "/api/session/{id}/command"),

@@ -31,4 +31,5 @@ oauth_stand_e2e smoke
 oauth_admin_stand_e2e smoke
 question_stand_e2e full
 quota_limit_pause_stand_e2e full
+stall_turn_return_stand_e2e smoke
 wakeup_model_stand_e2e full

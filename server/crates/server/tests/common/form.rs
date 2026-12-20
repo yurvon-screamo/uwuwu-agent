@@ -16,6 +16,10 @@ pub struct Pin {
     pub assistant_final_time: Vec<String>,
     pub assistant_streaming_time: Vec<String>,
     pub idle_time: Vec<String>,
+    /// Оси терминального хвоста (#2793): idle при failed несёт outcome и
+    /// error, ассистент при finish:error — finish и error.
+    pub idle_failed_axes: Vec<String>,
+    pub assistant_error_axes: Vec<String>,
     pub shell_message_form: String,
     pub shell_message_forbidden: Vec<String>,
     pub list_wrapper: String,
@@ -43,6 +47,8 @@ impl Pin {
             assistant_final_time: str_list(&mt["assistant_final_time"]),
             assistant_streaming_time: str_list(&mt["assistant_streaming_time"]),
             idle_time: str_list(&mt["idle_time"]),
+            idle_failed_axes: str_list(&mt["idle_failed_axes"]),
+            assistant_error_axes: str_list(&mt["assistant_error_axes"]),
             shell_message_form: um["form"].as_str().expect("shell_message.form").into(),
             shell_message_forbidden: str_list(&um["forbidden_keys"]),
             list_wrapper: sl["wrapper"].as_str().expect("session_list.wrapper").into(),

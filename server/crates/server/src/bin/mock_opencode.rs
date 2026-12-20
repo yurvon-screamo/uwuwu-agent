@@ -33,6 +33,10 @@
 //!   POST /api/session/{id}/compaction {"ms": age} — незавершённая
 //!     компакция (#1857): running-сообщение свежайшим в хвосте
 //!     (сталл-гейт компакции); {"ms": 0} — маркер снят.
+//!   POST /api/session/{id}/turn-outcome {"form":"idle_failed"|"assistant_aborted",
+//!     "ms": age, "error": {...}} (#2793) — терминальный хвост мёртвого/
+//!     прерванного хода (idle failed+error или assistant aborted) для
+//!     пробы хода на стенде; {"clear": true} — снят.
 //!
 //! Env: MOCK_MODE (деф. plain), MOCK_PORT (8099 — дефолт standalone-ручного
 //!      запуска; скрипты стенда порт подбирают/передают явно, #1304),
@@ -86,6 +90,8 @@ mod sessions;
 mod state;
 #[path = "mock_opencode/tail.rs"]
 mod tail;
+#[path = "mock_opencode/terminal.rs"]
+mod terminal;
 
 use listings::export;
 #[cfg(test)]
@@ -96,7 +102,9 @@ use sessions::{create_session, switch_agent, switch_model};
 use state::{cfg, now_ms, session_is_lost, MockSession, Store};
 #[cfg(test)]
 use tail::message_tail;
-use tail::{message_tail_q, MessageQuery};
+#[cfg(test)]
+use tail::message_tail_q;
+use tail::MessageQuery;
 
 type Resp = (StatusCode, Json<Value>);
 

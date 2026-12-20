@@ -1225,13 +1225,6 @@ fn turn_error_classifier_matrix_2793() {
         death_created_ms: Some(1),
     };
     assert!(!probe.returnable_turn());
-    // Метка класса (#2793 ревью Low-2): пустой kind нормализован в
-    // единственной точке — аксессоре `kind_label`.
-    assert_eq!(err("", Some(503), "").kind_label(), "unknown");
-    assert_eq!(
-        err("provider.auth", Some(401), "").kind_label(),
-        "provider.auth"
-    );
 }
 
 #[test]
