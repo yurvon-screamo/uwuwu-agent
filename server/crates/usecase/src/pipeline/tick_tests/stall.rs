@@ -51,6 +51,15 @@ async fn soft_ping_prompt_routes_to_project_executor() {
         named_prompts.iter().any(|p| p.contains("owner_answer")),
         "#1619: мягкий пинг напоминает про ответ владельца: {named_prompts:?}"
     );
+    // #2788: канон релея в мягком пинге — фрагмент сервера и ветка (б).
+    assert!(
+        named_prompts
+            .iter()
+            .any(|p| p.contains("the server itself posts the reply verbatim")
+                && p.contains("NOT relayed")
+                && !p.contains("body/thread")),
+        "#2788: мягкий пинг потерял канон релея: {named_prompts:?}"
+    );
     assert!(
         named_prompts
             .iter()

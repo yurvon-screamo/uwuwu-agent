@@ -317,7 +317,7 @@ impl TaskWriteUseCase {
         } else if fresh == Status::NeedsAttention && no_owner_word {
             // #1619: самообучающий отказ доезжает до живого агента, даже
             // если его сессия заспавнена до деплоя новой клаузы промпта.
-            "; Needs attention → source stage requires owner_answer (the verbatim owner reply, fixed in the body/thread first); → Review needs no answer"
+            "; Needs attention → source stage requires owner_answer (the verbatim owner reply — fix it in the body; when the transition uses it, the server itself posts the reply verbatim as the owner's comment in the user channel, so do not post your own copy); → Review needs no answer"
         } else if fresh == Status::Draft
             && matches!(to, Status::Analys | Status::Todo | Status::InProgress)
             && no_owner_word

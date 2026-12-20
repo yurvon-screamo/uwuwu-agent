@@ -5871,6 +5871,12 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
         next.contains("not Review → In Progress"),
         "квитанция называет окна ключа: {next}"
     );
+    // #2788: инструкция ignored условна — слово уже в ленте (повтор
+    // после релея) своей копии не пишет.
+    assert!(
+        next.contains("if the owner word is not in the feed yet, record it yourself"),
+        "квитанция ignored несёт условную инструкцию: {next}"
+    );
     // #2733: неиспользованный ключ комментария не пишет.
     let feed_other = memory
         .latest_comments(other)

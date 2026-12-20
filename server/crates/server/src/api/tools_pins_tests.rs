@@ -4186,6 +4186,41 @@ async fn task_edit_descriptor_carries_verdict_key() {
     );
 }
 
+/// Канон релея в контракте тула (#2788, UC-1): описание `owner_answer`
+/// велит серверу постить слово, ветка (б) NOT relayed и условная скобка
+/// ignored на месте; старый пре-пост в поле не возвращается. Негативы —
+/// только по этому полю (`number/body/thread stay` в `depth`/`direct`
+/// легален).
+#[test]
+fn task_edit_descriptor_owner_answer_carries_relay_canon() {
+    let desc = super::tools::tool_descriptors();
+    let edit = desc
+        .as_array()
+        .expect("дескрипторы — массив")
+        .iter()
+        .find(|t| t["name"] == "task_edit")
+        .expect("task_edit в дескрипторах");
+    let field = edit["inputSchema"]["properties"]["owner_answer"]["description"]
+        .as_str()
+        .expect("owner_answer description");
+    for fragment in [
+        "the server itself posts the reply verbatim",
+        "NOT relayed",
+        "if the owner word is not in the feed yet, record it yourself",
+    ] {
+        assert!(
+            field.contains(fragment),
+            "канон релея «{fragment}» в описании поля: {field}"
+        );
+    }
+    for stale in ["body/thread", "body or thread"] {
+        assert!(
+            !field.contains(stale),
+            "пре-пост «{stale}» вернулся в описание поля: {field}"
+        );
+    }
+}
+
 /// Строгая типизация вердикта (#1837, Low ревью результата): не-стринговый
 /// мусор (true/1/{}) не читается молча как «нет вердикта» — громкий отказ
 /// (прецедент automerge); null — «не задано» (конвенция строк).

@@ -390,7 +390,7 @@ pub fn tool_descriptors() -> Value {
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
                 "depth": string("full|lite|fast: pipeline depth on an existing row (#2163, replaces fact_track): switch full/lite/fast in one edit, no recreation, number/body/thread stay. Refused: a non-full value on a Draft row, on a row with Direct on, and inside Testing/Testing review; fast on a row in Design/Plan review (move it in one call with status: \"In Progress\"). In a combined depth+status edit both the pair and the transition are checked against the NEW values (patch value wins over the carrier)"),
                 "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row whose depth is not full (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
-                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body/thread first. Ignored with a note when no owner word is needed. When actually used, the server relays it into the user feed as an owner comment stamped owner_answer (#2733) — echo-suppressed for the caller, restart included; a relay failure warns in the receipt without rolling the transition back"),
+                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body. When the transition actually uses owner_answer, the server itself posts the reply verbatim as the owner's comment in the user channel (stamped owner_answer, #2733; echo-suppressed for the caller, restart included) — do not post your own copy; if the receipt reports NOT relayed, post the owner word yourself. Ignored with a note when no owner word is needed (not relayed — if the owner word is not in the feed yet, record it yourself); a relay failure warns in the receipt without rolling the transition back."),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
         ),
@@ -2589,7 +2589,7 @@ fn edit_receipt_text(number: u64, receipt: &uwuwu_usecase::EditReceipt) -> Strin
         }
     };
     if receipt.owner_answer_ignored {
-        text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Review → In Progress, not Deleted)");
+        text.push_str("; owner_answer ignored: no owner-word transition was made (not Needs attention → source stage, not Review → In Progress, not Deleted); not relayed — if the owner word is not in the feed yet, record it yourself");
     }
     text
 }
@@ -3839,6 +3839,11 @@ mod tests {
         assert!(text.contains("status did not change"), "{text}");
         assert!(!text.contains("updated"), "{text}");
         assert!(text.contains("owner_answer ignored"), "{text}");
+        // #2788: инструкция ignored условна (повтор после релея — без копии).
+        assert!(
+            text.contains("if the owner word is not in the feed yet, record it yourself"),
+            "{text}"
+        );
     }
 
     #[test]
