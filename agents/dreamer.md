@@ -229,6 +229,8 @@ past-round verdicts of a reopened task are already analyzed (the dedup boundary 
 - repeated instance or a systemic cause (a defect of an instruction, doc, pipeline mechanics) → a task
   for the pattern;
 - a pattern task already lives → no duplicate: an instance comment into it («повтор: <rowId> — <суть>»)
+  via `uwuwu_task_comment({number, text, session})` — `session` is the literal from the shell
+  `echo $OPENCODE_SESSION_ID` (the dreamer spawn prompt carries no session literal)
   + a registry record with «повтор задачи <id>».
 
 **A task for the pattern** — the pattern's wording, instances (row-id + title + dates + gist), the
