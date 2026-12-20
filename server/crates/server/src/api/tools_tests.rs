@@ -5826,6 +5826,12 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
         retry.contains("carrier confirms"),
         "повтор не лжёт о статусе: {retry}"
     );
+    // #2788 (Low-3): та же условная инструкция — на повторе после релея
+    // слово уже в ленте, своей копии не писать.
+    assert!(
+        retry.contains("if the owner word is not in the feed yet, record it yourself"),
+        "квитанция повтора несёт условную инструкцию: {retry}"
+    );
     // #2733: повтор идемпотентен и по посту — релей ровно один.
     let feed = memory.latest_comments(n).await.expect("лента носителя");
     let relays = feed
@@ -5870,6 +5876,13 @@ async fn task_edit_owner_answer_retry_outside_needs_attention_is_noted() {
     assert!(
         next.contains("not Review → In Progress"),
         "квитанция называет окна ключа: {next}"
+    );
+    // #2788: инструкция ignored условна — на обычном ходе с ключом вне
+    // NA слова в ленте нет, вызывающий его записывает сам; на повторе
+    // после релея (ассерт выше) слова в ленте уже достаточно.
+    assert!(
+        next.contains("if the owner word is not in the feed yet, record it yourself"),
+        "квитанция ignored несёт условную инструкцию: {next}"
     );
     // #2733: неиспользованный ключ комментария не пишет.
     let feed_other = memory

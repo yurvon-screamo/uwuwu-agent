@@ -885,6 +885,22 @@ fn analyst_wave_prompts_teach_owner_answer() {
             prompt.contains("verbatim"),
             "{name}: ответ должен быть дословным: {prompt}"
         );
+        // #2788: канон релея — фрагмент, ветки (б)/(в), без старого пре-поста.
+        for fragment in [
+            "the server itself posts the reply verbatim",
+            "do not post your own copy",
+            "NOT relayed",
+            "you record as a comment in the user channel as before",
+        ] {
+            assert!(
+                prompt.contains(fragment),
+                "{name}: волна потеряла канон релея «{fragment}»: {prompt}"
+            );
+        }
+        assert!(
+            !prompt.contains("body/thread") && !prompt.contains("body or thread"),
+            "{name}: волна вернула пре-пост: {prompt}"
+        );
     }
 }
 

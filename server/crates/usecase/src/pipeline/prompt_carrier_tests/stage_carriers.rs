@@ -281,6 +281,25 @@ fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
     assert!(wave.contains("Analytics wave") && wave_review.contains("Analytics review"));
     for prompt in [&wave, &wave_review] {
         assert!(prompt.contains("owner_answer") && prompt.contains("verbatim"));
+        // #2788: канон вызывающего под серверный релей (#2733) — слово
+        // постит сервер, своей копии нет; ветки (б) и (в) на месте.
+        for fragment in [
+            "the server itself posts the reply verbatim",
+            "do not post your own copy",
+            "NOT relayed",
+            "you record as a comment in the user channel as before",
+        ] {
+            assert!(
+                prompt.contains(fragment),
+                "волна потеряла канон релея «{fragment}»: {prompt}"
+            );
+        }
+        for stale in ["body/thread", "body or thread"] {
+            assert!(
+                !prompt.contains(stale),
+                "волна вернула пре-пост «{stale}»: {prompt}"
+            );
+        }
         // #2605: волна обязана передать session — иначе сервер не
         // разрешит автора комментария в роль волны.
         assert!(

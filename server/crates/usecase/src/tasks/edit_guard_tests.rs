@@ -1206,6 +1206,13 @@ async fn owner_word_edge_cached_legal_carrier_needs_attention_without_answer_rej
         text.contains("requires owner_answer"),
         "отказ несёт рецепт слова владельца: {text}"
     );
+    // #2788: отказ несёт канон релея — сервер постит слово, пре-поста нет.
+    assert!(
+        text.contains("the server itself posts the reply verbatim")
+            && text.contains("do not post your own copy")
+            && !text.contains("fixed in the body/thread first"),
+        "отказ потерял канон релея: {text}"
+    );
     assert!(
         board.writes().is_empty(),
         "мутации не должно быть: {:?}",

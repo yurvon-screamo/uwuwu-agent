@@ -440,6 +440,15 @@ async fn spawn_prompt_demands_finish_transaction() {
         prompt.contains("owner_answer"),
         "#1619: возврат по ответу владельца объяснён в промпте спавна"
     );
+    // #2788: канон релея — фрагмент сервера и ветки (б)/(в), без пре-поста.
+    assert!(
+        prompt.contains("the server itself posts the reply verbatim")
+            && prompt.contains("do not post your own copy")
+            && prompt.contains("NOT relayed")
+            && prompt.contains("as a comment in the user channel as before")
+            && !prompt.contains("body or thread"),
+        "#2788: спавн-промпт потерял канон релея"
+    );
 }
 
 #[tokio::test]

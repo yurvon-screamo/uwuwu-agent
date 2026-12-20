@@ -187,6 +187,14 @@ async fn test_slot_reentry_keeps_master_session_and_delivers_delta_wake() {
         prompts[0].contains("owner_answer"),
         "#1619: re-entry тоже знает про ответ владельца: {prompts:?}"
     );
+    // #2788: канон релея — фрагмент сервера и ветка (б), без пре-поста.
+    assert!(
+        prompts[0].contains("the server itself posts the reply verbatim")
+            && prompts[0].contains("do not post your own copy")
+            && prompts[0].contains("NOT relayed")
+            && !prompts[0].contains("body/thread"),
+        "#2788: re-entry потеряла канон релея: {prompts:?}"
+    );
     assert!(
         sessions.compacted.lock().unwrap().is_empty(),
         "тестер без компакта на входе — контекст раундов живёт"

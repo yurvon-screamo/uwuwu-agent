@@ -121,6 +121,12 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
             "a status transition (tools.uwuwu.task_edit",
             "+ status\n«Needs attention»",
             "owner_answer",
+            // #2788: канон релея (#2733) во всех слотах — фрагмент сервера
+            // и ветки (б) NOT relayed и (в) слово вне перехода.
+            "the server itself posts the reply verbatim",
+            "do not post your own copy",
+            "NOT relayed",
+            "as a comment in the user channel as before",
             // Элементы четвёртого пункта Turn contract (uwuwu#2316) — по фрагменту
             // на каждый: живой фон, запрет foreground sleep, запрет отцепления,
             // оговорка рестарта serve, граница часа.
@@ -136,6 +142,11 @@ fn spawn_every_slot_keeps_turn_contract_and_bootstrap_hints() {
                 "слот {slot:?}: контракт хода потерял «{clause}»"
             );
         }
+        // #2788: старый пре-пост («body or thread») в спавн-промпт не возвращается.
+        assert!(
+            !prompt.contains("body or thread") && !prompt.contains("body/thread"),
+            "слот {slot:?}: спавн-промпт вернул пре-пост слова владельца"
+        );
         for hint in ["tools.uwuwu.person_show()", "tools.uwuwu.docs_read({slug:"] {
             assert!(
                 prompt.contains(hint),

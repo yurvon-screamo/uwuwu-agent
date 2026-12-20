@@ -1814,7 +1814,7 @@ pub const STAGE_PROMPTS: &[(Slot, &str)] = &[
 pub(crate) fn tester_reentry_prompt(number: u64) -> String {
     format!(
         "Repeat testing round for task #{number}: run the delta per Delta mode (agents/tester.md) — verdict only after a real delta run. \
-         If the owner answered a Needs attention question, fix the reply verbatim in the body/thread and pass owner_answer when clearing it. \
+         If the owner answered a Needs attention question, fix the reply in the body and pass owner_answer when clearing it — the server itself posts the reply verbatim as the owner's comment in the user channel; do not post your own copy. If the receipt reports NOT relayed, post the owner word yourself. \
          If you asked another role of this task a question (tools.uwuwu.task_ask), you may end the turn — the answer arrives as a wakeup."
     )
 }
@@ -1929,9 +1929,13 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          «Worked and went silent» = the row hangs until the pipeline auto-ping\n\
          (15 min after a finished turn, up to 60 min while the turn is in progress).\n\
          \n\
-         After the owner answers a question in Needs attention: fix the verbatim\n\
-         reply in the body or thread, then call tools.uwuwu.task_edit with owner_answer\n\
-         set to that reply and the source status — the gate requires it.\n\
+         After the owner answers a question in Needs attention: fix the reply in the body \
+         and call tools.uwuwu.task_edit with owner_answer set to that reply and the source \
+         status — the gate requires it. When the transition uses owner_answer, the server \
+         itself posts the reply verbatim as the owner's comment in the user channel — \
+         do not post your own copy of the owner's reply. If the receipt reports NOT \
+         relayed, post the owner word yourself. A word that does not clear Needs \
+         attention through owner_answer: record it as a comment in the user channel as before.\n\
          \n\
          The platform goes through the uwuwu server MCP tools (Code Mode: tools.uwuwu.*):\n\
          - task body and comments: tools.uwuwu.task_get({{number: {number}, project: \"{project}\"}})\n\

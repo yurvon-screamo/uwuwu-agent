@@ -42,8 +42,11 @@ pub(crate) fn soft_ping_prompt(
          tools.uwuwu.task_edit({{number: {number}, project: \"{project}\", status: <next stage>}}) \
          or ask the owner in a comment + Needs attention, or ask another role of this task \
          (tools.uwuwu.task_ask) and await the wakeup. \
-         After an owner reply, fix it verbatim in the body/thread and pass \
-         owner_answer with the source status when clearing Needs attention.",
+         After an owner reply, fix the reply in the body and pass \
+         owner_answer with the source status when clearing Needs attention — \
+         the server itself posts the reply verbatim as the owner's comment in the \
+         user channel; do not post your own copy. If the receipt reports NOT \
+         relayed, post the owner word yourself.",
         project = board.project,
         status = naming::status_name(status),
     )
