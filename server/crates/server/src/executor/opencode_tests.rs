@@ -1,7 +1,8 @@
-use super::parse::{assistant_model, assistant_turn_error};
+use super::parse::{assistant_model, assistant_turn_error, turn_probe_of};
 use super::*;
 use std::sync::{Arc, Mutex};
 use uwuwu_domain::{Agent, AgentSlot, ModelRef, SpawnModel};
+use uwuwu_usecase::TurnError;
 
 /// Ответ стаба на соединение (#2562): статус «DROP» — транспортный
 /// обрыв без HTTP-ответа; иначе обычный canned-ответ.
@@ -944,6 +945,286 @@ async fn assistant_reply_reads_rate_limit_error_and_model_2786() {
         .expect("err")
         .is_rate_limited());
     assert!(assistant_model(&billing).is_none());
+}
+
+// --- Проба терминального хода (#2793): формы среза 0, пины T1–T9 ---
+
+type ProbeErr = (&'static str, Option<u16>, &'static str);
+
+fn probe_err_json(err: &ProbeErr) -> serde_json::Value {
+    let (kind, status, message) = err;
+    let mut obj = serde_json::json!({ "type": kind, "message": message });
+    if let Some(s) = status {
+        obj["status"] = serde_json::json!(*s);
+    }
+    obj
+}
+
+fn probe_idle(outcome: &str, created: u64, err: Option<ProbeErr>) -> serde_json::Value {
+    let mut m = serde_json::json!({
+        "id": format!("msg_idle_{created}"), "type": "idle", "outcome": outcome,
+        "time": { "created": created }
+    });
+    if let Some(e) = &err {
+        m["error"] = probe_err_json(e);
+    }
+    m
+}
+
+fn probe_asst(created: u64, finish: Option<&str>, err: Option<ProbeErr>) -> serde_json::Value {
+    let mut m = serde_json::json!({
+        "id": format!("msg_asst_{created}"), "type": "assistant",
+        "content": [{ "type": "text", "text": "" }],
+        "time": { "created": created }
+    });
+    if let Some(f) = finish {
+        m["finish"] = serde_json::json!(f);
+    }
+    if let Some(e) = &err {
+        m["error"] = probe_err_json(e);
+    }
+    m
+}
+
+fn probe_user(created: u64) -> serde_json::Value {
+    serde_json::json!({
+        "id": format!("msg_user_{created}"), "type": "user",
+        "content": [{ "type": "text", "text": "ping" }],
+        "time": { "created": created }
+    })
+}
+
+#[test]
+fn turn_probe_t1_repeatedly_idle_failed_is_returnable() {
+    // T1: idle{failed, aborted-repeatedly} над ассистентом без error
+    // → returnable, смерть из idle (repeatedly-форма среза 0).
+    let probe = turn_probe_of(&[
+        probe_idle(
+            "failed",
+            2000,
+            Some((
+                "aborted",
+                None,
+                "Execution was interrupted repeatedly; will not be resumed",
+            )),
+        ),
+        probe_asst(1000, None, None),
+    ]);
+    assert!(probe.returnable_turn(), "repeatedly-форма возвращается");
+    assert_eq!(probe.death_created_ms, Some(2000));
+    assert_eq!(probe.idle_outcome.as_deref(), Some("failed"));
+    assert!(!probe.superseded);
+}
+
+#[test]
+fn turn_probe_t2_interrupt_assistant_error_is_returnable() {
+    // T2: idle{interrupted} + ассистент{finish error, aborted Step}
+    // → returnable, смерть из ассистента (interrupt-форма среза 0).
+    let probe = turn_probe_of(&[
+        probe_idle("interrupted", 2000, None),
+        probe_asst(
+            1000,
+            Some("error"),
+            Some(("aborted", None, "Step interrupted")),
+        ),
+    ]);
+    assert!(probe.returnable_turn());
+    assert_eq!(probe.death_created_ms, Some(1000));
+    assert_eq!(probe.idle_outcome.as_deref(), Some("interrupted"));
+}
+
+#[test]
+fn turn_probe_t3_provider_auth_is_not_returnable() {
+    // T3: idle{failed, provider.auth} + ассистент{error auth}
+    // → не returnable (парковка владельцу), error виден для подписи.
+    let probe = turn_probe_of(&[
+        probe_idle(
+            "failed",
+            2000,
+            Some(("provider.auth", Some(401), "Unauthorized")),
+        ),
+        probe_asst(
+            1000,
+            Some("error"),
+            Some(("provider.auth", Some(401), "Unauthorized")),
+        ),
+    ]);
+    assert!(!probe.returnable_turn());
+    assert_eq!(probe.error.expect("error").kind, "provider.auth");
+    assert_eq!(probe.death_created_ms, Some(2000));
+}
+
+#[test]
+fn turn_probe_t4_stop_assistant_has_no_error() {
+    // T4: stop-ассистент → ошибки нет.
+    let probe = turn_probe_of(&[probe_asst(1000, Some("stop"), None)]);
+    assert!(probe.error.is_none());
+    assert!(!probe.returnable_turn());
+}
+
+#[test]
+fn turn_probe_t5_newest_user_does_not_supersede() {
+    // T5: user новейший после aborted (висящий пинг) → НЕ superseded,
+    // returnable, error виден.
+    let probe = turn_probe_of(&[
+        probe_user(3000),
+        probe_idle("failed", 2000, Some(("aborted", None, "Step interrupted"))),
+        probe_asst(
+            1000,
+            Some("error"),
+            Some(("aborted", None, "Step interrupted")),
+        ),
+    ]);
+    assert!(!probe.superseded, "user-промпт не отменяет возврат");
+    assert!(probe.returnable_turn());
+    assert_eq!(probe.error.expect("error").kind, "aborted");
+}
+
+#[test]
+fn turn_probe_t6_newer_finished_assistant_supersedes() {
+    // T6: новейший ассистент stop после aborted → superseded,
+    // error виден для подписи парковки.
+    let probe = turn_probe_of(&[
+        probe_asst(3000, Some("stop"), None),
+        probe_idle("failed", 2000, Some(("aborted", None, "Step interrupted"))),
+        probe_asst(
+            1000,
+            Some("error"),
+            Some(("aborted", None, "Step interrupted")),
+        ),
+    ]);
+    assert!(probe.superseded);
+    assert!(!probe.returnable_turn());
+    assert_eq!(probe.error.expect("error").kind, "aborted");
+    assert_eq!(probe.death_created_ms, Some(2000));
+}
+
+#[test]
+fn turn_probe_t7_unfinished_new_assistant_supersedes() {
+    // T7: aborted + user + ассистент без finish (новый ход идёт)
+    // → superseded: ход пошёл, ошибка позади; живая молчащая сессия
+    // паркуется, часовую тишину возврат не обнуляет.
+    let probe = turn_probe_of(&[
+        probe_asst(4000, None, None),
+        probe_user(3000),
+        probe_idle("failed", 2000, Some(("aborted", None, "Step interrupted"))),
+        probe_asst(
+            1000,
+            Some("error"),
+            Some(("aborted", None, "Step interrupted")),
+        ),
+    ]);
+    assert!(probe.superseded);
+    assert!(!probe.returnable_turn());
+    assert!(probe.error.is_some(), "ошибка видна для подписи парковки");
+}
+
+#[test]
+fn turn_probe_t8_no_idle_no_errors_is_empty() {
+    // T8: без idle/ошибок → пусто.
+    let probe = turn_probe_of(&[probe_user(2000), probe_asst(1000, Some("stop"), None)]);
+    assert!(probe.error.is_none());
+    assert!(probe.idle_outcome.is_none());
+    assert!(!probe.returnable_turn());
+    assert!(turn_probe_of(&[]).error.is_none());
+}
+
+#[test]
+fn turn_probe_t9_error_under_five_users_is_found() {
+    // T9: ошибка под пятью user-записями → найдена (глубина скана 25),
+    // death_created_ms её записи.
+    let mut tail: Vec<serde_json::Value> = (0..5).map(|i| probe_user(9000 - i * 1000)).collect();
+    tail.push(probe_idle(
+        "failed",
+        1000,
+        Some(("aborted", None, "Execution was interrupted repeatedly")),
+    ));
+    tail.push(probe_asst(500, Some("error"), Some(("aborted", None, "x"))));
+    let probe = turn_probe_of(&tail);
+    assert!(probe.returnable_turn(), "ошибка не выпала из окна скана");
+    assert_eq!(probe.death_created_ms, Some(1000));
+}
+
+#[tokio::test]
+async fn turn_probe_op_uses_probe_limit_and_parses_tail() {
+    // Интеграция op (#2793): GET хвоста с лимитом пробы 25 (не
+    // poll_limit=5), разбор T1-формы.
+    let tail = serde_json::json!({
+        "data": [
+            probe_idle("failed", 2000, Some(("aborted", None, "interrupted repeatedly"))),
+            probe_asst(1000, None, None)
+        ]
+    })
+    .to_string();
+    let (base, hits) = stub_multi(vec![("HTTP/1.1 200 OK", tail)]);
+    let probe = client(&base)
+        .last_turn_probe("ses1")
+        .await
+        .expect("probe op")
+        .expect("probe");
+    assert!(probe.returnable_turn());
+    let hits = hits.lock().unwrap();
+    assert!(
+        hits.iter().any(|h| h.contains("limit=25&order=desc")),
+        "глубина скана пробы отдельной константой адаптера: {hits:?}"
+    );
+}
+
+#[test]
+fn turn_error_classifier_matrix_2793() {
+    // Матрица классификатора (#2793, слово владельца вариант B): да —
+    // прерванные формы и транзиент провайдера; нет — auth/no-route/
+    // quota (парковка владельцу), исключения важнее 5xx.
+    let err = |kind: &str, status: Option<u16>, message: &str| TurnError {
+        kind: kind.to_string(),
+        status,
+        message: message.to_string(),
+    };
+    for e in [
+        err("aborted", None, "Step interrupted"),
+        err("Aborted", None, ""),
+        err("provider.api", None, "Execution was interrupted repeatedly"),
+        err("", None, "this session will not be resumed"),
+    ] {
+        assert!(e.is_interrupted(), "interrupted да: {e:?}");
+    }
+    for e in [
+        err("provider.api", Some(503), ""),
+        err("provider.api", Some(529), ""),
+        err("provider.api", Some(429), ""),
+        err(
+            "provider.transport",
+            None,
+            "Timed out waiting for response headers",
+        ),
+        err("provider.overloaded", None, ""),
+        err("provider.api", None, "model overloaded, retry"),
+        err("provider.rate-limit", None, "usage limit"),
+        err("provider.quota", Some(429), ""),
+        err("provider.api", None, "Request timed out"),
+    ] {
+        assert!(e.is_transient(), "transient да: {e:?}");
+    }
+    for e in [
+        err("provider.auth", Some(401), ""),
+        err("provider.api", Some(503), "invalid credential"),
+        err("provider.no-route", Some(503), ""),
+        err("provider.api", Some(503), "model unavailable"),
+        err("provider.quota", Some(402), "Billing verification failed"),
+        err("provider.quota", Some(503), ""),
+        err("provider.api", Some(400), "bad request"),
+    ] {
+        assert!(!e.is_interrupted(), "не interrupted: {e:?}");
+        assert!(!e.is_transient(), "не transient (исключение/прочее): {e:?}");
+    }
+    // Композиция: no-route при 503 — не returnable даже без superseded.
+    let probe = uwuwu_usecase::TurnProbe {
+        error: Some(err("provider.no-route", Some(503), "")),
+        idle_outcome: Some("failed".into()),
+        superseded: false,
+        death_created_ms: Some(1),
+    };
+    assert!(!probe.returnable_turn());
 }
 
 #[test]

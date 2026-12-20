@@ -76,6 +76,10 @@ impl AgentSessionGateway for OpencodeClient {
         self.last_assistant_reply_op(session).await
     }
 
+    async fn last_turn_probe(&self, session: &str) -> UsecaseResult<Option<TurnProbe>> {
+        self.last_turn_probe_op(session).await
+    }
+
     async fn run_shell(
         &self,
         session: &str,

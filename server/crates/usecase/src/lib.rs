@@ -109,7 +109,7 @@ pub use ports::{
     MasterRoleLookup, McpSurfaceOutcome, McpSurfaceStore, PostCheck, PostedComment, PrGateway,
     PrProbe, PrState, QuestionMutator, QuotaProbe, QuotaSnapshot, RowRef, SessionInfo,
     SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore,
-    TickStateStore, TurnError, WikiRepo, OWNER_ANSWER_RELAY_REF,
+    TickStateStore, TurnError, TurnProbe, WikiRepo, OWNER_ANSWER_RELAY_REF,
 };
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL, PR_PENDING_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};
