@@ -84,17 +84,7 @@ impl TickUseCase {
         let entry_key = key(&board.board, task.number(), slot);
         if failed_on_fallback {
             // Резерв тоже отказал: фолбэка дальше нет — фиксируем и не лупим.
-            let mut map = self
-                .rate_limit_fallbacks
-                .lock()
-                .expect("rate limit fallbacks");
-            let entry = map.entry(entry_key.clone()).or_insert(RateLimitFallback {
-                handled_ms: reply.created_ms,
-                until_ms: now_ms + RATE_LIMIT_FALLBACK_TTL_MS,
-            });
-            if entry.handled_ms != reply.created_ms {
-                entry.handled_ms = reply.created_ms;
-                entry.until_ms = now_ms + RATE_LIMIT_FALLBACK_TTL_MS;
+            if self.note_fallback_failure(entry_key, reply.created_ms, now_ms) {
                 tracing::warn!(event = "wakeup.rate_limit_fallback_failed",
                     number = task.number(), slot = naming::slot_key(slot),
                     fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
@@ -137,6 +127,40 @@ impl TickUseCase {
             );
         self.state.clear_lost_session(&board.board, task.number());
         Ok(Some(WakeAct::Woke))
+    }
+
+    /// Фиксация отказа уже на фолбэк-модели (#2817): true — нужен warn
+    /// (первый отказ на пустой карте или новый терминальный ответ),
+    /// false — тот же ответ уже обработан (анти-луп).
+    fn note_fallback_failure(
+        &self,
+        entry_key: (String, u64, String),
+        created_ms: u64,
+        now_ms: u64,
+    ) -> bool {
+        use std::collections::hash_map::Entry;
+        let mut map = self
+            .rate_limit_fallbacks
+            .lock()
+            .expect("rate limit fallbacks");
+        match map.entry(entry_key) {
+            Entry::Vacant(vacant) => {
+                vacant.insert(RateLimitFallback {
+                    handled_ms: created_ms,
+                    until_ms: now_ms + RATE_LIMIT_FALLBACK_TTL_MS,
+                });
+                true
+            }
+            Entry::Occupied(mut occupied) => {
+                let entry = occupied.get_mut();
+                if entry.handled_ms == created_ms {
+                    return false;
+                }
+                entry.handled_ms = created_ms;
+                entry.until_ms = now_ms + RATE_LIMIT_FALLBACK_TTL_MS;
+                true
+            }
+        }
     }
 
     /// Switch на фолбэк + пин агента + continuation-промпт в ту же сессию.

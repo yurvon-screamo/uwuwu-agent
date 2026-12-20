@@ -157,3 +157,145 @@ async fn journal_rate_limit_switches_fallback_and_continues_2786() {
         "дубля continuation нет"
     );
 }
+
+/// Захват warn-событий `wakeup.rate_limit_fallback_failed` в потоке теста
+/// (прецедент BlindShrinkCapture в write_tests).
+#[derive(Default, Clone)]
+struct RateLimitWarnCapture(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+struct RateLimitWarnVisitor(Vec<String>);
+
+impl tracing::field::Visit for RateLimitWarnVisitor {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        match field.name() {
+            "event" | "slot" | "fallback" | "error_type" => {
+                self.0.push(format!("{}={}", field.name(), value));
+            }
+            _ => {}
+        }
+    }
+    fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+        if field.name() == "number" {
+            self.0.push(format!("number={value}"));
+        }
+    }
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        // Поля с %Display (fallback, error_type) tracing отдаёт сюда.
+        match field.name() {
+            "fallback" | "error_type" => {
+                self.0.push(format!("{}={value:?}", field.name()));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl<S> tracing_subscriber::layer::Layer<S> for RateLimitWarnCapture
+where
+    S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+{
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        if event.metadata().level() != &tracing::Level::WARN {
+            return;
+        }
+        let mut visitor = RateLimitWarnVisitor(Vec::new());
+        event.record(&mut visitor);
+        if visitor
+            .0
+            .iter()
+            .any(|f| f == "event=wakeup.rate_limit_fallback_failed")
+        {
+            self.0
+                .lock()
+                .expect("захват warn фолбэка")
+                .push(visitor.0.join(" "));
+        }
+    }
+}
+
+/// #2817: первый отказ уже на фолбэк-модели (карта пуста) пишет ровно один
+/// warn `wakeup.rate_limit_fallback_failed`; повтор того же ответа тихий,
+/// новый ответ — второй warn; switch/continuation на фолбэке нет.
+#[tokio::test]
+async fn first_rate_limit_failure_on_fallback_warns_once_2817() {
+    use tracing_subscriber::prelude::*;
+    let capture = RateLimitWarnCapture::default();
+    let dispatcher = tracing::Dispatch::new(tracing_subscriber::registry().with(capture.clone()));
+    let _guard = tracing::dispatcher::set_default(&dispatcher);
+
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = large_activity_sessions(rate_limit_reply(
+        1500,
+        uwuwu_domain::ModelRef::new("test", "common-model"),
+    ));
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![live_dev_task()],
+        Vec::new(),
+        state,
+        Arc::new(StepClock::new(2000)),
+        sessions,
+        flash_fallback_models(),
+    );
+
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "на фолбэке переключения дальше нет");
+    let events = capture.0.lock().expect("захват warn фолбэка").clone();
+    assert_eq!(
+        events.len(),
+        1,
+        "первый отказ на фолбэке — ровно один warn: {events:?}"
+    );
+    let first = &events[0];
+    for needle in [
+        "number=37",
+        "slot=dev",
+        "fallback=",
+        "test/common-model",
+        "error_type=",
+        "provider.rate-limit",
+    ] {
+        assert!(first.contains(needle), "warn несёт {needle}: {first}");
+    }
+
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.wakeups, 0, "повтор того же ответа не будит");
+    assert_eq!(
+        capture.0.lock().expect("захват warn фолбэка").len(),
+        1,
+        "повтор того же ответа — второй записи нет"
+    );
+
+    *sessions.assistant_reply.lock().unwrap() = Some(rate_limit_reply(
+        3000,
+        uwuwu_domain::ModelRef::new("test", "common-model"),
+    ));
+    let out3 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out3.wakeups, 0, "новый отказ на фолбэке тоже без wakeup");
+    assert_eq!(
+        capture.0.lock().expect("захват warn фолбэка").len(),
+        2,
+        "новый терминальный ответ на фолбэке — второй warn"
+    );
+    let switched = sessions.switched_models.lock().unwrap().clone();
+    assert!(
+        switched
+            .iter()
+            .all(|s| s.contains("test/common-model#high")),
+        "switch только на удерживаемый фолбэк (актуализация модели тика), recovery-switch нет: {switched:?}"
+    );
+    assert_eq!(
+        sessions
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.contains("резервную"))
+            .count(),
+        0,
+        "continuation на фолбэке нет"
+    );
+}
