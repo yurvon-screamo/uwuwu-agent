@@ -314,18 +314,26 @@ jobs:
       # master-рана падали на PPA с 503 в 14:54:37Z и 14:59:57Z
       # (разнос 320 с) — 360 с ожидания длиннее наблюдавшегося окна;
       # после исчерпания попыток шаг по-прежнему падает громко.
+      # Зависшая попытка (соединение принято, ответ не приходит) без
+      # --max-time до повтора не доходит и упирается в таймаут джобы
+      # (#2792, Low-4 ревью #2726): --connect-timeout 10 ограничивает
+      # установку соединения, --max-time — время одной попытки.
+      # Живой замер 20.12.2026: Packages.gz 6.6 КБ за 1.5 с (бюджет
+      # 10 с), дебы mesa-vulkan-drivers 29 МБ за 22 с и mesa-libgallium
+      # 12 МБ за 11 с (бюджет 60 с). Худший вызов целиком:
+      # 13×max-time + 12×30 с задержек повторов.
       - name: lavapipe (софтверный Vulkan)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools
           cd /tmp
-          curl --retry 12 --retry-delay 30 --retry-all-errors -fsSL -o kisak-packages.gz https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
+          curl --retry 12 --retry-delay 30 --retry-all-errors --connect-timeout 10 --max-time 10 -fsSL -o kisak-packages.gz https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
           for pkg in mesa-vulkan-drivers mesa-libgallium; do
             fn=$(zcat kisak-packages.gz | grep "^Filename:.*${pkg}_" | head -1 | cut -d' ' -f2 || true)
             if [ -z "$fn" ]; then echo "kisak $pkg не найден в индексе PPA — падаем громко, не молча на стоковой mesa"; exit 1; fi
             sha=$(zcat kisak-packages.gz | grep -A5 "^Filename: $fn\$" | grep "^SHA256:" | head -1 | awk '{print $2}' || true)
             if [ -z "$sha" ]; then echo "SHA256 для $fn не найден в индексе PPA"; exit 1; fi
-            curl --retry 12 --retry-delay 30 --retry-all-errors -fsSL -O "https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/$fn"
+            curl --retry 12 --retry-delay 30 --retry-all-errors --connect-timeout 10 --max-time 60 -fsSL -O "https://ppa.launchpadcontent.net/kisak/kisak-mesa/ubuntu/$fn"
             echo "$sha  $(basename "$fn")" | sha256sum -c -
           done
           sudo dpkg -i mesa-vulkan-drivers_*_amd64.deb mesa-libgallium_*_amd64.deb || sudo apt-get install -y -fqq
@@ -436,9 +444,12 @@ jobs:
       # master-рана падали с 503 в 14:54:37Z и 14:59:57Z (разнос
       # 320 с) — 360 с ожидания длиннее наблюдавшегося окна; влезает
       # в timeout-minutes: 10 джобы с запасом на установку и проверку.
+      # --connect-timeout 10 / --max-time 10 (#2792): зависшая попытка
+      # умирает за 10 с и уходит в повтор, а не в таймаут джобы;
+      # худший вызов целиком — 13×10 с + 12×30 с = 490 с из 600 с.
       - name: Install qlty
         run: |
-          curl --retry 12 --retry-delay 30 --retry-all-errors -fsSL -o /tmp/qlty-install.sh https://qlty.sh
+          curl --retry 12 --retry-delay 30 --retry-all-errors --connect-timeout 10 --max-time 10 -fsSL -o /tmp/qlty-install.sh https://qlty.sh
           sh /tmp/qlty-install.sh
       # Настоящая строковая дельта против upstream (нативный режим qlty):
       # находки только в добавленных/изменённых строках PR — pre-existing

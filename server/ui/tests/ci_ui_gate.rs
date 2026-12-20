@@ -309,13 +309,44 @@ fn lavapipe_ppa_fetches_retry_transient_errors() {
     assert!(!has_flag_token("curl --retry 123 -fsSL", "--retry 12"));
     assert!(has_flag_token("curl --retry 12 -fsSL", "--retry 12"));
     for line in &fetches {
-        for flag in ["--retry 12", "--retry-delay 30", "--retry-all-errors"] {
+        for flag in [
+            "--retry 12",
+            "--retry-delay 30",
+            "--retry-all-errors",
+            "--connect-timeout 10",
+        ] {
             assert!(
                 has_flag_token(line, flag),
                 "PPA-выборка потеряла {flag}: {line:?}"
             );
         }
     }
+    // Зависшая попытка обязана умирать по --max-time и доходить до повтора
+    // (#2792): у индекса бюджет мал, у дебов — по живому замеру размера.
+    assert!(!has_flag_token(
+        "curl --max-time 100 -fsSL",
+        "--max-time 10"
+    ));
+    assert!(!has_flag_token(
+        "curl --connect-timeout 100 -fsSL",
+        "--connect-timeout 10"
+    ));
+    let packages = fetches
+        .iter()
+        .find(|l| l.contains("kisak-packages.gz"))
+        .expect("строка Packages.gz найдена");
+    let deb = fetches
+        .iter()
+        .find(|l| l.contains("ubuntu/$fn"))
+        .expect("строка дебов найдена");
+    assert!(
+        has_flag_token(packages, "--max-time 10"),
+        "индекс Packages.gz без --max-time 10: {packages:?}"
+    );
+    assert!(
+        has_flag_token(deb, "--max-time 60"),
+        "дебы PPA без --max-time 60: {deb:?}"
+    );
     assert!(
         step.contains("падаем громко, не молча на стоковой mesa"),
         "громкий отказ шага lavapipe потерян"
@@ -362,12 +393,23 @@ fn qlty_installer_fetches_with_retry_and_executes_downloaded_file() {
     // не считается присутствием флага.
     assert!(!has_flag_token("curl --retry 123 -fsSL", "--retry 12"));
     assert!(has_flag_token("curl --retry 12 -fsSL", "--retry 12"));
-    for flag in ["--retry 12", "--retry-delay 30", "--retry-all-errors"] {
+    for flag in [
+        "--retry 12",
+        "--retry-delay 30",
+        "--retry-all-errors",
+        "--connect-timeout 10",
+        "--max-time 10",
+    ] {
         assert!(
             has_flag_token(fetch, flag),
             "выборка qlty.sh потеряла {flag}: {fetch:?}"
         );
     }
+    // Граница токена на max-time: значение 100 не засчитывается за 10 (#2792).
+    assert!(!has_flag_token(
+        "curl --max-time 100 -fsSL",
+        "--max-time 10"
+    ));
     let fetch_tokens: Vec<&str> = fetch.split_whitespace().collect();
     let out_at = fetch_tokens
         .iter()
