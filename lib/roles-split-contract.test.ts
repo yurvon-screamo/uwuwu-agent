@@ -112,6 +112,9 @@ describe("роль дримера: перенос записей по факту
     expect(dreamer).toContain("a slice of the dump, never retyped")
     expect(dreamer).toContain("a record from a task body or comment is not a source for a verbatim quote")
     expect(dreamer).toContain("if no dump exists, mark the quote «по записи» with the record address (проект#номер, коммент id)")
+    // #2827: жёсткий шаблон записи из карточки — «по записи: проект#номер, коммент id»
+    expect(dreamer).toContain("(по записи: проект#номер, коммент id)")
+    expect(dreamer).toContain("without «по записи» and the address the record is not posted")
   })
 
   test("carve-out поведенческой сверки: записи тела — TO-BE по замыслу, не «поведение без записи»", () => {
