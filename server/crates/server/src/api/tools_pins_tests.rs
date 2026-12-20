@@ -555,6 +555,191 @@ async fn docs_append_with_unreadable_fm_still_writes_line() {
     assert_eq!(stored, format!("{seeded}вторая запись\n"));
 }
 
+/// #2839: точечная правка `docs_edit` освежает `lastmod` моментом записи —
+/// тот же контракт, что у `docs_append` (#2154); прочие ключи fm и тело
+/// (кроме самой правки) — байт в байт. Удаление фрагмента (пустой `new`)
+/// освежает так же.
+#[tokio::test]
+async fn docs_edit_refreshes_lastmod_and_keeps_other_bytes_2839() {
+    let tools = hub();
+    let slug = "Experience/devops/Док правки lastmod";
+    let seeded = "---\ntitle: Журнал\ndate: 2026-11-16T04:00:00+09:00\nlastmod: 2026-11-16T04:00:00+09:00\n---\n\n# Журнал\n\nпервая запись\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seeded }),
+    )
+    .await
+    .expect("seed");
+
+    let answer = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "первая запись", "new": "первая правка" }),
+    )
+    .await
+    .expect("edit");
+    assert!(
+        answer.contains("; lastmod refreshed"),
+        "ветка освежения не названа в квитанции: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    let stamp = lastmod_value(&stored).expect("lastmod");
+    assert_ne!(
+        stamp, "2026-11-16T04:00:00+09:00",
+        "lastmod не сдвинут: {stored}"
+    );
+    assert_eq!(
+        stored,
+        format!("---\ntitle: Журнал\ndate: 2026-11-16T04:00:00+09:00\nlastmod: {stamp}\n---\n\n# Журнал\n\nпервая правка\n")
+    );
+
+    let answer2 = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "первая правка", "new": "" }),
+    )
+    .await
+    .expect("edit-delete");
+    assert!(
+        answer2.contains("; lastmod refreshed"),
+        "удаление фрагмента не освежает lastmod: {answer2}"
+    );
+}
+
+/// #2839: fm без ключа `lastmod` получает его при точечной правке.
+#[tokio::test]
+async fn docs_edit_adds_lastmod_to_fm_without_it_2839() {
+    let tools = hub();
+    let slug = "Experience/devops/Док правки без lastmod";
+    let seeded = "---\ntitle: Журнал\ndate: 2026-11-16\n---\n\nпервая запись\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seeded }),
+    )
+    .await
+    .expect("seed");
+
+    let answer = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "первая запись", "new": "первая правка" }),
+    )
+    .await
+    .expect("edit");
+    assert!(
+        answer.contains("; lastmod refreshed"),
+        "ветка освежения не названа в квитанции: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    let stamp = lastmod_value(&stored).expect("lastmod");
+    assert_eq!(
+        stored,
+        format!("---\ntitle: Журнал\ndate: 2026-11-16\nlastmod: {stamp}\n---\n\nпервая правка\n")
+    );
+}
+
+/// #2839: док без fm не обрастает шапкой при точечной правке; квитанция
+/// честно называет, что lastmod не обновлялся.
+#[tokio::test]
+async fn docs_edit_without_fm_does_not_invent_header_2839() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Док правки без fm";
+    let seeded = "# Журнал\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "первая запись", "new": "первая правка" }),
+    )
+    .await
+    .expect("edit");
+    assert!(
+        answer.contains("no fm header") && answer.contains("lastmod not refreshed"),
+        "пропуск обновления не назван в квитанции: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(stored, "# Журнал\n\nпервая правка\n");
+}
+
+/// #2839: нечитаемый fm-блок не блокирует точечную правку; квитанция
+/// называет причину, по которой lastmod не тронут.
+#[tokio::test]
+async fn docs_edit_with_unreadable_fm_still_writes_2839() {
+    let wiki = Arc::new(CountingWiki::new());
+    let (tools, _) = tool_hub(
+        wiki.clone(),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    );
+    let slug = "Experience/devops/Док правки с битым fm";
+    let seeded = "---\nзаголовок без key-value\n---\n\nпервая запись\n";
+    uwuwu_usecase::WikiRepo::write_doc(wiki.as_ref(), slug, seeded, "seed")
+        .await
+        .expect("seed verbatim");
+
+    let answer = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "первая запись", "new": "первая правка" }),
+    )
+    .await
+    .expect("edit");
+    assert!(
+        answer.contains("fm block unreadable") && answer.contains("lastmod not refreshed"),
+        "пропуск обновления не назван в квитанции: {answer}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read");
+    assert_eq!(
+        stored,
+        "---\nзаголовок без key-value\n---\n\nпервая правка\n"
+    );
+}
+
+/// #2839: замена всех вхождений (`replace_all`) освежает `lastmod` так же.
+#[tokio::test]
+async fn docs_edit_replace_all_refreshes_lastmod_2839() {
+    let tools = hub();
+    let slug = "Experience/devops/Док правки replace_all";
+    let seeded = "---\ntitle: Журнал\nlastmod: 2026-11-16T04:00:00+09:00\n---\n\nзапись\nзапись\n";
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": seeded }),
+    )
+    .await
+    .expect("seed");
+
+    let answer = call(
+        &tools,
+        "docs_edit",
+        json!({ "slug": slug, "old": "запись", "new": "правка", "replace_all": true }),
+    )
+    .await
+    .expect("edit");
+    assert!(
+        answer.contains("; lastmod refreshed"),
+        "replace_all не освежает lastmod: {answer}"
+    );
+}
+
 /// Слаг-гард (#1613, развилка Б): append на несуществующем доке —
 /// громкий отказ append-nonexistent со строкой-лекарством; файл не
 /// создаётся (класс «ловится только docs_ls после записи» умер).
@@ -691,12 +876,14 @@ async fn docs_edit_fragment_roundtrip_and_refusals() {
     .expect("edit");
     assert!(receipt.contains("replacements: 1"), "квитанция: {receipt}");
     assert!(receipt.contains("doc_hash "), "хеши в квитанции: {receipt}");
+    // #2839: после хэша квитанция может нести fm-хвост (`; lastmod …`) —
+    // хэш берётся первым токеном после стрелки.
     let after_hash = receipt
         .split("doc_hash ")
         .nth(1)
         .and_then(|s| s.split("→").nth(1))
+        .and_then(|s| s.split_whitespace().next().map(|t| t.trim_end_matches(';')))
         .unwrap_or_default()
-        .trim()
         .to_string();
     assert_eq!(after_hash.len(), 40, "doc_hash после — 40 hex: {receipt}");
     let doc = call(&tools, "docs_read", json!({ "slug": slug }))
