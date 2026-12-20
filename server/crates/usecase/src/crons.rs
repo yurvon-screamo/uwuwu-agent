@@ -73,6 +73,25 @@ fn note_fail(row: &mut CronRow, now: u64, reason: &str) {
     row.last_fail_reason = Some(reason.to_string());
 }
 
+/// Потерянная плановая минута (#2828, ревью раунд 1): отдельный слот —
+/// периодическая причина порогового детекта не затирает запись о потере
+/// (иначе через минуты в `cron_list` остаётся только «не состоялся
+/// дольше 6 ч», и день снова выпадает бесследно).
+fn note_miss(row: &mut CronRow, now: u64, reason: &str) {
+    row.fails += 1;
+    row.last_miss_ms = Some(now);
+    row.last_miss_reason = Some(reason.to_string());
+}
+
+/// Причина отказа ветки спавна/промпта (#2828, ревью раунд 1): префикс +
+/// текст ошибки исполнителя одной строкой с потолком — иначе в state
+/// лежит подпись без статуса, а текст ошибки остаётся в ротируемом логе.
+fn spawn_fail_reason(prefix: &str, err: &dyn std::fmt::Display) -> String {
+    let text: String = err.to_string().chars().take(200).collect();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("{prefix}: {text}")
+}
+
 /// Штамп отложенной плановой минуты (jst-индекс минуты → epoch ms) —
 /// для причины отказа о вытесненной минуте.
 fn deferred_minute_stamp(minute_idx: u64) -> String {
@@ -145,6 +164,10 @@ impl CronUseCase {
                 executors = ?failed,
                 "Кроны: ни один исполнитель недоступен — файр отложен"
             );
+            // Отложение ведётся и без исполнителей (#2828, ревью раунд 1):
+            // окно файра под отказом обязано оставить метку, вытеснение —
+            // запись потери; раньше ветка возвращалась до записи строк.
+            self.defer_when_unreachable().await;
             return Ok(fired);
         }
         let mut busy = crate::router::busy_count(&list);
@@ -185,47 +208,16 @@ impl CronUseCase {
                 effective,
                 crate::runtime_values::cron_late_fire_window_ms(),
             );
-            // 3. Пропущенный файр: due держится, файр отложен > порога.
-            // Потерянные минуты (#2828): окно позднего запуска отдаёт
-            // свежайшую плановую минуту — вытесненная при долгом отложении
-            // минута и минута, чьё окно истекло без догона, фиксируются
-            // отказом с причиной, а не гаснут молча (сутки Дримера
-            // 11/16/18.12 выпадали из окна именно так).
-            if due {
-                let superseded = self.note_superseded_minute(&master, &mut row, now).await;
-                match row.deferred_since_ms {
-                    Some(since)
-                        if !superseded
-                            && now.saturating_sub(since)
-                                > crate::runtime_values::cron_run_silence_ms() =>
-                    {
-                        row.deferred_since_ms = None;
-                        let hours = crate::runtime_values::cron_run_silence_ms() / 3_600_000;
-                        let reason =
-                            format!("файр по расписанию не состоялся дольше {hours} ч (отложение)");
-                        note_fail(&mut row, now, &reason);
-                        self.signal(&master.slug, &reason).await;
-                    }
-                    None => {
-                        row.deferred_since_ms = Some(now);
-                        if row.deferred_minute.is_none() {
-                            row.deferred_minute = master.schedule.latest_match_minute(
-                                now,
-                                crate::runtime_values::cron_late_fire_window_ms(),
-                            );
-                        }
-                    }
-                    _ => {}
-                }
+            // 3. Пропущенный файр и потерянные минуты (`deferral_step`).
+            let hold_cause = if !self.projects.contains_key(&master.project) {
+                "project вне карты конфига"
+            } else if busy >= self.cup {
+                "CUP полон"
             } else {
-                if row.deferred_since_ms.is_some() {
-                    let reason = "файр пропущен: окно позднего запуска истекло, ран не состоялся";
-                    note_fail(&mut row, now, reason);
-                    self.signal(&master.slug, reason).await;
-                }
-                row.deferred_since_ms = None;
-                row.deferred_minute = None;
-            }
+                "отложение"
+            };
+            self.deferral_step(&master, &mut row, now, due, hold_cause)
+                .await;
             if !due {
                 self.state.set_cron_row(&name, row);
                 continue;
@@ -263,17 +255,100 @@ impl CronUseCase {
         Ok(fired)
     }
 
-    /// Вытеснение отложенной плановой минуты (#2828): Cron-вид, файр due
-    /// и отложен (deferred_minute ведётся), а свежайшая матчащая минута
-    /// окна уже новее отложенной — прежняя минута потеряна навсегда
-    /// (догон отдаст только свежую). Фиксируется отказом с причиной;
-    /// deferred_minute переезжает на свежую. true — отказ записан в этом
+    /// Шаг отложения одного мастера (#2828): due держится — вытеснение
+    /// минуты, пороговый детект пропуска, взвод меток; не due после
+    /// отложения — окно истекло, потеря. Общий путь тика и ветки
+    /// недоступных исполнителей (`hold_cause` называет держателя в
+    /// причине потери: CUP, конфиг или недоступность исполнителей).
+    async fn deferral_step(
+        &self,
+        master: &CronMaster,
+        row: &mut CronRow,
+        now: u64,
+        due: bool,
+        hold_cause: &str,
+    ) {
+        if !due {
+            if row.deferred_since_ms.is_some() {
+                let reason = "файр пропущен: окно позднего запуска истекло, ран не состоялся";
+                note_miss(row, now, reason);
+                self.signal(&master.slug, reason).await;
+            }
+            row.deferred_since_ms = None;
+            row.deferred_minute = None;
+            return;
+        }
+        let superseded = self
+            .note_superseded_minute(master, row, now, hold_cause)
+            .await;
+        match row.deferred_since_ms {
+            Some(since)
+                if !superseded
+                    && now.saturating_sub(since) > crate::runtime_values::cron_run_silence_ms() =>
+            {
+                row.deferred_since_ms = None;
+                let hours = crate::runtime_values::cron_run_silence_ms() / 3_600_000;
+                let reason =
+                    format!("файр по расписанию не состоялся дольше {hours} ч (отложение)");
+                note_fail(row, now, &reason);
+                self.signal(&master.slug, &reason).await;
+            }
+            None => {
+                row.deferred_since_ms = Some(now);
+                if row.deferred_minute.is_none() {
+                    row.deferred_minute = master.schedule.latest_match_minute(
+                        now,
+                        crate::runtime_values::cron_late_fire_window_ms(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Ветка «все исполнители недоступны» (#2828, ревью раунд 1): мастера
+    /// сканируются, якорь и отложение ведутся как в обычном тике —
+    /// окно файра под отказом оставляет метку и запись потери вместо
+    /// тишины. Спавна нет по определению ветки.
+    async fn defer_when_unreachable(&self) {
+        let Ok(masters) = self.scan_masters().await else {
+            return;
+        };
+        for master in masters {
+            let name = cron_name(&master.slug).to_string();
+            let mut row = self.state.cron_row(&name);
+            let now = self.clock.now_ms();
+            let once_kind = matches!(master.schedule.kind(), ScheduleKind::Once { .. });
+            let effective = effective_last(&row, once_kind);
+            if effective.is_none() && !once_kind {
+                row.anchor_ms = Some(now);
+                self.state.set_cron_row(&name, row);
+                continue;
+            }
+            let due = master.schedule.is_due(
+                now,
+                effective,
+                crate::runtime_values::cron_late_fire_window_ms(),
+            );
+            self.deferral_step(&master, &mut row, now, due, "исполнители недоступны")
+                .await;
+            self.state.set_cron_row(&name, row);
+        }
+        let _ = self.state.save();
+    }
+
+    /// Вытеснение отложенной плановой минуты (#2828): файр due и
+    /// отложен (deferred_minute ведётся), а свежайшая плановая минута
+    /// окна уже новее отложенной — прежние минуты потеряны навсегда
+    /// (догон отдаст только свежую). Запись — в слот потери (`note_miss`):
+    /// пороговый детект её не затирает. true — потеря записана в этом
     /// тике (пороговый детект пропуска в том же тике не дублирует).
     async fn note_superseded_minute(
         &self,
         master: &CronMaster,
         row: &mut CronRow,
         now: u64,
+        hold_cause: &str,
     ) -> bool {
         if row.deferred_since_ms.is_none() {
             return false;
@@ -290,11 +365,12 @@ impl CronUseCase {
                 false
             }
             Some(old) if latest > old => {
+                let missed = master.schedule.missed_minutes_between(old, latest);
                 let reason = format!(
-                    "файр пропущен: плановая минута {} вытеснена следующей при отложении",
+                    "файр пропущен: плановая минута {} вытеснена следующей при отложении ({hold_cause}); потеряно минут: {missed}",
                     deferred_minute_stamp(old)
                 );
-                note_fail(row, now, &reason);
+                note_miss(row, now, &reason);
                 row.deferred_minute = Some(latest);
                 self.signal(&master.slug, &reason).await;
                 true
@@ -460,7 +536,8 @@ impl CronUseCase {
                 tracing::warn!(event = "cron.fire_failed", cron = %slug,
                     project = %master.project, error = %e,
                     "Спавн крон-рана не удался — остальные мастера тика продолжаются");
-                note_fail(row, now, "спавн крон-рана не удался");
+                let fail_reason = spawn_fail_reason("спавн крон-рана не удался", &e);
+                note_fail(row, now, &fail_reason);
                 let mut rearm = false;
                 let session = if e.is_executor_transport() {
                     match self
@@ -498,7 +575,7 @@ impl CronUseCase {
                     }
                     self.state.set_cron_row(name, row.clone());
                     self.state.save()?;
-                    self.signal(&slug, "спавн крон-рана не удался").await;
+                    self.signal(&slug, &fail_reason).await;
                     return Ok(None);
                 }
                 session
@@ -509,7 +586,8 @@ impl CronUseCase {
                 session = %session, error = %e,
                 "Промпт крон-рана не доставлен — остальные мастера тика продолжаются");
             row.run = None;
-            note_fail(row, now, "промпт крон-рана не доставлен");
+            let fail_reason = spawn_fail_reason("промпт крон-рана не доставлен", &e);
+            note_fail(row, now, &fail_reason);
             // Наличие сессии ничего не говорит о доставке промпта:
             // контрольное чтение ищет маркер рана в ленте.
             if e.is_executor_transport()
@@ -525,7 +603,7 @@ impl CronUseCase {
             }
             self.state.set_cron_row(name, row.clone());
             self.state.save()?;
-            self.signal(&slug, "промпт крон-рана не доставлен").await;
+            self.signal(&slug, &fail_reason).await;
             return Ok(None);
         }
         row.run = Some(CronRunTrack {
@@ -1745,6 +1823,10 @@ mod tests {
         let row = state.row("тест");
         assert!(row.run.is_none(), "тишина закрывает эпизод");
         assert_eq!(row.fails, 1);
+        // Причина тишины закреплена в учёте (#2828, ревью раунд 1, Low).
+        let reason = row.last_fail_reason.as_deref().unwrap_or_default();
+        assert!(reason.contains("тишина рана"), "{reason}");
+        assert_eq!(row.last_fail_ms, Some(now));
     }
 
     #[tokio::test]
@@ -1793,6 +1875,9 @@ mod tests {
         assert_eq!(row.fails, 1, "пропущенный файр — отказ");
         assert!(row.last_fire_ms.is_none(), "файр не состоялся — записи нет");
         assert!(row.deferred_since_ms.is_none(), "эпизод закрыт");
+        // Периодическая причина эпизода — в last_fail (#2828, ревью Low).
+        let reason = row.last_fail_reason.as_deref().unwrap_or_default();
+        assert!(reason.contains("отложение"), "{reason}");
     }
 
     #[tokio::test]
@@ -1869,12 +1954,12 @@ mod tests {
         assert!(fired.is_empty());
         let row = state.row("тест");
         assert_eq!(row.fails, 1, "отказ посчитан");
-        // Видимая запись отказа (#2828): время + причина в state, не только в логе.
+        // Видимая запись отказа (#2828): время + причина с текстом ошибки
+        // исполнителя в state, не только префикс в ротируемом логе.
         assert_eq!(row.last_fail_ms, Some(epoch_ms(20780, 1, 5, 0)));
-        assert_eq!(
-            row.last_fail_reason.as_deref(),
-            Some("спавн крон-рана не удался")
-        );
+        let reason = row.last_fail_reason.as_deref().unwrap_or_default();
+        assert!(reason.starts_with("спавн крон-рана не удался"), "{reason}");
+        assert!(reason.contains("исполнитель недоступен"), "{reason}");
     }
 
     #[tokio::test]
@@ -1919,14 +2004,82 @@ mod tests {
             row2.fails, 1,
             "вытесненная минута — один отказ (без дубля порога)"
         );
-        let reason = row2.last_fail_reason.as_deref().unwrap_or_default();
+        // Запись потери — в слоте miss (#2828, ревью раунд 1): периодические
+        // причины его не затирают.
+        let reason = row2.last_miss_reason.as_deref().unwrap_or_default();
         assert!(reason.contains("вытеснена"), "{reason}");
         assert!(reason.contains("2026-11-24T07:30:00+09:00"), "{reason}");
-        assert_eq!(row2.last_fail_ms, Some(t2));
+        assert!(reason.contains("CUP полон"), "{reason}");
+        assert!(reason.contains("потеряно минут: 1"), "{reason}");
+        assert_eq!(row2.last_miss_ms, Some(t2));
+        assert!(row2.last_fail_reason.is_none(), "порог в этом тике молчит");
         assert!(
             row2.deferred_minute.expect("минута переехала") > minute1,
             "deferred_minute — свежая плановая минута"
         );
+        // Третий тик (+21 минута): пороговый детект эпизода срабатывает —
+        // причина пишется в last_fail, запись потери переживает его.
+        clock.set(epoch_ms(20781, 22, 52, 0));
+        let fired = u.tick().await.unwrap();
+        assert!(fired.is_empty());
+        let row3 = state.row("тест");
+        assert_eq!(row3.fails, 2, "пороговый отказ — второй");
+        let fail_reason = row3.last_fail_reason.as_deref().unwrap_or_default();
+        assert!(fail_reason.contains("отложение"), "{fail_reason}");
+        let miss_reason = row3.last_miss_reason.as_deref().unwrap_or_default();
+        assert!(
+            miss_reason.contains("вытеснена"),
+            "запись потери пережила пороговый детект: {miss_reason}"
+        );
+        assert_eq!(row3.last_miss_ms, Some(t2), "штамп потери не тронут");
+    }
+
+    #[tokio::test]
+    async fn unreachable_executors_still_arm_and_record_miss() {
+        // #2828 (ревью раунд 1): ветка «все исполнители недоступны» не
+        // выходит до записи строк — отложение взводится, вытеснение
+        // следующей минутой фиксируется потерей с причиной недоступности.
+        let wiki = Arc::new(MemWiki(Mutex::new(std::collections::HashMap::from([(
+            "cron/тест/README".into(),
+            "---\ntitle: Тест\nschedule: 30 7 * * *\nproject: uwuwu\n---\nТело".into(),
+        )]))));
+        let clock = SettableClock::at(epoch_ms(20780, 22, 31, 0));
+        let state = MemCronState::new();
+        state.set_cron_row(
+            "тест",
+            CronRow {
+                last_fire_ms: Some(epoch_ms(20779, 22, 31, 0)),
+                ..CronRow::default()
+            },
+        );
+        let failing: crate::router::Gateway = Arc::new(FailingSessions);
+        let u = CronUseCase::new(
+            wiki,
+            Arc::new(SessionRouter::uniform(failing)),
+            clock.clone(),
+            Arc::new(crate::spawn_models::models_fixture()),
+            std::collections::HashMap::from([("uwuwu".to_string(), "/tmp/checkout".to_string())]),
+            7,
+            state.clone(),
+        );
+        let fired = u.tick().await.unwrap();
+        assert!(fired.is_empty(), "исполнители недоступны — файра нет");
+        let row1 = state.row("тест");
+        assert!(
+            row1.deferred_since_ms.is_some(),
+            "отложение взведено и без исполнителей"
+        );
+        assert!(row1.deferred_minute.is_some(), "плановая минута ведётся");
+        assert_eq!(row1.fails, 0);
+        clock.set(epoch_ms(20781, 22, 31, 0));
+        u.tick().await.unwrap();
+        let row2 = state.row("тест");
+        assert_eq!(
+            row2.fails, 1,
+            "вытеснение под отказом исполнителей — потеря"
+        );
+        let reason = row2.last_miss_reason.as_deref().unwrap_or_default();
+        assert!(reason.contains("исполнители недоступны"), "{reason}");
     }
 
     #[tokio::test]
@@ -1957,7 +2110,7 @@ mod tests {
         assert!(fired.is_empty());
         let row = state.row("тест");
         assert_eq!(row.fails, 1, "истёкшее окно — отказ");
-        let reason = row.last_fail_reason.as_deref().unwrap_or_default();
+        let reason = row.last_miss_reason.as_deref().unwrap_or_default();
         assert!(reason.contains("окно позднего запуска истекло"), "{reason}");
         assert!(row.deferred_since_ms.is_none(), "эпизод закрыт");
     }

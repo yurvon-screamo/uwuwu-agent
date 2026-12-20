@@ -1,7 +1,7 @@
 # Сгенерировано пином size_limits (uwuwu#2333), не править руками.
 # Bless: UWUWU_SIZE_LIMITS_BLESS=1 cargo test -p uwuwu-server --test size_limits
 [files]
-"server/crates/domain/src/cron.rs" = 638
+"server/crates/domain/src/cron.rs" = 708
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
@@ -21,12 +21,12 @@
 "server/crates/server/src/api/questions_tests.rs" = 520
 "server/crates/server/src/api/secrets_tests.rs" = 940
 "server/crates/server/src/api/test_support.rs" = 1039
-"server/crates/server/src/api/tools.rs" = 3895
+"server/crates/server/src/api/tools.rs" = 3904
 "server/crates/server/src/api/tools_pins_tests.rs" = 5140
-"server/crates/server/src/api/tools_tests.rs" = 7769
+"server/crates/server/src/api/tools_tests.rs" = 7778
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
-"server/crates/server/src/api/ui_crons.rs" = 281
+"server/crates/server/src/api/ui_crons.rs" = 283
 "server/crates/server/src/api/ui_repair.rs" = 353
 "server/crates/server/src/api/ui_repair_tests.rs" = 770
 "server/crates/server/src/api/web_ui.rs" = 232
@@ -65,7 +65,7 @@
 "server/crates/server/src/search/pg_backend.rs" = 748
 "server/crates/server/src/search/semantic.rs" = 425
 "server/crates/server/src/secrets.rs" = 658
-"server/crates/server/src/state.rs" = 2985
+"server/crates/server/src/state.rs" = 3003
 "server/crates/server/src/state_pg.rs" = 237
 "server/crates/server/src/task_env_sh_tests.rs" = 1577
 "server/crates/server/src/wiki/postgres_wiki.rs" = 381
@@ -106,7 +106,7 @@
 "server/crates/usecase/src/attachments_write.rs" = 217
 "server/crates/usecase/src/blobs.rs" = 392
 "server/crates/usecase/src/blobs_tests.rs" = 390
-"server/crates/usecase/src/crons.rs" = 2413
+"server/crates/usecase/src/crons.rs" = 2566
 "server/crates/usecase/src/docs_delete_tests.rs" = 287
 "server/crates/usecase/src/docs_grep.rs" = 612
 "server/crates/usecase/src/docs_write.rs" = 209
@@ -163,7 +163,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1725
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1487
-"server/crates/usecase/src/ports.rs" = 1874
+"server/crates/usecase/src/ports.rs" = 1879
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660
 "server/crates/usecase/src/router_tests.rs" = 949
@@ -183,7 +183,7 @@
 "server/crates/usecase/src/tasks/write/comment.rs" = 377
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
 "server/crates/usecase/src/tasks/write_tests.rs" = 4146
-"server/ui/src/api.rs" = 1192
+"server/ui/src/api.rs" = 1203
 "server/ui/src/app.rs" = 1070
 "server/ui/src/app_board.rs" = 788
 "server/ui/src/app_devices.rs" = 747
@@ -267,13 +267,13 @@ lines = 101
 file = "server/crates/usecase/src/crons.rs"
 name = "fire_run"
 ordinal = 1
-lines = 131
+lines = 133
 
 [[functions]]
 file = "server/crates/usecase/src/crons.rs"
 name = "tick"
 ordinal = 1
-lines = 137
+lines = 110
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/actions.rs"

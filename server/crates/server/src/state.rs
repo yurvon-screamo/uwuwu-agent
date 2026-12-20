@@ -234,6 +234,12 @@ struct CronRowState {
     last_fail_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_fail_reason: Option<String>,
+    /// Последняя потерянная плановая минута (#2828): отдельный слот от
+    /// периодических причин — пороговый детект его не затирает.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_miss_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_miss_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,6 +262,8 @@ impl From<&CronRow> for CronRowState {
             fails: row.fails,
             last_fail_ms: row.last_fail_ms,
             last_fail_reason: row.last_fail_reason.clone(),
+            last_miss_ms: row.last_miss_ms,
+            last_miss_reason: row.last_miss_reason.clone(),
         }
     }
 }
@@ -274,6 +282,8 @@ impl From<CronRowState> for CronRow {
             fails: s.fails,
             last_fail_ms: s.last_fail_ms,
             last_fail_reason: s.last_fail_reason,
+            last_miss_ms: s.last_miss_ms,
+            last_miss_reason: s.last_miss_reason,
         }
     }
 }
@@ -1820,6 +1830,8 @@ mod tests {
                     fails: 2,
                     last_fail_ms: Some(2_000),
                     last_fail_reason: Some("тишина рана".into()),
+                    last_miss_ms: Some(3_000),
+                    last_miss_reason: Some("файр пропущен: окно истекло".into()),
                     ..CronRow::default()
                 },
             );
@@ -1853,6 +1865,12 @@ mod tests {
             row.last_fail_reason.as_deref(),
             Some("тишина рана"),
             "причина отказа переживает рестарт (#2828)"
+        );
+        assert_eq!(row.last_miss_ms, Some(3_000), "потеря: время (#2828)");
+        assert_eq!(
+            row.last_miss_reason.as_deref(),
+            Some("файр пропущен: окно истекло"),
+            "запись потери переживает рестарт (#2828)"
         );
         assert_eq!(s.cron_row("нет-такого").fails, 0, "нет записи — дефолт");
         std::fs::remove_dir_all(&dir).ok();

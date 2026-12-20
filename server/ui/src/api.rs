@@ -496,6 +496,17 @@ pub struct CronRow {
     pub agent: Option<String>,
     pub last_fire_ms: Option<i64>,
     pub next_fire_ms: Option<i64>,
+    /// Учёт отказов (#2828): зеркало DTO сервера, секретов нет.
+    #[serde(default)]
+    pub fails: u32,
+    #[serde(default)]
+    pub last_fail_ms: Option<i64>,
+    #[serde(default)]
+    pub last_fail_reason: Option<String>,
+    #[serde(default)]
+    pub last_miss_ms: Option<i64>,
+    #[serde(default)]
+    pub last_miss_reason: Option<String>,
     pub body: String,
 }
 

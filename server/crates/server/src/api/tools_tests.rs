@@ -4762,6 +4762,8 @@ async fn cron_list_renders_machine_accounting() {
             fails: 2,
             last_fail_ms: Some(((20771u64 * 86400) + 16 * 3600 + 30 * 60) * 1000),
             last_fail_reason: Some("спавн крон-рана не удался".into()),
+            last_miss_ms: Some(((20771u64 * 86400) + 22 * 3600 + 31 * 60) * 1000),
+            last_miss_reason: Some("файр пропущен: плановая минута вытеснена".into()),
             ..uwuwu_usecase::CronRow::default()
         },
     );
@@ -4774,6 +4776,13 @@ async fn cron_list_renders_machine_accounting() {
     // Причина последнего отказа (#2828): время + текст в той же строке.
     assert!(
         out.contains("last fail 2026-11-15T01:30:00+09:00 (спавн крон-рана не удался)"),
+        "{out}"
+    );
+    // Потерянная минута — отдельным сегментом (#2828, ревью раунд 1).
+    assert!(
+        out.contains(
+            "last miss 2026-11-15T07:31:00+09:00 (файр пропущен: плановая минута вытеснена)"
+        ),
         "{out}"
     );
     assert!(out.contains("`30 8 * * * (JST)`"), "{out}");

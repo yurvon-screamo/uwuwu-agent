@@ -49,6 +49,8 @@ pub(crate) async fn list_crons(
                     "fails": row.fails,
                     "last_fail_ms": row.last_fail_ms,
                     "last_fail_reason": row.last_fail_reason,
+                    "last_miss_ms": row.last_miss_ms,
+                    "last_miss_reason": row.last_miss_reason,
                     "next_fire_ms": next_fire_ms,
                     "body": m.body,
                 })

@@ -109,25 +109,74 @@ impl Schedule {
         }
     }
 
-    /// Последняя матчащая минута в окне [now − window, now] как jst-индекс
-    /// минуты (Cron-вид; прочие виды — None). Юзкейс ведёт по индексу
+    /// Последняя плановая минута ≤ now как jst-индекс минуты: Cron — матч
+    /// в окне [now − window, now]; Daily — таргет сегодняшнего/вчерашнего
+    /// дня; Once — его минута в свой день; Interval — None (календарной
+    /// минуты нет: due считается от факта, терять нечего — удержание
+    /// ловит пороговый детект юзкейса). Юзкейс ведёт по индексу
     /// отложенную плановую минуту: её вытеснение следующей минутой при
     /// долгом отложении — потерянный файр, который виден только так
     /// (#2828: окно позднего запуска всегда отдаёт свежайшую минуту,
     /// промежуточные минуты гаснут молча).
     pub fn latest_match_minute(&self, now_ms: u64, window_ms: u64) -> Option<u64> {
-        let ScheduleKind::Cron(cron) = &self.kind else {
-            return None;
-        };
-        let horizon = now_ms.saturating_sub(window_ms);
-        let mut probe = now_ms;
-        while probe >= horizon {
-            if cron.matches_ms(probe) {
-                return Some(jst_minute_index(probe));
+        match &self.kind {
+            ScheduleKind::Cron(cron) => {
+                let horizon = now_ms.saturating_sub(window_ms);
+                let mut probe = now_ms;
+                while probe >= horizon {
+                    if cron.matches_ms(probe) {
+                        return Some(jst_minute_index(probe));
+                    }
+                    probe -= 60_000;
+                }
+                None
             }
-            probe -= 60_000;
+            ScheduleKind::Daily(at) => {
+                let (mi, hr, _, _, _) = jst_fields(now_ms);
+                let day = jst_day_index(now_ms) * 1440 + at.minute_of_day() as u64;
+                if (hr * 60 + mi) >= at.minute_of_day() {
+                    Some(day)
+                } else {
+                    Some(day - 1440)
+                }
+            }
+            ScheduleKind::Once { at, on } => {
+                let (mi, hr, d_now, mo_now, _) = jst_fields(now_ms);
+                if d_now == on.day && mo_now == on.month && hr * 60 + mi >= at.minute_of_day() {
+                    Some(jst_day_index(now_ms) * 1440 + at.minute_of_day() as u64)
+                } else {
+                    None
+                }
+            }
+            ScheduleKind::Interval(_) => None,
         }
-        None
+    }
+
+    /// Число потерянных плановых минут в [from_idx, to_idx) — минут,
+    /// которые ≥ отложенной и < свежайшей (сама свежайшая ещё жива).
+    /// Cron — перебор матчей; Daily — дни между таргетами; Once — одна
+    /// минута на день; Interval — 0 (календарных минут нет).
+    pub fn missed_minutes_between(&self, from_idx: u64, to_idx: u64) -> u64 {
+        if to_idx <= from_idx {
+            return 0;
+        }
+        match &self.kind {
+            ScheduleKind::Cron(cron) => {
+                let mut count = 0;
+                let mut idx = from_idx;
+                while idx < to_idx {
+                    let ms = idx.saturating_mul(60_000).saturating_sub(9 * 3_600_000);
+                    if cron.matches_ms(ms) {
+                        count += 1;
+                    }
+                    idx += 1;
+                }
+                count
+            }
+            ScheduleKind::Daily(_) => (to_idx - from_idx) / 1440,
+            ScheduleKind::Once { .. } => 1,
+            ScheduleKind::Interval(_) => 0,
+        }
     }
 
     /// Следующий момент файра строго после `after_ms` при факте `last_run`.
@@ -624,6 +673,27 @@ mod tests {
             !s.is_due(ms(20817, 19, 0), Some(fact), LATE_MS),
             "тот же jst-день — повтора нет"
         );
+    }
+
+    /// #2828 (ревью): Daily ведёт отложенную минуту так же, как Cron —
+    /// таргет ≤ now; пропуски за трое суток считаются по дням.
+    #[test]
+    fn daily_pending_minute_and_missed_count() {
+        let s = Schedule::new(ScheduleKind::Daily(JstTime::new(7, 30).unwrap()));
+        // 06:00 JST 15.11: последняя плановая — вчерашняя 07:30.
+        let before = s
+            .latest_match_minute(ms(20771, 21, 0), LATE_MS)
+            .expect("daily pending");
+        // 08:00 JST 16.11: сегодняшняя 07:30 — двое суток от before.
+        let after = s
+            .latest_match_minute(ms(20772, 23, 0), LATE_MS)
+            .expect("daily pending");
+        assert_eq!(after - before, 2880, "двое суток между таргетами");
+        assert_eq!(s.missed_minutes_between(before, after), 2);
+        let third = s
+            .latest_match_minute(ms(20773, 23, 0), LATE_MS)
+            .expect("daily pending");
+        assert_eq!(s.missed_minutes_between(before, third), 3);
     }
 
     #[test]

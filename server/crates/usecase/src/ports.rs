@@ -1353,6 +1353,11 @@ pub struct CronRow {
     pub fails: u32,
     pub last_fail_ms: Option<u64>,
     pub last_fail_reason: Option<String>,
+    /// Последняя потерянная плановая минута (#2828, ревью раунд 1):
+    /// отдельный слот — периодическая причина порогового детекта не
+    /// затирает запись о вытеснении/истечении окна.
+    pub last_miss_ms: Option<u64>,
+    pub last_miss_reason: Option<String>,
 }
 
 /// Персистентное состояние кронов — третий делегат StateStore
