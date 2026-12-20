@@ -80,7 +80,9 @@ check "submodule init in worktree 42 (leading space = initialized)" \
 check "clean porcelain with initialized submodule" \
   "" "$(git -C "$ENV_ROOT/42/repo" status --porcelain)"
 check "initialized submodule sweeps" \
-  "ENV-GC 42 SWEPT" "$(sweep "$TMP/src" 42)"
+  "ENV-GC 42 SWEPT" "$(sweep "$TMP/src" 42 2>"$TMP/err42")"
+check "successful submodule sweep is silent on stderr" \
+  "" "$(cat "$TMP/err42")"
 check_absent "env 42 removed" "$ENV_ROOT/42"
 
 # --- трекнутая грязь: DIRTY без мутаций ----------------------------------
@@ -147,6 +149,16 @@ case "$locked_err" in
   *) echo "FAIL: plain-refusal reason printed on FAIL (stderr: $locked_err)"; FAILURES=$((FAILURES + 1)) ;;
 esac
 check_exists "locked env 49 untouched" "$ENV_ROOT/49/repo/f.txt"
+
+# Locked + инициализированный сабмодуль: гейт пройден, --force отказал —
+# буфер plain-отказа не печатается (причина одна, от --force-вызова).
+make_worktree 50 yes
+git -C "$TMP/src" worktree lock "$ENV_ROOT/50/repo"
+check "locked submodule worktree is FAIL" \
+  "ENV-GC 50 FAIL (worktree remove)" "$(sweep "$TMP/src" 50 2>"$TMP/err50")"
+check "locked submodule: single fatal line in stderr" \
+  "1" "$(grep -c '^fatal:' "$TMP/err50")"
+check_exists "locked submodule env 50 untouched" "$ENV_ROOT/50/repo/f.txt"
 
 # --- гарды ABSENT / NOREPO / FOREIGN -------------------------------------
 check "absent env" "ENV-GC 99 ABSENT" "$(sweep "$TMP/src" 99)"

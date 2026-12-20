@@ -118,6 +118,7 @@ sweep_one() {
   local removed=0
   local sub_status=""
   local plain_err=""
+  local gate_passed=0
   if [ "$untracked_only" -eq 1 ]; then
     if git -C "$src" worktree remove --force "$repo"; then
       removed=1
@@ -126,13 +127,17 @@ sweep_one() {
     removed=1
   else
     sub_status="$(git -C "$repo" submodule status 2>/dev/null || true)"
-    if grep -Eq '^[ +U]' <<< "$sub_status" \
-      && git -C "$src" worktree remove --force "$repo"; then
-      removed=1
+    if grep -Eq '^[ +U]' <<< "$sub_status"; then
+      gate_passed=1
+      if git -C "$src" worktree remove --force "$repo"; then
+        removed=1
+      fi
     fi
   fi
   if [ "$removed" -ne 1 ]; then
-    if [ -n "$plain_err" ]; then
+    # Буфер plain-отказа печатается только когда гейт отказал: гейт
+    # пройден — настоящую причину уже напечатал сам --force-вызов.
+    if [ "$gate_passed" -eq 0 ] && [ -n "$plain_err" ]; then
       printf '%s\n' "$plain_err" >&2
     fi
     echo "ENV-GC $safe FAIL (worktree remove)"
