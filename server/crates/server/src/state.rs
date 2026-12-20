@@ -228,6 +228,10 @@ struct CronRowState {
     /// state читаются.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deferred_minute: Option<u64>,
+    /// Держатель эпизода отложения (#2828): причина вытеснения в записи
+    /// потери переживает освобождение капа к тику обнаружения.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deferred_cause: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     run: Option<CronRunState>,
     #[serde(default)]
@@ -259,6 +263,7 @@ impl From<&CronRow> for CronRowState {
             anchor_ms: row.anchor_ms,
             deferred_since_ms: row.deferred_since_ms,
             deferred_minute: row.deferred_minute,
+            deferred_cause: row.deferred_cause.clone(),
             run: row.run.as_ref().map(|r| CronRunState {
                 session: r.session.clone(),
                 fired_ms: r.fired_ms,
@@ -279,6 +284,7 @@ impl From<CronRowState> for CronRow {
             anchor_ms: s.anchor_ms,
             deferred_since_ms: s.deferred_since_ms,
             deferred_minute: s.deferred_minute,
+            deferred_cause: s.deferred_cause,
             run: s.run.map(|r| CronRunTrack {
                 session: r.session,
                 fired_ms: r.fired_ms,

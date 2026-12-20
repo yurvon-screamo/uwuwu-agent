@@ -1349,6 +1349,10 @@ pub struct CronRow {
     pub anchor_ms: Option<u64>,
     pub deferred_since_ms: Option<u64>,
     pub deferred_minute: Option<u64>,
+    /// Держатель эпизода отложения, запомненный при взводе (#2828, ревью
+    /// раунд 2): причина вытеснения называет его, даже если в тик
+    /// обнаружения кап уже свободен.
+    pub deferred_cause: Option<String>,
     pub run: Option<CronRunTrack>,
     pub fails: u32,
     pub last_fail_ms: Option<u64>,

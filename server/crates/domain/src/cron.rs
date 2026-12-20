@@ -111,9 +111,10 @@ impl Schedule {
 
     /// Последняя плановая минута ≤ now как jst-индекс минуты: Cron — матч
     /// в окне [now − window, now]; Daily — таргет сегодняшнего/вчерашнего
-    /// дня; Once — его минута в свой день; Interval — None (календарной
-    /// минуты нет: due считается от факта, терять нечего — удержание
-    /// ловит пороговый детект юзкейса). Юзкейс ведёт по индексу
+    /// дня; Once и Interval — None (у Once одна плановая минута — вытеснять
+    /// нечего, истечение окна юзкейс видит по метке отложения; у Interval
+    /// календарной минуты нет: due считается от факта, удержание ловит
+    /// пороговый детект юзкейса). Юзкейс ведёт по индексу
     /// отложенную плановую минуту: её вытеснение следующей минутой при
     /// долгом отложении — потерянный файр, который виден только так
     /// (#2828: окно позднего запуска всегда отдаёт свежайшую минуту,
@@ -140,15 +141,7 @@ impl Schedule {
                     Some(day - 1440)
                 }
             }
-            ScheduleKind::Once { at, on } => {
-                let (mi, hr, d_now, mo_now, _) = jst_fields(now_ms);
-                if d_now == on.day && mo_now == on.month && hr * 60 + mi >= at.minute_of_day() {
-                    Some(jst_day_index(now_ms) * 1440 + at.minute_of_day() as u64)
-                } else {
-                    None
-                }
-            }
-            ScheduleKind::Interval(_) => None,
+            ScheduleKind::Once { .. } | ScheduleKind::Interval(_) => None,
         }
     }
 
@@ -174,8 +167,7 @@ impl Schedule {
                 count
             }
             ScheduleKind::Daily(_) => (to_idx - from_idx) / 1440,
-            ScheduleKind::Once { .. } => 1,
-            ScheduleKind::Interval(_) => 0,
+            ScheduleKind::Once { .. } | ScheduleKind::Interval(_) => 0,
         }
     }
 
@@ -694,6 +686,19 @@ mod tests {
             .latest_match_minute(ms(20773, 23, 0), LATE_MS)
             .expect("daily pending");
         assert_eq!(s.missed_minutes_between(before, third), 3);
+    }
+
+    /// Once не ведёт отложенную минуту (#2828, ревью раунд 2): одна
+    /// плановая минута не вытесняется; истечение её окна юзкейс видит
+    /// по метке отложения, а не по индексу минуты.
+    #[test]
+    fn once_has_no_pending_minute() {
+        let s = Schedule::new(ScheduleKind::Once {
+            at: JstTime::new(6, 0).unwrap(),
+            on: JstDate::new(15, 11).unwrap(),
+        });
+        assert_eq!(s.latest_match_minute(ms(20771, 21, 5), LATE_MS), None);
+        assert_eq!(s.missed_minutes_between(100, 200), 0);
     }
 
     #[test]
