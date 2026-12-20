@@ -1,5 +1,4 @@
-//! Проверка финальной строки шага 10 дример-ранов (uwuwu#2826): носитель без неё —
-//! не успешный прогон: warn-событие и повторный wakeup с капом повторов.
+//! Проверка финальной строки шага 10 дример-ранов (uwuwu#2826).
 
 use super::dreamer::{
     row_key, session_no_final_prompt, task_due, task_no_final_prompt, task_package, DreamerUseCase,
@@ -11,12 +10,9 @@ use uwuwu_domain::{Status, Task};
 
 /// Повторы рана без финала, после которых проверка сдаётся (warn ниже).
 const NO_FINAL_RETRY_CAP: u32 = 2;
-
-/// Маркеры финала шага 10 (agents/dreamer.md, шаг «The finish»).
 const FINAL_MARKERS: [&str; 4] = ["записал:", "окружение:", "нечего взять", "вики недоступна:"];
 
-/// Есть ли в ответе строка финала шага 10: маркер в начале строки
-/// (регистр первой буквы не важен — предложение может начинаться с заглавной).
+/// Финал шага 10: маркер в начале строки (регистр первой буквы не важен).
 pub(crate) fn has_final_marker(text: &str) -> bool {
     text.lines().any(|line| {
         let line = line.trim_start().to_lowercase();
@@ -24,17 +20,14 @@ pub(crate) fn has_final_marker(text: &str) -> bool {
     })
 }
 
-/// Вердикт пробы последнего ответа носителя.
+/// Вердикт пробы: Settled — текст завершённого хода (пустой — ответов не было);
+/// Pending — ход идёт; Failed — проба недоступна (fail-open, как у соседей).
 enum FinalProbe {
-    /// Ход завершён: текст последнего ответа (пустой — ответов не было).
     Settled(String),
-    /// Ход ещё идёт (стримится / tool-calls / ответ не последний).
     Pending,
-    /// Проба недоступна — fail-open, как у соседних гардов.
     Failed(String),
 }
 
-/// Однострочный сниппет последнего ответа для retry-промпта.
 fn snippet(text: &str) -> String {
     text.chars()
         .take(120)
@@ -60,9 +53,8 @@ impl DreamerUseCase {
         }
     }
 
-    /// Сверка финалов запущенных задачных ранов: носитель idle, ход
-    /// завершён, строки шага 10 нет — warn `dreamer.no_final` и повторный
-    /// wakeup того же носителя; true — в этом тике был повтор (действие).
+    /// Сверка финалов задачных ранов: ход завершён без строки шага 10 — warn
+    /// dreamer.no_final и повтор; true — в этом тике был повтор (действие).
     pub(super) async fn task_final_pass(
         &self,
         deps: &TaskDreamerDeps,
@@ -136,10 +128,17 @@ impl DreamerUseCase {
         Ok(false)
     }
 
-    /// Сверка финалов посессионных ранов: источник без новой активности
-    /// (revival ведёт обычный путь), носитель idle и завершён без строки
-    /// шага 10 — warn и повтор; true — в этом тике был повтор (действие).
-    pub(super) async fn session_final_pass(&self, list: &[SessionInfo]) -> UsecaseResult<bool> {
+    /// Сверка финалов посессионных ранов: источник без новой активности (revival —
+    /// обычный путь), носитель завершён без строки шага 10 — warn и повтор.
+    pub(super) async fn session_final_pass(
+        &self,
+        list: &[SessionInfo],
+        list_complete: bool,
+    ) -> UsecaseResult<bool> {
+        // Неполный скан: носитель вне списка невидим, а не мёртв (ревью #2826).
+        if !list_complete {
+            return Ok(false);
+        }
         for s in list {
             let Some(carrier) = self.state.dreamer_session(&s.id) else {
                 continue;

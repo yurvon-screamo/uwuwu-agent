@@ -156,7 +156,7 @@ impl DreamerUseCase {
             return Ok(1);
         }
         // Сверка финала шага 10 посессионных ранов (#2826) — как у задачного.
-        if self.session_final_pass(&list).await? {
+        if self.session_final_pass(&list, failed.is_empty()).await? {
             return Ok(1);
         }
         // Последовательный обход вместо `find`: живой джоб и ход с тулой —

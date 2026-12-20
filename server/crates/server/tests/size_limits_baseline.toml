@@ -120,7 +120,7 @@
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 345
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
-"server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 250
+"server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 314
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
 "server/crates/usecase/src/pipeline/dreamer.rs" = 980
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
