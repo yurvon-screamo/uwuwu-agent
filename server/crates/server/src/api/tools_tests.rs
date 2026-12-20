@@ -4760,6 +4760,9 @@ async fn cron_list_renders_machine_accounting() {
             deferred_since_ms: None,
             run: None,
             fails: 2,
+            last_fail_ms: Some(((20771u64 * 86400) + 16 * 3600 + 30 * 60) * 1000),
+            last_fail_reason: Some("спавн крон-рана не удался".into()),
+            ..uwuwu_usecase::CronRow::default()
         },
     );
     let (tools, _memory) = tool_hub(wiki.clone(), blob_usecase(), Arc::new(seeded));
@@ -4768,6 +4771,11 @@ async fn cron_list_renders_machine_accounting() {
     assert!(out.contains("`every 5 min`"), "{out}");
     assert!(out.contains("last fire 2026-11-15T02:29:00+09:00"), "{out}");
     assert!(out.contains("fails 2"), "{out}");
+    // Причина последнего отказа (#2828): время + текст в той же строке.
+    assert!(
+        out.contains("last fail 2026-11-15T01:30:00+09:00 (спавн крон-рана не удался)"),
+        "{out}"
+    );
     assert!(out.contains("`30 8 * * * (JST)`"), "{out}");
     assert!(!out.contains("cron-expr (JST)"), "{out}");
     // Пустое состояние: «never», отказов нет

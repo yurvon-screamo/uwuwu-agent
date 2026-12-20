@@ -90,28 +90,44 @@ impl Schedule {
                 let now_minute_of_day = hr * 60 + mi;
                 d_now == on.day && mo_now == on.month && now_minute_of_day >= at.minute_of_day()
             }
-            ScheduleKind::Cron(cron) => {
+            ScheduleKind::Cron(_) => {
                 // Дрейф-иммунный матч: последняя матчащая минута в окне
-                // [now − 24ч, now] (тик ~3 мин — минута матча между тиками
-                // не теряется). Файр = эта минута новее факта — сравнение
-                // по jst-минутам, не по raw-эпохе: суб-минутные остатки
-                // разных тиков не файрят повтор (Д1, Sentry 05:00→05:06),
-                // поздний файр гасит свою минуту (09:00 гасит 08:30).
+                // [now − late_fire_window, now] (тик ~3 мин — минута матча
+                // между тиками не теряется). Файр = эта минута новее факта —
+                // сравнение по jst-минутам, не по raw-эпохе: суб-минутные
+                // остатки разных тиков не файрят повтор (Д1, Sentry
+                // 05:00→05:06), поздний файр гасит свою минуту (09:00 гасит
+                // 08:30).
                 let Some(ts) = last else {
                     return false;
                 };
-                let step = 60_000;
-                let horizon = now.saturating_sub(late_fire_window_ms);
-                let mut probe = now;
-                while probe >= horizon {
-                    if cron.matches_ms(probe) {
-                        return jst_minute_index(probe) > jst_minute_index(ts);
-                    }
-                    probe -= step;
+                match self.latest_match_minute(now, late_fire_window_ms) {
+                    Some(minute) => minute > jst_minute_index(ts),
+                    None => false,
                 }
-                false
             }
         }
+    }
+
+    /// Последняя матчащая минута в окне [now − window, now] как jst-индекс
+    /// минуты (Cron-вид; прочие виды — None). Юзкейс ведёт по индексу
+    /// отложенную плановую минуту: её вытеснение следующей минутой при
+    /// долгом отложении — потерянный файр, который виден только так
+    /// (#2828: окно позднего запуска всегда отдаёт свежайшую минуту,
+    /// промежуточные минуты гаснут молча).
+    pub fn latest_match_minute(&self, now_ms: u64, window_ms: u64) -> Option<u64> {
+        let ScheduleKind::Cron(cron) = &self.kind else {
+            return None;
+        };
+        let horizon = now_ms.saturating_sub(window_ms);
+        let mut probe = now_ms;
+        while probe >= horizon {
+            if cron.matches_ms(probe) {
+                return Some(jst_minute_index(probe));
+            }
+            probe -= 60_000;
+        }
+        None
     }
 
     /// Следующий момент файра строго после `after_ms` при факте `last_run`.

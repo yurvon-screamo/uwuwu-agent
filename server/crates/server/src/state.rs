@@ -219,10 +219,21 @@ struct CronRowState {
     anchor_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deferred_since_ms: Option<u64>,
+    /// Jst-индекс плановой минуты отложенного файра (#2828): вытеснение
+    /// следующей минутой = потерянный файр. serde default — старые
+    /// state читаются.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deferred_minute: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     run: Option<CronRunState>,
     #[serde(default)]
     fails: u32,
+    /// Время/причина последнего отказа (#2828): видимая запись для
+    /// `cron_list`; serde default — старые state читаются.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_fail_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_fail_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -237,11 +248,14 @@ impl From<&CronRow> for CronRowState {
             last_fire_ms: row.last_fire_ms,
             anchor_ms: row.anchor_ms,
             deferred_since_ms: row.deferred_since_ms,
+            deferred_minute: row.deferred_minute,
             run: row.run.as_ref().map(|r| CronRunState {
                 session: r.session.clone(),
                 fired_ms: r.fired_ms,
             }),
             fails: row.fails,
+            last_fail_ms: row.last_fail_ms,
+            last_fail_reason: row.last_fail_reason.clone(),
         }
     }
 }
@@ -252,11 +266,14 @@ impl From<CronRowState> for CronRow {
             last_fire_ms: s.last_fire_ms,
             anchor_ms: s.anchor_ms,
             deferred_since_ms: s.deferred_since_ms,
+            deferred_minute: s.deferred_minute,
             run: s.run.map(|r| CronRunTrack {
                 session: r.session,
                 fired_ms: r.fired_ms,
             }),
             fails: s.fails,
+            last_fail_ms: s.last_fail_ms,
+            last_fail_reason: s.last_fail_reason,
         }
     }
 }
@@ -1801,6 +1818,9 @@ mod tests {
                         fired_ms: 1_000,
                     }),
                     fails: 2,
+                    last_fail_ms: Some(2_000),
+                    last_fail_reason: Some("тишина рана".into()),
+                    ..CronRow::default()
                 },
             );
             TickStateStore::save(&s).unwrap();
@@ -1824,6 +1844,16 @@ mod tests {
             "run-трек переживает рестарт"
         );
         assert_eq!(row.fails, 2, "счётчик отказов переживает рестарт");
+        assert_eq!(
+            row.last_fail_ms,
+            Some(2_000),
+            "причина отказа: время (#2828)"
+        );
+        assert_eq!(
+            row.last_fail_reason.as_deref(),
+            Some("тишина рана"),
+            "причина отказа переживает рестарт (#2828)"
+        );
         assert_eq!(s.cron_row("нет-такого").fails, 0, "нет записи — дефолт");
         std::fs::remove_dir_all(&dir).ok();
     }

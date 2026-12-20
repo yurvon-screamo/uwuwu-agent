@@ -45,6 +45,10 @@ pub(crate) async fn list_crons(
                     "project": m.project,
                     "agent": agent,
                     "last_fire_ms": row.last_fire_ms,
+                    // Учёт отказов (#2828): счётчик + время/причина последнего.
+                    "fails": row.fails,
+                    "last_fail_ms": row.last_fail_ms,
+                    "last_fail_reason": row.last_fail_reason,
                     "next_fire_ms": next_fire_ms,
                     "body": m.body,
                 })

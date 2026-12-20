@@ -1337,15 +1337,22 @@ pub struct CronRunTrack {
 /// anchor — якорь первой встречи (None не файрит: крон без факта ждёт
 /// ближайшей плановой минуты, #1517 — класс масс-догона на потере state),
 /// run — незавершённый ран (детект тишины), deferred_since — файр due,
-/// но отложен (детект пропуска), fails — счётчик отказов (канон ADR-103
-/// «счётчики отказов — в state»).
+/// но отложен (детект пропуска), deferred_minute — jst-индекс плановой
+/// минуты отложенного файра (Cron-вид; вытеснение следующей минутой =
+/// потерянный файр, #2828), fails — счётчик отказов (канон ADR-103
+/// «счётчики отказов — в state»), last_fail — время и причина последнего
+/// отказа (видимая запись в cron_list; раньше причина жила только в логе,
+/// которого после ротации деплоя нет, #2828).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CronRow {
     pub last_fire_ms: Option<u64>,
     pub anchor_ms: Option<u64>,
     pub deferred_since_ms: Option<u64>,
+    pub deferred_minute: Option<u64>,
     pub run: Option<CronRunTrack>,
     pub fails: u32,
+    pub last_fail_ms: Option<u64>,
+    pub last_fail_reason: Option<String>,
 }
 
 /// Персистентное состояние кронов — третий делегат StateStore
