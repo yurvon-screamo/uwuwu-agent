@@ -1031,6 +1031,9 @@ pub(super) struct MemStateInner {
     /// Связки «исходная → дример-сессия» (wakeup-сценарии, #1306).
     pub(super) dreamer_links: BTreeMap<String, String>,
 
+    /// Финал шага 10 посессионного рана (#2826): (проверено, повторов).
+    pub(super) dreamer_finals: BTreeMap<String, (bool, u32)>,
+
     /// Seed посессионного пути (#2320): по умолчанию не сеянный —
     /// хелперы dreamer_uc/task_uc ставят флаг явно.
     pub(super) dreamer_sessions_seeded: bool,
@@ -1201,6 +1204,22 @@ impl TickStateStore for MemState {
             .dreamer_links
             .insert(s.into(), d.into());
     }
+    fn dreamer_final(&self, s: &str) -> (bool, u32) {
+        self.0
+            .lock()
+            .unwrap()
+            .dreamer_finals
+            .get(s)
+            .copied()
+            .unwrap_or((true, 0))
+    }
+    fn set_dreamer_final(&self, s: &str, checked: bool, retries: u32) {
+        self.0
+            .lock()
+            .unwrap()
+            .dreamer_finals
+            .insert(s.into(), (checked, retries));
+    }
     fn prune_dreamer(&self, live: &std::collections::HashSet<String>, now_ms: u64) {
         let mut g = self.0.lock().unwrap();
         g.dreamer_marks.retain(|id, mark| {
@@ -1216,6 +1235,8 @@ impl TickStateStore for MemState {
         let kept_marks: std::collections::HashSet<String> =
             g.dreamer_marks.keys().cloned().collect();
         g.dreamer_links
+            .retain(|source, _| live.contains(source) || kept_marks.contains(source));
+        g.dreamer_finals
             .retain(|source, _| live.contains(source) || kept_marks.contains(source));
     }
     fn dreamer_sessions_seeded(&self) -> bool {
@@ -1825,13 +1846,24 @@ impl TaskDreamerStore for MemState {
         self.0.lock().unwrap().dreamer_tasks.get(row).cloned()
     }
     fn mark_task_dream(&self, row: &str, pos: u64) {
-        self.0
-            .lock()
-            .unwrap()
-            .dreamer_tasks
-            .entry(row.into())
-            .or_default()
-            .pos = pos;
+        let mut g = self.0.lock().unwrap();
+        let entry = g.dreamer_tasks.entry(row.into()).or_default();
+        if entry.pos != pos {
+            entry.pos = pos;
+            entry.final_pending = true;
+            entry.no_final_retries = 0;
+        }
+    }
+    fn resolve_task_final(&self, row: &str) {
+        if let Some(entry) = self.0.lock().unwrap().dreamer_tasks.get_mut(row) {
+            entry.final_pending = false;
+        }
+    }
+    fn bump_task_no_final_retry(&self, row: &str) -> u32 {
+        let mut g = self.0.lock().unwrap();
+        let entry = g.dreamer_tasks.entry(row.into()).or_default();
+        entry.no_final_retries = entry.no_final_retries.saturating_add(1);
+        entry.no_final_retries
     }
     fn link_task_dreamer(&self, row: &str, dreamer: &str) {
         self.0

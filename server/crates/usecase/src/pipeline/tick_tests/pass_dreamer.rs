@@ -354,6 +354,17 @@ async fn dreamer_queue_drains_past_old_threshold_while_audit_dreamer_is_live() {
             });
         }
     }
+    // Носители завершают прогоны финальной строкой шага 10 (#2826) —
+    // без неё следующий тик уходит в повтор, а не в кандидата очереди.
+    *sessions.assistant_reply.lock().unwrap() = Some(crate::ports::AssistantReply {
+        created_ms: DREAM_NOW - 60_000,
+        text: "нечего взять".into(),
+        finished: true,
+        is_latest: true,
+        finish: Some("stop".into()),
+        model: None,
+        error: None,
+    });
     let u = dreamer_uc(state, sessions.clone(), 7);
     for i in 0..26 {
         assert_eq!(
