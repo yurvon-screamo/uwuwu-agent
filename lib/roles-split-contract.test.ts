@@ -50,7 +50,14 @@ describe("роль аналитика: записи требований в те
     expect(analyst).toContain("A record without a source of any class is a wave defect")
   })
 
+  test("analyst.md: названный носитель открывается в сессии до ссылки (#2837)", () => {
+    expect(analyst).toContain("A named carrier of a rule (file, section, doc) is opened in this session")
+    expect(analyst).toContain("a rule absent from the named carrier is not called canon")
+    expect(analyst).toContain("a number or link is not evidence")
+  })
+
   test("analyst-reviewer.md: чек-лист «проверка → дефект»: источники, рамка, поля, склейка — request_changes", () => {
+    expect(reviewer).toContain("named carrier opened live")
     expect(reviewer).toContain("An invented requirement, a record without a source")
     expect(reviewer).toContain("the body follows the type's `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton")
     expect(reviewer).toContain("**Filled fields**")
