@@ -83,9 +83,17 @@ fn receipt_hashes(receipt: &str) -> (String, String) {
         .nth(1)
         .unwrap_or_else(|| panic!("doc_hash в квитанции: {receipt}"));
     let mut parts = tail.split('→');
+    // #2839: после хэша квитанция может нести fm-хвост (`; lastmod …`) —
+    // хэш берётся первым токеном до пробела или `;`.
+    let first_token = |s: &str| {
+        s.split(|c: char| c.is_whitespace() || c == ';')
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
     (
-        parts.next().expect("хеш до").trim().to_string(),
-        parts.next().expect("хеш после").trim().to_string(),
+        first_token(parts.next().expect("хеш до")),
+        first_token(parts.next().expect("хеш после")),
     )
 }
 
