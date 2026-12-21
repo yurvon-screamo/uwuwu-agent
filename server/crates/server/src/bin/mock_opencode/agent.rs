@@ -95,8 +95,8 @@ pub(super) async fn agent_stage(
         }
     }
     // сценарный вердикт ревью-стадии (MOCK_VERDICTS): request_changes
-    // возвращает строку по канону (plan → Design, result → In Progress,
-    // analys-review → Analys); суффикс «+die» одновременно убивает сессии
+    // возвращает строку по канону (plan → Design, result → In Progress);
+    // суффикс «+die» одновременно убивает сессии
     // строки (кроме текущей) — ре-энтри в форме инцидента #1046
     if let Some(v) = scripted_verdict(&store.verdicts, stage) {
         let die = v.ends_with("+die");
@@ -113,10 +113,6 @@ pub(super) async fn agent_stage(
                 "test-review" => {
                     status = "Тестирование";
                     verdict = "тест-ревью request_changes (мок) — находки тестировщику";
-                }
-                "analys-review" => {
-                    status = "Analys";
-                    verdict = "ревью аналитики: request_changes (мок) — возврат в Analys";
                 }
                 _ => {}
             }

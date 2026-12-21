@@ -667,7 +667,6 @@ model_pin_prod_literal_in() { # $1 — текст; rc=0 — прод-литер�
 phase16_model_literal_in() { # $1 — текст блока; эхо литерала ожидания фазы 16 или пусто
   grep -oE 'bound\.get\("model"\) == "[^"]+"' <<<"$1" | head -1 | sed 's/.*== "//; s/"$//'
 }
-ANALYST_STAND="$SERVER_DIR/crates/server/tests/analyst_review_wave_stand_e2e.rs"
 QUOTA_STAND="$SERVER_DIR/crates/server/tests/quota_limit_pause_stand_e2e.rs"
 PHASE16_BLOCK="$(awk '/^say "фаза 16:/{on=1} on{print} on && /^say "фаза 16 ок:/{exit}' "$STAND_DIR/e2e.sh")"
 COMMON_CONST="$(grep -oE 'pub const TEST_FIXTURE_COMMON_MODEL: &str = "[^"]+"' "$SERVER_DIR/crates/usecase/src/model_aliases.rs" | head -1 | sed 's/.*= "//; s/"$//')"
@@ -683,14 +682,12 @@ elif [ "$PHASE16_MODEL" != "$COMMON_CONST" ]; then
 else
   ok "модели стендов (#2629): литерал фазы 16 == TEST_FIXTURE_COMMON_MODEL ($COMMON_CONST)"
 fi
-for stand_file in "$ANALYST_STAND" "$QUOTA_STAND"; do
-  hits="$(awk '/(opencode-go|zai-coding-plan)(\/|")/ && $0 !~ /^[[:space:]]*(\/\/|#)/ {print FILENAME":"FNR}' "$stand_file")"
-  if [ -n "$hits" ]; then
-    bad "модели стендов (#2629): прод-литерал в $(basename "$stand_file") (${hits}) — ожидание обязано выводиться из models_fixture"
-  else
-    ok "модели стендов (#2629): прод-литералов в $(basename "$stand_file") нет"
-  fi
-done
+hits="$(awk '/(opencode-go|zai-coding-plan)(\/|")/ && $0 !~ /^[[:space:]]*(\/\/|#)/ {print FILENAME":"FNR}' "$QUOTA_STAND")"
+if [ -n "$hits" ]; then
+  bad "модели стендов (#2629): прод-литерал в $(basename "$QUOTA_STAND") (${hits}) — ожидание обязано выводиться из models_fixture"
+else
+  ok "модели стендов (#2629): прод-литералов в $(basename "$QUOTA_STAND") нет"
+fi
 if [ -n "$PHASE16_BLOCK" ] && model_pin_prod_literal_in "$PHASE16_BLOCK"; then
   bad "модели стендов (#2629): прод-литерал в блоке фазы 16 e2e.sh"
 elif [ -n "$PHASE16_BLOCK" ]; then

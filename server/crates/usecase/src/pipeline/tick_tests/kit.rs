@@ -1059,14 +1059,10 @@ pub(super) struct MemStateInner {
     /// (number, status, rounds) — цикл-гвард аналитики (#1135)
     pub(super) analys_loops: Vec<(u64, Status, u32)>,
 
-    /// (number, status, repeats) — цикл-гвард ревью-контура
-    pub(super) analys_review_loops: Vec<(u64, Status, u32)>,
-
-    /// (number, ts) — кулдауны волн аналитика/ревьювера
+    /// (number, ts) — кулдаун волны аналитика
     /// (board, number, ts) — ключи борд-скоупные, как в реальном store
     /// ({board}:{number}:analys); number-only маскировал мультиборд-оверселл
     pub(super) analys_ms: Vec<(String, u64, u64)>,
-    pub(super) analys_review_ms: Vec<(String, u64, u64)>,
     pub(super) resets: Vec<(u64, Status)>,
 
     /// сталл-детект: (number, статус раунда, ms пинга)
@@ -1322,23 +1318,6 @@ impl TickStateStore for MemState {
     fn mark_analys_spawn(&self, b: &str, n: u64, at: u64) {
         self.0.lock().unwrap().analys_ms.push((b.into(), n, at));
     }
-    fn last_analys_review_ms(&self, b: &str, n: u64) -> Option<u64> {
-        self.0
-            .lock()
-            .unwrap()
-            .analys_review_ms
-            .iter()
-            .rev()
-            .find(|(board, num, _)| board == b && *num == n)
-            .map(|(_, _, ts)| *ts)
-    }
-    fn mark_analys_review_spawn(&self, b: &str, n: u64, at: u64) {
-        self.0
-            .lock()
-            .unwrap()
-            .analys_review_ms
-            .push((b.into(), n, at));
-    }
     fn analys_loop(&self, _b: &str, n: u64) -> Option<(Status, u32)> {
         self.0
             .lock()
@@ -1463,40 +1442,9 @@ impl TickStateStore for MemState {
             }
         }
     }
-    fn analys_review_loop(&self, _b: &str, n: u64) -> Option<(Status, u32)> {
-        self.0
-            .lock()
-            .unwrap()
-            .analys_review_loops
-            .iter()
-            .rev()
-            .find(|(num, _, _)| *num == n)
-            .map(|(_, st, r)| (*st, *r))
-    }
-    fn set_analys_review_loop(&self, _b: &str, n: u64, status: Status, repeats: u32) {
-        let mut g = self.0.lock().unwrap();
-        if let Some(e) = g
-            .analys_review_loops
-            .iter_mut()
-            .find(|(num, _, _)| *num == n)
-        {
-            *e = (n, status, repeats);
-        } else {
-            g.analys_review_loops.push((n, status, repeats));
-        }
-    }
-    fn clear_analys_review_loop(&self, _b: &str, n: u64) {
-        self.0
-            .lock()
-            .unwrap()
-            .analys_review_loops
-            .retain(|(num, _, _)| *num != n);
-    }
     fn prune_analys_guards(&self, live: &std::collections::HashSet<String>) {
         let mut g = self.0.lock().unwrap();
         g.analys_loops
-            .retain(|(num, _, _)| live.contains(&format!("B:{num}")));
-        g.analys_review_loops
             .retain(|(num, _, _)| live.contains(&format!("B:{num}")));
     }
     fn spawn_loop(&self, _b: &str, n: u64, s: Slot) -> Option<(Status, u32)> {

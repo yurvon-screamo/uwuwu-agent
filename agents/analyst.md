@@ -72,7 +72,7 @@ wording checked before the reference; a rule absent from the named carrier is no
   | qa | `lite` | the test author is not a separate tester |
   | docs | `fast` | no plan and no test contour |
   | other | `fast` | the pipe is rare and short |
-- Verdicts: elaborated → `task_edit` into **Review Analys**; duplicate/garbage →
+- Verdicts: elaborated → `task_edit` into **Todo** (этап ревью аналитики удалён приказом владельца 22.12.2026, #2968); duplicate/garbage →
   `task_close` not_planned with rationale in a comment; a real blocker →
   **Needs attention**. A long comment follows the general blob route in `AGENTS.md`
   (#2796): draft it as a file, scan that same file, `blob_put` without data,

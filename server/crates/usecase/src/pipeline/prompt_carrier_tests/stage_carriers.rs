@@ -5,7 +5,6 @@
 
 use crate::pipeline::actions::{spawn_prompt, STAGE_PROMPTS};
 use crate::pipeline::analyst::analyst_prompt;
-use crate::pipeline::analyst_review::analyst_review_prompt;
 use crate::pipeline::stall_action::soft_ping_prompt;
 use crate::pipeline::tick::BoardPlan;
 use uwuwu_domain::{Slot, Status, Task};
@@ -274,12 +273,10 @@ fn spawn_prompt_claim_hint_names_the_session_literal() {
 fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
     let task = Task::new(9, "t".into(), Status::Analys);
     let wave = analyst_prompt("p", &[&task]);
-    let wave_review = analyst_review_prompt("p", &[&task]);
 
     assert!(wave.contains("Methodology: agents/analyst.md"));
-    assert!(wave_review.contains("Methodology: agents/analyst-reviewer.md"));
-    assert!(wave.contains("Analytics wave") && wave_review.contains("Analytics review"));
-    for prompt in [&wave, &wave_review] {
+    assert!(wave.contains("Analytics wave"));
+    for prompt in [&wave] {
         assert!(prompt.contains("owner_answer") && prompt.contains("verbatim"));
         // #2788: канон вызывающего под серверный релей (#2733) — слово
         // постит сервер, своей копии нет; ветки (б) и (в) на месте.

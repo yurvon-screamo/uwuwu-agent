@@ -48,7 +48,6 @@ async fn analyst_multiboard_waves_run_over_cap() {
         state,
         clock: Arc::new(FixedClock),
         models: Arc::new(crate::spawn_models::models_fixture()),
-        cup: 2,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,
@@ -498,7 +497,6 @@ async fn analyst_verdictless_waves_do_not_burn_cycles() {
         state: state.clone(),
         clock: clock.clone(),
         models: Arc::new(crate::spawn_models::models_fixture()),
-        cup: 7,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,
@@ -616,7 +614,6 @@ async fn analyst_three_real_rounds_escalate_with_honest_message() {
         state: state.clone(),
         clock: clock.clone(),
         models: Arc::new(crate::spawn_models::models_fixture()),
-        cup: 7,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,
@@ -708,46 +705,34 @@ async fn analyst_three_real_rounds_escalate_with_honest_message() {
 }
 
 #[tokio::test]
-async fn full_circle_wave_then_review() {
-    // полный круг на моках: create-эквивалент (Analys) → волна аналитика →
-    // «аналитик» перевёл в Review Analys → ревьювер → approve → Todo
+async fn wave_then_legacy_review_sweeps_to_todo() {
+    // Этап ревью аналитики удалён (#2968): строка-наследие в Review Analys
+    // свипается следующим тиком аналитика в Todo без спавна ревьювера.
     let state = Arc::new(MemState(Mutex::default()));
     let sessions = Arc::new(FakeSessions::new());
-    let (a, aboard) = analyst_uc(
+    let (a, _aboard) = analyst_uc(
         vec![titled(7, "заявка агента", Status::Analys)],
         state.clone(),
         sessions.clone(),
     );
     assert_eq!(a.tick().await.unwrap(), 1, "волна забрала заявку");
 
-    // «аналитик» отработал: проработано → Review Analys
-    aboard
-        .set_status("B", 7, Status::ReviewAnalys)
-        .await
-        .unwrap();
-    assert_eq!(sessions.spawned.lock().unwrap().len(), 1);
-
-    // повторный тик аналитика: строка уже в Review Analys — волна пуста
-    assert_eq!(a.tick().await.unwrap(), 0);
-
-    // ревьювер забирает волну
-    let (r, rboard) = review_uc(
+    let (a2, aboard2) = analyst_uc(
         vec![titled(7, "заявка агента", Status::ReviewAnalys)],
         state.clone(),
         sessions.clone(),
     );
-    assert_eq!(r.tick().await.unwrap(), 1, "парная сессия ревьювера");
-
-    // «ревьювер» approve → Todo
-    rboard.set_status("B", 7, Status::Todo).await.unwrap();
+    assert_eq!(a2.tick().await.unwrap(), 0, "свип без спавна волны");
+    let log = aboard2.log.lock().unwrap().clone();
+    assert!(
+        log.iter().any(|l| l == "status#7=Todo"),
+        "легаси Review Analys свипнут в Todo: {log:?}"
+    );
     assert_eq!(
         sessions.spawned.lock().unwrap().len(),
-        2,
-        "аналитик + ревьювер: одна сессия на роль"
+        1,
+        "только сессия аналитика — ревью-сессии больше нет"
     );
-
-    // следующий тик ревьювера: очередь пуста
-    assert_eq!(r.tick().await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -798,7 +783,6 @@ async fn analyst_wave_per_board_own_checkout_and_project() {
         state: Arc::new(MemState(Mutex::default())),
         clock: Arc::new(FixedClock),
         models: Arc::new(crate::spawn_models::models_fixture()),
-        cup: 7,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,
@@ -844,38 +828,15 @@ async fn analyst_prunes_loops_of_gone_rows() {
     );
 }
 
-#[tokio::test]
-async fn analyst_prunes_review_loops_of_gone_rows() {
-    // R2-L1: review-loop ключи ушедших строк вычищаются вместе с аналитическими
-    let state = analyst_tick_precharged(
-        MemStateInner {
-            analys_review_loops: vec![(9, Status::ReviewAnalys, 1)],
-            ..Default::default()
-        },
-        vec![titled(1, "живая", Status::Analys)],
-    )
-    .await;
-    assert!(
-        state.0.lock().unwrap().analys_review_loops.is_empty(),
-        "мёртвый review-loop вычищен"
-    );
-}
-
-/// #1619: обе волны аналитики знают про owner_answer — у них свои промпты,
+/// #1619: волна аналитики знает про owner_answer — у неё свой промпт,
 /// мимо spawn_prompt; без клаузы ответ через чат снова упрётся в гард.
 #[test]
 fn analyst_wave_prompts_teach_owner_answer() {
     let task = Task::new(9, "t".into(), Status::Analys);
-    let prompts = [
-        (
-            "analyst",
-            crate::pipeline::analyst::analyst_prompt("p", &[&task]),
-        ),
-        (
-            "analyst-reviewer",
-            crate::pipeline::analyst_review::analyst_review_prompt("p", &[&task]),
-        ),
-    ];
+    let prompts = [(
+        "analyst",
+        crate::pipeline::analyst::analyst_prompt("p", &[&task]),
+    )];
     for (name, prompt) in prompts {
         assert!(
             prompt.contains("owner_answer"),

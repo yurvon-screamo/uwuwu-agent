@@ -6,12 +6,9 @@
 //! по контурам тика. Новые сцены ложатся в модуль своего контура.
 
 use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
-use crate::pipeline::analyst_review::AnalystReviewUseCase;
 use crate::pipeline::dreamer::DreamerUseCase;
 use crate::pipeline::tick::{BoardPlan, Mode, TickOutcome, TickUseCase};
-use crate::ports::{
-    AgentSessionGateway, Clock, CommentRef, DreamerMark, PrState, TaskBoardRepo, TickStateStore,
-};
+use crate::ports::{AgentSessionGateway, Clock, CommentRef, DreamerMark, PrState, TickStateStore};
 use crate::router::SessionRouter;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -44,7 +41,6 @@ mod pass_analyst;
 mod pass_compact;
 mod pass_dreamer;
 mod pass_dreamer_task;
-mod pass_reviewer;
 mod peak;
 mod questions;
 mod rate_limit;
