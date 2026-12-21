@@ -188,25 +188,25 @@
 "server/ui/src/app_board.rs" = 788
 "server/ui/src/app_devices.rs" = 747
 "server/ui/src/app_public_view.rs" = 306
-"server/ui/src/app_screens.rs" = 1234
+"server/ui/src/app_screens.rs" = 1027
 "server/ui/src/app_secrets.rs" = 238
 "server/ui/src/app_secrets_modals.rs" = 252
 "server/ui/src/app_secrets_rows.rs" = 230
-"server/ui/src/app_seeds.rs" = 421
+"server/ui/src/app_seeds.rs" = 426
 "server/ui/src/app_topbar.rs" = 466
 "server/ui/src/app_views.rs" = 415
 "server/ui/src/app_wiki_edit.rs" = 485
 "server/ui/src/app_wiki_view.rs" = 257
 "server/ui/src/attach.rs" = 694
-"server/ui/src/card.rs" = 1253
+"server/ui/src/card.rs" = 953
 "server/ui/src/comments.rs" = 480
 "server/ui/src/connections_view.rs" = 742
 "server/ui/src/icons.rs" = 792
-"server/ui/src/modals.rs" = 290
+"server/ui/src/modals.rs" = 291
 "server/ui/src/modals_new_task.rs" = 349
 "server/ui/src/soft_breaks.rs" = 3209
 "server/ui/src/web_transport.rs" = 486
-"server/ui/src/widgets.rs" = 1434
+"server/ui/src/widgets.rs" = 1436
 "server/ui/src/wiki.rs" = 247
 
 [[functions]]
@@ -447,13 +447,13 @@ lines = 115
 file = "server/ui/src/app_screens.rs"
 name = "on_done_ok"
 ordinal = 1
-lines = 109
+lines = 108
 
 [[functions]]
 file = "server/ui/src/app_screens.rs"
 name = "project_card"
 ordinal = 1
-lines = 379
+lines = 173
 
 [[functions]]
 file = "server/ui/src/app_secrets_modals.rs"
@@ -495,7 +495,7 @@ lines = 120
 file = "server/ui/src/modals.rs"
 name = "reason_picker"
 ordinal = 1
-lines = 119
+lines = 120
 
 [[functions]]
 file = "server/ui/src/modals_cron.rs"

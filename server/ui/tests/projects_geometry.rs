@@ -46,6 +46,22 @@ fn seeded_projects(size: egui::Vec2) -> UiTest {
 }
 
 /// Правые края стрелок всех карточек равны (разброс ≤ 2px).
+/// Прямоугольники стрелок по одной на карточку, сверху вниз.
+fn arrow_rects(ui: &UiTest) -> Vec<egui::Rect> {
+    let mut rects: Vec<egui::Rect> = ui
+        .harness
+        .query_all_by_label("→")
+        .map(|n| n.rect())
+        .collect();
+    rects.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    assert_eq!(
+        rects.len(),
+        3,
+        "стрелок три, по одной на карточку: {rects:?}"
+    );
+    rects
+}
+
 fn arrow_rights_in_order(ui: &UiTest) -> Vec<f32> {
     let mut rights: Vec<egui::Rect> = ui
         .harness
@@ -87,4 +103,49 @@ fn project_card_right_edges_align_on_mobile() {
         spread <= 2.0,
         "правые края карточек проектов ступенькой на мобильной ширине: {rights:?}"
     );
+}
+
+/// Правый край рамки карточки — правый край колонки страницы
+/// (#2937 ревью Common-1): ширина берётся от самой колонки,
+/// поэтому равенство держится в kittest и в продакшене одинаково.
+/// Рамка меряется по отрендеренной вертикальной обводке первой
+/// карточки (своя строка по центру её стрелки), колонка — канон
+/// `page::column_width` плюс центрирующее поле.
+#[test]
+fn project_card_right_edge_matches_column_right() {
+    for w in [461.0, 1440.0, 2560.0] {
+        let mut ui = seeded_projects(egui::vec2(w, 900.0));
+        let col = uwuwu_ui::page::column_width(w);
+        let expected = (w - col) / 2.0 + col;
+        let cy = arrow_rects(&ui)[0].center().y as i32;
+        let img = ui
+            .harness
+            .render()
+            .unwrap_or_else(|e| panic!("рендер списка проектов: {e}"));
+        let (mut best_x, mut best_n) = (0i32, 0usize);
+        for x in (expected - 80.0) as i32..=(expected + 80.0) as i32 {
+            if x < 0 || x as u32 >= img.width() {
+                continue;
+            }
+            let n = (cy - 40..=cy + 40)
+                .filter(|y| {
+                    let p = img.get_pixel(x as u32, *y as u32);
+                    (33..=46).contains(&p[0]) && (38..=50).contains(&p[1])
+                })
+                .count();
+            if n > best_n {
+                best_x = x;
+                best_n = n;
+            }
+        }
+        assert!(
+            best_n > 60,
+            "ширина {w}: вертикальная обводка не найдена (лучший столбец {best_x}, пикселей {best_n})"
+        );
+        assert!(
+            ((best_x + 1) as f32 - expected).abs() <= 2.0,
+            "ширина {w}: рамка до {}, колонка до {expected}",
+            best_x + 1
+        );
+    }
 }

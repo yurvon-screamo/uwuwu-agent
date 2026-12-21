@@ -295,9 +295,9 @@ pub struct App {
     pub(crate) delete_armed: Option<i64>,
     /// Выбранная стадия пикера NA-без-prev (#2937): карточка + стадия.
     pub(crate) na_target: Option<(i64, String)>,
-    /// Полётное карточное действие (#2937): (удаление, текст потрачен
-    /// как причина); очистка поля — только по Done(Ok).
-    pub(crate) pending_card_action: Option<(bool, bool)>,
+    /// Полётное карточное действие (#2937): true — удаление;
+    /// очистка поля и вложений — только по Done(Ok).
+    pub(crate) pending_card_action: Option<bool>,
     pub(crate) commonmark: egui_commonmark::CommonMarkCache,
     pub(crate) detail_work: bool,
     /// Время прошлого автоопроса (egui-время, сек) (#2392); None — опроса

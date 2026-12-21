@@ -435,11 +435,10 @@ impl App {
             // Карточное действие с причиной (#2937): успех тратит
             // текст поля и вложения; удаление закрывает карточку.
             Some(SaveKind::CardAction) => {
-                let (delete, consumes) = self.pending_card_action.take().unwrap_or((false, false));
-                if consumes {
-                    self.comment_text.clear();
-                    self.comment_attach.clear();
-                }
+                let delete = self.pending_card_action.take().unwrap_or(false);
+                self.comment_text.clear();
+                self.comment_attach.clear();
+                self.reply_to = None;
                 if delete {
                     self.card = None;
                 }
@@ -859,137 +858,16 @@ impl App {
 /// устройства голубым #7eb6f7, остальные приглушённо; на мобильном
 /// строка метрик — под описанием слева.
 fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
-    // Метрики — данные (текст+цвет) отдельно от раскладки (#2598):
-    // высота строки метрик меряется по шрифту ДО рендера, чтобы блок
-    // метрик и стрелка центрировались против контента карточки, а не
-    // прижимались к её низу аллокацией высотой 0 (стрелка при этом
-    // уезжала выше текста: у неё был дефолтный кегль, у метрик — 12).
-    fn metric_items(
-        p: &crate::api::ProjectRow,
-        dot_before_time: bool,
-    ) -> Vec<(String, egui::Color32)> {
-        let mut v: Vec<(String, egui::Color32)> = Vec::new();
-        if p.needs_attention_count > 0 {
-            v.push((
-                widgets::plural(
-                    p.needs_attention_count.max(0) as usize,
-                    "требует внимания",
-                    "требуют внимания",
-                    "требуют внимания",
-                ),
-                theme::ERROR,
-            ));
-        }
-        v.push((format!("{} в работе", p.in_work_count), theme::SKY));
-        v.push((
-            widgets::plural(p.total_count.max(0) as usize, "задача", "задачи", "задач"),
-            theme::TEXT_DIM,
-        ));
-        if let Some(rel) = p
-            .last_activity_ms
-            .and_then(|ms| crate::api::relative_ru(ms, crate::api::now_ms()))
-        {
-            // Точка-разделитель перед временем мобильной строки
-            // эталона (#2551 S5); на десктопе точка не рисуется.
-            if dot_before_time {
-                v.push(("·".to_string(), theme::TEXT_DIM));
-            }
-            v.push((rel, theme::TEXT_DIM));
-        }
-        v
-    }
-    fn metric_labels(ui: &mut egui::Ui, items: &[(String, egui::Color32)]) {
-        for (text, color) in items {
-            ui.label(
-                RichText::new(text.as_str())
-                    .monospace()
-                    .size(theme::TEXT_11)
-                    .color(*color),
-            );
-        }
-    }
-    // Замер строки метрик кеглем 12: ширины подписей и высота линии.
-    let measure = |ui: &egui::Ui, items: &[(String, egui::Color32)]| {
-        let sizes = ui.ctx().fonts_mut(|f| {
-            items
-                .iter()
-                .map(|(t, _)| {
-                    f.layout_no_wrap(
-                        t.clone(),
-                        egui::FontId::monospace(theme::TEXT_11),
-                        egui::Color32::WHITE,
-                    )
-                    .size()
-                })
-                .collect::<Vec<_>>()
-        });
-        let line_h = sizes.iter().map(|s| s.y).fold(0.0_f32, f32::max);
-        (sizes, line_h)
+    use crate::project_card_parts::{
+        arrow, arrow_width, header_height, header_row as project_header_row, measure_metrics,
+        metric_items, metric_labels, wrapped_height, FRAME_CHROME,
     };
-    // Высота wrapped-блока метрик в ширине `width` (жадная симуляция
-    // переноса подписей с шагом 12 — как рендерит horizontal_wrapped).
-    let wrapped_h = |sizes: &[egui::Vec2], line_h: f32, width: f32| {
-        let (mut lines, mut line_w) = (1.0_f32, 0.0_f32);
-        for s in sizes {
-            let need = if line_w <= 0.0 {
-                s.x
-            } else {
-                line_w + 8.0 + s.x
-            };
-            if need > width && line_w > 0.0 {
-                lines += 1.0;
-                line_w = s.x;
-            } else {
-                line_w = need;
-            }
-        }
-        lines * line_h
-    };
-    // Высота шапки карточки (имя 16 / глиф / иконка устройства 16)
-    // и описания кеглем Body в заданной ширине — для центровки (#2598).
-    let body_font = egui::TextStyle::Body.resolve(ui.style());
-    let header_h = ui.ctx().fonts_mut(|f| {
-        let name_h = f
-            .layout_no_wrap(
-                p.name.clone(),
-                egui::FontId::new(
-                    theme::TEXT_18,
-                    egui::FontFamily::Name(theme::MEDIUM_FAMILY.into()),
-                ),
-                egui::Color32::WHITE,
-            )
-            .size()
-            .y;
-        let glyph_h = f
-            .layout_no_wrap(
-                "◈".to_string(),
-                egui::FontId::new(body_font.size, egui::FontFamily::Monospace),
-                egui::Color32::WHITE,
-            )
-            .size()
-            .y;
-        name_h.max(glyph_h).max(16.0)
-    });
-    let arrow = |ui: &mut egui::Ui| {
-        ui.label(
-            RichText::new("→")
-                .size(theme::TEXT_12)
-                .color(theme::TEXT_DIM),
-        );
-    };
+    let header_h = header_height(ui, p);
     let narrow = crate::page::is_mobile(ui.available_width());
-    // Корень карточки — точная аллокация доступной ширины (#2937 S2):
-    // без неё рамка внутри тела ставила ширину по доступной внутри
-    // себя, и ширина стека нарастала на margin с каждой карточкой
-    // (ступенька правого края от карточки к карточке).
-    // Ширина колонки — от ширины экрана, не от доступной ширины
-    // стека: доступная ширина нарастает на толщину рамки каждой
-    // карточкой (ступенька), экранная постоянна для всего списка.
-    let screen_w = ui
-        .ctx()
-        .input(|i| i.raw.screen_rect.map(|r| r.width()))
-        .unwrap_or_else(|| ui.available_width());
-    let outer_w = crate::page::column_width(screen_w);
+    // Корень карточки — точная аллокация доступной ширины колонки:
+    // ширина берётся от самой колонки на входе, а не от окна, —
+    // kittest и продакшн (eframe) видят одну геометрию.
+    let outer_w = ui.available_width();
     let inner = ui.allocate_ui_with_layout(
         egui::vec2(outer_w, 0.0),
         egui::Layout::top_down(egui::Align::Min),
@@ -1000,80 +878,11 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                 .inner_margin(theme::inset_all(theme::SPACE_16))
                 .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
                 .show(ui, |ui| {
-                    // Ширина тела — от внешней аллокации минус поля
-                    // рамки: set_width(available) внутри тела давал
-                    // рамке ширину аллокации плюс margin, и стек
-                    // нараста́л по карточкам (#2937 S2).
-                    ui.set_width((outer_w - theme::SPACE_16 * 2.0).max(0.0));
-                    // Ширина текста замером кегля (#2937 S2): имя и устройство
-                    // урезаются по ширине шапки, иначе длинный токен распирает
-                    // строку за карточку и правый край шагает по длине имени.
-                    let text_w = |ui: &egui::Ui, text: &str, font: egui::FontId| {
-                        ui.ctx().fonts_mut(|f| {
-                            f.layout_no_wrap(text.to_string(), font, egui::Color32::WHITE)
-                                .size()
-                                .x
-                        })
-                    };
-                    let header = |ui: &mut egui::Ui, width: f32| {
-                        let sp = ui.spacing().item_spacing.x;
-                        let glyph_w = text_w(ui, "◈", egui::FontId::monospace(theme::TEXT_11));
-                        let (name_w, device_w) = match &p.device {
-                            Some(device) => {
-                                let dev_full =
-                                    text_w(ui, device, egui::FontId::monospace(theme::TEXT_11));
-                                // glyph + имя + иконка + устройство с зазорами sp;
-                                // имени минимум 40px, устройство урезается первым.
-                                let fixed = glyph_w + sp * 3.0 + 16.0;
-                                let dev_w = dev_full.min((width - fixed - 40.0).max(24.0));
-                                ((width - fixed - dev_w).max(40.0), dev_w)
-                            }
-                            None => ((width - glyph_w - sp).max(40.0), 0.0),
-                        };
-                        // Усечение по явной ширине: аллокация ровно w, внутри
-                        // неё Label.truncate режет по доступной ширине.
-                        let trunc_label = |ui: &mut egui::Ui, rich: RichText, w: f32| {
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(w, 0.0),
-                                egui::Layout::left_to_right(egui::Align::Min),
-                                |ui| {
-                                    ui.add(egui::Label::new(rich).truncate());
-                                },
-                            );
-                        };
-                        ui.label(
-                            RichText::new("◈")
-                                .monospace()
-                                .size(theme::TEXT_11)
-                                .color(theme::MINT),
-                        );
-                        trunc_label(
-                            ui,
-                            theme::medium(&p.name, theme::TEXT_18, theme::TEXT),
-                            name_w,
-                        );
-                        if let Some(device) = &p.device {
-                            crate::icons::monitor_icon(ui, 16.0);
-                            trunc_label(
-                                ui,
-                                RichText::new(device.clone())
-                                    .monospace()
-                                    .size(theme::TEXT_11)
-                                    .color(theme::SKY),
-                                device_w,
-                            );
-                        }
-                    };
-                    // Шапка строки карточки — аллокация фиксированной высоты
-                    // с центрированием по вертикали (#2598): ромб, имя,
-                    // иконка устройства и подпись стоят по одному центру.
-                    let header_row = |ui: &mut egui::Ui, width: f32| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(width, header_h),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| header(ui, width),
-                        );
-                    };
+                    // Ширина тела — от внешней аллокации минус полная
+                    // рамка (поля и обводка): set_width(available)
+                    // внутри тела давал рамке ширину аллокации плюс
+                    // margin, и стек нараста́л по карточкам (#2937 S2).
+                    ui.set_width((outer_w - FRAME_CHROME).max(0.0));
                     if narrow {
                         // Мобилка эталона (#2551 S5): стрелка — на строке
                         // метрик справа, над метриками разделитель. (#2598)
@@ -1081,7 +890,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                         // стрелка центрируется против метрик, а не ставит
                         // свой дефолтный кегль выше них.
                         let total_w = ui.available_width();
-                        header_row(ui, total_w);
+                        project_header_row(ui, p, total_w, header_h);
                         if !p.description.is_empty() {
                             ui.add_space(theme::SPACE_4);
                             ui.label(
@@ -1094,16 +903,8 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                         ui.separator();
                         ui.add_space(theme::SPACE_8);
                         let items = metric_items(p, true);
-                        let (sizes, line_h) = measure(ui, &items);
-                        let arrow_w = ui.ctx().fonts_mut(|f| {
-                            f.layout_no_wrap(
-                                "→".to_string(),
-                                egui::FontId::proportional(theme::TEXT_12),
-                                egui::Color32::WHITE,
-                            )
-                            .size()
-                            .x
-                        });
+                        let (sizes, line_h) = measure_metrics(ui, &items);
+                        let arrow_w = arrow_width(ui);
                         // Стрелка — последним элементом ТОЙ Ж wrapped-строки
                         // метрик (#2598): egui выравнивает подписи строки по
                         // базовой линии, а отдельная ячейка стрелки ставила
@@ -1113,7 +914,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                         // justify-between эталона; прежняя — вплотную к
                         // тексту времени в общем wrapped-ряду).
                         let metrics_w = (total_w - arrow_w - theme::SPACE_8).max(80.0);
-                        let row_h = wrapped_h(&sizes, line_h, metrics_w);
+                        let row_h = wrapped_height(&sizes, line_h, metrics_w);
                         ui.allocate_ui_with_layout(
                             egui::vec2(total_w, row_h),
                             egui::Layout::left_to_right(egui::Align::Min),
@@ -1149,18 +950,10 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                         // метрики со стрелкой стоят по центру против
                         // имени+описания (items-center эталона), а не внизу.
                         let items = metric_items(p, false);
-                        let (sizes, line_h) = measure(ui, &items);
+                        let (sizes, line_h) = measure_metrics(ui, &items);
                         let mw: f32 = sizes.iter().map(|s| s.x).sum::<f32>()
                             + 8.0 * (sizes.len().saturating_sub(1) as f32);
-                        let arrow_w = ui.ctx().fonts_mut(|f| {
-                            f.layout_no_wrap(
-                                "→".to_string(),
-                                egui::FontId::proportional(theme::TEXT_12),
-                                egui::Color32::WHITE,
-                            )
-                            .size()
-                            .x
-                        });
+                        let arrow_w = arrow_width(ui);
                         // Зазоры горизонтальных рядов между элементами
                         // — часть бюджета ширины: без них ряд шире
                         // total_w на сумму зазоров и карточка
@@ -1189,7 +982,7 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
                                     ui.set_width(left_w);
-                                    header_row(ui, left_w);
+                                    project_header_row(ui, p, left_w, header_h);
                                     if !p.description.is_empty() {
                                         ui.add_space(theme::SPACE_2);
                                         ui.label(

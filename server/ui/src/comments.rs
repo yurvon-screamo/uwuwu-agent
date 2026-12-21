@@ -127,7 +127,7 @@ impl App {
             // не шлём (гард save_pending, #2937).
             let can_send = !self.comment_text.trim().is_empty()
                 && !self.comment_attach.is_busy()
-                && self.save_pending.is_none();
+                && self.action_free();
             let mut clip_clicked = false;
             let mut send_clicked = false;
             // Узкая форма эталона (#2654 S4): обе кнопки у левого

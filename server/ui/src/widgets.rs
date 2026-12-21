@@ -719,13 +719,15 @@ pub fn glitch_title(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) ->
 /// Inside-обводками) перекрывались (-4..+6 и -3..+2 от края) и
 /// складывали альфу на стыке — визуальные «кольца».
 pub fn halo_bands(peak_alpha: u8) -> Vec<(f32, f32, u8)> {
-    const BANDS: usize = 6;
+    // Полосы по 1px (#2937 ревью): ступени 2px у primary-кнопки на
+    // DPR 1 видны; десять однопиксельных полос той же кривой мягче.
+    const BANDS: usize = 10;
     (0..BANDS)
         .map(|i| {
             let f = (BANDS - i) as f32 / BANDS as f32;
             (
-                2.0 * (i as f32 + 1.0),
-                2.0,
+                i as f32 + 1.0,
+                1.0,
                 (peak_alpha as f32 * f * f).round() as u8,
             )
         })

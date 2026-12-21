@@ -142,6 +142,21 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             // Пикер NA-без-prev — инлайн в экшен-блоке (#2937).
             app.debug_seed_card(card);
         }
+        "card-delete-armed" => {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI по образцу foilcap");
+            card.statement = "Собрать контур UI-тестов: снапшоты, клики, defect-batch.".into();
+            card.result = "Контур собран и зелёный в CI.".into();
+            app.debug_seed_card(card);
+            app.debug_arm_delete(2371);
+        }
+        "card-empty-reason" => {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI по образцу foilcap");
+            card.status = "Needs attention".into();
+            card.prev_status = Some("Testing".into());
+            card.statement = "Собрать контур UI-тестов: снапшоты, клики, defect-batch.".into();
+            app.debug_seed_card(card);
+            app.debug_show_reason_hint(2371);
+        }
         "card-inline-image" => {
             let mut card = task_card(2374, "Картинка в постановке и комментарии");
             card.statement = "Картинка в постановке:\n\n![inline-photo.jpg](file://tests/fixtures/inline-photo.jpg)\n\nТекст после картинки.".into();

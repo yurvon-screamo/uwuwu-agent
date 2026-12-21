@@ -259,3 +259,122 @@ fn result_block_hidden_when_result_empty() {
         "пустой итог: заглушки нет"
     );
 }
+
+/// NA без prev и без выбранной стадии: кнопка недоступна, запрос
+/// не уходит, подсказка называет причину (ревью Common-2).
+#[test]
+fn na_without_target_no_request_and_hint() {
+    let mut card = task_card(2937, "NA без источника");
+    card.status = "Needs attention".into();
+    card.prev_status = None;
+    let mut ui = seeded(card);
+    ui.type_into("Новый комментарий", "слово владельца");
+    ui.click_label("В работу");
+    ui.settle();
+    assert!(
+        ui.requests().iter().all(|r| r.method != "PATCH"),
+        "без стадии PATCH не уходит: {:?}",
+        ui.request_paths()
+    );
+    assert!(
+        ui.has_label_contains("Сначала выберите стадию"),
+        "подсказка выбора стадии видна"
+    );
+}
+
+/// Вооружение удаления не переживает смену карточки (ревью Common-3).
+#[test]
+fn delete_arm_resets_on_card_switch() {
+    let mut ui = seeded(task_card(101, "Первая задача"));
+    ui.click_label("Удалить");
+    ui.settle();
+    assert!(ui.has_label("Подтвердить удаление"), "удаление вооружено");
+    ui.seed(|app| app.debug_seed_card(task_card(202, "Вторая задача")));
+    ui.settle();
+    ui.seed(|app| app.debug_seed_card(task_card(101, "Первая задача")));
+    ui.settle();
+    assert!(
+        !ui.has_label("Подтвердить удаление"),
+        "возврат на карточку: вооружение сброшено"
+    );
+    assert!(ui.has_label("Удалить"), "кнопка снова первичная");
+}
+
+/// Reopen пустой строки с пустым полем: запроса нет, подсказка есть.
+#[test]
+fn reopen_empty_field_no_request_and_hint() {
+    let mut card = task_card(2937, "Готовая задача");
+    card.status = "Done".into();
+    let mut ui = seeded(card);
+    ui.click_label_contains("Вернуть в работу");
+    ui.settle();
+    assert!(
+        ui.requests()
+            .iter()
+            .all(|r| !(r.method == "POST" && r.path.ends_with("/reopen"))),
+        "пустая причина: reopen не уходит: {:?}",
+        ui.request_paths()
+    );
+    assert!(ui.has_label_contains("Напишите причину в поле выше"));
+}
+
+/// Close пустой строки с пустым полем: запроса нет, подсказка есть.
+#[test]
+fn close_empty_row_empty_field_no_request_and_hint() {
+    let mut card = task_card(2587, "Пустая строка из Wait");
+    card.status = "Wait".into();
+    let mut ui = seeded(card);
+    ui.click_label("Закрыть");
+    ui.settle();
+    assert!(
+        ui.requests()
+            .iter()
+            .all(|r| !(r.method == "POST" && r.path.ends_with("/close"))),
+        "пустая причина: close не уходит: {:?}",
+        ui.request_paths()
+    );
+    assert!(ui.has_label_contains("Напишите причину в поле выше"));
+}
+
+/// Причина из одних пробелов запрос не отправляет (#2608).
+#[test]
+fn spaces_only_reason_no_request() {
+    let mut ui = seeded(na_card());
+    ui.type_into("Новый комментарий", "   ");
+    ui.click_label("Тестирование");
+    ui.settle();
+    assert!(
+        ui.requests().iter().all(|r| r.method != "PATCH"),
+        "пробелы — не причина: {:?}",
+        ui.request_paths()
+    );
+    assert!(ui.has_label_contains("Напишите причину в поле выше"));
+}
+
+/// Комментарий в полёте блокирует следом идущее действие причиной:
+/// тот же текст не уходит дважды (POST комментария + PATCH).
+#[test]
+fn comment_in_flight_blocks_reason_action() {
+    let mut ui = seeded(na_card());
+    ui.type_into("Новый комментарий", "владелец: продолжай");
+    ui.click_label("Отправить");
+    ui.click_label("Тестирование");
+    let patches = ui.requests().iter().filter(|r| r.method == "PATCH").count();
+    let posts = ui
+        .requests()
+        .iter()
+        .filter(|r| r.method == "POST" && r.path.ends_with("/comments"))
+        .count();
+    assert_eq!(
+        posts,
+        1,
+        "комментарий ушёл один раз: {:?}",
+        ui.request_paths()
+    );
+    assert_eq!(
+        patches,
+        0,
+        "PATCH следом не двоит текст: {:?}",
+        ui.request_paths()
+    );
+}

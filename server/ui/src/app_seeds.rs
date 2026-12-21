@@ -116,9 +116,14 @@ impl App {
         self.new_task.title = title.to_string();
     }
 
-    /// Предзаполнить текст поля экшен-блока карточки (#2937).
-    pub fn debug_set_comment_text(&mut self, text: &str) {
-        self.comment_text = text.to_string();
+    /// Вооружить удаление открытой карточки (#2937, снимок С4).
+    pub fn debug_arm_delete(&mut self, number: i64) {
+        self.delete_armed = Some(number);
+    }
+
+    /// Показать подсказку пустой причины экшен-блока (#2937, снимок С4).
+    pub fn debug_show_reason_hint(&mut self, number: i64) {
+        self.reason_hint_for = Some(number);
     }
 
     /// Открыть модалку новой цели пустой (#2391, S4).
