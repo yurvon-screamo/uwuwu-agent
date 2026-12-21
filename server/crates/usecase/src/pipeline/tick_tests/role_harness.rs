@@ -15,7 +15,6 @@ use super::fixtures::*;
 use super::harness::board_with_rows;
 use super::kit::*;
 use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
-use crate::pipeline::analyst_review::AnalystReviewUseCase;
 use crate::pipeline::dreamer::DreamerUseCase;
 
 // ===== Аналитика (#1135): волновой сайдкар + парный ревьювер =====
@@ -36,19 +35,11 @@ pub(super) fn analyst_uc(
     analyst_uc_with_cup(rows, state, sessions, 7)
 }
 
-pub(super) fn review_uc(
-    rows: Vec<Task>,
-    state: Arc<MemState>,
-    sessions: Arc<dyn AgentSessionGateway>,
-) -> (AnalystReviewUseCase, Arc<FakeBoard>) {
-    review_uc_with_cup(rows, state, sessions, 7)
-}
-
 pub(super) fn analyst_uc_with_cup(
     rows: Vec<Task>,
     state: Arc<MemState>,
     sessions: Arc<dyn AgentSessionGateway>,
-    cup: usize,
+    _cup: usize,
 ) -> (AnalystUseCase, Arc<FakeBoard>) {
     let board = Arc::new(FakeBoard {
         rows: rows.into(),
@@ -69,42 +60,11 @@ pub(super) fn analyst_uc_with_cup(
         state,
         clock: Arc::new(FixedClock),
         models: Arc::new(crate::spawn_models::models_fixture()),
-        cup,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,
             end_min: 0,
         },
-        compact: None,
-    };
-    (u, board.clone())
-}
-pub(super) fn review_uc_with_cup(
-    rows: Vec<Task>,
-    state: Arc<MemState>,
-    sessions: Arc<dyn AgentSessionGateway>,
-    cup: usize,
-) -> (AnalystReviewUseCase, Arc<FakeBoard>) {
-    let board = Arc::new(FakeBoard {
-        rows: rows.into(),
-        log: Mutex::default(),
-        comments: vec![],
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-        comments_fails: AtomicBool::new(false),
-        comment_fails: AtomicBool::new(false),
-    });
-    let u = AnalystReviewUseCase {
-        board: board.clone(),
-        boards: vec![analyst_board()],
-        sessions: Arc::new(SessionRouter::uniform(sessions)),
-        state,
-        clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        cup,
         compact: None,
     };
     (u, board.clone())
@@ -201,7 +161,7 @@ pub(super) fn analyst_compact_uc(
     sessions: Arc<FakeSessions>,
     clock: Arc<dyn Clock>,
     policy: Option<crate::compact::CompactPolicy>,
-    cup: usize,
+    _cup: usize,
 ) -> AnalystUseCase {
     AnalystUseCase {
         board: Arc::new(FakeBoard {
@@ -221,44 +181,11 @@ pub(super) fn analyst_compact_uc(
         state,
         clock,
         models: Arc::new(crate::spawn_models::models_fixture()),
-        cup,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,
             end_min: 0,
         },
-        compact: policy,
-    }
-}
-
-/// Зеркало `analyst_compact_uc` (#1661): тот же явный clock/политика/cup,
-/// но у ревьювера нет пик-гейта — в структуре нет поля `peak`.
-pub(super) fn review_compact_uc(
-    state: Arc<MemState>,
-    sessions: Arc<FakeSessions>,
-    clock: Arc<dyn Clock>,
-    policy: Option<crate::compact::CompactPolicy>,
-    cup: usize,
-) -> AnalystReviewUseCase {
-    AnalystReviewUseCase {
-        board: Arc::new(FakeBoard {
-            rows: std::sync::Mutex::new(vec![]),
-            log: Mutex::default(),
-            comments: vec![],
-            fields_fails: false,
-            set_session_fails: false,
-            set_pr_fails: AtomicBool::new(false),
-            clear_session_fails: AtomicBool::new(false),
-            status_fails: AtomicBool::new(false),
-            comments_fails: AtomicBool::new(false),
-            comment_fails: AtomicBool::new(false),
-        }),
-        boards: vec![analyst_board()],
-        sessions: Arc::new(SessionRouter::uniform(sessions)),
-        state,
-        clock,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        cup,
         compact: policy,
     }
 }

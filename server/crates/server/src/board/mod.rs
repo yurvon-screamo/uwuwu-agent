@@ -17,7 +17,6 @@ pub mod repo_repair;
 pub mod repo_write;
 pub mod repo_write2;
 pub mod session_lookup;
-pub mod wakeup;
 
 use crate::db;
 use deadpool_postgres::Pool;
@@ -47,8 +46,6 @@ pub struct PostgresBoard {
     pool: Pool,
     /// (project, board) из конфига: board — имя доски, project — ключ строк.
     boards: Vec<(String, String)>,
-    /// Wakeup тиклупа (#2348): общий инстанс ставит main через with_wakeup.
-    pub(crate) wake: wakeup::TickWakeup,
     /// Проба доставки ветки (#2610): main ставит после сборки
     /// SessionRouter (доска создаётся раньше роутера) — интерьерная
     /// мутабельность, установка одна на старте.
@@ -60,7 +57,6 @@ impl PostgresBoard {
         Self {
             pool,
             boards,
-            wake: wakeup::TickWakeup::new(),
             delivery_probe: std::sync::RwLock::new(None),
         }
     }

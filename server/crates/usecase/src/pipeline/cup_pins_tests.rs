@@ -8,10 +8,7 @@
 
 use crate::pipeline::tick_tests::FixedClock;
 use crate::pipeline::tick_tests::{board_with_rows, empty_tick_state, gateway_with_busy_sessions};
-use crate::pipeline::{
-    analyst::AnalystUseCase, analyst_review::AnalystReviewUseCase, dreamer::DreamerUseCase,
-    AnalystBoard,
-};
+use crate::pipeline::{analyst::AnalystUseCase, dreamer::DreamerUseCase, AnalystBoard};
 use crate::ports::Clock;
 use crate::router::SessionRouter;
 use crate::spawn_models::models_fixture;
@@ -76,28 +73,11 @@ fn analyst_wave(cup: usize) -> AnalystUseCase {
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
         models: Arc::new(models_fixture()),
-        cup,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,
             end_min: 0,
         },
-        compact: None,
-    }
-}
-
-fn analyst_review_wave(cup: usize) -> AnalystReviewUseCase {
-    AnalystReviewUseCase {
-        board: board_with_rows(vec![wave_row(3500, Status::ReviewAnalys)]),
-        boards: analyst_boards(),
-        sessions: Arc::new(SessionRouter::uniform(gateway_with_busy_sessions(
-            if cup == 1 { 2 } else { 0 },
-            "",
-        ))),
-        state: empty_tick_state(),
-        clock: Arc::new(FixedClock),
-        models: Arc::new(models_fixture()),
-        cup,
         compact: None,
     }
 }
@@ -133,20 +113,5 @@ async fn analyst_wave_runs_over_full_cup() {
         analyst_wave(7).tick().await.unwrap(),
         1,
         "контроль: волна спавнит"
-    );
-}
-
-/// Ревью-волна идёт поверх капа (#2112): полный кап не откладывает ход.
-#[tokio::test]
-async fn analyst_review_wave_runs_over_full_cup() {
-    assert_eq!(
-        analyst_review_wave(1).tick().await.unwrap(),
-        1,
-        "кап полон — ревью-волна всё равно стартует"
-    );
-    assert_eq!(
-        analyst_review_wave(7).tick().await.unwrap(),
-        1,
-        "контроль: ревью-волна спавнит"
     );
 }

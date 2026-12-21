@@ -240,43 +240,22 @@ async fn compaction_gate_wins_over_live_job() {
 }
 
 #[tokio::test]
-async fn compact_pass_keeps_each_role_event_prefix_1661() {
-    // #1661: компакт-проход один, но имена событий двух ролей обязаны
-    // остаться своими — префикс задаётся данными вызова, не каналом.
-    // Пин ловит случайный `analys.compacted` у ревьювера и наоборот:
-    // в обычном cargo test префиксы иначе не проверяются — только
-    // гейтованные UWUWU_E2E-стенды (замечание ревью #1661).
+async fn compact_pass_keeps_analyst_event_prefix_1661() {
+    // #1661 (этап ревью аналитики удалён #2968 — остался один потребитель):
+    // компакт-проход аналитика пишет события с префиксом analys.
     use crate::pipeline::degraded_list_support::{has_exact_field, trap_events};
 
     let state = Arc::new(MemState(Mutex::default()));
     state.set_master_binding("analyst", "p", "ses_analyst", &flash_raw(), "/tmp/checkout");
-    state.set_master_binding(
-        "analyst-reviewer",
-        "p",
-        "ses_reviewer",
-        &smart_raw(),
-        "/tmp/checkout",
-    );
     let mut fake = FakeSessions::new();
     fake.activity_ms = Some(0);
     fake.usage
         .lock()
         .unwrap()
         .insert("ses_analyst".into(), 90.0);
-    fake.usage
-        .lock()
-        .unwrap()
-        .insert("ses_reviewer".into(), 90.0);
     let sessions = Arc::new(fake);
 
     let analyst = analyst_compact_uc(
-        state.clone(),
-        sessions.clone(),
-        Arc::new(LostClock),
-        Some(compact_policy_1607()),
-        7,
-    );
-    let reviewer = review_compact_uc(
         state.clone(),
         sessions.clone(),
         Arc::new(LostClock),
@@ -287,12 +266,8 @@ async fn compact_pass_keeps_each_role_event_prefix_1661() {
     let (guard_a, recs_a) = trap_events();
     analyst.tick().await.unwrap();
     drop(guard_a);
-    let (guard_r, recs_r) = trap_events();
-    reviewer.tick().await.unwrap();
-    drop(guard_r);
 
     let a = recs_a.lock().unwrap();
-    let r = recs_r.lock().unwrap();
     let has = |recs: &[String], ev: &str| has_exact_field(recs, "event", ev);
     assert!(
         has(&a, "analys.compacted"),
@@ -300,20 +275,12 @@ async fn compact_pass_keeps_each_role_event_prefix_1661() {
     );
     assert!(
         !has(&a, "analys_review.compacted"),
-        "аналитик пишет событие ревьювера: {a:?}"
-    );
-    assert!(
-        has(&r, "analys_review.compacted"),
-        "ревьювер: нет analys_review.compacted: {r:?}"
-    );
-    assert!(
-        !has(&r, "analys.compacted"),
-        "ревьювер пишет событие аналитика: {r:?}"
+        "аналитик пишет событие удалённого этапа ревью: {a:?}"
     );
     assert_eq!(
         sessions.compacted.lock().unwrap().as_slice(),
-        ["ses_analyst", "ses_reviewer"],
-        "обе роли адмитили свою привязку"
+        ["ses_analyst"],
+        "привязка аналитика адмитила компакт"
     );
 }
 

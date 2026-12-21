@@ -363,37 +363,6 @@ async fn analyst_wave_respawns_dead_master_session_1607() {
 }
 
 #[tokio::test]
-async fn reviewer_respawns_dead_master_session() {
-    // #1634 срез 2: мертвая привязка — create + перезапись привязки.
-    let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding(
-        "analyst-reviewer",
-        "p",
-        "ses_old",
-        "zai-coding-plan/glm-5.3-flash#high",
-        "/tmp/checkout",
-    );
-    let sessions = Arc::new(FakeSessions::new());
-    sessions
-        .dead_sessions
-        .lock()
-        .unwrap()
-        .push("ses_old".into());
-    let (u, _) = review_uc(
-        vec![titled(1, "проработанная", Status::ReviewAnalys)],
-        state.clone(),
-        sessions.clone(),
-    );
-    assert_eq!(u.tick().await.unwrap(), 1);
-    assert_eq!(sessions.spawned.lock().unwrap().len(), 1, "один спавн");
-    let bound = state
-        .master_binding("analyst-reviewer", "p")
-        .expect("привязка жива");
-    assert_eq!(bound.0, "ses_1", "привязка перезаписана на новую сессию");
-    assert_ne!(bound.0, "ses_old");
-}
-
-#[tokio::test]
 async fn dead_respawn_cancelled_when_serve_lists_session() {
     // проба лжёт (404 живому ходу, serve-шторм 13.11): сессия числится
     // в списке исполнителя — респавн отменён (#1072 → #1163)

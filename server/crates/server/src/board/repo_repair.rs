@@ -94,8 +94,7 @@ impl PostgresBoard {
             &format!("{{\"comment\":{id}}}"),
         )
         .await?;
-        let analys = self.row_is_analys(&tx, number).await;
-        self.commit_wake_analys(tx, analys).await?;
+        tx.commit().await.map_err(db::map_err)?;
         Ok(PostedComment {
             node_id,
             database_id: Some(id as u64),
@@ -140,7 +139,7 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event_as(&tx, Some(number as i64), actor_kind, None, "reopen", "{}").await?;
-        self.commit_wake(tx).await?;
+        tx.commit().await.map_err(db::map_err)?;
         Ok(Repair::Done)
     }
 
@@ -180,7 +179,7 @@ impl PostgresBoard {
             "{}",
         )
         .await?;
-        self.commit_wake(tx).await?;
+        tx.commit().await.map_err(db::map_err)?;
         Ok(Repair::Done)
     }
 
@@ -240,8 +239,7 @@ impl PostgresBoard {
         .await
         .map_err(db::map_err)?;
         event_as(&tx, Some(number as i64), actor_kind, None, "restore", "{}").await?;
-        let analys = self.row_is_analys(&tx, number).await;
-        self.commit_wake_analys(tx, analys).await?;
+        tx.commit().await.map_err(db::map_err)?;
         Ok(Repair::Done)
     }
 }
@@ -311,8 +309,7 @@ impl PostgresBoard {
             return Err(not_found(number));
         }
         event(&tx, Some(number as i64), op, "{}").await?;
-        let analys = self.row_is_analys(&tx, number).await;
-        self.commit_wake_analys(tx, analys).await?;
+        tx.commit().await.map_err(db::map_err)?;
         Ok(())
     }
 }

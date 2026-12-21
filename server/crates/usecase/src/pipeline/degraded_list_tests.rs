@@ -14,7 +14,6 @@ use super::degraded_list_support::{
     RecordingGw,
 };
 use crate::pipeline::analyst::AnalystUseCase;
-use crate::pipeline::analyst_review::AnalystReviewUseCase;
 use crate::pipeline::cup_pins_tests::{analyst_boards, DreamerClock};
 use crate::pipeline::dreamer::DreamerUseCase;
 use crate::pipeline::tick_tests::{board_with_rows, empty_tick_state, FixedClock};
@@ -36,7 +35,6 @@ fn analyst(sessions: Arc<SessionRouter>) -> AnalystUseCase {
         state: empty_tick_state(),
         clock: Arc::new(FixedClock),
         models: Arc::new(models_fixture()),
-        cup: 7,
         // Ревью #1609 раунд 2: контракт #1607 — peak/compact обязательны;
         // безопасные дефолты (механика off) не влияют на деградацию list.
         peak: PeakWindow {
@@ -44,23 +42,6 @@ fn analyst(sessions: Arc<SessionRouter>) -> AnalystUseCase {
             start_min: 0,
             end_min: 0,
         },
-        compact: None,
-    }
-}
-
-fn analyst_review(sessions: Arc<SessionRouter>) -> AnalystReviewUseCase {
-    AnalystReviewUseCase {
-        board: board_with_rows(vec![Task::new(
-            3501,
-            "волна ревью".into(),
-            Status::ReviewAnalys,
-        )]),
-        boards: analyst_boards(),
-        sessions,
-        state: empty_tick_state(),
-        clock: Arc::new(FixedClock),
-        models: Arc::new(models_fixture()),
-        cup: 7,
         compact: None,
     }
 }
@@ -92,20 +73,6 @@ async fn analyst_wave_logs_degradation() {
     .expect("отказ чужого исполнителя не роняет волну");
     drop(guard);
     assert_degraded(&records.lock().unwrap(), "analys.list_degraded");
-}
-
-#[tokio::test]
-async fn analyst_review_wave_delivers_on_live_union_and_logs_degradation() {
-    let live = RecordingGw::new(false, Vec::new());
-    let (guard, records) = trap_events();
-    let delivered = analyst_review(router(live.clone(), RecordingGw::new(true, Vec::new())))
-        .tick()
-        .await
-        .expect("отказ чужого исполнителя не роняет ревью-волну");
-    drop(guard);
-    assert_eq!(delivered, 1, "ревью-волна ушла живому исполнителю");
-    assert_eq!(live.prompted.lock().unwrap().len(), 1);
-    assert_degraded(&records.lock().unwrap(), "analys_review.list_degraded");
 }
 
 #[tokio::test]

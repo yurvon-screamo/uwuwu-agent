@@ -8,7 +8,7 @@ use super::*;
 pub(crate) fn stage_action_of_prompt(
     prompt: &str,
 ) -> Option<(&'static str, &'static str, &'static str)> {
-    use uwuwu_usecase::{ANALYST_REVIEW_WAVE_MARKER, ANALYST_WAVE_MARKER, STAGE_PROMPTS};
+    use uwuwu_usecase::{ANALYST_WAVE_MARKER, STAGE_PROMPTS};
     let slot_stage = STAGE_PROMPTS
         .iter()
         .find(|(_, m)| prompt.contains(m))
@@ -37,16 +37,8 @@ pub(crate) fn stage_action_of_prompt(
                 .unwrap_or_default(),
         ) =>
         {
-            ("analys", "Review Analys", "аналитика: проработано (мок)")
-        }
-        _ if prompt.contains(
-            ANALYST_REVIEW_WAVE_MARKER
-                .split("{project}")
-                .next()
-                .unwrap_or_default(),
-        ) =>
-        {
-            ("analys-review", "Todo", "ревью аналитики: approve (мок)")
+            // Этап ревью аналитики удалён (#2968): волна аналитика завершается в Todo.
+            ("analys", "Todo", "аналитика: проработано (мок)")
         }
         // wakeup/крон/дример/прочее: без перехода статуса
         _ => ("other", "", "сводка (мок)"),

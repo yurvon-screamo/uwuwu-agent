@@ -258,11 +258,14 @@ fn stands_consume_shared_harness_without_local_copies() {
         !inventory.is_empty(),
         "производный инвентарь стендов пуст — фильтр суффикса сломан"
     );
+    // Якорь инвентаря: analyst_review_wave стенд удалён вместе с этапом
+    // ревью аналитики (#2968); wakeup_model стенд (агент-wakeup, не тик)
+    // остался — инвентарь обязан его видеть.
     assert!(
         inventory
             .iter()
-            .any(|path| path.ends_with("analyst_review_wave_stand_e2e.rs")),
-        "инвентарь обязан включать analyst_review_wave (регрессия копии харнеса мимо пина)"
+            .any(|path| path.ends_with("wakeup_model_stand_e2e.rs")),
+        "инвентарь обязан включать wakeup_model (регрессия копии харнеса мимо пина)"
     );
     for path in &inventory {
         let name = path

@@ -936,20 +936,11 @@ impl TickStateStore for StubState {
         None
     }
     fn mark_analys_spawn(&self, _: &str, _: u64, _: u64) {}
-    fn last_analys_review_ms(&self, _: &str, _: u64) -> Option<u64> {
-        None
-    }
-    fn mark_analys_review_spawn(&self, _: &str, _: u64, _: u64) {}
     fn analys_loop(&self, _: &str, _: u64) -> Option<(Status, u32)> {
         None
     }
     fn set_analys_loop(&self, _: &str, _: u64, _: Status, _: u32) {}
     fn clear_analys_loop(&self, _: &str, _: u64) {}
-    fn analys_review_loop(&self, _: &str, _: u64) -> Option<(Status, u32)> {
-        None
-    }
-    fn set_analys_review_loop(&self, _: &str, _: u64, _: Status, _: u32) {}
-    fn clear_analys_review_loop(&self, _: &str, _: u64) {}
     fn prune_analys_guards(&self, _: &std::collections::HashSet<String>) {}
     fn stall_ping(&self, _: &str, _: u64) -> Option<(Status, u64, u32)> {
         None

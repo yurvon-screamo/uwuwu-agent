@@ -24,15 +24,12 @@ pub struct AnalystUseCase {
     pub state: Arc<dyn TickStateStore>,
     pub clock: Arc<dyn crate::ports::Clock>,
     pub models: Arc<SpawnModels>,
-    /// Кап активных ходов исполнителя (policy.cup): гейт компакт-прохода.
-    /// Сама волна идёт поверх капа, не ждёт слота (слово владельца
-    /// 07.12.2026, #2112; та же семантика, что у ходов ботов в UC-05).
-    pub cup: usize,
     /// Пик-окно GLM: компакт-проход откладывается целиком (политика
     /// запуска будильника, UC-05). Волны пик-гейта не несут (канон #1135).
     pub peak: PeakWindow,
-    /// Автокомпакт мастер-сессий (#1607, срез 4): расширение матрицы
-    /// ботов на привязки аналитики. None — проход off (safe default).
+    /// Автокомпакт мастер-сессии аналитика (#1607, срез 4; приказ
+    /// владельца 22.12.2026 #2968 — каждый тик без idle/коулдаун/CUP-гейтов,
+    /// живой конфиг idle_min=0/cooldown_min=0). None — проход off.
     pub compact: Option<CompactPolicy>,
 }
 
@@ -132,16 +129,6 @@ impl AnalystUseCase {
                 {
                     self.state.clear_analys_loop(&tb.board, t.number());
                 }
-                // ревью-гвард (R2-C1): строка покинула Review Analys — счётчик
-                // ревью-спавнов устарел, легитимный перезаход начинает с нуля
-                if self
-                    .state
-                    .analys_review_loop(&tb.board, t.number())
-                    .is_some()
-                    && t.status() != Status::ReviewAnalys
-                {
-                    self.state.clear_analys_review_loop(&tb.board, t.number());
-                }
                 // Круг-наблюдение (#1241): счётчик цикл-гварда считают
                 // реальные круги — строка сходила в Review Analys и
                 // вернулась. Пара хранит последний увиденный статус цикла:
@@ -170,6 +157,31 @@ impl AnalystUseCase {
                         }
                         _ => {}
                     }
+                }
+                // Этап ревью аналитики удалён (#2968): строки-наследие в
+                // Review Analys переезжают в Todo этим проходом — без
+                // ревьювера они висели бы в этом статусе вечно.
+                if t.status() == Status::ReviewAnalys {
+                    match self
+                        .board
+                        .set_status(&tb.board, t.number(), Status::Todo)
+                        .await
+                    {
+                        Ok(_) => tracing::info!(
+                            event = "analys.legacy_review_swept",
+                            board = %tb.board,
+                            number = t.number(),
+                            "Legacy Review Analys -> Todo (этап ревью аналитики удалён, #2968)"
+                        ),
+                        Err(e) => tracing::warn!(
+                            event = "analys.legacy_review_sweep_failed",
+                            board = %tb.board,
+                            number = t.number(),
+                            error = %e,
+                            "Sweep Review Analys -> Todo не применился — ретрай следующим тиком"
+                        ),
+                    }
+                    continue;
                 }
                 if t.status() != Status::Analys || t.title().is_empty() {
                     continue;
@@ -355,8 +367,8 @@ impl AnalystUseCase {
 
     /// Компакт-проход аналитика (#1607, срез 4): общая механика — в
     /// `pipeline::compact_pass`; роль задаёт префикс событий и пик-гейт
-    /// целевого провайдера (#1680; у ревьювера пика нет — осознанное
-    /// различие, не дрейф).
+    /// целевого провайдера (#1680). Гоняется каждый тик аналитика до волн
+    /// (приказ владельца 22.12.2026 #2968: автокомпакт каждый тик).
     async fn compact_pass(&self, policy: &CompactPolicy, scan: &[SessionInfo]) {
         CompactPass {
             role: analyst_role(),
@@ -367,7 +379,6 @@ impl AnalystUseCase {
             clock: self.clock.as_ref(),
             scan,
             policy,
-            cup: self.cup,
             peak: Some(&self.peak),
             peak_provider: self.models.peak_provider(),
         }

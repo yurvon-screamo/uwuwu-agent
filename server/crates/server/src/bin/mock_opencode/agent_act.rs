@@ -37,8 +37,8 @@ pub(super) async fn agent_actions(
         }
     } else {
         // волны аналитики (#1135): номера строк из промпта. Аналитик:
-        // первая строка — проработка (→ Review Analys), остальные —
-        // дубли (close not_planned). Ревьювер: все строки — вердикт.
+        // первая строка — проработка (→ Todo, этап ревью аналитики
+        // удалён #2968), остальные — дубли (close not_planned).
         let nums = wave_numbers(prompt_text);
         tracing::info!(event = "mock.agent_work", id = %session.id,
             agent = %session.agent, rows = nums.len(), status = %status, "волновая работа");

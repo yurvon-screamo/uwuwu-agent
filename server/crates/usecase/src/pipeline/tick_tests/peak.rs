@@ -606,7 +606,6 @@ async fn analyst_compact_defers_in_peak_window_1661() {
         state: state.clone(),
         clock: Arc::new(PeakCompactClock),
         models: Arc::new(crate::spawn_models::models_fixture()),
-        cup: 7,
         peak: PeakWindow {
             enabled: true,
             start_min: 360,

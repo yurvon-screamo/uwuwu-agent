@@ -1,9 +1,9 @@
-//! Общий компакт-проход мастер-привязок аналитика и ревьювера (#1661):
-//! CUP-гейт → сортировка/дедуп проектов → привязка → liveness → разбор
-//! модели → пик-гейт целевого провайдера (#1680) → пробы → вердикт →
-//! адмиссия. Различия ролей заданы данными (префикс событий и наличие
-//! пик-гейта), чтобы гейты не могли разойтись молча при правке одной
-//! из ролей.
+//! Компакт-проход мастер-привязки аналитика (#1661; этап ревью аналитики
+//! удалён приказом владельца 22.12.2026 #2968 — остался один потребитель):
+//! сортировка/дедуп проектов → привязка → liveness → разбор модели →
+//! пик-гейт целевого провайдера (#1680) → пробы → вердикт → адмиссия.
+//! CUP-гейт снят тем же приказом: автокомпакт — каждый тик аналитика
+//! (живой конфиг idle_min=0/cooldown_min=0, порог контекста — политика).
 
 use crate::compact::{compact_verdict, CompactFacts, CompactPolicy};
 use crate::pipeline::analyst::AnalystBoard;
@@ -12,8 +12,7 @@ use crate::router::SessionRouter;
 use uwuwu_domain::{PeakWindow, SpawnModel};
 
 /// Вход прохода. `peak: Some` — пик откладывает привязки целевого
-/// провайдера (аналитик, #1680), `None` — гейта нет (ревьювер, #1634:
-/// осознанное различие, не дрейф).
+/// провайдера (аналитик, #1680).
 pub(crate) struct CompactPass<'a> {
     pub(crate) role: &'a str,
     pub(crate) event_prefix: &'a str,
@@ -23,7 +22,6 @@ pub(crate) struct CompactPass<'a> {
     pub(crate) clock: &'a dyn Clock,
     pub(crate) scan: &'a [SessionInfo],
     pub(crate) policy: &'a CompactPolicy,
-    pub(crate) cup: usize,
     pub(crate) peak: Option<&'a PeakWindow>,
     /// Провайдер peak-окна из `[pipeline]` — через карту моделей юзкейса.
     pub(crate) peak_provider: &'a str,
@@ -32,16 +30,6 @@ pub(crate) struct CompactPass<'a> {
 impl CompactPass<'_> {
     pub(crate) async fn run(&self) {
         let event = |name: &str| format!("{}.{}", self.event_prefix, name);
-        let active = crate::router::busy_count(self.scan);
-        if active >= self.cup {
-            tracing::info!(
-                event = %event("compact_held_cup"),
-                active,
-                cap = self.cup,
-                "Компакт-проход отложен: CUP cap"
-            );
-            return;
-        }
         let now = self.clock.now_ms();
         let mut projects: Vec<&String> = self.projects.iter().map(|b| &b.project).collect();
         projects.sort();
@@ -142,9 +130,7 @@ impl CompactPass<'_> {
                 );
                 continue;
             }
-            // Whole-pass CUP-гейт выше; per-admission счётчик не нужен
-            // (форма #1634: проход либо идёт целиком, либо отложен).
-            // Метка ДО POST (ADR-082): коулдаун переживает рестарт сервера,
+            // Метка ДО POST (ADR-082): переживает рестарт сервера,
             // повторная адмиссия исключена.
             self.state.set_master_compact_ms(self.role, project, now);
             if let Err(e) = self.state.save() {

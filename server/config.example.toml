@@ -5,7 +5,7 @@
 #   observe — тик читает доски и логирует решения, мутаций нет (обкатка)
 #   live    — полный конвейер: спавны, будильники, автодон
 mode = "observe"
-poll_sec = 180
+poll_sec = 900
 # N суток уходят в архив Projects v2; 0 = выключен
 # env-gc (#1431): снос env терминальных строк, чей issue закрыт строго
 # 0 = выключен; observe = true — кандидаты в лог, команд нет
@@ -55,17 +55,15 @@ peak = { enabled = true, start_min = 360, end_min = 600 }
 # client_ttl_days = 30
 # factory_actor_refs = ["opencode"]
 
-# Автокомпакт (#1221 + #1607 срез 4): тик супервизора при неактивности
-# ≥ idle_min и занятости окна контекста ≥ min_context_pct % лимита модели
-# стреляет нативным compact опенкода (doc-сессии ботов дозаправляют
-# методичку после компакта; мастер-сессии аналитики — срез 4 #1607).
-# Секция не задана — off; значения ниже — числа владельца
-# (idle/pct — постановка ADR-082; коулдаун — реализация ADR-082;
-# провенанс разведён — L3 #1221; доля 40% — санкция 26.11 в #1676).
+# Автокомпакт (#1221 + #1607 срез 4; приказ владельца 22.12.2026 #2968):
+# тик супервизора (15 мин) стреляет нативным compact опенкода по
+# мастер-сессии аналитика при занятости окна ≥ min_context_pct %;
+# idle_min/cooldown_min = 0 — без гейтов простоя и коулдауна, каждый тик.
+# Секция не задана — off; доля 40% — санкция 26.11 в #1676.
 # [compact]
-# idle_min = 240
+# idle_min = 0
 # min_context_pct = 40.0
-# cooldown_min = 60
+# cooldown_min = 0
 
 [[project]]
 name = "uwuwu"
@@ -148,7 +146,6 @@ limit_signal_threshold = 1
 limit_signal_cooldown_ms = 21600000
 analyst_wave_cooldown_ms = 900000
 analyst_cycle_limit = 3
-analyst_review_cooldown_ms = 900000
 dreamer_idle_ms = 1800000
 dreamer_max_age_ms = 604800000
 cron_dir = "cron"
@@ -221,3 +218,4 @@ public_base_url = ""
 
 [secrets]
 cache_size_bytes = 16777216
+
