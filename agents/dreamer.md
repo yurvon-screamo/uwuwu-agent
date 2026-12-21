@@ -153,7 +153,7 @@ Find disproportionate effort in the dump: dead ends, retries, manual work,
 «надо бы обновить/автоматизировать» (timeline, repeated commands, resume_attempts, cost/tokens).
 Board by pain: the matched project's (step 3) repo/code/docs, including its AGENTS.md/README/runbooks →
 `project` = that project; uwuwu infrastructure (MCP, gateway, daemons, uwuwu-agent skills) and
-cross-project → `project: "uwuwu"`; no match → `uwuwu`. Body: context + what to do + where visible.
+cross-project → `project: "uwuwu"`; no match → `uwuwu`. Задача о карточке крона (правка текста карточки, маршрут её заявок) идёт на доску проекта из fm `project:` карточки — uwuwu только механизм крона (демон, расписания, снапшоты). Body: context + what to do + where visible.
 Do not breed duplicates — `uwuwu_task_list` first.
 
 **MCP-bypass ban (the owner's rule)**: an agent went to the GitHub backend directly (`gh api`/REST/
