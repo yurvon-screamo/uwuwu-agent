@@ -83,6 +83,23 @@ pub(super) fn rate_limit_reply(created_ms: u64, model: uwuwu_domain::ModelRef) -
     }
 }
 
+/// #2875: concurrency-429 (1302) — журнал тот же, но свитча нет.
+pub(super) fn concurrency_reply(created_ms: u64, model: uwuwu_domain::ModelRef) -> AssistantReply {
+    AssistantReply {
+        created_ms,
+        text: String::new(),
+        finished: true,
+        is_latest: true,
+        finish: Some("error".into()),
+        model: Some(model),
+        error: Some(TurnError {
+            kind: "provider.rate-limit".into(),
+            status: Some(429),
+            message: "Rate limit reached for requests {\"error\":{\"code\":\"1302\"}}".into(),
+        }),
+    }
+}
+
 pub(super) fn success_reply(created_ms: u64, model: uwuwu_domain::ModelRef) -> AssistantReply {
     AssistantReply {
         created_ms,
@@ -155,6 +172,47 @@ async fn journal_rate_limit_switches_fallback_and_continues_2786() {
             .count(),
         1,
         "дубля continuation нет"
+    );
+}
+
+/// #2875: concurrency-429 журнала не свитчит модель и не шлёт continuation —
+/// ход долечивает ретрай плагина на основной модели.
+#[tokio::test]
+async fn journal_concurrency_limit_does_not_switch_model_2875() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = large_activity_sessions(concurrency_reply(
+        1500,
+        uwuwu_domain::ModelRef::new("test", "flash-model"),
+    ));
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![live_dev_task()],
+        Vec::new(),
+        state,
+        Arc::new(StepClock::new(2000)),
+        sessions,
+        flash_fallback_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "concurrency-429 continuation не шлёт");
+    assert!(
+        !sessions
+            .switched_models
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.contains("common-model")),
+        "на фолбэк-модель не свитчимся"
+    );
+    assert_eq!(
+        sessions
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.contains("резервную"))
+            .count(),
+        0,
+        "continuation про резервную не уходит"
     );
 }
 

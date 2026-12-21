@@ -87,6 +87,27 @@ describe("decide", () => {
     expect(decide({ status: 429, attempt: 1 })).toEqual({ retry: false, delayMs: 0 })
   })
 
+  test("429 concurrency body retries, usage body yields (#2875)", () => {
+    expect(
+      decide({
+        status: 429,
+        attempt: 1,
+        bodyText: '{"error":{"code":"1302","message":"Rate limit reached for requests"}}',
+      }).retry,
+    ).toBeTrue()
+    expect(
+      decide({
+        status: 429,
+        attempt: 1,
+        bodyText: '{"error":{"code":"1308","message":"Usage limit reached for 5 hour"}}',
+      }),
+    ).toEqual({ retry: false, delayMs: 0 })
+    expect(
+      decide({ status: 429, attempt: 1, bodyText: "Rate limit exceeded. Please try again later." })
+        .retry,
+    ).toBeTrue()
+  })
+
   test("a Retry-After smaller than the schedule loses to the schedule", () => {
     expect(decide({ status: 503, attempt: 4, retryAfterMs: 2_000 })).toEqual({
       retry: true,
@@ -130,12 +151,13 @@ describe("isTransientFailure", () => {
     }
   })
 
-  test("rate-limit and quota failures are never auto-continued (#2786)", () => {
-    for (const type of ["provider.rate-limit", "provider.quota", "rate_limit_error", "Usage limit reached"]) {
-      expect(isTransientFailure({ type })).toBeFalse()
-    }
+  test("usage failures are never auto-continued; concurrency is transient (#2875)", () => {
+    expect(isTransientFailure({ type: "provider.quota", status: 429 })).toBeFalse()
+    expect(isTransientFailure({ type: "Usage limit reached" })).toBeFalse()
     expect(isTransientFailure({ type: "unknown", status: 429 })).toBeFalse()
-    expect(isTransientFailure({ type: "provider.rate-limit", status: 429 })).toBeFalse()
+    expect(isTransientFailure({ type: "provider.rate-limit", status: 429 })).toBeTrue()
+    expect(isTransientFailure({ type: "provider.rate-limit" })).toBeTrue()
+    expect(isTransientFailure({ type: "rate_limit_error" })).toBeTrue()
   })
 
   test("deterministic request errors are not transient", () => {

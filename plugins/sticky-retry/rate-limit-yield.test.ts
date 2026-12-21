@@ -1,6 +1,6 @@
-// 429 yield (#2786): хук retry не ретраит лимит провайдера — терминальный
-// отказ хода уходит в журнал сессии, фолбэк-моделью владеет uwuwu-сервер.
-// 5xx/transport хук по-прежнему форсирует ретрай по расписанию.
+// 429 сплит (#2875, поверх #2786): usage-лимит хук не ретраит — терминальный
+// отказ уходит в журнал, фолбэк-моделью владеет uwuwu-сервер. Concurrency
+// rate-limit хук ретраит по расписанию. 5xx/transport — как раньше.
 import { describe, expect, test } from "bun:test"
 import plugin from "./index.ts"
 import { isolateLogs } from "./test-logs.ts"
@@ -11,7 +11,7 @@ type HookEvent = {
   model: { providerID: string; id: string }
   baseURL?: string
   headers: Record<string, string>
-  error?: { status?: number; type: string }
+  error?: { status?: number; type: string; message?: string }
   attempt?: number
   decision?: Record<string, unknown>
 }
@@ -36,7 +36,7 @@ const makeCtx = (
   }) as unknown as SetupCtx
 
 describe("rate-limit yield (#2786)", () => {
-  test("хук retry на 429 останавливает ретрай и пишет rate-limit-yield", async () => {
+  test("хук retry на usage-429 останавливает ретрай и пишет rate-limit-yield", async () => {
     await isolateLogs(async lines => {
       const hooks = new Map<string, (event: HookEvent) => void>()
       const ctx = makeCtx(hooks, {
@@ -54,7 +54,11 @@ describe("rate-limit yield (#2786)", () => {
           agent: "code-quality-reviewer",
           model,
           headers: {},
-          error: { status: 429, type: "provider.rate-limit" },
+          error: {
+            status: 429,
+            type: "provider.quota",
+            message: "Usage limit reached for 5 hour. Your limit will reset at 2026-12-20 10:06:36",
+          },
           attempt: 1,
           decision: {},
         }
@@ -79,7 +83,7 @@ describe("rate-limit yield (#2786)", () => {
     })
   })
 
-  test("хук retry на rate-limit без status останавливает ретрай (#2816)", async () => {
+  test("хук retry на concurrency без status ретраит, usage по тексту останавливает (#2875)", async () => {
     await isolateLogs(async lines => {
       const hooks = new Map<string, (event: HookEvent) => void>()
       const ctx = makeCtx(hooks, {
@@ -102,11 +106,26 @@ describe("rate-limit yield (#2786)", () => {
           decision: {},
         }
         hooks.get("retry")?.(limitedNoStatus)
-        expect(limitedNoStatus.decision).toEqual({ retry: false })
+        expect(limitedNoStatus.decision).toEqual({ retry: true, delay: 60_000 })
+
+        const usageByText: HookEvent = {
+          sessionID: "ses_rl_usage",
+          agent: "code-quality-reviewer",
+          model,
+          headers: {},
+          error: {
+            type: "provider.rate-limit",
+            message: "Usage limit reached for 5 hour",
+          },
+          attempt: 1,
+          decision: {},
+        }
+        hooks.get("retry")?.(usageByText)
+        expect(usageByText.decision).toEqual({ retry: false })
         expect(
           lines.some(line =>
             line.includes(
-              "rate-limit-yield session=ses_rl_nostatus type=provider.rate-limit attempt=1",
+              "rate-limit-yield session=ses_rl_usage type=provider.rate-limit attempt=1",
             ),
           ),
         ).toBe(true)
@@ -128,7 +147,7 @@ describe("rate-limit yield (#2786)", () => {
     })
   })
 
-  test("auto-continue не репромптит rate-limit сессию", async () => {
+  test("auto-continue не репромптит usage-лимит сессию", async () => {
     await isolateLogs(async lines => {
       const hooks = new Map<string, (event: HookEvent) => void>()
       let markDone = (): void => {}
@@ -142,7 +161,11 @@ describe("rate-limit yield (#2786)", () => {
               type: "session.execution.failed",
               data: {
                 sessionID: "ses_rl_event",
-                error: { type: "provider.rate-limit", status: 429 },
+                error: {
+                  type: "provider.quota",
+                  status: 429,
+                  message: "Usage limit reached for 5 hour",
+                },
               },
             }
             yield { type: "test.done" }
