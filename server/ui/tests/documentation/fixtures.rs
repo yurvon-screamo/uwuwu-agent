@@ -60,18 +60,6 @@ pub fn build(name: &str, ui: &mut UiTest) {
             )]);
             app.debug_open_cron(cron_row("night-check", "Ночная проверка", "daily 03:00"));
         }),
-        "reason-delete" => ui.seed(|app| {
-            seed_for_screen(app, "card");
-            app.debug_set_comment_text("Причина указана владельцем.");
-        }),
-        "reason-delete-empty" => ui.seed(|app| {
-            seed_for_screen(app, "card");
-            app.debug_set_comment_text("");
-        }),
-        "reason-delete-spaces" => ui.seed(|app| {
-            seed_for_screen(app, "card");
-            app.debug_set_comment_text("   ");
-        }),
         "card-todo" => ui.seed(|app| {
             let mut card = task_card(2371, "Тестовая экосистема веб-UI");
             card.status = "Todo".into();

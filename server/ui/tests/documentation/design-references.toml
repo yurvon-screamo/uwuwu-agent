@@ -83,11 +83,6 @@ references = ["screens/schedule_modal/index.png"]
 # фича: modal | снимок: cron-new-modal.png
 
 [[state]]
-id = "reason-delete-modal"
-references = ["screens/task_delete_confirm/index.png", "screens/task_reason_modal/index.png"]
-# фича: modal | снимок: reason-delete-modal.png | удаление — основная модалка; task_reason_modal — общий вид модалки причины
-
-[[state]]
 id = "goals-desktop"
 references = ["screens/749eadc1a04a4963adaebe674f3ee699/index.png"]
 # фича: tabs | снимок: goals-desktop.png
@@ -246,6 +241,14 @@ references = ["screens/login_error/index.png"]
 id = "login-mobile"
 references = ["screens/login_mobile/index.png"]
 # фича: login | снимок: login-mobile.png
+
+[[design_only]]
+png = "screens/task_delete_confirm/index.png"
+reason = "эталон окна подтверждения удаления; окно причины отменено #2937 — причина пишется в поле экшен-блока, состояния инвентаря нет"
+
+[[design_only]]
+png = "screens/task_reason_modal/index.png"
+reason = "эталон окна причины действия; окно отменено #2937 — причина пишется в поле экшен-блока, состояния инвентаря нет"
 
 [[design_only]]
 png = "screens/board_empty/index.png"
