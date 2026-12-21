@@ -84,12 +84,6 @@ fn analyst_sourcing_named_carrier_clause_2837() {
             "a number or link is not evidence",
         ],
     );
-    let reviewer = agent_doc("analyst-reviewer");
-    assert_clauses(
-        &reviewer,
-        "analyst-reviewer",
-        &["named carrier opened live"],
-    );
 }
 
 /// uwuwu#2829: форма ответа мутирующего тула проверяется по схеме из
@@ -171,29 +165,6 @@ fn analyst_def_pins_no_catalog_clause_2600() {
         &analyst,
         "analyst",
         &["the wiki has no domain catalogs since 2026-12-15 (uwuwu#2600) — do not create `*-индекс` docs or catalog rows"],
-    );
-}
-
-#[test]
-fn analyst_reviewer_def_pins_clauses_migrated_from_rust_prompts() {
-    let reviewer = agent_doc("analyst-reviewer");
-    assert_clauses(
-        &reviewer,
-        "analyst-reviewer",
-        &[
-            "**Sources of requirements**",
-            "An invented requirement",
-            "**Frame by type**",
-            "**Filled fields**",
-            "**Title**",
-            "`task_get` — the reworked body; verify against the request's sources",
-            "Verdicts: approve",
-            "into **Todo**",
-            "request_changes →",
-            "**Needs attention**",
-            "The report — one comment per row",
-            "no separate wave summary posts",
-        ],
     );
 }
 
@@ -358,27 +329,6 @@ fn developer_def_pins_no_catalog_clause_2600() {
 /// серверного классового гейта на результирующую стадию. Пин держит клаузу
 /// целиком (перенос строки свёрнут, прецедент #1828): правка любой смысловой
 /// части краснит тест.
-#[test]
-fn analyst_reviewer_def_pins_depth_ownership() {
-    let reviewer = agent_doc("analyst-reviewer").replace("\n  ", " ");
-    assert_clauses(
-        &reviewer,
-        "analyst-reviewer",
-        &[
-            "The analyst may change any task field except `status`, including `depth` of a live row, regardless of the row's status; the server-side class gate still refuses a value that conflicts with the resulting stage",
-            "`fast` is for a row without a tester and without Design",
-        ],
-    );
-    assert!(
-        !reviewer.contains("changing the depth of a live row is the owner's `task_edit`"),
-        "analyst-reviewer: старая формулировка «the owner's `task_edit`» про смену глубины не должна жить (#2756)"
-    );
-}
-
-/// #2163 (UC-2): матрица «тип → глубина» у аналитика — второй предмет
-/// задачи, а не украшение дефа. Пин держит каждую строку (тип, глубина,
-/// причина) и покрытие: тип канона без строки матрицы или чужая строка —
-/// красный. Правка одной клетки (docs → `full`) краснит пин.
 #[test]
 fn analyst_def_pins_depth_matrix_rows() {
     // Ожидание — значения из утверждённой матрицы; состав типов — из
@@ -574,22 +524,6 @@ fn analyst_def_pins_closed_remarks_named_list_2436() {
 /// uwuwu#2436: встречная проверка ревьюера аналитики по тем же якорям —
 /// тот же подсчёт по живому телу, список не заменяет встречный поиск.
 #[test]
-fn analyst_reviewer_def_pins_closed_remarks_2436() {
-    let reviewer = agent_doc("analyst-reviewer");
-    assert_clauses(
-        &reviewer,
-        "analyst-reviewer",
-        &[
-            "**Closed remarks** (uwuwu#2436) — the closing comment has no named list (remark → body section → anchor); or an anchor occurs not exactly once in the live body, sits outside the named section, is a paraphrase, or was already present before the edit — repeat the same count on the live body (`task_get` → temp file → `grep -o`: exactly 1, and the anchor after the named section heading) — request_changes.",
-            "The list replaces a full re-read, not the counter-check.",
-        ],
-    );
-}
-
-/// uwuwu#2436: перезамер чисел прозы тела после слияния с мастером —
-/// три части доказательства в секции «Отчёт инженера» тела, grep старого
-/// значения с контекстным якорем метрики пуст до заявления.
-#[test]
 fn developer_def_pins_body_number_remeasurement_2436() {
     let developer = agent_doc("developer");
     assert_clauses(
@@ -634,7 +568,7 @@ fn analyst_def_pins_open_pr_scan_clause_2751() {
             "for a row whose symptom is named together with a concrete file (an error, debt, or gate in file X) — any row type — before the verdict, scan the result repository's open PRs for the named file",
             "GitHub — `gh pr list --state open` plus the candidate branch diff (the full file list of a PR — `gh api repos/<owner>/<repo>/pulls/N/files --paginate`; the `files` field of `gh pr list` silently truncates at 100), Forgejo/Gitea — `gt pr list --host <url> --repo <owner>/<repo> --state open` plus the diff",
             "plus active rows of the same pain via `task_list`. The source actually used (gh, gt, or git probes) is named in the analysis comment.",
-            "The same fix already sits in an open PR of a neighbour row — the row is not elaborated as a duplicate: a neighbour in Todo/Wait is absorbed per the merge rule; a neighbour in Analys, Review Analys, or already in work — a question to the owner (**Needs attention** with the PR link); a neighbour in Draft — a question to the owner (triage does not promote Draft). A silent second pass is forbidden.",
+            "The same fix already sits in an open PR of a neighbour row — the row is not elaborated as a duplicate: a neighbour in Todo/Wait is absorbed per the merge rule; a neighbour in Analys or already in work — a question to the owner (**Needs attention** with the PR link); a neighbour in Draft — a question to the owner (triage does not promote Draft). A silent second pass is forbidden.",
             "Rows without a named file, and rows where the file is only an implementation target without a symptom in it, are outside this scan (the owner's word, comment 8842) — board dedup still runs.",
         ],
     );
@@ -642,22 +576,6 @@ fn analyst_def_pins_open_pr_scan_clause_2751() {
 
 /// uwuwu#2751: зеркало у ревьюера аналитики — дубль против открытого PR
 /// репозитория результата и отсутствие следа скана у симптомной строки.
-#[test]
-fn analyst_reviewer_def_pins_duplicates_open_pr_2751() {
-    let reviewer = agent_doc("analyst-reviewer");
-    assert_clauses(
-        &reviewer,
-        "analyst-reviewer",
-        &[
-            "A duplicate against an open PR of the result repository is also request_changes with the PR link; for a symptom-row (the symptom named together with a concrete file, any type) a missing scan trace (source and result) in the elaboration — request_changes.",
-            "Rows outside the class keep this checklist item unchanged.",
-        ],
-    );
-}
-
-/// uwuwu#2751: тот же скан разработчику перед стартом — отдельным
-/// предложением рядом с факт-проверкой строк без Design, середина
-/// запиненного предложения факт-проверки не тронута.
 #[test]
 fn developer_def_pins_pre_start_pr_scan_2751() {
     let developer = agent_doc("developer");

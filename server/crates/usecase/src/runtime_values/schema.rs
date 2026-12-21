@@ -49,7 +49,6 @@ pub struct RuntimeValues {
     pub limit_signal_threshold: usize,
     pub limit_signal_cooldown_ms: u64,
     pub analyst_wave_cooldown_ms: u64,
-    pub analyst_cycle_limit: u32,
     pub dreamer_idle_ms: u64,
     pub dreamer_max_age_ms: u64,
     pub cron_dir: String,

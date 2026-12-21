@@ -10,10 +10,9 @@ use crate::spawn_models::SpawnModels;
 use std::sync::Arc;
 use uwuwu_domain::{Agent, AgentSlot, PeakWindow, SpawnModel, Status, Task};
 
-// Кулдаун волны и цикл-гвард — [pipeline] analyst_wave_cooldown_ms /
-// analyst_cycle_limit (uwuwu#1798). Круг = возврат строки из Review Analys
-// в Analys (#1241): счётчик инкрементится наблюдением смены статусов,
-// захват волны кругом НЕ считается (умирающая сессия — ретрай кулдауном).
+// Кулдаун волны — [pipeline] analyst_wave_cooldown_ms (uwuwu#1798).
+// Цикл-гвард Analys↔Review Analys снесён вместе с этапом ревью (#2969):
+// кругов больше нет — аналитик завершает строку в Todo напрямую.
 
 pub struct AnalystUseCase {
     pub board: Arc<dyn TaskBoardRepo>,
@@ -39,11 +38,6 @@ pub struct AnalystBoard {
     pub project: String,
     pub board: String,
     pub checkout: String,
-}
-
-/// Стабильный ключ строки в state-коллекциях.
-fn board_row_key(board: &str, number: u64) -> String {
-    format!("{board}:{number}")
 }
 
 /// Дословный маркер волны в промпте — контракт мок-стенда
@@ -100,20 +94,15 @@ impl AnalystUseCase {
         // Глобальный alive-гвард снят (#2413, слово владельца): проекты
         // не блокируют друг друга — волна идёт по каждой доске независимо
         // от занятости аналитика другого проекта; внутри проекта ход
-        // сериализует мастер-привязка (reuse живой сессии), кулдауны
-        // строк и цикл-гвард ниже. Это не CUP — волна по-прежнему поверх
+        // сериализует мастер-привязка (reuse живой сессии) и кулдауны
+        // строк ниже. Это не CUP — волна по-прежнему поверх
         // капа (#2112), сессии роли в busy-подсчёте тика остаются.
         let now = self.clock.now_ms();
         let mut spawned = 0usize;
-        let mut live_rows: std::collections::HashSet<String> = Default::default();
-        // непрочитанная доска — её строки не в live_rows; prune в этом тике
-        // не выполняется, иначе сотрёт счётчики живых строк (R2-L2/дельта R3)
-        let mut read_failed = false;
         for tb in &self.boards {
             let rows = match self.board.read_board(&tb.board).await {
                 Ok(rows) => rows,
                 Err(e) => {
-                    read_failed = true;
                     tracing::warn!(event = "analys.board_failed",
                         board = %tb.board, error = %e, "Аналитика: доска не прочитана");
                     continue;
@@ -121,43 +110,6 @@ impl AnalystUseCase {
             };
             let mut wave: Vec<&Task> = Vec::new();
             for t in &rows {
-                live_rows.insert(board_row_key(&tb.board, t.number()));
-                // цикл-гвард: счётчик строки вне цикла Analys↔Review Analys
-                // устарел (строка уехала в пайп/терминал) — сброс
-                if self.state.analys_loop(&tb.board, t.number()).is_some()
-                    && !matches!(t.status(), Status::Analys | Status::ReviewAnalys)
-                {
-                    self.state.clear_analys_loop(&tb.board, t.number());
-                }
-                // Круг-наблюдение (#1241): счётчик цикл-гварда считают
-                // реальные круги — строка сходила в Review Analys и
-                // вернулась. Пара хранит последний увиденный статус цикла:
-                // возврат из ревью инкрементит, уход в ревью только
-                // фиксируется. Захват волны круг НЕ сжигает — умирающая
-                // без вердикта сессия аналитика ретраится кулдауном
-                // без ложной эскалации (инцидент 17.11: три волны за час
-                // сжигали счётчик при одном видимом переходе).
-                if let Some((last, rounds)) = self.state.analys_loop(&tb.board, t.number()) {
-                    match t.status() {
-                        Status::Analys if last == Status::ReviewAnalys => {
-                            self.state.set_analys_loop(
-                                &tb.board,
-                                t.number(),
-                                Status::Analys,
-                                rounds + 1,
-                            );
-                        }
-                        Status::ReviewAnalys if last == Status::Analys => {
-                            self.state.set_analys_loop(
-                                &tb.board,
-                                t.number(),
-                                Status::ReviewAnalys,
-                                rounds,
-                            );
-                        }
-                        _ => {}
-                    }
-                }
                 // Этап ревью аналитики удалён (#2968): строки-наследие в
                 // Review Analys переезжают в Todo этим проходом — без
                 // ревьювера они висели бы в этом статусе вечно.
@@ -201,15 +153,6 @@ impl AnalystUseCase {
                 if !fresh {
                     continue;
                 }
-                let rounds = self
-                    .state
-                    .analys_loop(&tb.board, t.number())
-                    .map(|(_, r)| r)
-                    .unwrap_or(0);
-                if rounds >= crate::runtime_values::analyst_cycle_limit() {
-                    self.escalate(tb, t, rounds).await;
-                    continue;
-                }
                 wave.push(t);
             }
             if wave.is_empty() {
@@ -217,9 +160,8 @@ impl AnalystUseCase {
             }
             // порядок пачки — приоритет очереди (high → … → пусто)
             wave.sort_by_key(|t| t.priority().rank());
-            // Спавн ДО зарядки счётчиков (канон «failed spawn не заряжает»,
-            // tick_tests failed_spawn_does_not_charge_loop_or_cooldown):
-            // сбой гейтвея не сжигает круг волны и не заряжает кулдаун.
+            // Спавн ДО зарядки кулдауна (канон «failed spawn не заряжает»):
+            // сбой гейтвея не заряжает кулдаун волны.
             // Пик-фолбэк алиаса (#2738): в пик-окне волна создаётся на
             // фолбэк-модели; привязка по модели пересоздаст сессию сама.
             let sm = self
@@ -288,13 +230,6 @@ impl AnalystUseCase {
                         continue;
                     }
                     for t in &wave {
-                        let rounds = self
-                            .state
-                            .analys_loop(&tb.board, t.number())
-                            .map(|(_, r)| r)
-                            .unwrap_or(0);
-                        self.state
-                            .set_analys_loop(&tb.board, t.number(), Status::Analys, rounds);
                         self.state.mark_analys_spawn(&tb.board, t.number(), now);
                     }
                     tracing::info!(event = "analys.reused", board = %tb.board, rows = wave.len(),
@@ -337,16 +272,6 @@ impl AnalystUseCase {
                         continue;
                     }
                     for t in &wave {
-                        let rounds = self
-                            .state
-                            .analys_loop(&tb.board, t.number())
-                            .map(|(_, r)| r)
-                            .unwrap_or(0);
-                        // Захват волны круг не сжигает (#1241): пара только
-                        // фиксируется (свежие строки — (Analys, 0)), rounds не
-                        // растут — ретрай безвердиктной волны не является петлёй
-                        self.state
-                            .set_analys_loop(&tb.board, t.number(), Status::Analys, rounds);
                         self.state.mark_analys_spawn(&tb.board, t.number(), now);
                     }
                     tracing::info!(event = "analys.spawned", board = %tb.board, rows = wave.len(),
@@ -354,13 +279,6 @@ impl AnalystUseCase {
                     spawned += 1;
                 }
             }
-        }
-        // гигиена состояния (R2-L3): счётчики обеих гвардов строк, ушедших
-        // с досок (deleted/closed), из state.json вычищаются. Частичный сбой
-        // чтения — prune откладывается: неполный live-набор стёр бы счётчики
-        // живых строк непрочитанной доски
-        if !read_failed {
-            self.state.prune_analys_guards(&live_rows);
         }
         Ok(spawned)
     }
@@ -384,42 +302,6 @@ impl AnalystUseCase {
         }
         .run()
         .await;
-    }
-
-    /// Тупик цикла: строка переведена в Needs attention + коммент владельцу.
-    /// Порядок: статус → сброс счётчика (сбой статуса счётчик сохраняет —
-    /// круг не теряется, R2-C1).
-    async fn escalate(&self, tb: &AnalystBoard, task: &Task, rounds: u32) {
-        tracing::warn!(
-            event = "analys.cycle_escalated",
-            number = task.number(),
-            rounds,
-            "Цикл Analys↔Review Analys без выхода в Todo"
-        );
-        if let Err(e) = self
-            .board
-            .set_status(&tb.board, task.number(), Status::NeedsAttention)
-            .await
-        {
-            tracing::error!(event = "analys.escalate_failed", number = task.number(), error = %e, "Эскалация не применилась");
-            return;
-        }
-        // статус применился — счётчик круга сбрасывается (не раньше)
-        self.state.clear_analys_loop(&tb.board, task.number());
-        if let Err(e) = self
-            .board
-            .post_comment(
-                task.number(),
-                &format!(
-                    "⚠︎ Analytics loop guard: {rounds} full rounds (Review Analys → Analys) \
-                     without reaching Todo — the row went through review and came back. The row moved \
-                     to Needs attention — owner's triage."
-                ),
-            )
-            .await
-        {
-            tracing::error!(event = "analys.escalate_comment_failed", number = task.number(), error = %e, "Коммент эскалации не ушёл");
-        }
     }
 }
 
