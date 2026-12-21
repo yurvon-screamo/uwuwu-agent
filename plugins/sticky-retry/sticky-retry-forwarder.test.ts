@@ -1,5 +1,6 @@
 // E2E форвардера sticky-retry на in-process mock-upstream: ретрай 503→200,
-// pass-through 429 без ретрая (#2786), события статуса, scrub тела ошибки,
+// pass-through usage-429 без ретрая и ретрай concurrency-429 (#2875, поверх
+// #2786), события статуса, scrub тела ошибки,
 // целостность запроса, неутечка заголовка сессии, отсутствие recovered без
 // реальных ретраев. Задержки сетки переопределяются опцией delayMs — реальное
 // расписание (1мин+) в тест не входит.
@@ -41,6 +42,17 @@ const startUpstream = (respond: (seen: number) => Response | Promise<Response>) 
 
 const SECRET_BODY = JSON.stringify({
   error: { message: "rate limited for Bearer sk-live1234567890ab quotas" },
+})
+
+const USAGE_BODY = JSON.stringify({
+  error: {
+    code: "1308",
+    message: "Usage limit reached for 5 hour. Your limit will reset at 2026-12-20 10:06:36",
+  },
+})
+
+const CONCURRENCY_BODY = JSON.stringify({
+  error: { code: "1302", message: "Rate limit reached for requests" },
 })
 
 describe("stripUndefined (контракт payload'а rpc-эмита)", () => {
@@ -146,10 +158,10 @@ describe("createProxyHandler: 503 → retry → 200", () => {
     }
   })
 
-  test("429 проходит насквозь без ретрая и с истинным телом (#2786)", async () => {
+  test("usage-429 проходит насквозь без ретрая и с истинным телом (#2875)", async () => {
     const upstream = startUpstream(
       () =>
-        new Response(SECRET_BODY, {
+        new Response(USAGE_BODY, {
           status: 429,
           headers: { "content-type": "application/json", "retry-after": "60" },
         }),
@@ -163,10 +175,39 @@ describe("createProxyHandler: 503 → retry → 200", () => {
       )
       const response = await isolateLogs(() => handler(request))
       expect(response.status).toBe(429)
-      expect(await response.text()).toBe(SECRET_BODY)
+      expect(await response.text()).toBe(USAGE_BODY)
       expect(response.headers.get("retry-after")).toBe("60")
       expect(upstream.requests.length).toBe(1)
       expect(events).toEqual([])
+    } finally {
+      upstream.stop()
+    }
+  })
+
+  test("concurrency-429 ретраится до 200 (#2875)", async () => {
+    const upstream = startUpstream(seen => {
+      if (seen === 1) {
+        return new Response(CONCURRENCY_BODY, {
+          status: 429,
+          headers: { "content-type": "application/json" },
+        })
+      }
+      return new Response("ok", { status: 200 })
+    })
+    try {
+      const events: RetryStatusEvent[] = []
+      const handler = createProxyHandler(() => event => events.push(event), { delayMs: () => 5 })
+      const request = new Request(
+        `http://127.0.0.1/s/${encodeURIComponent(upstream.origin)}/chat/completions`,
+        { method: "POST", body: "{}" },
+      )
+      const response = await isolateLogs(() => handler(request))
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe("ok")
+      expect(upstream.requests.length).toBe(2)
+      expect(events.map(e => e.kind)).toEqual(["retry", "recovered"])
+      expect(events[0]?.status).toBe(429)
+      expect(events[0]?.attempt).toBe(1)
     } finally {
       upstream.stop()
     }

@@ -828,6 +828,27 @@ impl TurnError {
             || text.contains("too many requests")
     }
 
+    /// Usage-лимит (#2875): окно в часы (1308) — ретрай его не лечит,
+    /// свитч на фолбэк-модель обоснован.
+    pub fn is_usage_limited(&self) -> bool {
+        let text = self.message.to_lowercase();
+        text.contains("usage limit") || text.contains("\"1308\"")
+    }
+
+    /// Concurrency/requests-лимит (#2875): короткое окно (1302) —
+    /// модель не свитчим, ход долечивает ретрай плагина. Usage старше:
+    /// при обоих маркерах это usage.
+    pub fn is_concurrency_limited(&self) -> bool {
+        if self.is_usage_limited() {
+            return false;
+        }
+        let text = self.message.to_lowercase();
+        text.contains("rate limit reached for requests")
+            || text.contains("\"1302\"")
+            || text.contains("rate limit exceeded")
+            || text.contains("rate_limit_error")
+    }
+
     /// Прерванный ход (#2793): kind `aborted` без регистра или фраза
     /// про невозобновляемость в сообщении. Матчит также ручные и
     /// пик-interrupt — поведение то же (возврат комментарием), текст

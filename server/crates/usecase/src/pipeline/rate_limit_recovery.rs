@@ -70,7 +70,10 @@ impl TickUseCase {
         let Some(err) = reply.error.as_ref() else {
             return Ok(None);
         };
-        if !reply.is_latest || !err.is_rate_limited() {
+        // Concurrency-429 (#2875) сюда не попадает: его долечивает
+        // sticky-retry, модель не свитчим. Unknown-429 без сигнатуры
+        // по-прежнему уходит в фолбэк (консервативно, #2786).
+        if !reply.is_latest || !err.is_rate_limited() || err.is_concurrency_limited() {
             return Ok(None);
         }
         let Some(fb) = fallback_model else {

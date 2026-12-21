@@ -24,23 +24,28 @@ export { RETRY_AFTER_CAP_MS } from "./contract"
 //      (Bun.serve on 127.0.0.1), and
 //   2. the forwarder retries transport errors, 408 and 5xx forever,
 //      passing everything else straight through, streaming responses back.
-//      HTTP 429 is NOT retried: it is yielded back to OpenCode (fail fast),
-//      because provider rate-limit recovery is owned by the uwuwu server —
-//      it reads the terminal error from the session journal and switches
-//      the session to the alias fallback model (uwuwu#2786). Retrying 429
-//      here hid the error forever and hung the session on the dead model.
+//      HTTP 429 splits by provider body (#2875): a USAGE limit (zai 1308,
+//      "Usage limit reached for 5 hour") is yielded back to OpenCode (fail
+//      fast) — the uwuwu server reads the terminal error from the session
+//      journal and switches the session to the alias fallback model
+//      (#2786); retrying it here hid the error forever and hung the session
+//      on the dead model. A CONCURRENCY/requests limit (zai 1302, "Rate
+//      limit reached for requests"; "rate_limit_error") is a short window:
+//      the forwarder keeps retrying it on the same schedule instead.
 //   3. a session.hook("retry") fallback covers traffic that bypasses the
 //      forwarder (websocket transports, packages ignoring baseURL, mid-
 //      stream breaks after 200). OpenCode's built-in cap there is 5
-//      attempts (measured) — retries use the same delay schedule. For 429
-//      the hook explicitly stops the retry (decision retry:false).
+//      attempts (measured) — retries use the same delay schedule. For a
+//      usage-limit 429 the hook explicitly stops the retry (decision
+//      retry:false); a concurrency 429 retries like any transient (#2875).
 //   4. auto-continue: OpenCode kills a model stream after ~480s without
 //      content (SSE pings do not reset the watchdog, measured) and its
 //      retry pipeline caps at 5 dispatches, so one provider outage is
 //      absorbed autonomously for roughly an hour. When the session then
 //      fails with a TRANSIENT error (network / timeout / 5xx — never
-//      deterministic 4xx and never rate-limit/quota: those belong to the
-//      uwuwu server fallback, #2786), the plugin re-prompts the session
+//      deterministic 4xx and never a usage limit: that belongs to the
+//      uwuwu server fallback, #2786; a concurrency limit is transient
+//      again, #2875), the plugin re-prompts the session
 //      itself and the fight continues indefinitely. Completed tool calls
 //      are history and never re-run; a user interrupt disables
 //      auto-continue for that session until the next user prompt.
@@ -109,10 +114,27 @@ const STREAM_MAX_LIFETIME_MS = 20 * 60_000
 const PATH_PREFIX = "/s/"
 const RETRYABLE_STATUSES = new Set([408])
 
-/** Провайдер отказал по лимиту (429): ретрай здесь его только прячет от
- *  uwuwu-сервера — ошибка отдаётся OpenCode и ход падает терминально
- *  (#2786), дальше сервер переключает сессию на фолбэк-модель алиаса. */
+/** Статус 429 сам по себе класс не говорит: решает тело (#2875). */
 export const isRateLimitStatus = (status: number | undefined): boolean => status === 429
+
+/** Класс провайдерного 429 по телу/тексту ошибки: usage — окно в часы
+ *  (1308), concurrency — запросы/конкурентность (1302, rate_limit_error),
+ *  unknown — сигнатур нет. Usage старше concurrency при обоих маркерах. */
+export type LimitClass = "usage" | "concurrency" | "unknown"
+
+export const classifyLimitText = (text: string): LimitClass => {
+  const t = text.toLowerCase().replace(/[-_]/g, " ")
+  const code = t.match(/"code"\s*:\s*"?(\d+)/)?.[1]
+  if (code === "1308" || t.includes("usage limit")) return "usage"
+  if (
+    code === "1302" ||
+    t.includes("rate limit") ||
+    t.includes("too many requests")
+  ) {
+    return "concurrency"
+  }
+  return "unknown"
+}
 /** Threading sessionID to the forwarder: added by the model.request hook,
  *  stripped in prepareUpstream before the request reaches the provider. */
 const SESSION_HEADER = "x-sticky-retry-session"
@@ -193,6 +215,8 @@ export const parseRetryAfterMs = (
 
 export interface DecideInput {
   readonly status?: number
+  /** Тело ответа провайдера для классификации 429 (#2875); без него 429 — yield. */
+  readonly bodyText?: string
   readonly transportError?: boolean
   readonly retryAfterMs?: number
   readonly attempt: number
@@ -207,13 +231,20 @@ export const isRetryableStatus = (status: number): boolean =>
   RETRYABLE_STATUSES.has(status) || status >= 500
 
 /** Retry policy: transport errors and 408/5xx retry with the schedule;
- *  a larger Retry-After wins (+buffer, capped). Everything else, including
- *  429 (rate-limit — uwuwu server fallback owns it, #2786), passes through. */
+ *  a larger Retry-After wins (+buffer, capped). 429 splits by body (#2875):
+ *  concurrency retries on the same schedule; usage/unknown passes through
+ *  to the uwuwu server fallback (#2786). Everything else passes through. */
 export const decide = (input: DecideInput): DecideResult => {
   if (input.transportError === true) {
     return { retry: true, delayMs: scheduleDelayMs(input.attempt) }
   }
-  if (input.status === undefined || !isRetryableStatus(input.status)) {
+  if (input.status === 429) {
+    const cls =
+      input.bodyText !== undefined ? classifyLimitText(input.bodyText) : "unknown"
+    if (cls !== "concurrency") {
+      return { retry: false, delayMs: 0 }
+    }
+  } else if (input.status === undefined || !isRetryableStatus(input.status)) {
     return { retry: false, delayMs: 0 }
   }
   const scheduled = scheduleDelayMs(input.attempt)
@@ -268,7 +299,9 @@ interface ProxyHandle {
 
 /** Bounded read of a provider error body. Retryable responses are discarded
  *  right after this (they are never relayed), so consuming the stream is safe. */
-const readBodyDetail = async (upstream: Response): Promise<string | undefined> => {
+const readBoundedText = async (
+  upstream: { readonly body: ReadableStream<Uint8Array> | null },
+): Promise<string | undefined> => {
   try {
     const body = upstream.body
     if (body === null) return undefined
@@ -284,10 +317,15 @@ const readBodyDetail = async (upstream: Response): Promise<string | undefined> =
         break
       }
     }
-    return extractErrorDetail(text)
+    return text
   } catch {
     return undefined
   }
+}
+
+const readBodyDetail = async (upstream: Response): Promise<string | undefined> => {
+  const text = await readBoundedText(upstream)
+  return text === undefined ? undefined : extractErrorDetail(text)
 }
 
 interface TunnelData {
@@ -467,12 +505,21 @@ const fetchUpstream = (prepared: PreparedRequest): Promise<Response> =>
     signal: prepared.abort.signal,
   })
 
-const upstreamDecision = (upstream: Response, attempt: number) =>
-  decide({
+const upstreamDecision = async (
+  upstream: Response,
+  attempt: number,
+): Promise<DecideResult> => {
+  // 429: класс решает тело (#2875) — смотрим клон, оригинал не трогаем,
+  // чтобы pass-through мог отдать его OpenCode как есть.
+  const bodyText =
+    upstream.status === 429 ? await readBoundedText(upstream.clone()) : undefined
+  return decide({
     status: upstream.status,
+    bodyText,
     retryAfterMs: parseRetryAfterMs(upstream.headers.get("retry-after")),
     attempt,
   })
+}
 
 export const createProxyHandler =
   (emitSupplier: EmitSupplier, options: ProxyEmitOptions = {}) =>
@@ -522,7 +569,7 @@ export const createProxyHandler =
         decision,
       )
     }
-    const decision = upstreamDecision(upstream, 1)
+    const decision = await upstreamDecision(upstream, 1)
     if (!decision.retry) {
       log(`pass status=${upstream.status} attempt=1 url=${prepared.displayUrl}`)
       return relayResponse(upstream)
@@ -570,7 +617,7 @@ const retryThenRelay = async (
     }
     try {
       const upstream = await fetchUpstream(prepared)
-      const decision = upstreamDecision(upstream, attempt)
+      const decision = await upstreamDecision(upstream, attempt)
       if (!decision.retry) {
         log(`pass status=${upstream.status} attempt=${attempt} url=${prepared.displayUrl}`)
         if (hadRetry) {
@@ -681,7 +728,7 @@ const retryingSseResponse = (
           }
           try {
             const upstream = await fetchUpstream(prepared)
-            const decision = upstreamDecision(upstream, attempt)
+            const decision = await upstreamDecision(upstream, attempt)
             if (!decision.retry) {
               if (upstream.ok) {
                 if (hadRetry) {
@@ -879,12 +926,32 @@ const AUTO_CONTINUE_STATE_TTL_MS = 2 * 60 * 60_000
  *  of long outages. Raise it if you truly want unbounded auto-continue. */
 const MAX_AUTO_CONTINUES = 50
 const TRANSIENT_ERROR = /transport|timeout|overload|server|stream|network|econn|fetch|invalid-output/i
-/** Лимит провайдера (429 / rate-limit / quota): не транзиент для
- *  авто-продолжения — фолбэк-моделью этой сессии владеет uwuwu-сервер
- *  (#2786), самоповтор плагина только дрался бы с ним. */
-export const isRateLimitFailure = (error: { type: string; status?: number }): boolean =>
-  isRateLimitStatus(error.status) ||
-  /rate[-_ ]?limit|usage[-_ ]?limit|quota/i.test(error.type)
+/** Ошибка провайдера глазами классификации лимита (#2875). */
+export interface LimitFailureError {
+  readonly type: string
+  readonly status?: number
+  readonly message?: string
+  readonly response?: { readonly body?: string }
+}
+
+/** Текст для классификации: тип + message + тело ответа провайдера. */
+export const limitFailureText = (error: LimitFailureError): string =>
+  `${error.type} ${error.message ?? ""} ${error.response?.body ?? ""}`
+
+/** Класс лимита ошибки: сначала текст (usage старше concurrency), затем
+ *  консервативный фолбэк — голый 429 без текста отдаём серверу как usage
+ *  (#2786), чтобы не висеть на мёртвом окне. */
+export const classifyLimitFailure = (error: LimitFailureError): LimitClass => {
+  const cls = classifyLimitText(limitFailureText(error))
+  if (cls !== "unknown") return cls
+  if (error.status === 429) return "usage"
+  return "unknown"
+}
+
+/** Usage-лимит: авто-продолжение его не лечит — фолбэк-моделью сессии
+ *  владеет uwuwu-сервер (#2786), самоповтор плагина только дрался бы с ним. */
+export const isUsageLimitFailure = (error: LimitFailureError): boolean =>
+  classifyLimitFailure(error) === "usage"
 
 interface SessionStateEntry {
   handledAt: number
@@ -903,11 +970,12 @@ interface AutoContinueState {
   sweep(now: number): void
 }
 
-export const isTransientFailure = (error: { type: string; status?: number }): boolean =>
-  !isRateLimitFailure(error) &&
-  (TRANSIENT_ERROR.test(error.type) ||
-    error.status === 408 ||
-    (error.status !== undefined && error.status >= 500))
+export const isTransientFailure = (error: LimitFailureError): boolean =>
+  classifyLimitFailure(error) === "concurrency" ||
+  (!isUsageLimitFailure(error) &&
+    (TRANSIENT_ERROR.test(error.type) ||
+      error.status === 408 ||
+      (error.status !== undefined && error.status >= 500)))
 
 const createAutoContinueState = (): AutoContinueState => {
   const sessions = new Map<string, SessionStateEntry>()
@@ -1031,10 +1099,12 @@ export default Plugin.define({
         try {
           bypass.note(event.sessionID, event.model.providerID)
           if (isBypassedProvider(event.model.providerID)) return
-          if (isRateLimitFailure(event.error)) {
-            // Лимит (429 по статусу или по типу без status, #2816) не
-            // ретраится: терминальный отказ хода уходит в журнал сессии,
-            // uwuwu-сервер переводит её на фолбэк-модель (#2786).
+          const limitError = event.error as unknown as LimitFailureError
+          if (classifyLimitFailure(limitError) === "usage") {
+            // Usage-лимит (#2786) не ретраится: терминальный отказ хода
+            // уходит в журнал сессии, сервер переводит её на фолбэк-модель.
+            // Concurrency-429 (#2875) сюда не попадает — его ретраит decide
+            // ниже по bodyText. Без текста голый 429 консервативно usage.
             log(
               `rate-limit-yield session=${event.sessionID} type=${event.error.type} attempt=${event.attempt}`,
             )
@@ -1043,6 +1113,7 @@ export default Plugin.define({
           }
           const decision = decide({
             status: event.error.status,
+            bodyText: limitFailureText(limitError),
             transportError: event.error.status === undefined,
             attempt: event.attempt,
           })
@@ -1153,7 +1224,7 @@ const scheduleAutoContinue = (
   if (event.type !== "session.execution.failed") return
   const error = event.data?.error
   if (error === undefined) return
-  if (isRateLimitFailure(error)) {
+  if (isUsageLimitFailure(error)) {
     log(
       `auto-continue skip session=${sessionID} rate-limit type=${error.type} status=${error.status ?? "-"}`,
     )

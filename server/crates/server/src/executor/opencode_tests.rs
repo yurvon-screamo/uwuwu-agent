@@ -945,6 +945,16 @@ async fn assistant_reply_reads_rate_limit_error_and_model_2786() {
         .expect("err")
         .is_rate_limited());
     assert!(assistant_model(&billing).is_none());
+    // #2875: usage (1308) vs concurrency (1302) по телу; usage старше.
+    assert!(err.is_usage_limited() && !err.is_concurrency_limited());
+    let concurrency = serde_json::json!({
+        "error": { "type": "provider.rate-limit", "status": 429,
+            "message": "Rate limit reached for requests",
+            "response": { "body": "{\"error\":{\"code\":\"1302\",\"message\":\"Rate limit reached for requests\"}}" } }
+    });
+    let conc = assistant_turn_error(&concurrency).expect("err");
+    assert!(conc.is_rate_limited() && conc.is_concurrency_limited());
+    assert!(!conc.is_usage_limited());
 }
 
 // --- Проба терминального хода (#2793): формы среза 0, пины T1–T9 ---
