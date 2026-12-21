@@ -18,10 +18,6 @@ pub(crate) const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../../../../ui/tests/snapshots/card-na-picker.png"),
     ),
     (
-        "reason-delete-modal.png",
-        include_bytes!("../../../../ui/tests/snapshots/reason-delete-modal.png"),
-    ),
-    (
         "new-task-modal.png",
         include_bytes!("../../../../ui/tests/snapshots/new-task-modal.png"),
     ),

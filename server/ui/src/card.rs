@@ -1,9 +1,8 @@
-//! Карточка задачи (#2370): действия по статусу, параметры, панели тела.
-//! Комментарии живут в `comments` (выделено по объёму в ревью #2370).
+//! Карточка задачи (#2370): параметры и панели тела. Действия по
+//! статусу — `card_action`, причина из поля — `card_reason`,
+//! комментарии — `comments` (выделены по объёму в ревью #2370/#2937).
 
-use super::app::{
-    App, ReasonModal, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS, PRIORITY_OPTIONS,
-};
+use super::app::{App, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS, PRIORITY_OPTIONS};
 use crate::app_board::status_label;
 use crate::button::Btn;
 use crate::theme;
@@ -18,170 +17,12 @@ struct EnumParamCfg<'a> {
 }
 
 impl App {
-    fn close_button(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard, filled: bool) {
-        // #2608: залитое «Закрыть» — только когда домен называет его
-        // primary (UserReview); иначе прежняя контурная кнопка.
-        let clicked = if filled {
-            Btn::new("◎  Закрыть").name("Закрыть").show(ui)
-        } else {
-            Btn::new("◎  Закрыть")
-                .danger_outline()
-                .name("Закрыть")
-                .show(ui)
-        };
-        if clicked {
-            // #2587: пустая pre-dev строка (нет Branch, нет PR-ячейки,
-            // пуст результат) молча в Done не закроется — гард #2497
-            // отказывает с рецептом «Close with a reason», а путь без
-            // причины из UI отсутствовал: сначала модалка причины,
-            // потом POST /close с ней. Непустым строкам — сразу (#2373).
-            let empty_row = card.branch.as_deref().is_none_or(|b| b.trim().is_empty())
-                && card.pr.as_deref().is_none_or(|p| p.trim().is_empty())
-                && card.result.trim().is_empty();
-            if empty_row {
-                self.reason_modal = ReasonModal {
-                    attach: Default::default(),
-                    open: true,
-                    action: "close".into(),
-                    number: card.number,
-                    reason: String::new(),
-                    target: String::new(),
-                };
-            } else {
-                self.api.spawn_send(
-                    self.tx(),
-                    "POST".into(),
-                    format!("/api/tasks/{}/close", card.number),
-                    serde_json::json!({ "reason": "" }),
-                );
-            }
-        }
-    }
-
-    fn reopen_modal(&mut self, card: &crate::api::TaskCard) {
-        self.reason_modal = ReasonModal {
-            attach: Default::default(),
-            open: true,
-            action: "reopen".into(),
-            number: card.number,
-            reason: String::new(),
-            target: String::new(),
-        };
-    }
-
-    /// Кнопка удаления/восстановления в баре действий «ПАРАМЕТРОВ»
-    /// (S4 #2654): один обработчик на оба состояния строки.
-    fn params_delete(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        if card.status != "Deleted"
-            && crate::widgets::text_button(
-                ui,
-                RichText::new("Удалить").color(theme::alpha(theme::ERROR, 200)),
-            )
-        {
-            self.reason_modal = ReasonModal {
-                attach: Default::default(),
-                open: true,
-                action: "delete".into(),
-                number: card.number,
-                reason: String::new(),
-                target: String::new(),
-            };
-        }
-        if card.status == "Deleted"
-            && crate::widgets::text_button(ui, RichText::new("Восстановить").color(theme::MINT))
-        {
-            self.api.spawn_send(
-                self.tx(),
-                "POST".into(),
-                format!("/api/tasks/{}/restore", card.number),
-                serde_json::json!({}),
-            );
-        }
-    }
-
-    /// Статусное главное действие карточки (#2373, канон домена;
-    /// живёт в баре «ПАРАМЕТРОВ», S4 #2654): каждая
-    /// легальная следующая стадия — кнопка; невозможных кнопок нет.
-    /// Из Needs attention — только в стадию-источник и через причину.
-    /// Возвращает true — показать «Закрыть» (список владельца).
-    /// «Закрыть» виден для этих статусов (список владельца #2373):
-    /// чистый предикат — рендер в баре «ПАРАМЕТРОВ» после переходов.
-    fn show_close(card: &crate::api::TaskCard) -> bool {
-        status_of(&card.status).is_some_and(uwuwu_domain::Status::can_close)
-    }
-
-    /// Залито ли «Закрыть» по доменному акценту (#2608).
-    fn close_filled(card: &crate::api::TaskCard) -> bool {
-        let Some(from) = status_of(&card.status) else {
-            return false;
-        };
-        let depth = Self::depth_of(card);
-        uwuwu_domain::Status::primary_action(from, card.direct, depth, prev_of(card))
-            == Some(uwuwu_domain::PrimaryAction::Close)
-    }
-
-    fn depth_of(card: &crate::api::TaskCard) -> uwuwu_domain::Depth {
+    pub(crate) fn depth_of(card: &crate::api::TaskCard) -> uwuwu_domain::Depth {
         uwuwu_domain::Depth::from_name(&card.depth).unwrap_or(uwuwu_domain::Depth::Full)
     }
 
-    fn status_primary(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        use uwuwu_domain::{PrimaryAction, Status};
-        let Some(from) = status_of(&card.status) else {
-            return;
-        };
-        let depth = Self::depth_of(card);
-        let prev = prev_of(card);
-        let primary = Status::primary_action(from, card.direct, depth, prev);
-        // NA без prev (#2409): одна залитая кнопка — пикер стадии
-        // внутри модалки причины (ResumePicker, #2608).
-        if from == Status::NeedsAttention && prev.is_none() {
-            if Btn::new("В работу").show(ui) {
-                self.reason_modal = ReasonModal {
-                    attach: Default::default(),
-                    open: true,
-                    action: "status:".into(),
-                    number: card.number,
-                    reason: String::new(),
-                    target: String::new(),
-                };
-            }
-            return;
-        }
-        for to in transition_targets(card) {
-            let name = uwuwu_domain::Status::name(to);
-            let label = status_label(name);
-            let filled = primary == Some(PrimaryAction::GoTo(to));
-            let clicked = if filled {
-                Btn::new(label).show(ui)
-            } else {
-                Btn::new(label).ghost().show(ui)
-            };
-            if clicked {
-                // Окно причины обязательно там, где домен его требует
-                // (NA→источник, UserReview→InProgress, #2608).
-                if Status::reason_required(from, to, prev) {
-                    self.reason_modal = ReasonModal {
-                        attach: Default::default(),
-                        open: true,
-                        action: format!("status:{name}"),
-                        number: card.number,
-                        reason: String::new(),
-                        target: String::new(),
-                    };
-                } else {
-                    self.params_patch(card, serde_json::json!({ "status": name }));
-                }
-            }
-        }
-        // Done: возврат в работу — обычная кнопка, не залитая (#2608).
-        if from == Status::Done && Btn::new("▷  Вернуть в работу").ghost().show(ui)
-        {
-            self.reopen_modal(card);
-        }
-    }
-
     /// Статус в «Параметрах» — только показ пилюлей (#2373): переходы
-    /// живут кнопками в баре «ПАРАМЕТРОВ» ниже, комбо удалено по слову владельца.
+    /// живут кнопками экшен-блока выше, комбо удалено по слову владельца.
     fn params_status(
         &self,
         ui: &mut egui::Ui,
@@ -209,7 +50,7 @@ impl App {
             .rect
     }
 
-    fn params_patch(&self, card: &crate::api::TaskCard, mut body: serde_json::Value) {
+    pub(crate) fn params_patch(&self, card: &crate::api::TaskCard, mut body: serde_json::Value) {
         // Выход из Analys (#2412, скрин владельца): гейт сервера требует
         // явные Priority/Automerge, а UI пустой приоритет показывает как
         // «Средний» — добиваем отображаемые значения в тот же PATCH
@@ -520,21 +361,8 @@ impl App {
             });
             Self::params_branch(ui, card);
             Self::params_pr(ui, card);
-            // Действия по статусу — внизу «ПАРАМЕТРОВ» эталона
-            // (task-actions-bar, #2654 S4; прежняя шапка ADR-143
-            // развёрнута по HTML + слову владельца «1 в 1»).
-            ui.add_space(theme::SPACE_12);
-            ui.separator();
-            ui.add_space(theme::SPACE_12);
-            ui.horizontal_wrapped(|ui| {
-                self.status_primary(ui, card);
-                if Self::show_close(card) {
-                    ui.add_space(theme::SPACE_6);
-                    self.close_button(ui, card, Self::close_filled(card));
-                }
-                ui.add_space(theme::SPACE_6);
-                self.params_delete(ui, card);
-            });
+            // Действия по статусу живут в верхнем экшен-блоке
+            // карточки (#2937 US-3/US-6), не здесь.
         });
         resp.response.rect
     }
@@ -630,11 +458,15 @@ impl App {
             crate::page::top_bar(ui, "card_top", false, |ui| self.card_top_controls(ui, card));
         if back {
             self.card = None;
+            // Уход с карточки сбрасывает вооружение и подсказку
+            // причины (#2937, ревью Low): возврат не воскрешает их.
+            self.delete_armed = None;
+            self.reason_hint_for = None;
         }
     }
 
     /// Ряды контролов шапки карточки: только «← Доска» в рамке |
-    /// `#N` эталона (#2654 S4). Действия живут внизу «ПАРАМЕТРОВ»;
+    /// `#N` эталона (#2654 S4). Действия живут в экшен-блоке;
     /// на широкой ширине ряд центрирован по max-w-7xl эталона.
     fn card_top_controls(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) -> bool {
         let mut back = false;
@@ -703,15 +535,15 @@ impl App {
                     action_mobile_hidden: false,
                 },
             );
-            let result_md = if card.result.trim().is_empty() {
-                "Итога ещё нет.".to_string()
-            } else {
-                card.result.clone()
-            };
-            // Раскладка эталона (S7 #2508): слева «Ответы владельцу»,
-            // справа «Параметры» (65/35 на широкой ширине); ниже на всю
-            // ширину «Итог», затем «Постановка». Узкая ширина — тот же
-            // порядок одним стеком.
+            // Раскладка #2937 (US-1/US-2/US-3): сверху вниз — «Итог»
+            // (только если непуст: пустой блок и заглушка скрыты),
+            // верхний экшен-блок, две колонки 65/35 (лента | «Параметры»
+            // без кнопок), ниже «Постановка» и полоса вложений.
+            // Узкая ширина — тот же порядок одним стеком.
+            if !card.result.trim().is_empty() {
+                self.section_panel(ui, &card, "Итог", &card.result);
+            }
+            self.card_action_block(ui, &card);
             if ui.available_width() >= crate::page::BP_WIDE {
                 let total = ui.available_width();
                 // allocate_ui_with_layout с точной шириной: scope в
@@ -741,9 +573,7 @@ impl App {
                 self.card_params(ui, &card, 0.0);
             }
             ui.add_space(theme::SPACE_12);
-            self.section_panel(ui, &card, "Итог", &result_md);
-            ui.add_space(theme::SPACE_4);
-            self.section_panel(ui, &card, "Постановка", &card.statement.clone());
+            self.section_panel(ui, &card, "Постановка", &card.statement);
             self.attachments_strip(ui, &card);
         });
     }
@@ -791,7 +621,7 @@ fn param_or(value: &str, default: &str) -> String {
     }
 }
 
-fn status_of(raw: &str) -> Option<uwuwu_domain::Status> {
+pub(crate) fn status_of(raw: &str) -> Option<uwuwu_domain::Status> {
     uwuwu_domain::Status::parse_strict(raw)
 }
 
@@ -844,7 +674,7 @@ pub(crate) fn prev_of(card: &crate::api::TaskCard) -> Option<uwuwu_domain::Statu
 /// attention ставит агент вопросом, цель Deleted ведёт «Удалить».
 /// Из NA — стадия-источник и всегда «Проверка владельцем» (дверь
 /// без окна); без prev кнопок переходов нет — пикер в модалке (#2409).
-fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> {
+pub(crate) fn transition_targets(card: &crate::api::TaskCard) -> Vec<uwuwu_domain::Status> {
     use uwuwu_domain::Status as S;
     let Some(current) = status_of(&card.status) else {
         return Vec::new();

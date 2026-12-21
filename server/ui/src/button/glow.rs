@@ -4,20 +4,15 @@
 use crate::theme;
 use egui::{CornerRadius, Stroke};
 
-/// Слои свечения primary-кнопки (#2551 S1): тень эталона только на
-/// hover; три полупрозрачные обводки приближают CSS box-shadow.
-pub fn primary_glow_layers(hovered: bool) -> [(f32, f32, u8); 3] {
-    if !hovered {
-        return [(0.0, 0.0, 0); 3];
-    }
-    [(8.0, 6.0, 39), (5.0, 5.0, 66), (2.5, 4.0, 108)]
-}
-
+/// Свечение primary-кнопки (#2551 S1, #2937 S1): тень эталона
+/// `0 0 20px rgba(143,209,181,0.28)` только на hover; геометрия —
+/// общая таблица `halo_bands` (пик 71 ≈ 0.28·255), прежняя таблица
+/// трёх перекрывающихся слоёв заменена ею.
 pub(super) fn primary_hover_glow(ui: &egui::Ui, resp: &egui::Response) {
     if !resp.hovered() {
         return;
     }
-    for (expand, width, alpha) in primary_glow_layers(true) {
+    for (expand, width, alpha) in crate::widgets::halo_bands(71) {
         ui.painter().rect_stroke(
             resp.rect.expand(expand),
             CornerRadius::same(theme::RADIUS_CONTAINER + 5),

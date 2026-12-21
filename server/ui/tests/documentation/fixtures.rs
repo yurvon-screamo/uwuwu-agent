@@ -46,6 +46,11 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "board-long-token" => ui.seed(|app| seed_for_screen(app, "board-long-token")),
         "board-card-na-picker" => ui.seed(|app| seed_for_screen(app, "card-na-picker")),
         "card-long-key" => ui.seed(|app| seed_for_screen(app, "card-long-key")),
+        "card-delete-armed" => ui.seed(|app| seed_for_screen(app, "card-delete-armed")),
+        "card-empty-reason" => ui.seed(|app| seed_for_screen(app, "card-empty-reason")),
+        "card-reply-hint" => ui.seed(|app| seed_for_screen(app, "card-reply-hint")),
+        "card-error" => ui.seed(|app| seed_for_screen(app, "card-error")),
+        "card-busy" => ui.seed(|app| seed_for_screen(app, "card-busy")),
         "goal-new" => ui.seed(|app| app.debug_open_new_goal()),
         "goal-edit" => ui.seed(|app| {
             app.debug_seed_goals(vec![goal_row(1, "Довести UI до тестового контура", "open")]);
@@ -59,18 +64,6 @@ pub fn build(name: &str, ui: &mut UiTest) {
                 "daily 03:00",
             )]);
             app.debug_open_cron(cron_row("night-check", "Ночная проверка", "daily 03:00"));
-        }),
-        "reason-delete" => ui.seed(|app| {
-            seed_for_screen(app, "card");
-            app.debug_open_reason("delete", 2371, "Причина указана владельцем.");
-        }),
-        "reason-delete-empty" => ui.seed(|app| {
-            seed_for_screen(app, "card");
-            app.debug_open_reason("delete", 2371, "");
-        }),
-        "reason-delete-spaces" => ui.seed(|app| {
-            seed_for_screen(app, "card");
-            app.debug_open_reason("delete", 2371, "   ");
         }),
         "card-todo" => ui.seed(|app| {
             let mut card = task_card(2371, "Тестовая экосистема веб-UI");
