@@ -569,9 +569,6 @@ struct BoardWiring {
     memory_hub: Option<Arc<mockhub::MemoryHub>>,
     pg_hub: Option<Arc<board::PostgresBoard>>,
     pg_pool: Option<deadpool_postgres::Pool>,
-    /// Wakeup тиклупа (#2348): у PG-доски общий с тиком, у остальных —
-    /// никем не держимый инстанс (чистый таймер прежнего поведения).
-    wake: board::wakeup::TickWakeup,
 }
 
 /// Сборка доски и пула PostgreSQL (вынесено из run(), гейт размеров).
@@ -597,7 +594,6 @@ async fn build_board_wiring(
         Some(pool)
     };
     let mut pg_hub: Option<Arc<board::PostgresBoard>> = None;
-    let wake = board::wakeup::TickWakeup::new();
     let (board, field_store): (
         Arc<dyn uwuwu_usecase::TaskBoardRepo>,
         Arc<dyn uwuwu_usecase::IssueFieldStore>,
@@ -616,8 +612,7 @@ async fn build_board_wiring(
                 .iter()
                 .map(|b| (b.project.clone(), b.board.clone()))
                 .collect();
-            let pg =
-                Arc::new(board::PostgresBoard::new(pool, boards_cfg).with_wakeup(wake.clone()));
+            let pg = Arc::new(board::PostgresBoard::new(pool, boards_cfg));
             pg_hub = Some(pg.clone());
             tracing::info!(event = "hub.postgres", "Хаб: postgres (#1531)");
             (
@@ -632,7 +627,6 @@ async fn build_board_wiring(
         memory_hub,
         pg_hub,
         pg_pool,
-        wake,
     })
 }
 
@@ -842,26 +836,8 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
             state: state.clone(),
             clock: clock.clone(),
             models: spawn_models.clone(),
-            cup: plan.policy.cup,
             peak: plan.policy.peak,
             compact: compact_policy,
-        });
-        let analyst_review = Arc::new(uwuwu_usecase::AnalystReviewUseCase {
-            board: board.clone(),
-            boards: analyst_boards,
-            sessions: sessions.clone(),
-            state: state.clone(),
-            clock: clock.clone(),
-            models: spawn_models.clone(),
-            cup: plan.policy.cup,
-            compact: cfg
-                .compact
-                .clone()
-                .map(|c| uwuwu_usecase::compact::CompactPolicy {
-                    idle_ms: c.idle_min * 60_000,
-                    min_context_pct: c.min_context_pct,
-                    cooldown_ms: c.cooldown_min * 60_000,
-                }),
         });
         let dreamer = Arc::new(uwuwu_usecase::DreamerUseCase {
             sessions: sessions.clone(),
@@ -901,19 +877,6 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
                         return Ok(());
                     }
                     a.tick().await.map(|_| ())
-                })
-            }),
-        });
-        sidecars.push(Sidecar {
-            name: "analys-review".into(),
-            timeout: Some(sidecar_timeout()),
-            tick: Box::new(move || {
-                let r = analyst_review.clone();
-                Box::pin(async move {
-                    if is_observe {
-                        return Ok(());
-                    }
-                    r.tick().await.map(|_| ())
                 })
             }),
         });
@@ -1012,7 +975,6 @@ async fn run(
     let memory_hub = wiring.memory_hub;
     let pg_hub = wiring.pg_hub;
     let pg_pool = wiring.pg_pool;
-    let wake = wiring.wake;
     // Исполнители и роутер «проект → executor» (#1203)
     let clock = Arc::new(clock::SystemClock);
     let state_path = cfg.state_path(&config_path);
@@ -1399,7 +1361,6 @@ async fn run(
         board: board.clone(),
         sidecars: Arc::new(sidecars),
         clock,
-        wake,
     }));
 
     // Срез B' #1294: разводка «куча vs cgroup-учёт» — первая точка сразу
@@ -1665,9 +1626,6 @@ struct TickLoopArgs {
     board: Arc<dyn TaskBoardRepo>,
     sidecars: Arc<Vec<Sidecar>>,
     clock: Arc<dyn uwuwu_usecase::Clock>,
-    /// Wakeup мутаций доски (#2348): ожидание вместо сна; сайдкары —
-    /// только на таймерном исходе (NFT-1 плана #1531).
-    wake: board::wakeup::TickWakeup,
 }
 
 /// Один инцидент-сигнал (#1281): регистрирует эскалацию в скользящем окне;
@@ -1824,7 +1782,6 @@ async fn tick_loop(args: TickLoopArgs) {
         board,
         sidecars,
         clock,
-        wake,
     } = args;
     // Инцидент-громкость (#1281): N+ сталл-эскалаций за скользящее окно —
     // один ТГ-сигнал владельцу вместо N тихих парковок. Окно неперсистентно
@@ -1869,15 +1826,12 @@ async fn tick_loop(args: TickLoopArgs) {
         uwuwu_usecase::runtime_values::incident_cooldown_ms(),
     );
     let mut loss_commented: std::collections::HashSet<u64> = std::collections::HashSet::new();
-    // Сайдкары по elapsed (#2609): раньше — только на Timeout ожидания,
-    // и занятая фабрика (wakeup каждые секунды) голодала их бесконечно.
-    // Окно неперсистентно: рестарт = первый круг сайдкаров не раньше
-    // первого analys-сигнала или через poll_sec.
-    let mut last_sidecar_run = std::time::Instant::now();
+    // Приказ владельца 22.12.2026 (#2968): wakeup-механика удалена —
+    // проход и сайдкары строго раз в poll_sec (15 минут живого конфига);
+    // аналитика при пустой волне не спавнится (пустой тик аналитика — no-op).
     loop {
         let started = std::time::Instant::now();
-        // #2348: проход и пост-обработка outcome — под актором tick:
-        // собственные мутации доски wakeup не ставят (см. board::wakeup).
+        // Проход и пост-обработка outcome — под актором tick.
         crate::board::scoped_actor("tick", async {
             match usecase.run(&plan).await {
                 Ok(outcome) => {
@@ -1935,27 +1889,16 @@ async fn tick_loop(args: TickLoopArgs) {
             }
         })
         .await;
-        let waited = wake.wait(std::time::Duration::from_secs(poll_sec)).await;
-        // Сайдкары (#2609): Timeout прежний триггер; analys-след — сразу
-        // следующим проходом по записи в аналитику; elapsed ≥ poll_sec —
-        // гарантия от голодания при любом трафике (только записи в
-        // аналитику считаются для prompt-пути, чужой трафик окно не
-        // сбрасывает, а лишь откладывает до границы elapsed).
-        let sidecars_ran = waited == crate::board::wakeup::TickWait::Timeout
-            || wake.take_analys_pending()
-            || last_sidecar_run.elapsed() >= std::time::Duration::from_secs(poll_sec);
-        if sidecars_ran {
-            last_sidecar_run = std::time::Instant::now();
-            if let Err(e) = sidecar_ticks(&sidecars).await {
-                tracing::error!(event = "sidecar.failed", error = %e, "Sidecar tick failed");
-            }
+        if let Err(e) = sidecar_ticks(&sidecars).await {
+            tracing::error!(event = "sidecar.failed", error = %e, "Sidecar tick failed");
         }
         tracing::info!(
-            event = "tick.wait",
-            outcome = ?waited,
-            sidecars_ran,
-            "Tick wait finished"
+            event = "tick.pass_done",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            poll_sec,
+            "Tick pass finished"
         );
+        tokio::time::sleep(std::time::Duration::from_secs(poll_sec)).await;
     }
 }
 

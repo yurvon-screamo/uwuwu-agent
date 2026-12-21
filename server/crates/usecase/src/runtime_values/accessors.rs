@@ -63,7 +63,6 @@ value!(limit_signal_threshold, usize);
 value!(limit_signal_cooldown_ms, u64);
 value!(analyst_wave_cooldown_ms, u64);
 value!(analyst_cycle_limit, u32);
-value!(analyst_review_cooldown_ms, u64);
 value!(dreamer_idle_ms, u64);
 value!(dreamer_max_age_ms, u64);
 value!(cron_dir, String);

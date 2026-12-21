@@ -208,7 +208,6 @@ async fn prune_skipped_when_a_board_read_fails() {
         state: state.clone(),
         clock: Arc::new(FixedClock),
         models: Arc::new(crate::spawn_models::models_fixture()),
-        cup: 7,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,

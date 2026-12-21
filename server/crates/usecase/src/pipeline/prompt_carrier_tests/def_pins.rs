@@ -20,7 +20,7 @@ fn analyst_def_pins_clauses_migrated_from_rust_prompts() {
             "a reproduction frame (you do not diagnose causes, no records)",
             "«what counts as the answer»",
             "Verdicts: elaborated",
-            "into **Review Analys**",
+            "into **Todo**",
             "duplicate/garbage →",
             "a real blocker →",
             "a fork the owner must decide →",

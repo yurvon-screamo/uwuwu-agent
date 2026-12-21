@@ -19,7 +19,6 @@ fn aliases() -> std::collections::HashMap<String, String> {
 use crate::crons::CronUseCase;
 use crate::error::UsecaseResult;
 use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
-use crate::pipeline::analyst_review::AnalystReviewUseCase;
 use crate::pipeline::dreamer::DreamerUseCase;
 use crate::ports::{
     AgentSessionGateway, AssistantReply, Clock, CommentRef, DreamerMark, IssueView, Liveness,
@@ -182,25 +181,16 @@ impl TickStateStore for NoopState {
         None
     }
     fn set_dev_resume(&self, _b: &str, _n: u64, _: Option<u32>) {}
-    /// Аналитика: кулдауны волн/ревью и цикл-гварды (#1135).
+    /// Аналитика: кулдаун волны и цикл-гвард (#1135).
     fn last_analys_ms(&self, _b: &str, _n: u64) -> Option<u64> {
         None
     }
     fn mark_analys_spawn(&self, _b: &str, _n: u64, _at: u64) {}
-    fn last_analys_review_ms(&self, _b: &str, _n: u64) -> Option<u64> {
-        None
-    }
-    fn mark_analys_review_spawn(&self, _b: &str, _n: u64, _at: u64) {}
     fn analys_loop(&self, _b: &str, _n: u64) -> Option<(Status, u32)> {
         None
     }
     fn set_analys_loop(&self, _b: &str, _n: u64, _s: Status, _r: u32) {}
     fn clear_analys_loop(&self, _b: &str, _n: u64) {}
-    fn analys_review_loop(&self, _b: &str, _n: u64) -> Option<(Status, u32)> {
-        None
-    }
-    fn set_analys_review_loop(&self, _b: &str, _n: u64, _s: Status, _r: u32) {}
-    fn clear_analys_review_loop(&self, _b: &str, _n: u64) {}
     fn prune_analys_guards(&self, _live: &std::collections::HashSet<String>) {}
     fn spawn_loop(&self, _b: &str, _n: u64, _s: Slot) -> Option<(Status, u32)> {
         None
@@ -404,40 +394,6 @@ fn assert_model(spec: Option<SessionSpec>, what: &str, raw: &str) {
 }
 
 #[tokio::test]
-async fn analyst_review_spawn_carries_model_from_server_map() {
-    // Arrange: строка Review Analys — спавн парного ревьювера волны
-    let sessions = CaptureSessions::new(vec![]);
-    let u = AnalystReviewUseCase {
-        board: Arc::new(RowsBoard {
-            rows: vec![Task::new(9, "проработанная".into(), Status::ReviewAnalys)],
-        }),
-        boards: vec![AnalystBoard {
-            project: "uwuwu".into(),
-            board: "Задачи uwuwu".into(),
-            checkout: "/tmp".into(),
-        }],
-        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        state: Arc::new(NoopState),
-        clock: Arc::new(TestClock),
-        models: models(),
-        cup: 7,
-        compact: None,
-    };
-
-    // Act
-    let spawned = u.tick().await.unwrap();
-
-    // Assert
-    assert!(spawned >= 1, "ревью-спавн состоялся");
-    let aliases = aliases();
-    assert_model(
-        sessions.spec_of(),
-        "ревью-спавн аналитики",
-        &aliases["common"],
-    );
-}
-
-#[tokio::test]
 async fn analyst_spawn_carries_model_from_server_map() {
     // Arrange: волна — две строки Analys
     let sessions = CaptureSessions::new(vec![]);
@@ -457,7 +413,6 @@ async fn analyst_spawn_carries_model_from_server_map() {
         state: Arc::new(NoopState),
         clock: Arc::new(TestClock),
         models: models(),
-        cup: 7,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,

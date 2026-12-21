@@ -36,10 +36,10 @@ fn stage_markers_map_to_canon_transitions() {
     }
     let wave = uwuwu_usecase::ANALYST_WAVE_MARKER.replace("{project}", "p");
     let (_, status, _) = stage_action_of_prompt(&wave).unwrap();
-    assert_eq!(status, "Review Analys", "волна аналитика");
-    let review_wave = uwuwu_usecase::ANALYST_REVIEW_WAVE_MARKER.replace("{project}", "p");
-    let (_, status, _) = stage_action_of_prompt(&review_wave).unwrap();
-    assert_eq!(status, "Todo", "волна ревью аналитики");
+    assert_eq!(
+        status, "Todo",
+        "волна аналитика (этап ревью аналитики удалён, #2968)"
+    );
     // триаж выведен (#1135): старого маркера нет; русские легаси-маркеры
     // круга 1 больше не матчатся (мёртвый контракт не пинится)
     assert_ne!(
@@ -133,8 +133,9 @@ fn every_mock_status_assignment_is_canonical_key() {
             i = start + end;
         }
     }
+    // Сайтов четыре: ветка analys-review удалена вместе с этапом (#2968).
     assert!(
-        scanned.len() >= 5,
+        scanned.len() >= 4,
         "скан должен находить все сайты присваивания: {scanned:?}"
     );
     for s in &scanned {

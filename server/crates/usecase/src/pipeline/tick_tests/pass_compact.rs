@@ -95,11 +95,9 @@ async fn analyst_compact_honours_cooldown_1607() {
 }
 
 #[tokio::test]
-async fn analyst_compact_held_when_cup_full_1607() {
-    // CUP полон на старте тика — проход откладывается целиком без метки
-    // (бот-ветка вне гейта — UC-05: «Ботов не гейти»; гейт только здесь,
-    // Low-6 р.4). Занятой слот держит чужая сессия (роль не analyst —
-    // alive-скип волны не срабатывает, волн в доске нет).
+async fn analyst_compact_fires_over_full_cup_2968() {
+    // Приказ владельца 22.12.2026 (#2968): автокомпакт каждый тик —
+    // CUP-гейт компакт-прохода снят; полный кап прохода не откладывает.
     let state = Arc::new(MemState(Mutex::default()));
     state.set_master_binding("analyst", "p", "ses_master", &flash_raw(), "/tmp/checkout");
     let mut fake = FakeSessions::new();
@@ -115,17 +113,18 @@ async fn analyst_compact_held_when_cup_full_1607() {
         sessions.clone(),
         Arc::new(LostClock),
         Some(compact_policy_1607()),
-        1, // кап занят чужой сессией
+        1, // кап формально полон — гейта больше нет
     );
     u.tick().await.unwrap();
-    assert!(
-        sessions.compacted.lock().unwrap().is_empty(),
-        "при полном капе адмиссии нет"
-    );
     assert_eq!(
+        sessions.compacted.lock().unwrap().as_slice(),
+        ["ses_master"],
+        "при полном капе компакт всё равно адмитится"
+    );
+    assert_ne!(
         state.master_compact_ms("analyst", "p"),
         0,
-        "отложка метку не ставит — ретрай следующим тиком"
+        "метка адмиссии поставлена"
     );
 }
 
@@ -250,7 +249,6 @@ async fn analyst_compact_probe_failure_aborts_whole_pass_1607() {
         state: state.clone(),
         clock: Arc::new(LostClock),
         models: Arc::new(crate::spawn_models::models_fixture()),
-        cup: 7,
         peak: PeakWindow {
             enabled: false,
             start_min: 0,
