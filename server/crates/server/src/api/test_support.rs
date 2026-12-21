@@ -874,10 +874,10 @@ impl AgentSessionGateway for TransportStubSessions {
 /// Записанные вызовы `mark_own_comment`: (node_id, идентичность) (#2789).
 pub(crate) type OwnMarks = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
 
-/// No-op TickStateStore: писателю нужен факт вызова mark_own_comment,
-/// состояние в пробах не проверяется. #2789: вызовы маркировки с
-/// идентичностью записываются в `marks` — пины релея на production
-/// dispatch (`tool_hub_recording`) ассертят метку, а не только квитанцию.
+/// No-op TickStateStore: чтение всегда отвечает «чужой» (None/false/пусто),
+/// запись `mark_own_comment` уходит в `marks` (#2789) — пины релея на
+/// production dispatch (`tool_hub_recording`) ассертят метку и её
+/// идентичность, а не только квитанцию; остальное состояние не ведётся.
 #[derive(Default)]
 pub(crate) struct StubState {
     pub(crate) marks: OwnMarks,

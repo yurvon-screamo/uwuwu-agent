@@ -440,23 +440,20 @@ async fn fresh_agent_comment_of_another_stage_wakes_holder() {
     assert!(sent.contains("request_changes"));
 }
 
-/// #2789 (граница (б) #2733): релейный `owner_answer` внешнего
-/// вызывающего — посессионная метка чужой сессии; активный держатель
-/// слота НЕ срезает его как своё эхо и получает будилку. Геометрия —
-/// продовая: хвост новее активности нет (пост до последней
-/// активности держателя нельзя отличить от своего по времени), режет
-/// только тождество идентичности.
-#[tokio::test]
-async fn relay_of_foreign_session_wakes_active_holder_2789() {
+/// Сцена пинов #2789: релейный `owner_answer` с посессионной меткой
+/// заданной идентичности читается активным держателем `ses_dev_61`
+/// (активность новее поста — по времени своё эхо не отличить, режет
+/// только тождество идентичности). Различие сцен — только литералы.
+fn relay_wake_scene(mark_identity: &str, comment_id: &str) -> (TickUseCase, Arc<FakeSessions>) {
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("relay-foreign", 10, Some("ses_caller_2789"));
+    state.mark_own_comment(comment_id, 10, Some(mark_identity));
     let (u, sessions, _) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
             actor_kind: "owner".into(),
             actor_ref: Some("owner_answer".into()),
             channel: crate::ports::CommentChannel::User,
-            id: "relay-foreign".into(),
+            id: comment_id.into(),
             database_id: None,
             created_ms: 3000,
             body: "владелец: бери работу".into(),
@@ -465,6 +462,15 @@ async fn relay_of_foreign_session_wakes_active_holder_2789() {
         true,
         state,
     );
+    (u, sessions)
+}
+
+/// #2789 (граница (б) #2733): релейный `owner_answer` внешнего
+/// вызывающего — посессионная метка чужой сессии; активный держатель
+/// слота НЕ срезает его как своё эхо и получает будилку.
+#[tokio::test]
+async fn relay_of_foreign_session_wakes_active_holder_2789() {
+    let (u, sessions) = relay_wake_scene("ses_caller_2789", "relay-foreign");
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 1, "чужой релей будит активного держателя");
     let sent = sessions.prompts.lock().unwrap().join("\n");
@@ -475,23 +481,7 @@ async fn relay_of_foreign_session_wakes_active_holder_2789() {
 /// срезано, эхо-будки нет (вторая половина UC-1).
 #[tokio::test]
 async fn relay_of_calling_session_is_sliced_for_the_caller_2789() {
-    let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("relay-own", 10, Some("ses_dev_61"));
-    let (u, sessions, _) = wake_usecase(
-        vec![dev_task(61, "ses_dev_61")],
-        vec![CommentRef {
-            actor_kind: "owner".into(),
-            actor_ref: Some("owner_answer".into()),
-            channel: crate::ports::CommentChannel::User,
-            id: "relay-own".into(),
-            database_id: None,
-            created_ms: 3000,
-            body: "владелец: бери работу".into(),
-        }],
-        Some(5000),
-        true,
-        state,
-    );
+    let (u, sessions) = relay_wake_scene("ses_dev_61", "relay-own");
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.wakeups, 0, "своё эхо вызывающего срезано");
     assert!(sessions.prompts.lock().unwrap().is_empty());
