@@ -966,183 +966,257 @@ fn project_card(ui: &mut egui::Ui, p: &crate::api::ProjectRow) -> bool {
         );
     };
     let narrow = crate::page::is_mobile(ui.available_width());
-    let inner = egui::Frame::new()
-        .fill(theme::SURFACE)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .inner_margin(theme::inset_all(theme::SPACE_16))
-        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let header = |ui: &mut egui::Ui| {
-                ui.label(
-                    RichText::new("◈")
-                        .monospace()
-                        .size(theme::TEXT_11)
-                        .color(theme::MINT),
-                );
-                ui.label(theme::medium(&p.name, theme::TEXT_18, theme::TEXT));
-                if let Some(device) = &p.device {
-                    crate::icons::monitor_icon(ui, 16.0);
-                    ui.label(
-                        RichText::new(device.clone())
-                            .monospace()
-                            .size(theme::TEXT_11)
-                            .color(theme::SKY),
-                    );
-                }
-            };
-            // Шапка строки карточки — аллокация фиксированной высоты
-            // с центрированием по вертикали (#2598): ромб, имя,
-            // иконка устройства и подпись стоят по одному центру.
-            let header_row = |ui: &mut egui::Ui, width: f32| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(width, header_h),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| header(ui),
-                );
-            };
-            if narrow {
-                // Мобилка эталона (#2551 S5): стрелка — на строке
-                // метрик справа, над метриками разделитель. (#2598)
-                // Нижняя строка — фиксированная высота блока метрик:
-                // стрелка центрируется против метрик, а не ставит
-                // свой дефолтный кегль выше них.
-                let total_w = ui.available_width();
-                header_row(ui, total_w);
-                if !p.description.is_empty() {
-                    ui.add_space(theme::SPACE_4);
-                    ui.label(
-                        RichText::new(&p.description)
-                            .size(theme::TEXT_12)
-                            .color(theme::TEXT_DIM),
-                    );
-                }
-                ui.add_space(theme::SPACE_8);
-                ui.separator();
-                ui.add_space(theme::SPACE_8);
-                let items = metric_items(p, true);
-                let (sizes, line_h) = measure(ui, &items);
-                let arrow_w = ui.ctx().fonts_mut(|f| {
-                    f.layout_no_wrap(
-                        "→".to_string(),
-                        egui::FontId::proportional(theme::TEXT_12),
-                        egui::Color32::WHITE,
-                    )
-                    .size()
-                    .x
-                });
-                // Стрелка — последним элементом ТОЙ Ж wrapped-строки
-                // метрик (#2598): egui выравнивает подписи строки по
-                // базовой линии, а отдельная ячейка стрелки ставила
-                // её выше текста (fallback-шрифт «→» иной метрики) —
-                // доказано снимком projects-mobile.
-                // Стрелка у правого края строки метрик (#2654 S7,
-                // justify-between эталона; прежняя — вплотную к
-                // тексту времени в общем wrapped-ряду).
-                let metrics_w = (total_w - arrow_w - theme::SPACE_8).max(80.0);
-                let row_h = wrapped_h(&sizes, line_h, metrics_w);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(total_w, row_h),
-                    egui::Layout::left_to_right(egui::Align::Min),
-                    |ui| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(metrics_w, row_h),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.scope(|ui| {
-                                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
-                                        metric_labels(ui, &items);
-                                    });
-                                });
-                            },
+    // Корень карточки — точная аллокация доступной ширины (#2937 S2):
+    // без неё рамка внутри тела ставила ширину по доступной внутри
+    // себя, и ширина стека нарастала на margin с каждой карточкой
+    // (ступенька правого края от карточки к карточке).
+    // Ширина колонки — от ширины экрана, не от доступной ширины
+    // стека: доступная ширина нарастает на толщину рамки каждой
+    // карточкой (ступенька), экранная постоянна для всего списка.
+    let screen_w = ui
+        .ctx()
+        .input(|i| i.raw.screen_rect.map(|r| r.width()))
+        .unwrap_or_else(|| ui.available_width());
+    let outer_w = crate::page::column_width(screen_w);
+    let inner = ui.allocate_ui_with_layout(
+        egui::vec2(outer_w, 0.0),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            egui::Frame::new()
+                .fill(theme::SURFACE)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .inner_margin(theme::inset_all(theme::SPACE_16))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
+                .show(ui, |ui| {
+                    // Ширина тела — от внешней аллокации минус поля
+                    // рамки: set_width(available) внутри тела давал
+                    // рамке ширину аллокации плюс margin, и стек
+                    // нараста́л по карточкам (#2937 S2).
+                    ui.set_width((outer_w - theme::SPACE_16 * 2.0).max(0.0));
+                    // Ширина текста замером кегля (#2937 S2): имя и устройство
+                    // урезаются по ширине шапки, иначе длинный токен распирает
+                    // строку за карточку и правый край шагает по длине имени.
+                    let text_w = |ui: &egui::Ui, text: &str, font: egui::FontId| {
+                        ui.ctx().fonts_mut(|f| {
+                            f.layout_no_wrap(text.to_string(), font, egui::Color32::WHITE)
+                                .size()
+                                .x
+                        })
+                    };
+                    let header = |ui: &mut egui::Ui, width: f32| {
+                        let sp = ui.spacing().item_spacing.x;
+                        let glyph_w = text_w(ui, "◈", egui::FontId::monospace(theme::TEXT_11));
+                        let (name_w, device_w) = match &p.device {
+                            Some(device) => {
+                                let dev_full =
+                                    text_w(ui, device, egui::FontId::monospace(theme::TEXT_11));
+                                // glyph + имя + иконка + устройство с зазорами sp;
+                                // имени минимум 40px, устройство урезается первым.
+                                let fixed = glyph_w + sp * 3.0 + 16.0;
+                                let dev_w = dev_full.min((width - fixed - 40.0).max(24.0));
+                                ((width - fixed - dev_w).max(40.0), dev_w)
+                            }
+                            None => ((width - glyph_w - sp).max(40.0), 0.0),
+                        };
+                        // Усечение по явной ширине: аллокация ровно w, внутри
+                        // неё Label.truncate режет по доступной ширине.
+                        let trunc_label = |ui: &mut egui::Ui, rich: RichText, w: f32| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.add(egui::Label::new(rich).truncate());
+                                },
+                            );
+                        };
+                        ui.label(
+                            RichText::new("◈")
+                                .monospace()
+                                .size(theme::TEXT_11)
+                                .color(theme::MINT),
                         );
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(arrow_w, row_h),
-                            egui::Layout::top_down(egui::Align::Center),
-                            |ui| {
-                                ui.add_space((row_h - line_h) / 2.0);
-                                arrow(ui);
-                            },
+                        trunc_label(
+                            ui,
+                            theme::medium(&p.name, theme::TEXT_18, theme::TEXT),
+                            name_w,
                         );
-                    },
-                );
-            } else {
-                // Десктоп (#2551 S5, центровка #2598): метрики слева
-                // направо от срочных ко времени перед стрелкой —
-                // прежний RTL-контейнер зеркалил ряд. Строка карточки
-                // — фиксированная высота max(левый блок, линия метрик):
-                // метрики со стрелкой стоят по центру против
-                // имени+описания (items-center эталона), а не внизу.
-                let items = metric_items(p, false);
-                let (sizes, line_h) = measure(ui, &items);
-                let mw: f32 = sizes.iter().map(|s| s.x).sum::<f32>()
-                    + 8.0 * (sizes.len().saturating_sub(1) as f32);
-                let arrow_w = ui.ctx().fonts_mut(|f| {
-                    f.layout_no_wrap(
-                        "→".to_string(),
-                        egui::FontId::proportional(theme::TEXT_12),
-                        egui::Color32::WHITE,
-                    )
-                    .size()
-                    .x
-                });
-                let zone_w = mw + 8.0 + arrow_w;
-                let total_w = ui.available_width();
-                let left_w = (total_w - zone_w - 8.0).max(120.0);
-                // Сетка (#2551 S5) держит правую колонку у края
-                // (вложенная аллокация левого блока сжималась по
-                // контенту — снимок #2598); центровка метрик по высоте
-                // строки — отступ половины разницы внутри ячейки
-                // фиксированной высоты row_h.
-                // Левый блок рендерится первым — его фактическая
-                // высота центрирует метрики (#2654 S7): прежняя
-                // Grid-мера занижала шапку, метрики уезжали вниз,
-                // а карточка без описания получала пустую полосу.
-                ui.horizontal_top(|ui| {
-                    let left_resp = ui.vertical(|ui| {
-                        ui.set_max_width(left_w);
-                        header_row(ui, left_w);
+                        if let Some(device) = &p.device {
+                            crate::icons::monitor_icon(ui, 16.0);
+                            trunc_label(
+                                ui,
+                                RichText::new(device.clone())
+                                    .monospace()
+                                    .size(theme::TEXT_11)
+                                    .color(theme::SKY),
+                                device_w,
+                            );
+                        }
+                    };
+                    // Шапка строки карточки — аллокация фиксированной высоты
+                    // с центрированием по вертикали (#2598): ромб, имя,
+                    // иконка устройства и подпись стоят по одному центру.
+                    let header_row = |ui: &mut egui::Ui, width: f32| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, header_h),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| header(ui, width),
+                        );
+                    };
+                    if narrow {
+                        // Мобилка эталона (#2551 S5): стрелка — на строке
+                        // метрик справа, над метриками разделитель. (#2598)
+                        // Нижняя строка — фиксированная высота блока метрик:
+                        // стрелка центрируется против метрик, а не ставит
+                        // свой дефолтный кегль выше них.
+                        let total_w = ui.available_width();
+                        header_row(ui, total_w);
                         if !p.description.is_empty() {
-                            ui.add_space(theme::SPACE_2);
+                            ui.add_space(theme::SPACE_4);
                             ui.label(
                                 RichText::new(&p.description)
                                     .size(theme::TEXT_12)
                                     .color(theme::TEXT_DIM),
                             );
                         }
-                    });
-                    let left_h = left_resp.response.rect.height();
-                    // Добивка левого блока до заданной ширины:
-                    // vertical сжимается по контенту, метрики обязаны
-                    // стоять у правого края карточки (#2654 S7).
-                    let used_w = left_resp.response.rect.width();
-                    ui.add_space((left_w - used_w).max(0.0));
-                    ui.add_space(theme::SPACE_8);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(zone_w, left_h),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.add_space((left_h - line_h) / 2.0);
-                            ui.horizontal(|ui| {
-                                ui.scope(|ui| {
-                                    ui.spacing_mut().item_spacing.x = theme::SPACE_8;
-                                    metric_labels(ui, &items);
-                                });
-                                ui.add_space(theme::SPACE_8);
-                                arrow(ui);
-                            });
-                        },
-                    );
-                });
-            }
-            false
-        });
-    widgets::cyber_hover(
-        ui,
-        inner.response.rect,
-        inner.response.id,
-        inner.response.hovered(),
+                        ui.add_space(theme::SPACE_8);
+                        ui.separator();
+                        ui.add_space(theme::SPACE_8);
+                        let items = metric_items(p, true);
+                        let (sizes, line_h) = measure(ui, &items);
+                        let arrow_w = ui.ctx().fonts_mut(|f| {
+                            f.layout_no_wrap(
+                                "→".to_string(),
+                                egui::FontId::proportional(theme::TEXT_12),
+                                egui::Color32::WHITE,
+                            )
+                            .size()
+                            .x
+                        });
+                        // Стрелка — последним элементом ТОЙ Ж wrapped-строки
+                        // метрик (#2598): egui выравнивает подписи строки по
+                        // базовой линии, а отдельная ячейка стрелки ставила
+                        // её выше текста (fallback-шрифт «→» иной метрики) —
+                        // доказано снимком projects-mobile.
+                        // Стрелка у правого края строки метрик (#2654 S7,
+                        // justify-between эталона; прежняя — вплотную к
+                        // тексту времени в общем wrapped-ряду).
+                        let metrics_w = (total_w - arrow_w - theme::SPACE_8).max(80.0);
+                        let row_h = wrapped_h(&sizes, line_h, metrics_w);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(total_w, row_h),
+                            egui::Layout::left_to_right(egui::Align::Min),
+                            |ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(metrics_w, row_h),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.scope(|ui| {
+                                                ui.spacing_mut().item_spacing =
+                                                    egui::vec2(8.0, 0.0);
+                                                metric_labels(ui, &items);
+                                            });
+                                        });
+                                    },
+                                );
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(arrow_w, row_h),
+                                    egui::Layout::top_down(egui::Align::Center),
+                                    |ui| {
+                                        ui.add_space((row_h - line_h) / 2.0);
+                                        arrow(ui);
+                                    },
+                                );
+                            },
+                        );
+                    } else {
+                        // Десктоп (#2551 S5, центровка #2598): метрики слева
+                        // направо от срочных ко времени перед стрелкой —
+                        // прежний RTL-контейнер зеркалил ряд. Строка карточки
+                        // — фиксированная высота max(левый блок, линия метрик):
+                        // метрики со стрелкой стоят по центру против
+                        // имени+описания (items-center эталона), а не внизу.
+                        let items = metric_items(p, false);
+                        let (sizes, line_h) = measure(ui, &items);
+                        let mw: f32 = sizes.iter().map(|s| s.x).sum::<f32>()
+                            + 8.0 * (sizes.len().saturating_sub(1) as f32);
+                        let arrow_w = ui.ctx().fonts_mut(|f| {
+                            f.layout_no_wrap(
+                                "→".to_string(),
+                                egui::FontId::proportional(theme::TEXT_12),
+                                egui::Color32::WHITE,
+                            )
+                            .size()
+                            .x
+                        });
+                        // Зазоры горизонтальных рядов между элементами
+                        // — часть бюджета ширины: без них ряд шире
+                        // total_w на сумму зазоров и карточка
+                        // распирает стек (#2937 S2). Зона метрик
+                        // включает свои два зазора (scope меток,
+                        // add_space, стрелка).
+                        let row_sp = ui.spacing().item_spacing.x;
+                        let zone_w = mw + 8.0 + arrow_w + 2.0 * row_sp;
+                        let total_w = ui.available_width();
+                        let left_w = (total_w - zone_w - 8.0 - 3.0 * row_sp).max(120.0);
+                        // Сетка (#2551 S5) держит правую колонку у края
+                        // (вложенная аллокация левого блока сжималась по
+                        // контенту — снимок #2598); центровка метрик по высоте
+                        // строки — отступ половины разницы внутри ячейки
+                        // фиксированной высоты row_h.
+                        // Левый блок рендерится первым — его фактическая
+                        // высота центрирует метрики (#2654 S7): прежняя
+                        // Grid-мера занижала шапку, метрики уезжали вниз,
+                        // а карточка без описания получала пустую полосу.
+                        ui.horizontal_top(|ui| {
+                            // Левый блок — точная аллокация left_w (#2937 S2):
+                            // vertical по контенту уезжал за left_w на длинных
+                            // именах, и ряд карточки становился шире колонки.
+                            let left_resp = ui.allocate_ui_with_layout(
+                                egui::vec2(left_w, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(left_w);
+                                    header_row(ui, left_w);
+                                    if !p.description.is_empty() {
+                                        ui.add_space(theme::SPACE_2);
+                                        ui.label(
+                                            RichText::new(&p.description)
+                                                .size(theme::TEXT_12)
+                                                .color(theme::TEXT_DIM),
+                                        );
+                                    }
+                                },
+                            );
+                            let left_h = left_resp.response.rect.height();
+                            // Добивка левого блока до заданной ширины:
+                            // vertical сжимается по контенту, метрики обязаны
+                            // стоять у правого края карточки (#2654 S7).
+                            let used_w = left_resp.response.rect.width();
+                            ui.add_space((left_w - used_w).max(0.0));
+                            ui.add_space(theme::SPACE_8);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(zone_w, left_h),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.add_space((left_h - line_h) / 2.0);
+                                    ui.horizontal(|ui| {
+                                        ui.scope(|ui| {
+                                            ui.spacing_mut().item_spacing.x = theme::SPACE_8;
+                                            metric_labels(ui, &items);
+                                        });
+                                        ui.add_space(theme::SPACE_8);
+                                        arrow(ui);
+                                    });
+                                },
+                            );
+                        });
+                    }
+                    false
+                })
+        },
     );
-    inner.response.interact(egui::Sense::click()).clicked()
+    let frame_resp = inner.inner.response;
+    widgets::cyber_hover(ui, frame_resp.rect, frame_resp.id, frame_resp.hovered());
+    frame_resp.interact(egui::Sense::click()).clicked()
 }
