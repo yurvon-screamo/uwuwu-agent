@@ -292,7 +292,7 @@ fn upload_app() -> axum::Router {
         fields: pg.clone(),
         boards: vec![("uwuwu".to_string(), "board".to_string())],
         clock: clock.clone(),
-        state: StdArc::new(StubState),
+        state: StdArc::new(StubState::default()),
     });
     let crons = StdArc::new(CronUseCase::new(
         StdArc::new(StubWiki),

@@ -443,6 +443,28 @@ pub(crate) fn tool_hub(
     tool_hub_on_board(wiki, blobs, crons_state, board, memory.clone())
 }
 
+/// Сборка `tool_hub` с пишущим стабом реестра (#2789): третий элемент —
+/// журнал вызовов `mark_own_comment` (node_id, идентичность).
+pub(crate) fn tool_hub_recording(
+    wiki: Arc<dyn WikiRepo>,
+    blobs: Arc<uwuwu_usecase::BlobUseCase>,
+    crons_state: Arc<dyn uwuwu_usecase::CronStateStore>,
+) -> (Arc<ToolHub>, Arc<MemoryHub>, OwnMarks) {
+    let (state, marks) = StubState::recording();
+    let memory = Arc::new(MemoryHub::from_env());
+    let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = memory.clone();
+    let (tools, mem) = tool_hub_on_boards_with_state(
+        wiki,
+        blobs,
+        crons_state,
+        board,
+        memory,
+        vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        Arc::new(state),
+    );
+    (tools, mem, marks)
+}
+
 /// Та же сборка с подменённой доской (пин квитанции Unverified #1437,
 /// тест-ревью C2): tasks/writer смотрят на поданный носитель, остальные
 /// армы — на aux. Исход set_status фейка доходит до поверхности MCP
@@ -476,11 +498,33 @@ pub(crate) fn tool_hub_on_boards(
     aux: Arc<MemoryHub>,
     boards: Vec<(String, String)>,
 ) -> (Arc<ToolHub>, Arc<MemoryHub>) {
+    tool_hub_on_boards_with_state(
+        wiki,
+        blobs,
+        crons_state,
+        board,
+        aux,
+        boards,
+        Arc::new(StubState::default()),
+    )
+}
+
+/// Та же сборка с подменённым TickStateStore (#2789: пины релея в tools
+/// ассертят живую метку и её идентичность через пишущий стаб).
+#[allow(clippy::too_many_arguments)]
+fn tool_hub_on_boards_with_state(
+    wiki: Arc<dyn WikiRepo>,
+    blobs: Arc<uwuwu_usecase::BlobUseCase>,
+    crons_state: Arc<dyn uwuwu_usecase::CronStateStore>,
+    board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
+    aux: Arc<MemoryHub>,
+    boards: Vec<(String, String)>,
+    tick_state: Arc<dyn uwuwu_usecase::TickStateStore>,
+) -> (Arc<ToolHub>, Arc<MemoryHub>) {
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = aux.clone();
     let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
         StubSessions,
     )));
-    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
     let writer = Arc::new(TaskWriteUseCase {
         board: board.clone(),
         fields,
@@ -827,9 +871,30 @@ impl AgentSessionGateway for TransportStubSessions {
     }
 }
 
+/// Записанные вызовы `mark_own_comment`: (node_id, идентичность) (#2789).
+pub(crate) type OwnMarks = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
 /// No-op TickStateStore: писателю нужен факт вызова mark_own_comment,
-/// состояние в пробах не проверяется.
-pub(crate) struct StubState;
+/// состояние в пробах не проверяется. #2789: вызовы маркировки с
+/// идентичностью записываются в `marks` — пины релея на production
+/// dispatch (`tool_hub_recording`) ассертят метку, а не только квитанцию.
+#[derive(Default)]
+pub(crate) struct StubState {
+    pub(crate) marks: OwnMarks,
+}
+
+impl StubState {
+    /// Стаб с ручкой записи: второй элемент — тот же `Arc`, что внутри.
+    pub(crate) fn recording() -> (Self, OwnMarks) {
+        let marks: OwnMarks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        (
+            Self {
+                marks: marks.clone(),
+            },
+            marks,
+        )
+    }
+}
 
 impl TickStateStore for StubState {
     fn last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str) -> Option<String> {
@@ -917,7 +982,12 @@ impl TickStateStore for StubState {
     fn own_comment(&self, _: &str, _: Option<&str>) -> bool {
         false
     }
-    fn mark_own_comment(&self, _: &str, _: u64, _: Option<&str>) {}
+    fn mark_own_comment(&self, id: &str, _: u64, identity: Option<&str>) {
+        self.marks
+            .lock()
+            .expect("stub marks lock")
+            .push((id.to_string(), identity.map(str::to_string)));
+    }
     fn master_binding(&self, _: &str, _: &str) -> Option<(String, String, String)> {
         None
     }
@@ -948,7 +1018,7 @@ pub(crate) fn secrets_stand(secrets: Arc<SecretsUseCase>) -> axum::Router {
         fields: pg.clone(),
         boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
         clock: clock.clone(),
-        state: Arc::new(StubState),
+        state: Arc::new(StubState::default()),
     });
     let crons = Arc::new(CronUseCase::new(
         Arc::new(StubWiki),

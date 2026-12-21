@@ -96,7 +96,7 @@ async fn delete_with_attachment_links_to_task_and_reason_comment() {
             fields: pg.clone(),
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
             clock: clock.clone(),
-            state: Arc::new(StubState),
+            state: Arc::new(StubState::default()),
         });
         let crons = Arc::new(uwuwu_usecase::CronUseCase::new(
             Arc::new(StubWiki),
@@ -241,7 +241,7 @@ async fn owner_comment_channel_system_refused_valid_written() {
             fields: pg.clone(),
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
             clock: clock.clone(),
-            state: Arc::new(StubState),
+            state: Arc::new(StubState::default()),
         });
         let crons = Arc::new(uwuwu_usecase::CronUseCase::new(
             Arc::new(StubWiki),
@@ -377,7 +377,7 @@ async fn review_composite_edit_and_rest_refusal_on_pg() {
             fields: pg.clone(),
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
             clock: clock.clone(),
-            state: Arc::new(StubState),
+            state: Arc::new(StubState::default()),
         });
         let sessions = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
             StubSessions,
@@ -620,7 +620,7 @@ async fn close_with_reason_rest_passes_and_without_reason_refused() {
             fields: pg.clone(),
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
             clock: clock.clone(),
-            state: Arc::new(StubState),
+            state: Arc::new(StubState::default()),
         });
         let sessions = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
             StubSessions,

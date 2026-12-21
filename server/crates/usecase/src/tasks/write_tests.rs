@@ -55,6 +55,9 @@ struct FakeBoard {
     /// Вызовы фейковой пробы (board, branch) — пины «проба не зовётся
     /// на PR-форме/объяснённых путях» (#2610).
     probe_calls: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    /// Посты с автором: (node_id, identity автора) — пины #2789
+    /// «идентичность в строке» (мутация автора релея в None).
+    author_identities: std::sync::Mutex<Vec<(String, Option<String>)>>,
 }
 
 /// Фейковая проба доставки доски (#2610): записывает вызов, отдаёт
@@ -345,6 +348,10 @@ impl TaskBoardRepo for FakeBoard {
         }
         let mut c = self.carrier.lock().expect("fake carrier");
         let id = format!("fakec-{}", c.comments.len() + 1);
+        self.author_identities
+            .lock()
+            .expect("author identities lock")
+            .push((id.clone(), author.and_then(|a| a.identity.clone())));
         c.comments.push(CommentRef {
             actor_kind: author.map(|a| a.kind.clone()).unwrap_or_default(),
             actor_ref: author.and_then(|a| a.actor_ref.clone()),
@@ -3775,6 +3782,17 @@ async fn owner_answer_relay_post_stamps_and_marks_own() {
     );
     assert_eq!(comments[0].channel, crate::ports::CommentChannel::User);
     assert_eq!(comments[0].body, "владелец: делай так", "тело дословно");
+    // #2789 (мутация M10): идентичность в авторе поста (строка
+    // `author_identity` в проде) — та же, что в живой метке.
+    assert_eq!(
+        board
+            .author_identities
+            .lock()
+            .expect("author identities lock")
+            .as_slice(),
+        [(posted.node_id.clone(), Some("ses_caller2789".to_string()))],
+        "автор релея несёт идентичность вызывающего в строку"
+    );
     // #2789: живая метка посессионна — свою сессию срезает, чужую и
     // читателя без идентичности — нет (граница (б) #2733).
     assert!(

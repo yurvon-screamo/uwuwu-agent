@@ -5,7 +5,8 @@
 
 use super::test_support::{
     blob_usecase, blob_usecase_missing, fm_hash, models_fixture, receipt_number, tool_hub,
-    tool_hub_on_board, StubCronState, StubSessions, StubState, StubWiki,
+    tool_hub_on_board, tool_hub_recording, OwnMarks, StubCronState, StubSessions, StubState,
+    StubWiki,
 };
 use super::tools::{tool_descriptors, ToolHub};
 use crate::clock::SystemClock;
@@ -25,6 +26,33 @@ fn hub() -> (Arc<ToolHub>, Arc<MemoryHub>) {
         blob_usecase(),
         Arc::new(StubCronState::default()),
     )
+}
+
+/// #2789: хаб с пишущим стабом реестра — журнал меток для ассертов
+/// идентичности релея на production dispatch.
+fn recording_hub() -> (Arc<ToolHub>, Arc<MemoryHub>, OwnMarks) {
+    tool_hub_recording(
+        Arc::new(StubWiki),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    )
+}
+
+/// Метка релея с заданной идентичностью по журналу пишущего стаба.
+fn relay_mark(
+    marks: &OwnMarks,
+    feed: &[uwuwu_usecase::CommentRef],
+    identity: Option<&str>,
+) -> bool {
+    let relay = feed
+        .iter()
+        .find(|c| c.actor_kind == "owner" && c.body == "владелец: делай так");
+    let Some(relay) = relay else { return false };
+    marks
+        .lock()
+        .expect("marks lock")
+        .iter()
+        .any(|(id, ident)| id == &relay.id && ident.as_deref() == identity)
 }
 
 /// Срез тела карточки task_get: заявленный body_bytes и начало тела
@@ -708,7 +736,7 @@ async fn todo_in_progress_only_for_fast_or_direct() {
     let sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = Arc::new(StubSessions);
     let boards = vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())];
     let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(sessions));
-    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
+    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState::default());
     let writer = Arc::new(TaskWriteUseCase {
         board: board.clone(),
         fields,
@@ -5772,7 +5800,7 @@ async fn task_edit_owner_answer_relay_failure_warns_transition_stands_2733() {
 /// валидной в том же скоупе — отказ и проход соответственно.
 #[tokio::test]
 async fn factory_edit_with_owner_answer_requires_session_2789() {
-    let (tools, memory) = hub();
+    let (tools, memory, marks) = recording_hub();
     let n = needs_attention_task(&tools).await;
     for session in [None, Some("garbage")] {
         let mut args = json!({
@@ -5830,6 +5858,14 @@ async fn factory_edit_with_owner_answer_requires_session_2789() {
         receipt.contains("relayed to the feed as owner comment"),
         "квитанция называет релей: {receipt}"
     );
+    // #2789 (мутации M8): живая метка релея несёт переданную session —
+    // связка аргумент → живая идентичность на production dispatch.
+    let feed = memory.latest_comments(n).await.expect("лента носителя");
+    assert!(
+        relay_mark(&marks, &feed, Some("ses_gate2789")),
+        "метка релея — переданная session вызывающего: {:?}",
+        marks.lock().expect("marks lock")
+    );
 }
 
 /// #2789: внешний клиент (скоуп транспорта, не фабрика) тот же
@@ -5838,7 +5874,7 @@ async fn factory_edit_with_owner_answer_requires_session_2789() {
 /// здесь означало бы сломанный источник идентичности.
 #[tokio::test]
 async fn external_edit_with_owner_answer_relays_without_session_2789() {
-    let (tools, memory) = hub();
+    let (tools, memory, marks) = recording_hub();
     let n = needs_attention_task(&tools).await;
     let receipt = uwuwu_usecase::scoped_comment_transport(
         "Claude",
@@ -5864,6 +5900,13 @@ async fn external_edit_with_owner_answer_relays_without_session_2789() {
         feed.iter()
             .any(|c| c.actor_kind == "owner" && c.body == "владелец: делай так"),
         "релейный пост внешнего клиента в ленте: {feed:?}"
+    );
+    // #2789 (мутации M7/M8): метка релея несёт снимок транспорта
+    // `oauth:Claude` — внешний исполнитель не эхо фабрики по построению.
+    assert!(
+        relay_mark(&marks, &feed, Some("oauth:Claude")),
+        "метка релея внешнего клиента — oauth:Claude: {:?}",
+        marks.lock().expect("marks lock")
     );
 }
 

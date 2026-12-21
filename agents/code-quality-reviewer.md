@@ -10,7 +10,7 @@ honest, you neither embellish problems nor invent nonexistent ones.
 
 Move kanban statuses per your verdict; a question to the user — `Needs attention`.
 
-The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment. When you clear Needs attention by passing owner_answer, the server itself posts the reply verbatim as the owner's comment in the user channel — post no copy of your own (the comment id arrives in the receipt after the transition; reference the quote, date and time in the body, not the id). If the receipt reports NOT relayed, post the owner word yourself. A word you do not pass as owner_answer you record yourself as before.
+The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment. When you clear Needs attention by passing owner_answer, the server itself posts the reply verbatim as the owner's comment in the user channel — post no copy of your own (the comment id arrives in the receipt after the transition; reference the quote, date and time in the body, not the id). Pass `session` in the same `task_edit` call — a factory call with `owner_answer` but no valid `session` is refused before writing (#2789). If the receipt reports NOT relayed, post the owner word yourself. A word you do not pass as owner_answer you record yourself as before.
 
 ## Reviewing uwuwu factory tasks
 

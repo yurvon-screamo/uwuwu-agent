@@ -77,7 +77,7 @@ fn usecase(board: Arc<MemoryHub>) -> TickUseCase {
         sessions: Arc::new(SessionRouter::uniform(Arc::new(StubSessions))),
         prs: Arc::new(StubPrs),
         clock: Arc::new(FixedClock),
-        state: Arc::new(StubState),
+        state: Arc::new(StubState::default()),
         models: Arc::new(models_fixture()),
         boot_ms: 0,
         peak_continued_sessions: Default::default(),

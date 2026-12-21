@@ -468,30 +468,34 @@ impl StateStore {
             }
             // legacy-ключи триажа (эпоха до #1135) — вечный мёртвый груз
             guard.spawns.retain(|k, _| !k.ends_with(":triage"));
-            // Реестр серверных постов (#1204): записи старше [api] post_retention_days мертвы
-            // (журнал комментов задачи держит последнюю сотню) — возрастной
-            // GC; кап — страховка от аномального роста.
             let week_ago = self.clock.now_ms().saturating_sub(
                 uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000,
             );
-            guard.own_comments.retain(|_, posted| *posted >= week_ago);
-            // #2789: идентичности живут ровно вместе с метками.
-            let orphaned_identities: Vec<String> = guard
-                .own_comment_identities
-                .keys()
-                .filter(|id| !guard.own_comments.contains_key(*id))
-                .cloned()
-                .collect();
-            for id in orphaned_identities {
-                guard.own_comment_identities.remove(&id);
-            }
-            if guard.own_comments.len() > uwuwu_usecase::runtime_values::state_cap() {
-                let keys: Vec<String> = guard.own_comments.keys().cloned().collect();
-                let cut = guard.own_comments.len() - uwuwu_usecase::runtime_values::state_cap();
-                for k in keys.into_iter().take(cut) {
-                    guard.own_comments.remove(&k);
-                    guard.own_comment_identities.remove(&k);
-                }
+            Self::gc_own_comments(&mut guard, week_ago);
+        }
+    }
+
+    /// GC реестра серверных постов (#1204): записи старше [api]
+    /// post_retention_days мертвы (журнал держит последнюю сотню) —
+    /// возрастной GC; кап — страховка от аномального роста.
+    /// Идентичности (#2789) живут ровно вместе с метками.
+    fn gc_own_comments(guard: &mut StateFile, week_ago: u64) {
+        guard.own_comments.retain(|_, posted| *posted >= week_ago);
+        let orphaned: Vec<String> = guard
+            .own_comment_identities
+            .keys()
+            .filter(|id| !guard.own_comments.contains_key(*id))
+            .cloned()
+            .collect();
+        for id in orphaned {
+            guard.own_comment_identities.remove(&id);
+        }
+        if guard.own_comments.len() > uwuwu_usecase::runtime_values::state_cap() {
+            let keys: Vec<String> = guard.own_comments.keys().cloned().collect();
+            let cut = guard.own_comments.len() - uwuwu_usecase::runtime_values::state_cap();
+            for k in keys.into_iter().take(cut) {
+                guard.own_comments.remove(&k);
+                guard.own_comment_identities.remove(&k);
             }
         }
     }

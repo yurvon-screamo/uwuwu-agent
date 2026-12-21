@@ -497,12 +497,12 @@ async fn relay_of_calling_session_is_sliced_for_the_caller_2789() {
     assert!(sessions.prompts.lock().unwrap().is_empty());
 }
 
-/// #2789: метка внешнего исполнителя (`oauth:<имя>`) читателя фабрики
-/// не срезает никогда — по построению тождества, не по отсутствию
-/// метки; та же метка читателю без идентичности срезается лишь
-/// глобально (нет), то есть не видна и ему.
+/// Семантика тестового дубля реестра (#2789): метка с идентичностью
+/// срезает только тождественного читателя. Production-реестр теми же
+/// ассертами держат пины state.rs/state_pg_contract; имя честно
+/// называет стаб, а не production-путь.
 #[tokio::test]
-async fn relay_of_external_executor_never_slices_factory_holder_2789() {
+async fn memstate_identity_mark_rules_stub_semantics_2789() {
     let state = Arc::new(MemState(Mutex::default()));
     state.mark_own_comment("relay-oauth", 10, Some("oauth:Claude"));
     assert!(
