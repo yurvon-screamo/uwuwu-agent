@@ -107,11 +107,7 @@ fn busy_pending_does_not_duplicate_reason_submit() {
     ui.type_into("Новый комментарий", "владелец: продолжай");
     ui.click_label("Тестирование");
     ui.click_label("Тестирование");
-    let n = ui
-        .requests()
-        .iter()
-        .filter(|r| r.method == "PATCH")
-        .count();
+    let n = ui.requests().iter().filter(|r| r.method == "PATCH").count();
     assert_eq!(n, 1, "занятость не двоит запрос: {:?}", ui.request_paths());
 }
 
@@ -211,7 +207,11 @@ fn analys_exit_patch_carries_displayed_priority() {
         .find(|r| r.method == "PATCH")
         .expect("PATCH ушёл на провод");
     assert_eq!(req.body["status"], "Review Analys");
-    assert_eq!(req.body["priority"], "medium", "пустой приоритет — medium: {}", req.body);
+    assert_eq!(
+        req.body["priority"], "medium",
+        "пустой приоритет — medium: {}",
+        req.body
+    );
     assert_eq!(req.body["automerge"], false);
 }
 

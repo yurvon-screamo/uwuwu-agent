@@ -53,7 +53,11 @@ fn arrow_rights_in_order(ui: &UiTest) -> Vec<f32> {
         .map(|n| n.rect())
         .collect();
     rights.sort_by(|a, b| a.top().total_cmp(&b.top()));
-    assert_eq!(rights.len(), 3, "стрелок три, по одной на карточку: {rights:?}");
+    assert_eq!(
+        rights.len(),
+        3,
+        "стрелок три, по одной на карточку: {rights:?}"
+    );
     rights.iter().map(|r| r.right()).collect()
 }
 

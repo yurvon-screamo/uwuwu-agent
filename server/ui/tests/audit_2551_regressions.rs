@@ -18,20 +18,50 @@ fn first_rect(ui: &UiTest, needle: &str) -> egui::Rect {
         .rect()
 }
 
+/// S1 (#2937): полосы ореола смежны точно — внутренний край
+/// очередной полосы равен внешнему краю предыдущей, без зазоров
+/// и перекрытий; альфа строго убывает наружу. Предикат считает
+/// полосы как Inside-обводки: полоса (expand,width) занимает
+/// [expand-width, expand] от края прямоугольника.
+fn bands_tiled(bands: &[(f32, f32, u8)]) -> bool {
+    let mut sorted: Vec<(f32, f32)> = bands.iter().map(|&(e, w, _)| (e, w)).collect();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    sorted.first().is_some_and(|&(e, w)| (e - w).abs() < 0.01)
+        && sorted
+            .windows(2)
+            .all(|w| (w[1].0 - w[1].1 - w[0].0).abs() < 0.01)
+}
+
 /// S1: свечение primary только на hover (тень HTML-эталона
 /// `0 0 20px rgba(143,209,181,0.28)`); в покое ореола нет —
-/// статичные пары PNG именно это и ловят.
+/// статичные пары PNG именно это и ловят. Геометрия — общая
+/// таблица `halo_bands`: покой (пик 0) пуст, hover-полосы смежны
+/// и монотонны; прежние параметры перекрывались и предикат их
+/// отвергает (негативный контроль на старых числах).
 #[test]
 fn primary_glow_only_on_hover() {
-    let rest = uwuwu_ui::button::primary_glow_layers(false);
+    let rest = uwuwu_ui::widgets::halo_bands(0);
     assert!(
         rest.iter().all(|&(_, _, a)| a == 0),
         "покой без ореола: {rest:?}"
     );
-    let hover = uwuwu_ui::button::primary_glow_layers(true);
+    let hover = uwuwu_ui::widgets::halo_bands(71);
     assert!(
         hover.iter().all(|&(_, _, a)| a > 0),
         "hover-тень эталона на месте: {hover:?}"
+    );
+    assert!(bands_tiled(&hover), "полосы ореола смежны точно: {hover:?}");
+    assert!(
+        hover.windows(2).all(|w| w[0].2 > w[1].2),
+        "альфа строго убывает наружу: {hover:?}"
+    );
+    // Негативный контроль: прежняя пара (expand 6/ширина 10 и
+    // expand 2/ширина 5) занимала -4..+6 и -3..+2 — перекрытие,
+    // а не зазор; такой набор предикат обязан отвергнуть.
+    let legacy = [(6.0_f32, 10.0_f32, 16_u8), (2.0, 5.0, 30)];
+    assert!(
+        !bands_tiled(&legacy),
+        "прежние перекрывающиеся полосы не смежны: {legacy:?}"
     );
 }
 
