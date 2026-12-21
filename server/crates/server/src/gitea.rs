@@ -85,9 +85,8 @@ pub(crate) fn classify_pr(body: &Value) -> PrState {
         // у Gitea её нет, true — НЕ доказательство. Required-чеки держит
         // форж (#1848), а актуальность базы branch protection гарантирует
         // лишь при block_on_outdated_branch. Факт для git.l4a.ru не
-        // подтверждён: токен из GITEA_TOKENS без admin-прав. Хост
-        // git.true-wash.com в GITEA_TOKENS с 20.12.2026 (uwuwu#2771),
-        // живая проба pr_status — state=open; остаток класса #2189 записан в тело задачи
+        // подтверждён: токен из GITEA_TOKENS без admin-прав. git.true-wash.com в GITEA_TOKENS
+        // с 20.12.2026 (uwuwu#2771), проба pr_status — state=open; остаток #2189 в теле задачи
         base_fresh: true,
     }
 }
