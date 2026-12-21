@@ -545,7 +545,13 @@ impl TickUseCase {
                     slot_model.clone()
                 };
                 let model_changed = self
-                    .actualize_session_model(board, task.number(), session, &target_model)
+                    .actualize_session_model(
+                        board,
+                        task.number(),
+                        session,
+                        &target_model,
+                        task.direct(),
+                    )
                     .await?;
                 if model_changed && peak_fb.is_some() {
                     tracing::info!(
@@ -1028,13 +1034,26 @@ impl TickUseCase {
     /// wakeup по комментам, раунд-промпт, re-entry тестера, мягкий пинг —
     /// один контракт и один event. Ok(false) означает, что
     /// модель уже совпадала: действие в лог не пишем (ревью Low-1).
+    /// Direct-строки (#2878) гейтит вызывающий флагом `direct`: сессию
+    /// не трогаем вообще (даже без POST проверки) — промпт уходит в
+    /// текущую модель сессии; защитные rescue-свитчи (журнальный
+    /// recovery, peak-preempt) живут отдельными путями и не гейтятся.
     pub(crate) async fn actualize_session_model(
         &self,
         board: &BoardPlan,
         number: u64,
         session: &str,
         model: &uwuwu_domain::SpawnModel,
+        direct: bool,
     ) -> UsecaseResult<bool> {
+        if direct {
+            tracing::debug!(
+                event = "wakeup.model_actualize_skipped_direct",
+                number,
+                "Direct-строка: актуализация модели пропущена (#2878)"
+            );
+            return Ok(false);
+        }
         let target = format!("{}/{}", model.model.provider(), model.model.id());
         match self
             .sessions

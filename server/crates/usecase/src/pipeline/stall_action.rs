@@ -468,7 +468,7 @@ impl TickUseCase {
             }
             // Та же актуализация модели, что на wakeup (#1923): мягкий
             // пинг тоже запускает ход в живой сессии стадии.
-            self.actualize_session_model(board, task.number(), session, &model)
+            self.actualize_session_model(board, task.number(), session, &model, task.direct())
                 .await?;
             let gw = self.sessions.project(&board.project);
             // пин агента слота перед ходом (#1300) — как на будильнике

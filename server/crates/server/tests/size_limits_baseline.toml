@@ -115,7 +115,7 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 413
 "server/crates/usecase/src/naming.rs" = 658
-"server/crates/usecase/src/pipeline/actions.rs" = 1957
+"server/crates/usecase/src/pipeline/actions.rs" = 1976
 "server/crates/usecase/src/pipeline/analyst.rs" = 439
 "server/crates/usecase/src/pipeline/analyst_review.rs" = 350
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 252
@@ -159,10 +159,10 @@
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1144
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1093
 "server/crates/usecase/src/pipeline/tick_tests/run.rs" = 769
-"server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 842
+"server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 868
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1735
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
-"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1487
+"server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1530
 "server/crates/usecase/src/ports.rs" = 1924
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 660
@@ -291,7 +291,7 @@ lines = 117
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "wakeup_if_fresh"
 ordinal = 1
-lines = 485
+lines = 491
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/analyst.rs"
