@@ -217,7 +217,8 @@ impl<'a> SoftBreakScanner<'a> {
     }
 
     /// Пункт 11 контракта (#2744): синтаксическая строка целиком —
-    /// разделитель таблицы или однородная строка — копируется дословно:
+    /// разделитель таблицы или однородная строка — копируется дословно
+    /// (цитатный разделитель — с вставленным ZWSP, #2790):
     /// ZWSP внутри неё у pulldown вместо таблицы даёт абзац сырого md.
     /// Гарды только начало строки и не fence: `in_code`/`in_link_text`
     /// липнут через пустые строки, а синтаксис абзац прерывает на
@@ -237,10 +238,19 @@ impl<'a> SoftBreakScanner<'a> {
             .chain(self.chars.clone())
             .take_while(|c| *c != '\n')
             .collect();
-        if !Self::is_syntax_line(&line) {
+        if Self::is_syntax_line(&line) {
+            self.out.push_str(&line);
+        } else if let Some(pos) = Self::quoted_delimiter_zwsp_pos(&line) {
+            // Цитатный разделитель таблицы (#2790): строка копируется
+            // дословно с одним ZWSP внутри разделителя — понижение в
+            // текст для всех форм, включая spaced, у которой длинного
+            // токена для общего пути нет.
+            self.out.push_str(&line[..pos]);
+            self.out.push('\u{200b}');
+            self.out.push_str(&line[pos..]);
+        } else {
             return false;
         }
-        self.out.push_str(&line);
         consume_chars(&mut self.chars, line.chars().count() - 1);
         self.at_line_start = false;
         true
@@ -252,12 +262,36 @@ impl<'a> SoftBreakScanner<'a> {
         if Self::is_table_delimiter(content) {
             // Таблица в blockquote: egui_commonmark 0.26 рендерит
             // Tag::Table в цитате с потерей/склейкой следующего текста
-            // (пины тестировщика markdown_render) — для цитатных строк
-            // освобождение не работает, поведение как на master (ZWSP
-            // в разделителе, таблица абзацем, хвост на месте).
+            // (пины markdown_render) — цитатный разделитель дословно не
+            // освобождается: понижение в текст для всех форм делает
+            // step_syntax_line явной вставкой ZWSP (#2790). Рендер сетки
+            // в цитате — предел зависимости, принят как данность.
             return !quoted;
         }
         Self::is_homogeneous_line(content)
+    }
+
+    /// Позиция вставки ZWSP в цитатном разделителе таблицы (#2790):
+    /// перед последним пайпом замкнутого разделителя (совпадает с
+    /// master-ожиданием компактной формы; хвостовые пробелы после
+    /// закрывающего пайпа парсер принимает — перед проверкой
+    /// срезаются), после последнего дефиса — незамкнутого. Условие —
+    /// то же зеркало, что у освобождения: `strip_containers` дал
+    /// `quoted`, содержимое — разделитель.
+    fn quoted_delimiter_zwsp_pos(line: &str) -> Option<usize> {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let (quoted, content) = Self::strip_containers(line);
+        if !quoted || !Self::is_table_delimiter(content) {
+            return None;
+        }
+        let base = line.len() - content.len();
+        let body = content.trim_end_matches(' ');
+        let at = if body.ends_with('|') {
+            body.rfind('|')?
+        } else {
+            body.rfind('-')? + 1
+        };
+        Some(base + at)
     }
 
     /// Снятие сегментов контейнеров без потолка отступа: перед каждым
@@ -2780,6 +2814,22 @@ mod tests {
             // tests/markdown_render.rs).
             ("> |---|---|", "> |---|---\u{200b}|"),
             ("> - |---|---|", "> - |---|---\u{200b}|"),
+            // Spaced/незамкнутая/alignment-формы цитатного разделителя
+            // (#2790): длинного токена нет, общий путь ZWSP не вставляет —
+            // понижение в текст явно, позиция: перед последним пайпом
+            // замкнутого, после последнего дефиса незамкнутого.
+            ("> | --- | --- |", "> | --- | --- \u{200b}|"),
+            ("> | --- | --- | ", "> | --- | --- \u{200b}| "),
+            ("> | --- | ---", "> | --- | ---\u{200b}"),
+            ("> | :--- | ---: |", "> | :--- | ---: \u{200b}|"),
+            ("> > | --- | --- |", "> > | --- | --- \u{200b}|"),
+            // Пин-остаток (#2790): строка вида разделителя внутри
+            // fenced-кода в цитате — сканер цитатный fence не различает
+            // (`step_fence` только с начала строки), ZWSP вставляется.
+            (
+                "> ```\n> | --- | --- |\n> ```",
+                "> ```\n> | --- | --- \u{200b}|\n> ```",
+            ),
             (
                 "| just a very_long_paragraph_token_here |",
                 "| just a very_long_\u{200b}paragraph_\u{200b}token_here |",
