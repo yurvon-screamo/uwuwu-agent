@@ -2,8 +2,7 @@
 //! детерминированное состояние экранов без прод-поведения.
 
 use super::app::{
-    App, ConnectionModal, CronModal, DeviceDisconnect, DeviceModal, GoalModal, ReasonModal, Screen,
-    Tab,
+    App, ConnectionModal, CronModal, DeviceDisconnect, DeviceModal, GoalModal, Screen, Tab,
 };
 use crate::api::{
     ConnectionRow, CronRow, DeviceRow, GoalRow, ProjectRow, SpawnSettings, TaskCard, TaskRow,
@@ -117,17 +116,9 @@ impl App {
         self.new_task.title = title.to_string();
     }
 
-    /// Открыть модалку причины с заданным действием и текстом (#2395).
-    pub fn debug_open_reason(&mut self, action: &str, number: i64, reason: &str) {
-        self.debug_workspace_seed();
-        self.reason_modal = ReasonModal {
-            attach: Default::default(),
-            open: true,
-            action: action.into(),
-            number,
-            reason: reason.into(),
-            target: String::new(),
-        };
+    /// Предзаполнить текст поля экшен-блока карточки (#2937).
+    pub fn debug_set_comment_text(&mut self, text: &str) {
+        self.comment_text = text.to_string();
     }
 
     /// Открыть модалку новой цели пустой (#2391, S4).
@@ -426,19 +417,5 @@ impl App {
     pub fn debug_open_secret_delete(&mut self, key: &str) {
         self.secret_delete = Some(key.to_string());
         self.secret_delete_error = None;
-    }
-
-    pub fn debug_open_reason_reopen(&mut self, number: i64) {
-        // Модалка живёт на workspace-экране (#2416): сид обязан туда
-        // поставить, иначе на стартовом экране Projects её не видно.
-        self.debug_workspace_seed();
-        self.reason_modal = ReasonModal {
-            attach: Default::default(),
-            open: true,
-            action: "reopen".into(),
-            number,
-            reason: "МCP-сервер перезапущен, токен обновлён.".into(),
-            target: String::new(),
-        };
     }
 }

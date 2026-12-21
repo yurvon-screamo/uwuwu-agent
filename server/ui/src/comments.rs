@@ -6,10 +6,9 @@ use crate::theme;
 use egui::RichText;
 
 impl App {
-    /// Комментарии макета: единый контейнер с рамкой (#2531 S4,
-    /// эталон task_wide) — шапка, вкладки каналов, лента и форма
-    /// комментария ВНИЗУ контейнера (прежняя форма над лентой и
-    /// без контейнера — расхождение аудита).
+    /// Лента комментариев (#2937): контейнер с вкладками каналов и
+    /// лентой свежих сверху; поле ввода живёт в верхнем экшен-блоке
+    /// карточки (прежняя форма внизу ленты — пинг-понг прокрутки).
     pub(crate) fn card_comments(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -18,8 +17,6 @@ impl App {
             self.comments_tabs(ui, card);
             ui.separator();
             self.comments_list(ui, card);
-            ui.separator();
-            self.comment_form(ui, card);
         });
     }
 
@@ -54,10 +51,12 @@ impl App {
         });
     }
 
-    /// Лента отфильтрованных комментариев; пустой фильтр — пояснение.
+    /// Лента отфильтрованных комментариев, свежие сверху (#2937 US-2):
+    /// серверная выдача по id не меняется — реверс только в рендере.
+    /// Пустой фильтр — пояснение.
     fn comments_list(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
         let mut shown = 0usize;
-        for c in &card.comments {
+        for c in card.comments.iter().rev() {
             if !self.comment_filter.is_empty() && c.channel_name() != self.comment_filter {
                 continue;
             }
@@ -80,8 +79,13 @@ impl App {
     /// Форма нового комментария: поле, подсказка, «Отправить».
     /// Без собственной рамки (#2531 S4): живёт внутри единого
     /// контейнера секции; скрепка и Отправить — одной строкой.
-    fn comment_form(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+    pub(crate) fn comment_form(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+    ) -> egui::Response {
         let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Comment);
+        let mut field_resp: Option<egui::Response> = None;
         ui.vertical(|ui| {
             if let Some(rid) = self.reply_to {
                 ui.horizontal(|ui| {
@@ -97,7 +101,7 @@ impl App {
                     }
                 });
             }
-            crate::attach::attach_field_widget(
+            field_resp = Some(crate::attach::attach_field_widget_resp(
                 ui,
                 &mut self.comment_text,
                 &mut self.comment_attach,
@@ -113,13 +117,17 @@ impl App {
                     // (S4: одна строка со скрепкой и Отправить).
                     attach_button: false,
                 },
-            );
+            ));
             ui.add_space(theme::SPACE_8);
             // Ряд отправки эталона: скрепка+«Прикрепить файл или
             // картинку» слева, «Отправить» с самолётиком справа
             // mint. Узкая форма (#2551 S4): две строки вместо
             // слипшегося ряда на 380px.
-            let can_send = !self.comment_text.trim().is_empty() && !self.comment_attach.is_busy();
+            // В полёте карточное действие/сохранение — второй запрос
+            // не шлём (гард save_pending, #2937).
+            let can_send = !self.comment_text.trim().is_empty()
+                && !self.comment_attach.is_busy()
+                && self.save_pending.is_none();
             let mut clip_clicked = false;
             let mut send_clicked = false;
             // Узкая форма эталона (#2654 S4): обе кнопки у левого
@@ -184,6 +192,7 @@ impl App {
                 self.awaiting_comment = true;
             }
         });
+        field_resp.expect("поле формы отрисовано выше в этом же кадре")
     }
 
     /// Кнопка прикрепления формы комментария (#2551 S4): скрепка

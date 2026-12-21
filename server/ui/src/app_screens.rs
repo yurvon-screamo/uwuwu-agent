@@ -344,6 +344,11 @@ impl App {
             return None;
         }
         let pending = self.save_pending;
+        if pending == Some(SaveKind::CardAction) {
+            // Ошибка полёта: текст поля цел, вооружение снято.
+            self.pending_card_action = None;
+            self.delete_armed = None;
+        }
         self.awaiting_comment = false;
         // Ошибка контура подключений (#2375): модалка остаётся
         // открытой с вводом целым, текст ошибки живёт в ней.
@@ -427,12 +432,19 @@ impl App {
                 self.cron_modal.open = false;
                 self.cron_modal.attach.clear();
             }
-            Some(SaveKind::Reason) => {
-                if self.reason_modal.action == "delete" {
+            // Карточное действие с причиной (#2937): успех тратит
+            // текст поля и вложения; удаление закрывает карточку.
+            Some(SaveKind::CardAction) => {
+                let (delete, consumes) = self.pending_card_action.take().unwrap_or((false, false));
+                if consumes {
+                    self.comment_text.clear();
+                    self.comment_attach.clear();
+                }
+                if delete {
                     self.card = None;
                 }
-                self.reason_modal.open = false;
-                self.reason_modal.attach.clear();
+                self.delete_armed = None;
+                self.reason_hint_for = None;
             }
             // Подключение/редактирование и отключение (#2415):
             // окно закрывается только по Done(Ok) — сюда попадаем

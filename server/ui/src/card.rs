@@ -2,7 +2,7 @@
 //! Комментарии живут в `comments` (выделено по объёму в ревью #2370).
 
 use super::app::{
-    App, ReasonModal, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS, PRIORITY_OPTIONS,
+    App, SaveKind, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS, PRIORITY_OPTIONS,
 };
 use crate::app_board::status_label;
 use crate::button::Btn;
@@ -18,7 +18,111 @@ struct EnumParamCfg<'a> {
 }
 
 impl App {
-    fn close_button(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard, filled: bool) {
+    /// Выбранная стадия пикера NA для этой карточки (#2937).
+    fn na_target_for(&self, number: i64) -> String {
+        self.na_target
+            .as_ref()
+            .filter(|(n, _)| *n == number)
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default()
+    }
+
+    /// Причина из поля экшен-блока (#2937 US-3): пустая — подсказка
+    /// «Напишите причину в поле выше» + фокус в поле, запроса нет.
+    /// Непустая — пейлоад + полётное состояние (очистка по Done(Ok)).
+    fn reason_or_hint(
+        &mut self,
+        card: &crate::api::TaskCard,
+        field: &egui::Response,
+    ) -> Option<String> {
+        let reason = self.comment_text.clone();
+        if reason.trim().is_empty() {
+            self.reason_hint_for = Some(card.number);
+            field.request_focus();
+            return None;
+        }
+        self.reason_hint_for = None;
+        Some(reason)
+    }
+
+    fn attach_ids_payload(&self, mut payload: serde_json::Value) -> serde_json::Value {
+        let ids = self.comment_attach.ids();
+        if !ids.is_empty() {
+            payload["attachment_ids"] = serde_json::json!(ids);
+        }
+        payload
+    }
+
+    /// Статус-переход с причиной: PATCH {status, owner_answer}.
+    fn submit_status_reason(
+        &mut self,
+        card: &crate::api::TaskCard,
+        target: &str,
+        field: &egui::Response,
+    ) {
+        let Some(reason) = self.reason_or_hint(card, field) else {
+            return;
+        };
+        self.save_pending = Some(SaveKind::CardAction);
+        self.pending_card_action = Some((false, true));
+        let payload = self.attach_ids_payload(serde_json::json!({
+            "status": target,
+            "owner_answer": reason,
+        }));
+        self.api.spawn_send(
+            self.tx(),
+            "PATCH".into(),
+            format!("/api/tasks/{}", card.number),
+            payload,
+        );
+    }
+
+    /// Вложенный POST с причиной (reopen/close пустой строки).
+    fn submit_reason_post(
+        &mut self,
+        card: &crate::api::TaskCard,
+        action: &str,
+        field: &egui::Response,
+    ) {
+        let Some(reason) = self.reason_or_hint(card, field) else {
+            return;
+        };
+        self.save_pending = Some(SaveKind::CardAction);
+        self.pending_card_action = Some((false, true));
+        let payload = self.attach_ids_payload(serde_json::json!({ "reason": reason }));
+        self.api.spawn_send(
+            self.tx(),
+            "POST".into(),
+            format!("/api/tasks/{}/{action}", card.number),
+            payload,
+        );
+    }
+
+    /// Удаление с причиной из поля: DELETE {reason}; вооружение
+    /// снимается при успешной постановке в полёт.
+    fn submit_delete_reason(&mut self, card: &crate::api::TaskCard, field: &egui::Response) {
+        let Some(reason) = self.reason_or_hint(card, field) else {
+            return;
+        };
+        self.delete_armed = None;
+        self.save_pending = Some(SaveKind::CardAction);
+        self.pending_card_action = Some((true, true));
+        let payload = self.attach_ids_payload(serde_json::json!({ "reason": reason }));
+        self.api.spawn_send(
+            self.tx(),
+            "DELETE".into(),
+            format!("/api/tasks/{}", card.number),
+            payload,
+        );
+    }
+
+    fn close_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        filled: bool,
+        field: &egui::Response,
+    ) {
         // #2608: залитое «Закрыть» — только когда домен называет его
         // primary (UserReview); иначе прежняя контурная кнопка.
         let clicked = if filled {
@@ -29,24 +133,18 @@ impl App {
                 .name("Закрыть")
                 .show(ui)
         };
-        if clicked {
-            // #2587: пустая pre-dev строка (нет Branch, нет PR-ячейки,
-            // пуст результат) молча в Done не закроется — гард #2497
-            // отказывает с рецептом «Close with a reason», а путь без
-            // причины из UI отсутствовал: сначала модалка причины,
-            // потом POST /close с ней. Непустым строкам — сразу (#2373).
+        if clicked && self.save_pending.is_none() {
+            self.delete_armed = None;
+            // #2587/#2937: пустая pre-dev строка (нет Branch, нет
+            // PR-ячейки, пуст результат) молча в Done не закроется —
+            // гард #2497 отказывает с рецептом «Close with a reason»:
+            // причина из поля экшен-блока, потом POST /close с ней.
+            // Непустым строкам — сразу с пустой причиной (#2373).
             let empty_row = card.branch.as_deref().is_none_or(|b| b.trim().is_empty())
                 && card.pr.as_deref().is_none_or(|p| p.trim().is_empty())
                 && card.result.trim().is_empty();
             if empty_row {
-                self.reason_modal = ReasonModal {
-                    attach: Default::default(),
-                    open: true,
-                    action: "close".into(),
-                    number: card.number,
-                    reason: String::new(),
-                    target: String::new(),
-                };
+                self.submit_reason_post(card, "close", field);
             } else {
                 self.api.spawn_send(
                     self.tx(),
@@ -58,44 +156,42 @@ impl App {
         }
     }
 
-    fn reopen_modal(&mut self, card: &crate::api::TaskCard) {
-        self.reason_modal = ReasonModal {
-            attach: Default::default(),
-            open: true,
-            action: "reopen".into(),
-            number: card.number,
-            reason: String::new(),
-            target: String::new(),
-        };
-    }
-
-    /// Кнопка удаления/восстановления в баре действий «ПАРАМЕТРОВ»
-    /// (S4 #2654): один обработчик на оба состояния строки.
-    fn params_delete(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
-        if card.status != "Deleted"
-            && crate::widgets::text_button(
-                ui,
-                RichText::new("Удалить").color(theme::alpha(theme::ERROR, 200)),
-            )
-        {
-            self.reason_modal = ReasonModal {
-                attach: Default::default(),
-                open: true,
-                action: "delete".into(),
-                number: card.number,
-                reason: String::new(),
-                target: String::new(),
-            };
+    /// Кнопка удаления/восстановления экшен-блока (#2937: прежде
+    /// бар «ПАРАМЕТРОВ», S4 #2654): удаление — инлайн-вооружение
+    /// без окна; восстановление — как раньше, без причины.
+    fn params_delete(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        field: &egui::Response,
+    ) {
+        if card.status == "Deleted" {
+            if crate::widgets::text_button(ui, RichText::new("Восстановить").color(theme::MINT))
+            {
+                self.api.spawn_send(
+                    self.tx(),
+                    "POST".into(),
+                    format!("/api/tasks/{}/restore", card.number),
+                    serde_json::json!({}),
+                );
+            }
+            return;
         }
-        if card.status == "Deleted"
-            && crate::widgets::text_button(ui, RichText::new("Восстановить").color(theme::MINT))
+        if self.delete_armed == Some(card.number) {
+            if Btn::new("Подтвердить удаление")
+                .danger()
+                .name("Подтвердить удаление")
+                .show(ui)
+                && self.save_pending.is_none()
+            {
+                self.submit_delete_reason(card, field);
+            }
+        } else if crate::widgets::text_button(
+            ui,
+            RichText::new("Удалить").color(theme::alpha(theme::ERROR, 200)),
+        ) && self.save_pending.is_none()
         {
-            self.api.spawn_send(
-                self.tx(),
-                "POST".into(),
-                format!("/api/tasks/{}/restore", card.number),
-                serde_json::json!({}),
-            );
+            self.delete_armed = Some(card.number);
         }
     }
 
@@ -124,7 +220,12 @@ impl App {
         uwuwu_domain::Depth::from_name(&card.depth).unwrap_or(uwuwu_domain::Depth::Full)
     }
 
-    fn status_primary(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+    fn status_primary(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::api::TaskCard,
+        field: &egui::Response,
+    ) {
         use uwuwu_domain::{PrimaryAction, Status};
         let Some(from) = status_of(&card.status) else {
             return;
@@ -132,18 +233,15 @@ impl App {
         let depth = Self::depth_of(card);
         let prev = prev_of(card);
         let primary = Status::primary_action(from, card.direct, depth, prev);
-        // NA без prev (#2409): одна залитая кнопка — пикер стадии
-        // внутри модалки причины (ResumePicker, #2608).
+        // NA без prev (#2409): одна залитая кнопка + пикер стадии
+        // в экшен-блоке (#2937; прежде — внутри окна причины).
         if from == Status::NeedsAttention && prev.is_none() {
-            if Btn::new("В работу").show(ui) {
-                self.reason_modal = ReasonModal {
-                    attach: Default::default(),
-                    open: true,
-                    action: "status:".into(),
-                    number: card.number,
-                    reason: String::new(),
-                    target: String::new(),
-                };
+            if Btn::new("В работу").show(ui) && self.save_pending.is_none() {
+                self.delete_armed = None;
+                let target = self.na_target_for(card.number);
+                if !target.is_empty() {
+                    self.submit_status_reason(card, &target, field);
+                }
             }
             return;
         }
@@ -156,27 +254,25 @@ impl App {
             } else {
                 Btn::new(label).ghost().show(ui)
             };
-            if clicked {
-                // Окно причины обязательно там, где домен его требует
+            if clicked && self.save_pending.is_none() {
+                self.delete_armed = None;
+                // Причина из поля блока там, где домен её требует
                 // (NA→источник, UserReview→InProgress, #2608).
                 if Status::reason_required(from, to, prev) {
-                    self.reason_modal = ReasonModal {
-                        attach: Default::default(),
-                        open: true,
-                        action: format!("status:{name}"),
-                        number: card.number,
-                        reason: String::new(),
-                        target: String::new(),
-                    };
+                    self.submit_status_reason(card, name, field);
                 } else {
                     self.params_patch(card, serde_json::json!({ "status": name }));
                 }
             }
         }
-        // Done: возврат в работу — обычная кнопка, не залитая (#2608).
-        if from == Status::Done && Btn::new("▷  Вернуть в работу").ghost().show(ui)
+        // Done: возврат в работу — обычная кнопка, не залитая (#2608);
+        // причина — из поля блока (#2937).
+        if from == Status::Done
+            && Btn::new("▷  Вернуть в работу").ghost().show(ui)
+            && self.save_pending.is_none()
         {
-            self.reopen_modal(card);
+            self.delete_armed = None;
+            self.submit_reason_post(card, "reopen", field);
         }
     }
 
@@ -520,21 +616,8 @@ impl App {
             });
             Self::params_branch(ui, card);
             Self::params_pr(ui, card);
-            // Действия по статусу — внизу «ПАРАМЕТРОВ» эталона
-            // (task-actions-bar, #2654 S4; прежняя шапка ADR-143
-            // развёрнута по HTML + слову владельца «1 в 1»).
-            ui.add_space(theme::SPACE_12);
-            ui.separator();
-            ui.add_space(theme::SPACE_12);
-            ui.horizontal_wrapped(|ui| {
-                self.status_primary(ui, card);
-                if Self::show_close(card) {
-                    ui.add_space(theme::SPACE_6);
-                    self.close_button(ui, card, Self::close_filled(card));
-                }
-                ui.add_space(theme::SPACE_6);
-                self.params_delete(ui, card);
-            });
+            // Действия по статусу живут в верхнем экшен-блоке
+            // карточки (#2937 US-3/US-6), не здесь.
         });
         resp.response.rect
     }
@@ -678,6 +761,50 @@ impl App {
         );
         back
     }
+    /// Верхний экшен-блок карточки (#2937 US-3): поле комментария с
+    /// вложениями и отправкой, подсказки причины/вооружённого
+    /// удаления, пикер NA-без-prev и ряд статус-кнопок — одна панель
+    /// на всю ширину колонки (в 35%-колонке «ПАРАМЕТРОВ» ряд кнопок
+    /// переносился в две строки, US-6).
+    fn card_action_block(&mut self, ui: &mut egui::Ui, card: &crate::api::TaskCard) {
+        crate::page::card_frame(theme::SURFACE_LOW).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let field_resp = self.comment_form(ui, card);
+            if !self.comment_text.trim().is_empty() && self.reason_hint_for == Some(card.number) {
+                self.reason_hint_for = None;
+            }
+            if self.reason_hint_for == Some(card.number) {
+                ui.label(RichText::new("Напишите причину в поле выше").color(theme::ERROR));
+            }
+            if self.delete_armed == Some(card.number) {
+                ui.label(
+                    RichText::new("Причина удаления пишется в поле выше").color(theme::TEXT_DIM),
+                );
+            }
+            ui.separator();
+            ui.add_space(theme::SPACE_8);
+            let na_without_prev = status_of(&card.status)
+                == Some(uwuwu_domain::Status::NeedsAttention)
+                && prev_of(card).is_none();
+            if na_without_prev {
+                let mut target = self.na_target_for(card.number);
+                Self::reason_picker(ui, &mut target, card.direct, &card.depth);
+                self.na_target = Some((card.number, target));
+                ui.add_space(theme::SPACE_8);
+            }
+            ui.horizontal_wrapped(|ui| {
+                self.status_primary(ui, card, &field_resp);
+                if Self::show_close(card) {
+                    ui.add_space(theme::SPACE_6);
+                    self.close_button(ui, card, Self::close_filled(card), &field_resp);
+                }
+                ui.add_space(theme::SPACE_6);
+                self.params_delete(ui, card, &field_resp);
+            });
+        });
+        ui.add_space(theme::SPACE_12);
+    }
+
     pub(crate) fn card_view(&mut self, ui: &mut egui::Ui) {
         let Some(card) = self.card.clone() else {
             return;
@@ -703,15 +830,15 @@ impl App {
                     action_mobile_hidden: false,
                 },
             );
-            let result_md = if card.result.trim().is_empty() {
-                "Итога ещё нет.".to_string()
-            } else {
-                card.result.clone()
-            };
-            // Раскладка эталона (S7 #2508): слева «Ответы владельцу»,
-            // справа «Параметры» (65/35 на широкой ширине); ниже на всю
-            // ширину «Итог», затем «Постановка». Узкая ширина — тот же
-            // порядок одним стеком.
+            // Раскладка #2937 (US-1/US-2/US-3): сверху вниз — «Итог»
+            // (только если непуст: пустой блок и заглушка скрыты),
+            // верхний экшен-блок, две колонки 65/35 (лента | «Параметры»
+            // без кнопок), ниже «Постановка» и полоса вложений.
+            // Узкая ширина — тот же порядок одним стеком.
+            if !card.result.trim().is_empty() {
+                self.section_panel(ui, &card, "Итог", &card.result.clone());
+            }
+            self.card_action_block(ui, &card);
             if ui.available_width() >= crate::page::BP_WIDE {
                 let total = ui.available_width();
                 // allocate_ui_with_layout с точной шириной: scope в
@@ -741,8 +868,6 @@ impl App {
                 self.card_params(ui, &card, 0.0);
             }
             ui.add_space(theme::SPACE_12);
-            self.section_panel(ui, &card, "Итог", &result_md);
-            ui.add_space(theme::SPACE_4);
             self.section_panel(ui, &card, "Постановка", &card.statement.clone());
             self.attachments_strip(ui, &card);
         });

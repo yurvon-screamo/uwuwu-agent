@@ -139,8 +139,8 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             );
             card.status = "Needs attention".into();
             card.prev_status = None;
+            // Пикер NA-без-prev — инлайн в экшен-блоке (#2937).
             app.debug_seed_card(card);
-            app.debug_open_reason("status:", 2359, "");
         }
         "card-inline-image" => {
             let mut card = task_card(2374, "Картинка в постановке и комментарии");
@@ -211,11 +211,12 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
         "new-task" => app.debug_open_new_task("Название новой задачи"),
         "goal-new" => app.debug_open_new_goal(),
         "cron-new" => app.debug_open_new_cron(),
-        "reason-delete" => app.debug_open_reason(
-            "delete",
-            2371,
-            "Дублирует закрытую строку, причина указана владельцем.",
-        ),
+        "reason-delete" => {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI по образцу foilcap");
+            card.statement = "Собрать контур UI-тестов: снапшоты, клики, defect-batch.".into();
+            app.debug_seed_card(card);
+            app.debug_set_comment_text("Дублирует закрытую строку, причина указана владельцем.");
+        }
         "goals" => app.debug_seed_goals(vec![
             goal_row(1, "Довести UI до тестового контура", "open"),
             goal_row(2, "Закрыть серию жалоб на мобильный стек", "closed"),

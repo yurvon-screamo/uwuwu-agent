@@ -17,7 +17,6 @@ pub(crate) enum AttachTarget {
     NewResult,
     GoalBody,
     CronBody,
-    Reason,
     /// Тело открытой формы вики (#2414 ревью Common-2): цель несёт
     /// контекст источника — оба черновика могут жить одновременно.
     WikiDocsBody,
@@ -32,7 +31,6 @@ impl AttachTarget {
             Self::NewResult => "new_result",
             Self::GoalBody => "goal_body",
             Self::CronBody => "cron_body",
-            Self::Reason => "reason",
             Self::WikiDocsBody => "wiki_docs_body",
             Self::WikiExpBody => "wiki_exp_body",
         }
@@ -44,7 +42,6 @@ impl AttachTarget {
             "new_result" => Self::NewResult,
             "goal_body" => Self::GoalBody,
             "cron_body" => Self::CronBody,
-            "reason" => Self::Reason,
             "wiki_docs_body" => Self::WikiDocsBody,
             "wiki_exp_body" => Self::WikiExpBody,
             _ => return None,
@@ -154,7 +151,6 @@ impl App {
             }
             AttachTarget::GoalBody => (&mut self.goal_modal.body, &mut self.goal_modal.attach),
             AttachTarget::CronBody => (&mut self.cron_modal.body, &mut self.cron_modal.attach),
-            AttachTarget::Reason => (&mut self.reason_modal.reason, &mut self.reason_modal.attach),
             // Контекст цели решает всё (#2414 ревью Common-2): пара —
             // только форма своего контекста. Без открытой формы сюда
             // доходят лишь служебные вызовы: on_attach_done такой исход
@@ -186,7 +182,6 @@ impl App {
                 Some(c) => (None, c.project.clone()),
                 None => (None, self.project.clone()),
             },
-            AttachTarget::Reason => (None, self.project.clone()),
             AttachTarget::CronBody => {
                 let p = if self.cron_modal.project.trim().is_empty() {
                     self.project.clone()
@@ -244,8 +239,6 @@ impl App {
                 && self.wiki_docs.editing.is_some()
             {
                 AttachTarget::WikiDocsBody
-            } else if self.reason_modal.open {
-                AttachTarget::Reason
             } else if self.new_task.open {
                 // Двухпольная модалка (ревью раунда 2 Common-1): сфокусированное
                 // из её полей побеждает дефолт; фокус вне модалки — дефолт.
@@ -388,6 +381,20 @@ pub(crate) fn attach_field_widget(
     ctx: &AttachCtx,
     cfg: AttachFieldCfg,
 ) {
+    attach_field_widget_resp(ui, text, state, focus, target, ctx, cfg);
+}
+
+/// То же поле с возвратом Response поля (#2937): экшен-блок по
+/// пустой причине уводит фокус именно в это поле.
+pub(crate) fn attach_field_widget_resp(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    state: &mut AttachState,
+    focus: &mut Option<AttachTarget>,
+    target: AttachTarget,
+    ctx: &AttachCtx,
+    cfg: AttachFieldCfg,
+) -> egui::Response {
     let AttachFieldCfg {
         hint,
         rows,
@@ -416,7 +423,6 @@ pub(crate) fn attach_field_widget(
         AttachTarget::NewResult => "Итог",
         AttachTarget::GoalBody => "Описание",
         AttachTarget::CronBody => "Инструкция",
-        AttachTarget::Reason => "Причина",
         AttachTarget::WikiDocsBody | AttachTarget::WikiExpBody => "Содержимое",
     });
     if resp.has_focus() {
@@ -496,6 +502,7 @@ pub(crate) fn attach_field_widget(
             );
         }
     }
+    resp
 }
 
 /// Вложения, привязанные к markdown-тексту блока (C4 #2508):
@@ -679,7 +686,6 @@ mod tests {
             AttachTarget::NewResult,
             AttachTarget::GoalBody,
             AttachTarget::CronBody,
-            AttachTarget::Reason,
         ] {
             assert_eq!(AttachTarget::from_key(t.field_key()), Some(t));
         }
