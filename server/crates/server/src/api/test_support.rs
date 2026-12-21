@@ -914,10 +914,10 @@ impl TickStateStore for StubState {
         None
     }
     fn set_review_verdict(&self, _: &str, _: u64, _: Option<uwuwu_domain::ReviewVerdict>) {}
-    fn own_comment(&self, _: &str) -> bool {
+    fn own_comment(&self, _: &str, _: Option<&str>) -> bool {
         false
     }
-    fn mark_own_comment(&self, _: &str, _: u64) {}
+    fn mark_own_comment(&self, _: &str, _: u64, _: Option<&str>) {}
     fn master_binding(&self, _: &str, _: &str) -> Option<(String, String, String)> {
         None
     }

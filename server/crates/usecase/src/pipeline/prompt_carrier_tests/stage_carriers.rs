@@ -306,6 +306,13 @@ fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
             prompt.contains("Pass session (echo $OPENCODE_SESSION_ID)"),
             "промпт волны не велит передавать session: {prompt}"
         );
+        // #2789: та же сессия — в task_edit с owner_answer фабричной волны.
+        assert!(
+            prompt.contains(
+                "with owner_answer but no valid session is refused before the mutation (#2789)"
+            ),
+            "промпт волны не велит session в task_edit с owner_answer: {prompt}"
+        );
     }
 }
 

@@ -82,7 +82,7 @@ async fn boundary_compacts_and_delivers_verdict_to_same_session() {
         .statuses
         .push((70, Status::ReviewPlan));
     state.set_last_comment_id_for("B", 70, Slot::Dev, "ses_boundary", "old");
-    state.mark_own_comment("verdict", 3000);
+    state.mark_own_comment("verdict", 3000, None);
     let comments = vec![
         CommentRef {
             actor_kind: String::new(),

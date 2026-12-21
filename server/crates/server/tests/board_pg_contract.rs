@@ -853,6 +853,7 @@ async fn owner_answer_relay_post_on_pg() {
     let relay = uwuwu_usecase::CommentAuthor {
         kind: "owner".to_string(),
         actor_ref: Some(uwuwu_usecase::OWNER_ANSWER_RELAY_REF.to_string()),
+        identity: Some("oauth:Claude".to_string()),
     };
     board::inner::scoped_actor(
         "owner",
@@ -896,6 +897,22 @@ async fn owner_answer_relay_post_on_pg() {
         ev.get::<_, String>(0),
         "owner",
         "журнал под скоупом актора owner"
+    );
+    // #2789: идентичность автора из `CommentAuthor` пишется в строку
+    // (`author_identity`, V17) — boot после рестарта поднимает по ней
+    // посессионную метку (пин в state_pg_contract).
+    let row = client
+        .query_one(
+            "SELECT author_identity FROM task_comments WHERE number = $1 \
+             ORDER BY id DESC LIMIT 1",
+            &[&(n as i64)],
+        )
+        .await
+        .expect("строка релея");
+    assert_eq!(
+        row.get::<_, Option<String>>(0).as_deref(),
+        Some("oauth:Claude"),
+        "идентичность внешнего исполнителя в строке релея"
     );
     drop(client);
     cleanup(pool, dbname, admin).await;

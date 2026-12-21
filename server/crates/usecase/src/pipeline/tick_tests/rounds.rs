@@ -12,7 +12,7 @@ async fn verdict_in_review_window_is_not_consumed_and_wakes_next_holder() {
     // в 65-секундной паузе съел вердикт (self_echo_sliced foreign=0), держатель
     // получил ложный мягкий сталл-пинг и откатил вердикт.
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("verdict", 10);
+    state.mark_own_comment("verdict", 10, None);
     state.set_last_comment_id_for(
         "Задачи uwuwu",
         61,
@@ -77,7 +77,7 @@ async fn verdict_delivered_to_author_still_reaches_next_holder() {
     // вердикта (fresh-окно): реестровый член own-среза молчит, режет
     // только тождество роли автора держателю (#2682)
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("verdict", 10);
+    state.mark_own_comment("verdict", 10, None);
     state.set_last_comment_id_for(
         "Задачи uwuwu",
         64,
@@ -157,7 +157,7 @@ async fn verdict_wakes_marked_holder_born_before_it() {
         ),
     ] {
         let state = Arc::new(MemState(Mutex::default()));
-        state.mark_own_comment("verdict", 10);
+        state.mark_own_comment("verdict", 10, None);
         state.set_last_comment_id_for("Задачи uwuwu", number, slot, &session, "old-seen");
         state.mark_spawn("Задачи uwuwu", number, slot, 1000);
         let mut holder = task(number, status);

@@ -522,7 +522,7 @@ async fn test_reentry_delivered_when_tail_fully_own_echo() {
     // Маркер гасится доставкой; seen не двигается (#1533: хвост ждёт
     // следующего держателя).
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("own-echo", 10);
+    state.mark_own_comment("own-echo", 10, None);
     state.set_last_comment_id_for("B", 67, Slot::Test, "ses_tester_echo", "old-seen");
     let mut t = task(67, Status::Testing);
     let mut f = TaskFields::default();

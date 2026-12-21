@@ -648,10 +648,16 @@ pub const OWNER_ANSWER_RELAY_REF: &str = "owner_answer";
 /// `oauth`, `actor_ref` — снимок имени OAuth-клиента на момент
 /// записи (переименование клиента строки не переписывает); при kind
 /// `owner` — штамп релея [`OWNER_ANSWER_RELAY_REF`] (#2733).
+/// `identity` — идентичность автора для посессионного реестра
+/// «своих» (#2789, граница (б) #2733): сессия фабричного автора
+/// (`ses_…`) либо снимок внешнего исполнителя (`oauth:<имя>`);
+/// None — идентичности нет, метка глобальна. Истина для релея:
+/// идентичность вызывающего пишется в строку и в живую метку.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentAuthor {
     pub kind: String,
     pub actor_ref: Option<String>,
+    pub identity: Option<String>,
 }
 
 impl CommentAuthor {
@@ -659,6 +665,7 @@ impl CommentAuthor {
         Self {
             kind: kind.into(),
             actor_ref: None,
+            identity: None,
         }
     }
 
@@ -666,7 +673,16 @@ impl CommentAuthor {
         Self {
             kind: "oauth".to_string(),
             actor_ref: Some(snapshot.into()),
+            identity: None,
         }
+    }
+
+    /// Снимок идентичности автора (#2789): та же идентичность идёт
+    /// в строку комментария (`author_identity`) и в живую метку
+    /// реестра «своих» — один источник, расхождение невозможно.
+    pub fn with_identity(mut self, identity: Option<String>) -> Self {
+        self.identity = identity;
+        self
     }
 }
 
@@ -1714,8 +1730,13 @@ pub trait TickStateStore: Send + Sync {
     fn set_review_verdict(&self, board: &str, number: u64, verdict: Option<ReviewVerdict>);
     /// Реестр серверных постов (self-эхо-фильтр #1204): коммент опубликован
     /// агентом через MCP task_comment (не юзером и не фабрикой).
-    fn own_comment(&self, id: &str) -> bool;
-    fn mark_own_comment(&self, id: &str, posted_ms: u64);
+    /// #2789: метка посессионна — `Some(identity)` срезает только
+    /// читателя с той же идентичностью; глобальная метка (identity
+    /// None при записи) срезает любого читателя, как прежде.
+    /// Читатель без идентичности (None) срезается лишь глобальными
+    /// метками.
+    fn own_comment(&self, id: &str, reader: Option<&str>) -> bool;
+    fn mark_own_comment(&self, id: &str, posted_ms: u64, identity: Option<&str>);
     /// Вопросы агентов роли задачи (#2007): записи строки.
     /// Дефолты — in-memory заглушки тестов без контура вопросов; боевой
     /// store (StateStore) несёт записи в state.json.

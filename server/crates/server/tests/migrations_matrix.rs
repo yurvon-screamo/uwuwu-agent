@@ -287,6 +287,12 @@ async fn channel_backfill_from_actor_kind_preserves_threads() {
             .execute("ALTER TABLE task_comments DROP COLUMN channel", &[])
             .await
             .expect("снять колонку канала (состояние V8)");
+        // #2789: колонку V17 тоже снять — иначе повторное применение
+        // V17 упадёт «column already exists» на перемотанной схеме.
+        client
+            .execute("ALTER TABLE task_comments DROP COLUMN author_identity", &[])
+            .await
+            .expect("снять колонку идентичности автора (состояние V8)");
         // Refinery требует непрерывной истории: снять надо и V10 вложений,
         // и V11 каналов мастера — иначе удалённая строка посреди истории
         // divergent. Таблицы вложений, устройств и маршрутов тоже сносим —

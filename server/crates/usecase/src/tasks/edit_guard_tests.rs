@@ -439,11 +439,11 @@ impl TickStateStore for VerdictRecordingState {
         *self.0.lock().unwrap() = verdict;
     }
 
-    fn own_comment(&self, _: &str) -> bool {
+    fn own_comment(&self, _: &str, _: Option<&str>) -> bool {
         false
     }
 
-    fn mark_own_comment(&self, _: &str, _: u64) {}
+    fn mark_own_comment(&self, _: &str, _: u64, _: Option<&str>) {}
 
     fn master_binding(&self, _: &str, _: &str) -> Option<(String, String, String)> {
         None

@@ -43,7 +43,9 @@ pub(crate) fn soft_ping_prompt(
          or ask the owner in a comment + Needs attention, or ask another role of this task \
          (tools.uwuwu.task_ask) and await the wakeup. \
          After an owner reply, fix the reply in the body and pass \
-         owner_answer with the source status when clearing Needs attention — \
+         owner_answer with the source status when clearing Needs attention, with your \
+         session (echo $OPENCODE_SESSION_ID) in the same task_edit call — a factory call \
+         with owner_answer but no valid session is refused before the mutation (#2789); \
          the server itself posts the reply verbatim as the owner's comment in the \
          user channel; do not post your own copy. If the receipt reports NOT \
          relayed, post the owner word yourself.",

@@ -429,7 +429,9 @@ pub(crate) fn analyst_prompt(project: &str, rows: &[&Task]) -> String {
          stamps the wave role as the comment author (#2605).\n\
          Act per that methodology for every row.\n\
          After an owner reply in chat, fix the reply in the body and pass\n\
-         owner_answer with the source status when clearing Needs attention — \
+         owner_answer with the source status when clearing Needs attention, with your \
+         session (echo $OPENCODE_SESSION_ID) in the same task_edit call — a factory call \
+         with owner_answer but no valid session is refused before the mutation (#2789); \
          the server itself posts the reply verbatim as the owner's comment in the \
          user channel; do not post your own copy of the owner's reply. If the \
          receipt reports NOT relayed, post the owner word yourself; a word not \

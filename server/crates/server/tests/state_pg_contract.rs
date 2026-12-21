@@ -289,12 +289,32 @@ async fn own_registry_from_pg_comments() {
         // того же окна, что и список конвейерных акторов.
         client
             .execute(
-                "INSERT INTO task_comments (node_id, number, actor_kind, actor_ref, body) \
-                 VALUES ('pg-relay-owner',77,'owner','owner_answer','релей')",
+                "INSERT INTO task_comments (node_id, number, actor_kind, actor_ref, body, author_identity) \
+                 VALUES ('pg-relay-owner',77,'owner','owner_answer','релей','ses_caller2789')",
                 &[],
             )
             .await
             .expect("relay comment");
+        // #2789: релейная строка без идентичности (до V17) в реестр
+        // НЕ поднимается (остаток 1) — ведёт себя как UI-пост; чужая
+        // ролевая строка с идентичностью автора поднимается
+        // посессионной меткой (единое boot-правило всех веток).
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, actor_ref, body) \
+                 VALUES ('pg-relay-null',77,'owner','owner_answer','легаси-релей')",
+                &[],
+            )
+            .await
+            .expect("legacy relay comment");
+        client
+            .execute(
+                "INSERT INTO task_comments (node_id, number, actor_kind, body, author_identity) \
+                 VALUES ('pg-own-tester',77,'tester','пост тестера','ses_tester2789')",
+                &[],
+            )
+            .await
+            .expect("tester comment with identity");
         client
             .execute(
                 "INSERT INTO task_comments (node_id, number, actor_kind, actor_ref, body, created_at) \
@@ -319,51 +339,76 @@ async fn own_registry_from_pg_comments() {
     }
     let store =
         state::StateStore::load_pg(&url, path.clone(), clock()).expect("load_pg после вставки");
-    assert!(store.own_comment("pg-own-1"), "агент-коммент из PG — свой");
     assert!(
-        !store.own_comment("pg-other-1"),
+        store.own_comment("pg-own-1", None),
+        "агент-коммент из PG — свой"
+    );
+    assert!(
+        !store.own_comment("pg-other-1", None),
         "unknown-коммент — не свой"
     );
     for node_id in ["pg-own-tick", "pg-own-dev", "pg-own-rev"] {
         assert!(
-            store.own_comment(node_id),
+            store.own_comment(node_id, None),
             "{node_id} — свой по boot-списку"
         );
     }
     for node_id in ["pg-other-owner", "pg-other-oauth"] {
         assert!(
-            !store.own_comment(node_id),
+            !store.own_comment(node_id, None),
             "{node_id} — не свой (owner/oauth исключены)"
         );
     }
-    // #2733: штамп релея поднимает релейный пост в реестр «своих»
-    // после перезагрузки — метка переживает рестарт serve; строка
-    // за окном retention не поднимается.
+    // #2733/#2789: штамп релея поднимает релейный пост в реестр
+    // «своих» после перезагрузки — метка переживает рестарт serve;
+    // строка за окном retention не поднимается. Метка посессионна:
+    // свою сессию срезает, чужого читателя — нет (граница (б)).
     assert!(
-        store.own_comment("pg-relay-owner"),
-        "релейный owner-коммент со штампом — свой после load_pg"
+        store.own_comment("pg-relay-owner", Some("ses_caller2789")),
+        "релейный owner-коммент — своё эхо вызывающей сессии после load_pg"
     );
     assert!(
-        !store.own_comment("pg-relay-old"),
+        !store.own_comment("pg-relay-owner", Some("ses_holder2789")),
+        "активный держатель чужой релей после рестарта не срезает"
+    );
+    assert!(
+        !store.own_comment("pg-relay-owner", None),
+        "сессионная метка читателю без идентичности не видна"
+    );
+    assert!(
+        !store.own_comment("pg-relay-null", None)
+            && !store.own_comment("pg-relay-null", Some("ses_caller2789")),
+        "легаси-релей без идентичности в реестр не поднимается (остаток 1)"
+    );
+    assert!(
+        store.own_comment("pg-own-tester", Some("ses_tester2789")),
+        "ролевой пост с идентичностью автора — посессионная метка после рестарта"
+    );
+    assert!(
+        !store.own_comment("pg-own-tester", Some("ses_design2789")),
+        "держатель Design пост тестера после рестарта не срезает"
+    );
+    assert!(
+        !store.own_comment("pg-relay-old", None),
         "релей за окном retention — не свой"
     );
     assert!(
-        !store.own_comment("pg-old-agent"),
+        !store.own_comment("pg-old-agent", None),
         "конвейерная строка за окном retention — не своя (скобки OR)"
     );
-    store.mark_own_comment("live-1", 1_700_000_100_000);
+    store.mark_own_comment("live-1", 1_700_000_100_000, None);
     assert!(
-        store.own_comment("live-1"),
+        store.own_comment("live-1", None),
         "живая метка работает в процессе"
     );
     drop(store);
     let store = state::StateStore::load_pg(&url, path.clone(), clock()).expect("load_pg рестарт");
     assert!(
-        store.own_comment("pg-own-1"),
+        store.own_comment("pg-own-1", None),
         "реестр из PG переживает рестарт"
     );
     assert!(
-        !store.own_comment("live-1"),
+        !store.own_comment("live-1", None),
         "живые метки не персистятся (секции нет)"
     );
     drop(store);

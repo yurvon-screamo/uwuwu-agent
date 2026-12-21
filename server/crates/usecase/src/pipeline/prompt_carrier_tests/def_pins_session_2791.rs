@@ -19,6 +19,19 @@ fn agents_md_pins_session_literal_for_direct_task_comment_2791() {
     );
 }
 
+/// #2789: `AGENTS.md` называет `session` в фабричном `task_edit` с
+/// `owner_answer` — без клаузы каждый резидентный агент ловит отказ
+/// `edit.session_required` на первом же снятии Needs attention.
+#[test]
+fn agents_md_pins_session_in_factory_task_edit_with_owner_answer_2789() {
+    let agents_md = repo_file("AGENTS.md");
+    assert_clauses(
+        &agents_md,
+        "AGENTS.md",
+        &["a factory `task_edit` carrying `owner_answer` passes `session` in the same call — refused before writing without a valid one, #2789"],
+    );
+}
+
 /// #2791: `agents/dreamer.md` называет вызов `instance comment` с параметром
 /// `session` и рецепт shell; переносы строк свёртываются (прецедент `def_pins_dedup`).
 #[test]

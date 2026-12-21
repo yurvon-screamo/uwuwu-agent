@@ -475,6 +475,14 @@ async fn spawn_prompt_demands_finish_transaction() {
             && !prompt.contains("body or thread"),
         "#2788: спавн-промпт потерял канон релея"
     );
+    // #2789: носитель session для фабричного task_edit с owner_answer —
+    // литерал сессии назван и отказ гейта объяснён до первого отказа.
+    assert!(
+        prompt.contains("pass session:")
+            && prompt.contains("owner_answer but no valid session is refused")
+            && prompt.contains("(#2789)"),
+        "#2789: спавн-промпт потерял клаузу session в task_edit с owner_answer"
+    );
 }
 
 #[tokio::test]

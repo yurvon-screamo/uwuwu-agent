@@ -314,7 +314,25 @@ impl TaskWriteUseCase {
         // маркируется — зеркало boot-исключения oauth в
         // state_pg_worker; иначе фильтр self-эха срежет внешний
         // комментарий у держателя. Ролевые посты маркируются как прежде.
-        let mark_own = author.as_ref().is_none_or(|a| a.kind != "oauth");
+        // #2789: идентичность автора — валидная форма сессии из
+        // параметра пути (`SessionRef::parse`); та же идентичность
+        // пишется в строку (`author_identity`) и в живую метку —
+        // один источник (`CommentAuthor.identity`). Пост с автором
+        // kind `oauth` идентичность не несёт никуда: метки нет,
+        // строка NULL (релей внешнего клиента — отдельный путь
+        // `post_owner_answer_comment` с автором kind `owner`).
+        let is_oauth = author.as_ref().is_some_and(|a| a.kind == "oauth");
+        let mark_own = !is_oauth;
+        let identity = if is_oauth {
+            None
+        } else {
+            session
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(uwuwu_domain::SessionRef::parse)
+                .map(|r| r.as_str().to_string())
+        };
+        let author = author.map(|a| a.with_identity(identity.clone()));
         let posted = self
             .board
             .post_comment_authored(number, &body, effective, author.as_ref())
@@ -347,7 +365,8 @@ impl TaskWriteUseCase {
         {
             Delivery::Verified(_) => {
                 if mark_own {
-                    self.state.mark_own_comment(&id, self.clock.now_ms());
+                    self.state
+                        .mark_own_comment(&id, self.clock.now_ms(), identity.as_deref());
                 }
                 Ok((posted, false))
             }
@@ -368,7 +387,8 @@ impl TaskWriteUseCase {
                     "Чтение ленты носителя не удалось — мутация принята, маркировка сохранена"
                 );
                 if mark_own {
-                    self.state.mark_own_comment(&id, self.clock.now_ms());
+                    self.state
+                        .mark_own_comment(&id, self.clock.now_ms(), identity.as_deref());
                 }
                 Ok((posted, false))
             }

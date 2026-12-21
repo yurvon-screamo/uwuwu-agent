@@ -1098,6 +1098,8 @@ pub(super) struct MemStateInner {
 
     /// реестр серверных постов (own-тест self-эха #1204)
     pub(super) own: BTreeMap<String, u64>,
+    /// идентичности посессионных меток (#2789): id → идентичность автора
+    pub(super) own_identities: BTreeMap<String, String>,
 
     /// мастер-привязки (#1634): (role, project, session, model_raw, checkout)
     pub(super) master: Vec<(String, String, String, String, String)>,
@@ -1571,11 +1573,26 @@ impl TickStateStore for MemState {
             g.review_verdicts.push((n, verdict));
         }
     }
-    fn own_comment(&self, id: &str) -> bool {
-        self.0.lock().unwrap().own.contains_key(id)
+    fn own_comment(&self, id: &str, reader: Option<&str>) -> bool {
+        let g = self.0.lock().unwrap();
+        g.own.contains_key(id)
+            && match g.own_identities.get(id) {
+                None => true,
+                Some(owner) => reader == Some(owner.as_str()),
+            }
     }
-    fn mark_own_comment(&self, id: &str, posted_ms: u64) {
-        self.0.lock().unwrap().own.insert(id.to_string(), posted_ms);
+    fn mark_own_comment(&self, id: &str, posted_ms: u64, identity: Option<&str>) {
+        let mut g = self.0.lock().unwrap();
+        g.own.insert(id.to_string(), posted_ms);
+        match identity {
+            Some(identity) => {
+                g.own_identities
+                    .insert(id.to_string(), identity.to_string());
+            }
+            None => {
+                g.own_identities.remove(id);
+            }
+        }
     }
     fn questions(&self, board: &str, number: u64) -> Vec<crate::tasks::questions::QuestionRecord> {
         self.0

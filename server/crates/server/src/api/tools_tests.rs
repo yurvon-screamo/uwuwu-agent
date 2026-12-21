@@ -5765,6 +5765,108 @@ async fn task_edit_owner_answer_relay_failure_warns_transition_stands_2733() {
     );
 }
 
+/// #2789: фабричный `task_edit` с `owner_answer` без валидной
+/// `session` отклоняется ДО мутации (событие `edit.session_required`):
+/// статус не сдвинулся, релейного поста нет. Гейт — по наличию
+/// `owner_answer`: та же сцена с невалидной формой `session` и с
+/// валидной в том же скоупе — отказ и проход соответственно.
+#[tokio::test]
+async fn factory_edit_with_owner_answer_requires_session_2789() {
+    let (tools, memory) = hub();
+    let n = needs_attention_task(&tools).await;
+    for session in [None, Some("garbage")] {
+        let mut args = json!({
+            "number": n,
+            "status": "In Progress",
+            "owner_answer": "владелец: делай так",
+        });
+        if let Some(s) = session {
+            args["session"] = json!(s);
+        }
+        let refused = uwuwu_usecase::scoped_comment_transport(
+            "factory",
+            true,
+            call(&tools, "task_edit", args),
+        )
+        .await
+        .expect_err("фабричный вызов без валидной session отклонён до мутации");
+        assert!(
+            refused.contains("`session` is required"),
+            "отказ называет session: {refused}"
+        );
+        let card = call(&tools, "task_get", json!({ "number": n }))
+            .await
+            .expect("card после отказа");
+        assert!(
+            card.contains("Needs attention"),
+            "статус не тронут отказом гейта: {card}"
+        );
+    }
+    let feed = memory.latest_comments(n).await.expect("лента носителя");
+    assert!(
+        !feed
+            .iter()
+            .any(|c| c.actor_kind == "owner" && c.body == "владелец: делай так"),
+        "релея нет — мутации не было: {feed:?}"
+    );
+    // Та же сцена с валидной session в фабричном скоупе проходит.
+    let receipt = uwuwu_usecase::scoped_comment_transport(
+        "factory",
+        true,
+        call(
+            &tools,
+            "task_edit",
+            json!({
+                "number": n,
+                "status": "In Progress",
+                "owner_answer": "владелец: делай так",
+                "session": "ses_gate2789",
+            }),
+        ),
+    )
+    .await
+    .expect("фабричный вызов с валидной session проходит");
+    assert!(
+        receipt.contains("relayed to the feed as owner comment"),
+        "квитанция называет релей: {receipt}"
+    );
+}
+
+/// #2789: внешний клиент (скоуп транспорта, не фабрика) тот же
+/// переход проходит БЕЗ `session` — идентичность релея даёт снимок
+/// транспорта, аргумент не читается; сообщение об ошибке session
+/// здесь означало бы сломанный источник идентичности.
+#[tokio::test]
+async fn external_edit_with_owner_answer_relays_without_session_2789() {
+    let (tools, memory) = hub();
+    let n = needs_attention_task(&tools).await;
+    let receipt = uwuwu_usecase::scoped_comment_transport(
+        "Claude",
+        false,
+        call(
+            &tools,
+            "task_edit",
+            json!({
+                "number": n,
+                "status": "In Progress",
+                "owner_answer": "владелец: делай так",
+            }),
+        ),
+    )
+    .await
+    .expect("внешний клиент снимает Needs attention без session");
+    assert!(
+        receipt.contains("relayed to the feed as owner comment"),
+        "квитанция называет релей внешнего клиента: {receipt}"
+    );
+    let feed = memory.latest_comments(n).await.expect("лента носителя");
+    assert!(
+        feed.iter()
+            .any(|c| c.actor_kind == "owner" && c.body == "владелец: делай так"),
+        "релейный пост внешнего клиента в ленте: {feed:?}"
+    );
+}
+
 /// Без факта ответа снятие Needs attention остаётся запрещено; отказ
 /// называет ключ — самообучающий текст доходит до живого агента (#1619).
 #[tokio::test]

@@ -19,6 +19,7 @@ impl PostgresBoard {
         channel: CommentChannel,
         actor: Option<&str>,
         actor_ref: Option<&str>,
+        author_identity: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
         if body.trim().is_empty() {
             return Err(UsecaseError::Board(
@@ -36,8 +37,8 @@ impl PostgresBoard {
             .unwrap_or_else(super::current_actor);
         let row = tx
             .query_one(
-                "INSERT INTO task_comments (node_id, number, actor_kind, actor_ref, channel, body) \
-             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+                "INSERT INTO task_comments (node_id, number, actor_kind, actor_ref, channel, body, author_identity) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
                 &[
                     &node_id,
                     &(number as i64),
@@ -45,6 +46,7 @@ impl PostgresBoard {
                     &actor_ref,
                     &channel_name(channel).to_string(),
                     &body,
+                    &author_identity,
                 ],
             )
             .await

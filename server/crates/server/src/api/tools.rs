@@ -390,7 +390,8 @@ pub fn tool_descriptors() -> Value {
                 "automerge": json!({"type":"boolean","description":"automerge on/off (back-tagging old rows)"}),
                 "depth": string("full|lite|fast: pipeline depth on an existing row (#2163, replaces fact_track): switch full/lite/fast in one edit, no recreation, number/body/thread stay. Refused: a non-full value on a Draft row, on a row with Direct on, and inside Testing/Testing review; fast on a row in Design/Plan review (move it in one call with status: \"In Progress\"). In a combined depth+status edit both the pair and the transition are checked against the NEW values (patch value wins over the carrier)"),
                 "direct": json!({"type":"boolean","description":"direct on/off on an existing row: switch the direct pipe without recreating the row — number/body/thread stay. Refused on a Draft row and on a row whose depth is not full (classes are mutually exclusive). In a combined flag+status edit the transition is checked against the NEW flag (patch value wins over the carrier)"}),
-                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body. When the transition actually uses owner_answer, the server itself posts the reply verbatim as the owner's comment in the user channel (stamped owner_answer, #2733; echo-suppressed for the caller, restart included) — do not post your own copy; if the receipt reports NOT relayed, post the owner word yourself. Ignored with a note when no owner word is needed (not relayed — if the owner word is not in the feed yet, record it yourself); a relay failure warns in the receipt without rolling the transition back."),
+                "owner_answer": string("verbatim owner reply; required when clearing Needs attention to the source stage and when promoting a Draft row into the pipeline (Analys/Todo/In Progress); fix the reply in the body. When the transition actually uses owner_answer, the server itself posts the reply verbatim as the owner's comment in the user channel (stamped owner_answer, #2733; echo-suppressed for the caller, restart included) — do not post your own copy; if the receipt reports NOT relayed, post the owner word yourself. Ignored with a note when no owner word is needed (not relayed — if the owner word is not in the feed yet, record it yourself); a relay failure warns in the receipt without rolling the transition back. Factory-client calls carrying owner_answer MUST pass a valid `session` in the same call (#2789): without it the edit is refused before writing; external clients relay under their transport identity and ignore this argument."),
+                "session": string("your session id (ses_…): required when a factory-client call carries owner_answer (#2789) — the relayed owner comment is marked as your session's own echo; from the shell `echo $OPENCODE_SESSION_ID`. Ignored without owner_answer; external clients relay under their transport identity, this argument is not read for them"),
                 "verdict": string("reviewer's structured verdict on the status transition (#1837): approve | request_changes; requires status in the same call — one call = transition + verdict; approve resets the round streak, request_changes and verdict-less transitions count into the round cap")
             }))
         ),
@@ -1876,6 +1877,12 @@ impl ToolHub {
         if owner_answer.is_some() && status.is_none() {
             return Err("owner_answer requires a status transition (reason window: Needs attention → source stage, Review → In Progress, or Deleted)".into());
         }
+        // #2789: гейт и идентичность релея — по классу клиента (#2605/#2682).
+        let relay_identity = edit_relay_identity(
+            number,
+            owner_answer.is_some(),
+            str_arg(args, "session").as_deref(),
+        )?;
         // глубина на существующей строке (#2163, было fact_track #1989):
         // значение меняется правкой, без пересоздания (строгость разбора —
         // в parse_depth_arg).
@@ -1950,7 +1957,11 @@ impl ToolHub {
         // непустой текст; повтор идемпотентен — used=false).
         if !receipt.owner_answer_ignored {
             if let Some(answer) = answer_text.as_deref().filter(|t| !t.trim().is_empty()) {
-                text.push_str(&self.relay_owner_answer(number, answer).await);
+                text.push_str(
+                    &self
+                        .relay_owner_answer(number, answer, relay_identity.as_deref())
+                        .await,
+                );
             }
         }
         ok_text(text)
@@ -1960,10 +1971,11 @@ impl ToolHub {
     /// пост под актором `owner` (журнал `task_events` — актор владельца),
     /// сам хвост квитанции возвращает вызывающему; провал поста —
     /// предупреждение, не откат перехода (UC-58, fail-open).
-    async fn relay_owner_answer(&self, number: u64, text: &str) -> String {
+    async fn relay_owner_answer(&self, number: u64, text: &str, identity: Option<&str>) -> String {
         match crate::board::scoped_actor(
             "owner",
-            self.writer.post_owner_answer_comment(number, text),
+            self.writer
+                .post_owner_answer_comment(number, text, identity),
         )
         .await
         {
@@ -2874,6 +2886,43 @@ fn delete_absent_error(slug: &str, candidates: &[String]) -> String {
         out.push_str(&format!("; suffix candidates: {}", candidates.join(", ")));
     }
     out
+}
+
+/// #2789: идентичность вызывающего для релея `owner_answer` — источник
+/// по классу клиента, как различает транспорт (#2682/#2605): фабрика
+/// предъявляет аргумент `session` (форма `SessionRef::parse`; при
+/// наличном `owner_answer` без валидной — громкий отказ ДО мутации,
+/// гейт по наличию); внешний клиент — снимок транспорта
+/// (`oauth:<имя>`), аргумент не читается; без обоих источников —
+/// идентичности нет.
+fn edit_relay_identity(
+    number: u64,
+    has_owner_answer: bool,
+    session_arg: Option<&str>,
+) -> Result<Option<String>, String> {
+    if uwuwu_usecase::comment_factory_client() {
+        let valid = session_arg
+            .and_then(uwuwu_domain::SessionRef::parse)
+            .map(|r| r.as_str().to_string());
+        if has_owner_answer && valid.is_none() {
+            tracing::warn!(
+                event = "edit.session_required",
+                number,
+                "task_edit фабричного клиента с owner_answer без валидной session отклонён (#2789)"
+            );
+            return Err(format!(
+                "task_edit #{number}: `session` is required for factory-client edits \
+                 carrying `owner_answer` (#2789): pass the literal session id from your \
+                 spawn prompt or take it from the shell `echo $OPENCODE_SESSION_ID` — \
+                 the edit was refused before writing"
+            ));
+        }
+        Ok(valid)
+    } else {
+        Ok(uwuwu_usecase::comment_oauth_author()
+            .filter(|name| !name.trim().is_empty())
+            .map(|name| format!("oauth:{name}")))
+    }
 }
 
 /// Отказы записи: имя ветки и причина — без ретрая и без тихого успеха.
