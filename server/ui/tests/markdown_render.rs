@@ -149,6 +149,52 @@ fn paragraph_after_blockquote_table_stays_outside_next_table() {
     );
 }
 
+/// Spaced-форма того же дефекта (#2790): разделитель `| --- | --- |`
+/// длинного токена не имеет, ZWSP общий путь в него не вставляет —
+/// на master разделитель доходит до парсера дословно, хвост после
+/// цитаты съедается parse_table.
+#[test]
+fn paragraph_after_spaced_blockquote_table_stays_visible() {
+    let ui = card_with(2740, "Препрод после отложенного осеннего релиза",
+        "До таблицы.\n\n> | Q | W |\n> | --- | --- |\n> | кью | даблъю |\n\nАбзац после таблицы обязан остаться.",
+        None,
+    );
+    assert!(
+        has_label_contains(&ui, "Абзац после таблицы"),
+        "текст после spaced-таблицы в blockquote пропал из карточки"
+    );
+}
+
+/// Spaced-форма при следующей таблице (#2790): абзац после цитаты не
+/// должен оказываться в строке-заголовке следующей таблицы (порог
+/// 1.0 px, опорный абзац — «До таблицы» той же карточки, как в
+/// компактном пине выше).
+#[test]
+fn paragraph_after_spaced_blockquote_table_stays_outside_next_table() {
+    let ui = card_with(2740, "Препрод после отложенного осеннего релиза",
+        "До таблицы.\n\n> | Q | W |\n> | --- | --- |\n> | кью | даблъю |\n\nАбзац после цитаты.\n\n| A | B |\n|---|---|\n| один | два |",
+        None,
+    );
+    let before = ui
+        .harness
+        .query_all_by_label_contains("До таблицы")
+        .next()
+        .expect("опорный абзац «До таблицы» не найден")
+        .rect();
+    let after = ui
+        .harness
+        .query_all_by_label_contains("Абзац после цитаты")
+        .next()
+        .expect("абзац после blockquote-таблицы не найден")
+        .rect();
+    assert!(
+        (after.left() - before.left()).abs() <= 1.0,
+        "абзац после spaced-blockquote сдвинут в ячейку таблицы: left {} против {} (порог 1.0)",
+        after.left(),
+        before.left()
+    );
+}
+
 /// Reference-ссылки рендерятся ссылками (#2774): определение
 /// `[alpha]: https://example.com/x` не ломается предрендерной
 /// перезаписью bare-URL — shortcut-, collapsed- и full-использования
