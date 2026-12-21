@@ -85,12 +85,17 @@ fn other_modals_header_footer_visible_on_short_viewport() {
     assert_inside(&t, viewport, "Отмена");
     assert_inside(&t, viewport, "Сохранить");
 
-    // Причина («Вернуть в работу»): открытие через debug-сид карточки.
+    // Экшен-блок карточки (#2937 вместо окна причины): поле и
+    // статус-кнопка наверху, видны без взаимодействия на коротком
+    // viewport (карточка Done: «Вернуть в работу» — причина из поля).
     let mut t = UiTest::new(viewport);
-    t.seed(|app| app.debug_open_reason_reopen(2370));
+    t.seed(|app| {
+        let mut card = common::task_card(2370, "Задача для геометрии блока");
+        card.status = "Done".into();
+        app.debug_seed_card(card);
+    });
     t.harness.run_steps(30);
     t.settle();
     assert_inside(&t, viewport, "Вернуть в работу");
-    assert_inside(&t, viewport, "Отмена");
-    assert_inside(&t, viewport, "Подтвердить");
+    assert_inside(&t, viewport, "Новый комментарий");
 }

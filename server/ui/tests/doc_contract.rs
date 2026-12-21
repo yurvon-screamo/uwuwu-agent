@@ -216,7 +216,8 @@ fn snapshots_match_inventory_and_code_surface() {
             "вариант Tab::{variant} без покрытия в инвентаре"
         );
     }
-    // Вызовы модалок: ровно четыре modal_window суммарно по файлам
+    // Вызовы модалок: ровно три modal_window суммарно по файлам
+    // (#2937: модалка причины удалена, причина — в экшен-блоке)
     // модалок (модалки контура подключений #2375 живут в
     // connections_view.rs, устройств #2415 — в app_devices.rs;
     // новая задача и расписание вынесены в modals_new_task.rs /
@@ -236,14 +237,13 @@ fn snapshots_match_inventory_and_code_surface() {
     })
     .sum();
     assert_eq!(
-        calls, 4,
-        "вызовов modal_window по файлам модалок ровно четыре: {calls}"
+        calls, 3,
+        "вызовов modal_window по файлам модалок ровно три: {calls}"
     );
     for cover in [
         "modal:new-task",
         "modal:goal",
         "modal:cron",
-        "modal:reason",
         "modal:device",
         "modal:device-disconnect",
     ] {

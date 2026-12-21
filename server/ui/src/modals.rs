@@ -10,7 +10,6 @@ impl App {
         self.new_task_modal(ctx);
         self.goal_modal(ctx);
         self.cron_modal(ctx);
-        self.reason_modal(ctx);
         self.wiki_modals(ctx);
         self.device_modal(ctx);
         self.device_disconnect_modal(ctx);
@@ -169,144 +168,10 @@ impl App {
         }
     }
 
-    fn reason_modal(&mut self, ctx: &egui::Context) {
-        if !self.reason_modal.open {
-            return;
-        }
-        let delete = self.reason_modal.action == "delete";
-        let close = self.reason_modal.action == "close";
-        let title = self.reason_title();
-        let title = title.as_str();
-        let picker_ready =
-            self.reason_modal.action != "status:" || !self.reason_modal.target.is_empty();
-        // #2608: окно есть — причина обязательная: подтверждение
-        // недоступно при пустой причине для всех действий модалки.
-        let reason_ready = !self.reason_modal.reason.trim().is_empty();
-        // Мятное подтверждение NA-пикера — «В работу» (S7 #2508);
-        // доступное имя отличается от кнопки шапки «В работу».
-        let primary_text = if delete {
-            "Удалить задачу"
-        } else if close {
-            "Закрыть задачу"
-        } else if self.reason_modal.action.starts_with("status:") {
-            "В работу"
-        } else {
-            "Подтвердить"
-        };
-        let primary_name = if self.reason_modal.action.starts_with("status:") {
-            Some("Подтвердить выход")
-        } else {
-            None
-        };
-        let attach_busy = self.reason_modal.attach.is_busy();
-        let attach_ctx = self.attach_ctx(crate::attach::AttachTarget::Reason);
-        // Классы карточки для фильтра пикера (#2608): снимок до модалки.
-        let (picker_direct, picker_depth) = self
-            .card
-            .as_ref()
-            .filter(|c| c.number == self.reason_modal.number)
-            .map(|c| (c.direct, c.depth.clone()))
-            .unwrap_or((false, String::from("full")));
-        let outcome = widgets::modal_window(
-            ctx,
-            title,
-            &mut self.reason_modal.open,
-            448.0,
-            |ui, _out| {
-                if self.reason_modal.action == "status:" {
-                    Self::reason_picker(
-                        ui,
-                        &mut self.reason_modal.target,
-                        picker_direct,
-                        &picker_depth,
-                    );
-                }
-                if delete {
-                    let card_title = self.card.as_ref().map(|c| c.title.clone());
-                    Self::reason_delete_card(ui, self.reason_modal.number, card_title.as_deref());
-                }
-                field(
-                    ui,
-                    if delete {
-                        "Причина удаления"
-                    } else {
-                        // Лейбл эталона пикера (#2531 S4): «ПРИЧИНА»,
-                        // не «УКАЖИТЕ ПРИЧИНУ».
-                        "Причина"
-                    },
-                    |ui, _lab| {
-                        crate::attach::attach_field_widget(
-                            ui,
-                            &mut self.reason_modal.reason,
-                            &mut self.reason_modal.attach,
-                            &mut self.attach_focus,
-                            crate::attach::AttachTarget::Reason,
-                            &attach_ctx,
-                            crate::attach::AttachFieldCfg {
-                                hint: "Укажите причину",
-                                rows: 4,
-                                height: Some(110.0),
-                                mono: false,
-                                attach_button: false,
-                            },
-                        );
-                    },
-                );
-            },
-            |ui, out| {
-                widgets::modal_footer(
-                    ui,
-                    out,
-                    widgets::FooterCfg {
-                        // E4 #2425: удаление — красная кнопка с именем
-                        // действия, прочие причины — mint-подтверждение.
-                        primary_text,
-                        primary_name,
-                        danger_primary: false,
-                        danger_outline: delete || close,
-                        show_cancel: true,
-                        // Пикер без выбранной стадии не подтверждается (#2409);
-                        // picker_ready — снимок до отрисовки тела, кнопка
-                        // догонит выбранную стадию следующим кадром.
-                        primary_enabled: picker_ready && reason_ready && !attach_busy,
-                    },
-                    |_| {},
-                );
-            },
-        );
-        if outcome.primary {
-            self.submit_reason();
-        }
-    }
-
-    /// Заголовок модалки причины по действию: удаление — с номером (E4).
-    fn reason_title(&self) -> String {
-        match self.reason_modal.action.as_str() {
-            "delete" => format!("Удалить задачу #{}", self.reason_modal.number),
-            "close" => format!("Закрыть задачу #{}", self.reason_modal.number),
-            a if a.starts_with("status:") => {
-                // Заголовок по исходному статусу карточки (#2608):
-                // UserReview → In Progress — возврат в работу, не NA-выход.
-                let from_review = self
-                    .card
-                    .as_ref()
-                    .filter(|c| c.number == self.reason_modal.number)
-                    .is_some_and(|c| c.status == "Review");
-                if from_review {
-                    "Вернуть в работу".to_string()
-                } else {
-                    "Причина выхода из Требует внимания".to_string()
-                }
-            }
-            _ => "Вернуть в работу".to_string(),
-        }
-    }
-
-    /// Пикер стадии (#2409): NA без prev_status — выбор из resume-набора
-    /// внутри модалки, а не девяти кнопок в шапке. Ассоциированная
-    /// функция с полевым аргументом: тело модалки держит заимствование
-    /// `reason_modal.open`, и метод `&mut self` там недоступен.
-    fn reason_picker(ui: &mut egui::Ui, target: &mut String, direct: bool, depth: &str) {
+    /// Пикер стадии (#2409, #2937): NA без prev_status — выбор из
+    /// resume-набора в верхнем экшен-блоке карточки, а не девяти
+    /// кнопок. Ассоциированная функция с полевым аргументом.
+    pub(crate) fn reason_picker(ui: &mut egui::Ui, target: &mut String, direct: bool, depth: &str) {
         // Компактный dropdown стадии-источника (S7 #2508) вместо
         // списка из девяти радиокнопок. Кастомный попап, а не
         // ComboBox: egui ComboBox в egui_kittest не открывается
@@ -332,9 +197,10 @@ impl App {
             // Кнопка-кастом (#2531 S4): текст по левому краю, шеврон
             // ⌄ пейтером ВНУТРИ рамки справа (штатный Button текст
             // центрировал, а шеврон стоял снаружи — оба дефекта аудита).
-            // Ширина селекта — ширина textarea «Причина» эталона
-            // (#2551 S4), не уже на 24px.
-            let w = ui.available_width().max(80.0);
+            // Ширина селекта ограничена капом эталона модалки
+            // (#2551 S4): в полноширинном экшен-блоке она не тянется
+            // через весь блок.
+            let w = ui.available_width().clamp(80.0, 448.0);
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
             let resp = resp.labelled_by(lab);
             {
@@ -421,89 +287,5 @@ impl App {
                 }
             }
         });
-    }
-
-    /// Название удаляемой задачи над причиной (E4 #2421): подпись
-    /// контекста без рамки поля ввода (#2443) — read-only заголовок
-    /// не должен выглядеть как редактируемый инпут.
-    fn reason_delete_card(ui: &mut egui::Ui, number: i64, title: Option<&str>) {
-        if let Some(title) = title {
-            // Лейбла «УДАЛЯЕМАЯ ЗАДАЧА» нет (#2531 S6): плашка на
-            // всю ширину модалки (w-full эталона).
-            // «#N» и название в рамке read-only (S7 #2508).
-            crate::page::card_frame(crate::theme::SURFACE_LOW)
-                .inner_margin(theme::inset_all(theme::SPACE_10))
-                .show(ui, |ui| {
-                    // Одна компактная строка превью эталона
-                    // (#2654 S4): «#N» и название в ряд, название
-                    // обрезается, а не переносится вторым этажом.
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(format!("#{number}"))
-                                .monospace()
-                                .color(crate::theme::TEXT_DIM),
-                        );
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::widgets::soft_breaks(title)).strong(),
-                            )
-                            .truncate(),
-                        );
-                    });
-                });
-            ui.add_space(theme::SPACE_12);
-        }
-    }
-
-    /// Отправка подтверждённой причины по действию модалки.
-    fn submit_reason(&mut self) {
-        self.save_pending = Some(SaveKind::Reason);
-        if let Some(raw_target) = self.reason_modal.action.strip_prefix("status:") {
-            let target = if raw_target.is_empty() {
-                self.reason_modal.target.clone()
-            } else {
-                raw_target.to_string()
-            };
-            let mut payload = serde_json::json!({
-                "status": target,
-                "owner_answer": self.reason_modal.reason,
-            });
-            let ids = self.reason_modal.attach.ids();
-            if !ids.is_empty() {
-                payload["attachment_ids"] = serde_json::json!(ids);
-            }
-            self.api.spawn_send(
-                self.tx(),
-                "PATCH".into(),
-                format!("/api/tasks/{}", self.reason_modal.number),
-                payload,
-            );
-        } else if self.reason_modal.action == "delete" {
-            // Причина удаления — комментарий владельца (#2395);
-            // вложения линкует обработчик delete (ревью Common-2).
-            let mut payload = serde_json::json!({ "reason": self.reason_modal.reason });
-            let ids = self.reason_modal.attach.ids();
-            if !ids.is_empty() {
-                payload["attachment_ids"] = serde_json::json!(ids);
-            }
-            self.api.spawn_send(
-                self.tx(),
-                "DELETE".into(),
-                format!("/api/tasks/{}", self.reason_modal.number),
-                payload,
-            );
-        } else {
-            let path = format!(
-                "/api/tasks/{}/{}",
-                self.reason_modal.number, self.reason_modal.action
-            );
-            let mut payload = serde_json::json!({ "reason": self.reason_modal.reason });
-            let ids = self.reason_modal.attach.ids();
-            if !ids.is_empty() {
-                payload["attachment_ids"] = serde_json::json!(ids);
-            }
-            self.api.spawn_send(self.tx(), "POST".into(), path, payload);
-        }
     }
 }

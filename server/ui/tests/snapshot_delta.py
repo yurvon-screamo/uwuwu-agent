@@ -168,9 +168,33 @@ def delta(path_a, path_b):
     return pct, mean
 
 
+def profile(path, axis, index):
+    """Срез-«профиль» через край карточки (#2937 S1, Low-ревью плана):
+    значения зелёного канала вдоль строки/столбца — ореол mint виден
+    именно по нему. Печатает `i:value` через запятую."""
+    w, h, c, pal, raw = read_png(path)
+    rgba = to_rgba(w, h, c, pal, raw)
+    out = []
+    if axis == "row":
+        if not 0 <= index < h:
+            raise ValueError(f"строка {index} вне высоты {h}")
+        for x in range(w):
+            out.append(f"{x}:{rgba[(index * w + x) * 4 + 1]}")
+    else:
+        if not 0 <= index < w:
+            raise ValueError(f"столбец {index} вне ширины {w}")
+        for y in range(h):
+            out.append(f"{y}:{rgba[(y * w + index) * 4 + 1]}")
+    return ",".join(out)
+
+
 def main(argv):
+    if len(argv) == 4 and argv[1] in ("--row", "--col"):
+        print(profile(argv[3], argv[1][2:], int(argv[2])))
+        return 0
     if len(argv) != 3:
         print("usage: snapshot_delta.py <было.png> <стало.png>", file=sys.stderr)
+        print("       snapshot_delta.py --row|--col <индекс> <файл.png>", file=sys.stderr)
         return 2
     pct, mean = delta(argv[1], argv[2])
     print(f"различающихся пикселей: {pct:.4f}%  средний модуль разницы: {mean:.4f}")

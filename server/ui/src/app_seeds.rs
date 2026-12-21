@@ -2,8 +2,7 @@
 //! детерминированное состояние экранов без прод-поведения.
 
 use super::app::{
-    App, ConnectionModal, CronModal, DeviceDisconnect, DeviceModal, GoalModal, ReasonModal, Screen,
-    Tab,
+    App, ConnectionModal, CronModal, DeviceDisconnect, DeviceModal, GoalModal, Screen, Tab,
 };
 use crate::api::{
     ConnectionRow, CronRow, DeviceRow, GoalRow, ProjectRow, SpawnSettings, TaskCard, TaskRow,
@@ -117,17 +116,30 @@ impl App {
         self.new_task.title = title.to_string();
     }
 
-    /// Открыть модалку причины с заданным действием и текстом (#2395).
-    pub fn debug_open_reason(&mut self, action: &str, number: i64, reason: &str) {
-        self.debug_workspace_seed();
-        self.reason_modal = ReasonModal {
-            attach: Default::default(),
-            open: true,
-            action: action.into(),
-            number,
-            reason: reason.into(),
-            target: String::new(),
-        };
+    /// Вооружить удаление открытой карточки (#2937, снимок С4).
+    pub fn debug_arm_delete(&mut self, number: i64) {
+        self.delete_armed = Some(number);
+    }
+
+    /// Привязать поле ответа к комментарию (#2937, снимок состояния).
+    pub fn debug_set_reply_to(&mut self, id: i64) {
+        self.reply_to = Some(id);
+    }
+
+    /// Показать баннер ошибки сохранения (#2937, снимок состояния).
+    pub fn debug_seed_error(&mut self, text: &str) {
+        self.status_line = text.to_string();
+    }
+
+    /// Полётное сохранение карточки (#2937, снимок занятости).
+    pub fn debug_mark_sending(&mut self) {
+        self.save_pending = Some(super::app::SaveKind::CardAction);
+        self.pending_card_action = Some(false);
+    }
+
+    /// Показать подсказку пустой причины экшен-блока (#2937, снимок С4).
+    pub fn debug_show_reason_hint(&mut self, number: i64) {
+        self.reason_hint_for = Some(number);
     }
 
     /// Открыть модалку новой цели пустой (#2391, S4).
@@ -426,19 +438,5 @@ impl App {
     pub fn debug_open_secret_delete(&mut self, key: &str) {
         self.secret_delete = Some(key.to_string());
         self.secret_delete_error = None;
-    }
-
-    pub fn debug_open_reason_reopen(&mut self, number: i64) {
-        // Модалка живёт на workspace-экране (#2416): сид обязан туда
-        // поставить, иначе на стартовом экране Projects её не видно.
-        self.debug_workspace_seed();
-        self.reason_modal = ReasonModal {
-            attach: Default::default(),
-            open: true,
-            action: "reopen".into(),
-            number,
-            reason: "МCP-сервер перезапущен, токен обновлён.".into(),
-            target: String::new(),
-        };
     }
 }

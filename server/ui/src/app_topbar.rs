@@ -126,6 +126,8 @@ impl App {
         if let Some(p) = chosen {
             self.project = p;
             self.card = None;
+            self.delete_armed = None;
+            self.reason_hint_for = None;
             self.project_selector_open = false;
             // Показанные значения старого проекта не живут (#2507).
             self.revealed.clear();
@@ -210,6 +212,8 @@ impl App {
                 self.screen = Screen::Projects;
                 self.project_selector_open = false;
                 self.card = None;
+                self.delete_armed = None;
+                self.reason_hint_for = None;
                 self.refresh_projects();
             }
             return;
@@ -223,6 +227,8 @@ impl App {
             self.screen = Screen::Projects;
             self.project_selector_open = false;
             self.card = None;
+            self.delete_armed = None;
+            self.reason_hint_for = None;
             self.refresh_projects();
         }
     }

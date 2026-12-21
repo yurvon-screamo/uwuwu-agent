@@ -212,23 +212,14 @@ pub(crate) struct CronModal {
     pub(crate) body: String,
 }
 
-pub(crate) struct ReasonModal {
-    pub(crate) attach: crate::attach::AttachState,
-    pub(crate) open: bool,
-    pub(crate) action: String,
-    pub(crate) number: i64,
-    pub(crate) reason: String,
-    /// Выбранная стадия возврата в пикере NA-без-prev (#2409): пустая —
-    /// ещё не выбрана (action `status:` без цели в самом действии).
-    pub(crate) target: String,
-}
-
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum SaveKind {
     NewTask,
     Goal,
     Cron,
-    Reason,
+    /// Карточное действие с причиной из поля экшен-блока (#2937):
+    /// закрывается только по Done(Ok), текст поля не теряется.
+    CardAction,
     Device,
     DeviceDisconnect,
     SpawnSettings,
@@ -275,7 +266,8 @@ pub struct App {
     /// Секрет свежего подключения (#2375): только Msg::Registered
     /// ставит; закрытие модалки, 401 и выход очищают.
     pub(crate) registered_secret: Option<(String, String)>,
-    /// Подтверждение удаления подключения по образцу ReasonModal.
+    /// Подтверждение удаления подключения (инлайн, как вооружённое
+    /// удаление экшен-блока #2937).
     pub(crate) delete_confirm: Option<(String, String)>,
     /// Текст ошибки последней регистрации/удаления в модалке (#2375).
     pub(crate) connection_error: Option<String>,
@@ -295,7 +287,17 @@ pub struct App {
     pub(crate) new_task: NewTaskModal,
     pub(crate) goal_modal: GoalModal,
     pub(crate) cron_modal: CronModal,
-    pub(crate) reason_modal: ReasonModal,
+    /// Подсказка пустой причины экшен-блока (#2937): номер карточки,
+    /// для которой показана («Напишите причину в поле выше»).
+    pub(crate) reason_hint_for: Option<i64>,
+    /// Вооружённое удаление (#2937): номер карточки; второй клик
+    /// «Подтвердить удаление» шлёт DELETE с причиной из поля.
+    pub(crate) delete_armed: Option<i64>,
+    /// Выбранная стадия пикера NA-без-prev (#2937): карточка + стадия.
+    pub(crate) na_target: Option<(i64, String)>,
+    /// Полётное карточное действие (#2937): true — удаление;
+    /// очистка поля и вложений — только по Done(Ok).
+    pub(crate) pending_card_action: Option<bool>,
     pub(crate) commonmark: egui_commonmark::CommonMarkCache,
     pub(crate) detail_work: bool,
     /// Время прошлого автоопроса (egui-время, сек) (#2392); None — опроса
@@ -446,14 +448,10 @@ impl App {
                 agent: "developer".into(),
                 body: String::new(),
             },
-            reason_modal: ReasonModal {
-                attach: Default::default(),
-                open: false,
-                action: String::new(),
-                number: 0,
-                reason: String::new(),
-                target: String::new(),
-            },
+            reason_hint_for: None,
+            delete_armed: None,
+            na_target: None,
+            pending_card_action: None,
             commonmark: egui_commonmark::CommonMarkCache::default(),
             detail_work: false,
             last_poll_at: None,
@@ -695,7 +693,6 @@ impl App {
             self.new_task.open,
             self.goal_modal.open,
             self.cron_modal.open,
-            self.reason_modal.open,
             self.device_modal.open,
             self.device_disconnect.open,
             self.connection_modal.open,

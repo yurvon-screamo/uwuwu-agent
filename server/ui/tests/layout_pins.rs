@@ -96,7 +96,7 @@ fn cards_go_through_card_frame() {
 /// Кнопка — штатный `egui::Button` ([`crate::button`]): пейтер с ручным
 /// хит-эреалом (`Sense::click()` + `.text(`) для текстовой кнопки
 /// запрещён (аудит P1-9). Известные остатки — встроенные контролы с
-/// собственной высотой 22–26 и кастомный селект модалки причины;
+/// собственной высотой 22–26 и кастомный селект экшен-блока;
 /// список может только сокращаться.
 #[test]
 fn text_buttons_are_native() {
@@ -116,10 +116,10 @@ fn text_buttons_are_native() {
 /// четыре поименованных остатка пропускаются.
 fn painter_text_buttons(path: &std::path::Path) -> Option<Vec<String>> {
     const KNOWN: [&str; 4] = [
-        "pub fn reveal_toggle_button",
-        "pub fn copy_text_button",
-        "pub fn logout_button",
-        "fn reason_picker",
+        "reveal_toggle_button",
+        "copy_text_button",
+        "logout_button",
+        "reason_picker",
     ];
     let text = std::fs::read_to_string(path).ok()?;
     let (mut name, mut click, mut text_drawn) = (String::new(), false, false);
@@ -136,7 +136,15 @@ fn painter_text_buttons(path: &std::path::Path) -> Option<Vec<String>> {
             || head.starts_with("pub(crate) fn ");
         if is_fn {
             judge(&name, click, text_drawn, &mut found);
-            name = head.split('(').next().unwrap_or("").trim().to_string();
+            name = head
+                .trim_start_matches("pub(crate) ")
+                .trim_start_matches("pub ")
+                .split('(')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches("fn ")
+                .to_string();
             click = false;
             text_drawn = false;
         }

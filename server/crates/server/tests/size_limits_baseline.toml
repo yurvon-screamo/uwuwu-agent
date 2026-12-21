@@ -181,29 +181,29 @@
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
 "server/crates/usecase/src/tasks/write_tests.rs" = 4204
 "server/ui/src/api.rs" = 1203
-"server/ui/src/app.rs" = 1070
+"server/ui/src/app.rs" = 1067
 "server/ui/src/app_board.rs" = 788
 "server/ui/src/app_devices.rs" = 747
 "server/ui/src/app_public_view.rs" = 306
-"server/ui/src/app_screens.rs" = 1148
+"server/ui/src/app_screens.rs" = 1029
 "server/ui/src/app_secrets.rs" = 238
 "server/ui/src/app_secrets_modals.rs" = 252
 "server/ui/src/app_secrets_rows.rs" = 230
-"server/ui/src/app_seeds.rs" = 444
-"server/ui/src/app_topbar.rs" = 466
+"server/ui/src/app_seeds.rs" = 442
+"server/ui/src/app_topbar.rs" = 472
 "server/ui/src/app_views.rs" = 415
 "server/ui/src/app_wiki_edit.rs" = 485
 "server/ui/src/app_wiki_view.rs" = 257
-"server/ui/src/attach.rs" = 688
-"server/ui/src/card.rs" = 1128
-"server/ui/src/comments.rs" = 471
+"server/ui/src/attach.rs" = 694
+"server/ui/src/card.rs" = 958
+"server/ui/src/comments.rs" = 480
 "server/ui/src/connections_view.rs" = 742
 "server/ui/src/icons.rs" = 792
-"server/ui/src/modals.rs" = 509
+"server/ui/src/modals.rs" = 291
 "server/ui/src/modals_new_task.rs" = 349
 "server/ui/src/soft_breaks.rs" = 3259
 "server/ui/src/web_transport.rs" = 486
-"server/ui/src/widgets.rs" = 1421
+"server/ui/src/widgets.rs" = 1436
 "server/ui/src/wiki.rs" = 247
 
 [[functions]]
@@ -396,7 +396,7 @@ lines = 153
 file = "server/ui/src/app.rs"
 name = "new"
 ordinal = 1
-lines = 155
+lines = 151
 
 [[functions]]
 file = "server/ui/src/app_board.rs"
@@ -438,13 +438,13 @@ lines = 115
 file = "server/ui/src/app_screens.rs"
 name = "on_done_ok"
 ordinal = 1
-lines = 102
+lines = 108
 
 [[functions]]
 file = "server/ui/src/app_screens.rs"
 name = "project_card"
 ordinal = 1
-lines = 305
+lines = 173
 
 [[functions]]
 file = "server/ui/src/app_secrets_modals.rs"
@@ -454,21 +454,15 @@ lines = 161
 
 [[functions]]
 file = "server/ui/src/attach.rs"
-name = "attach_field_widget"
+name = "attach_field_widget_resp"
 ordinal = 1
-lines = 118
-
-[[functions]]
-file = "server/ui/src/card.rs"
-name = "card_params"
-ordinal = 1
-lines = 104
+lines = 120
 
 [[functions]]
 file = "server/ui/src/comments.rs"
 name = "comment_form"
 ordinal = 1
-lines = 108
+lines = 118
 
 [[functions]]
 file = "server/ui/src/connections_view.rs"
@@ -487,12 +481,6 @@ file = "server/ui/src/modals.rs"
 name = "goal_modal"
 ordinal = 1
 lines = 120
-
-[[functions]]
-file = "server/ui/src/modals.rs"
-name = "reason_modal"
-ordinal = 1
-lines = 109
 
 [[functions]]
 file = "server/ui/src/modals.rs"

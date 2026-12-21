@@ -7,7 +7,6 @@ use crate::theme::{self, CONTROL_H, SPACE_6};
 
 mod glow;
 use egui::{Color32, CornerRadius, RichText, Stroke};
-pub use glow::primary_glow_layers;
 
 /// Иконка слева от текста (глифы — [`crate::icons`]).
 #[derive(Clone, Copy)]

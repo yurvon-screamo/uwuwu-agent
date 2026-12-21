@@ -709,6 +709,31 @@ pub fn glitch_title(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) ->
     resp
 }
 
+/// Полосы мягкого ореола (#2937 S1, NFT-1): одна таблица геометрии
+/// на всю систему — `cyber_hover` карточек и свечение primary-кнопки
+/// зовут её с разной пиковой альфой. Полосы выложены ТОЧНО смежно
+/// наружу (expand 2/4/6…, ширина полосы равна шагу 2px, внутренний
+/// край очередной полосы — внешний край предыдущей), альфа монотонно
+/// убывает к внешнему краю квадратичной кривой. Прежние параметры
+/// (expand 6/ширина 10 и expand 2/ширина 5 полупрозрачными
+/// Inside-обводками) перекрывались (-4..+6 и -3..+2 от края) и
+/// складывали альфу на стыке — визуальные «кольца».
+pub fn halo_bands(peak_alpha: u8) -> Vec<(f32, f32, u8)> {
+    // Полосы по 1px (#2937 ревью): ступени 2px у primary-кнопки на
+    // DPR 1 видны; десять однопиксельных полос той же кривой мягче.
+    const BANDS: usize = 10;
+    (0..BANDS)
+        .map(|i| {
+            let f = (BANDS - i) as f32 / BANDS as f32;
+            (
+                i as f32 + 1.0,
+                1.0,
+                (peak_alpha as f32 * f * f).round() as u8,
+            )
+        })
+        .collect()
+}
+
 /// Hover-ореол списковой карточки макета (#2531 S1, Common 4):
 /// левая 2px-градиентная полоса mint→sky, рамка rgba(143,209,181,0.42)
 /// и мягкая тень — единая точка для проектов, целей, расписания,
@@ -720,21 +745,18 @@ pub fn cyber_hover(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, hovered: bool)
         return;
     }
     let painter = ui.painter();
-    // Двойная тень эталона приближенно: широкая мягкая растушёвка
-    // под карточкой + ближний ореол по периметру.
-    let shadow_rect = rect.translate(egui::vec2(0.0, 6.0 * t));
-    painter.rect_stroke(
-        shadow_rect.expand(6.0),
-        CornerRadius::same(theme::RADIUS_CONTAINER + 4),
-        Stroke::new(10.0, theme::alpha(theme::MINT, (16.0 * t) as u8)),
-        egui::StrokeKind::Inside,
-    );
-    painter.rect_stroke(
-        shadow_rect.expand(2.0),
-        CornerRadius::same(theme::RADIUS_CONTAINER + 2),
-        Stroke::new(5.0, theme::alpha(theme::MINT, (30.0 * t) as u8)),
-        egui::StrokeKind::Inside,
-    );
+    // Один растушёванный ореол общими полосами (#2937 S1): смежные
+    // полосы без перекрытий и без сдвига тени — прежняя пара
+    // перекрывающихся обводок со сдвигом 6t складывала альфу
+    // («двойная рамка» владельца).
+    for (expand, width, alpha) in halo_bands((64.0 * t) as u8) {
+        painter.rect_stroke(
+            rect.expand(expand),
+            CornerRadius::same(theme::RADIUS_CONTAINER + (expand / 2.0) as u8),
+            Stroke::new(width, theme::alpha(theme::MINT, alpha)),
+            egui::StrokeKind::Inside,
+        );
+    }
     painter.rect_stroke(
         rect,
         CornerRadius::same(theme::RADIUS_CONTAINER),
@@ -767,13 +789,6 @@ fn lerp_mint_sky(t: f32) -> Color32 {
     )
 }
 
-/// Свечение primary-кнопки макета (#2551 S1): тень эталона только
-/// на hover (`hover:shadow-[0_0_20px_rgba(143,209,181,0.28)]` в
-/// HTML экранов); в покое кнопка плоская. Постоянный ореол #2531 —
-/// дефект аудита #2551. CSS box-shadow egui не умеет — три слоя
-/// полупрозрачных обводок убывающей альфы приближают blur.
-/// Слои свечения по состояниям (#2551 S1): покой — пусто, hover —
-/// три слоя приближения к `0 0 20px rgba(143,209,181,0.28)`.
 /// Тонкий шеврон комбобокса кастомной иконкой ComboBox (#2654 S1):
 /// штатная залитая стрелка egui заменяется целиком (`.icon()`),
 /// без пейтерного оверлея поверх неё — оверлей (#2551) давал
