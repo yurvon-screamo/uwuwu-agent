@@ -70,19 +70,6 @@ pub(super) fn analyst_uc_with_cup(
     (u, board.clone())
 }
 
-/// Прогон тика аналитики с предзаряженным стейтом: возвращает стейт
-/// после тика (сценарии сброса/чистки гвардов).
-pub(super) async fn analyst_tick_precharged(
-    inner: MemStateInner,
-    rows: Vec<Task>,
-) -> Arc<MemState> {
-    let state = Arc::new(MemState(Mutex::new(inner)));
-    let sessions = Arc::new(FakeSessions::new());
-    let (u, _) = analyst_uc(rows, state.clone(), sessions);
-    u.tick().await.unwrap();
-    state
-}
-
 pub(super) fn titled(n: u64, title: &str, status: Status) -> Task {
     Task::new(n, title.into(), status)
 }
@@ -213,32 +200,6 @@ impl Clock for PeakCompactClock {
     fn now_ms(&self) -> u64 {
         20_000_000
     }
-}
-
-/// Скаффолдинг круг-наблюдения (#1241): прелоад пары → тик → пара после.
-/// Различие тестов — статус строки и ожидаемая пара.
-pub(super) async fn analyst_pair_after_tick(
-    preload: (Status, u32),
-    row_status: Status,
-) -> (Status, u32) {
-    let inner = MemStateInner {
-        analys_loops: vec![(1, preload.0, preload.1)],
-        ..Default::default()
-    };
-    let state = Arc::new(MemState(Mutex::new(inner)));
-    let (u, _) = analyst_uc(
-        vec![titled(1, "строка круга", row_status)],
-        state.clone(),
-        Arc::new(FakeSessions::new()),
-    );
-    u.tick().await.unwrap();
-    let guard = state.0.lock().unwrap();
-    guard
-        .analys_loops
-        .iter()
-        .find(|(n, _, _)| *n == 1)
-        .map(|(_, st, r)| (*st, *r))
-        .unwrap()
 }
 
 // ===== Дельта ревью PR #343: charge-after-spawn, гвард ревью-контура, мультиборд =====

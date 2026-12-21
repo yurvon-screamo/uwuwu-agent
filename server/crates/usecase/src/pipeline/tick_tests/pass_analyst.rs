@@ -91,10 +91,6 @@ async fn analyst_wave_runs_when_cup_full() {
         !state.0.lock().unwrap().analys_ms.is_empty(),
         "кулдаун строки заряжен спавном"
     );
-    assert!(
-        !state.0.lock().unwrap().analys_loops.is_empty(),
-        "цикл-гвард заряжен спавном"
-    );
     assert!(board.log.lock().unwrap().is_empty(), "статусы не тронуты");
 }
 
@@ -157,13 +153,9 @@ async fn analyst_wave_one_session_for_all_rows() {
         Some(variant_of(&common_raw()).as_str())
     );
 
-    // Todo-строка мимо волны; обе Analys-строки в пачке, счётчик первой попытки
+    // Todo-строка мимо волны; обе Analys-строки в пачке, кулдауны заряжены
     let inner = state.0.lock().unwrap();
-    assert_eq!(inner.analys_loops.len(), 2, "только строки волны");
-    for (n, st, r) in &inner.analys_loops {
-        assert_eq!(*st, Status::Analys);
-        assert_eq!(*r, 0, "строка #{n}: захват без круга (#1241)");
-    }
+    assert_eq!(inner.analys_ms.len(), 2, "кулдауны только строк волны");
     assert!(
         !board
             .log
@@ -209,7 +201,7 @@ async fn analyst_wave_reuses_live_master_session_1607() {
     );
     {
         let inner = state.0.lock().unwrap();
-        assert_eq!(inner.analys_loops.len(), 1, "захват волны отмечен");
+        assert_eq!(inner.analys_ms.len(), 1, "кулдаун волны заряжен");
     }
     assert!(
         state
@@ -239,10 +231,6 @@ async fn analyst_wave_defers_on_unknown_master_session_1607() {
     assert!(sessions.prompts.lock().unwrap().is_empty(), "промптов нет");
     {
         let inner = state.0.lock().unwrap();
-        assert!(
-            inner.analys_loops.is_empty(),
-            "цикл-гард не заряжен отложкой"
-        );
         assert!(inner.analys_ms.is_empty(), "кулдаун не заряжен отложкой");
     }
     assert!(
@@ -408,60 +396,10 @@ async fn analyst_cooldown_holds_row() {
 }
 
 #[tokio::test]
-async fn analyst_escalates_after_three_cycles() {
-    let inner = MemStateInner {
-        analys_loops: vec![(1, Status::Analys, 3)],
-        ..Default::default()
-    };
-    let state = Arc::new(MemState(Mutex::new(inner)));
-    let sessions = Arc::new(FakeSessions::new());
-    let (u, board) = analyst_uc(
-        vec![titled(1, "закольцованная", Status::Analys)],
-        state.clone(),
-        sessions.clone(),
-    );
-    let spawned = u.tick().await.unwrap();
-    assert_eq!(spawned, 0, "четвёртая волна не спавнится — эскалация");
-    assert!(sessions.spawned.lock().unwrap().is_empty());
-    let log = board.log.lock().unwrap();
-    assert!(
-        log.iter().any(|l| l == "status#1=NeedsAttention"),
-        "строка в Needs attention: {:?}",
-        *log
-    );
-    assert!(
-        log.iter().any(|l| l.starts_with("comment#1=")),
-        "коммент владельцу"
-    );
-    assert!(
-        state.0.lock().unwrap().analys_loops.is_empty(),
-        "счётчик после эскалации сброшен"
-    );
-}
-
-#[tokio::test]
-async fn analyst_resets_stale_cycle_counter() {
-    // строка уехала из цикла (Todo) — счётчик кругов устарел
-    let state = analyst_tick_precharged(
-        MemStateInner {
-            analys_loops: vec![(2, Status::Analys, 2)],
-            ..Default::default()
-        },
-        vec![titled(2, "в пайпе", Status::Todo)],
-    )
-    .await;
-    assert!(
-        state.0.lock().unwrap().analys_loops.is_empty(),
-        "вне цикла Analys↔Review Analys счётчик сбрасывается"
-    );
-}
-
-#[tokio::test]
-async fn analyst_verdictless_waves_do_not_burn_cycles() {
-    // #1241: счётчик цикл-гварда считает реальные круги (строка сходила
-    // в Review Analys и вернулась), а не захваты волны: умирающая/без-
-    // вердиктная сессия аналитика круг НЕ сжигает — строка ретраится
-    // кулдауном, ложной эскалации в Needs attention нет
+async fn analyst_verdictless_waves_retry_without_escalation() {
+    // Безвердиктная сессия аналитика: строка ретраится кулдауном волны,
+    // ложной эскалации в Needs attention нет (цикл-гвард снесён #2969 —
+    // кругов Analys↔Review Analys больше не существует).
     use std::sync::atomic::{AtomicU64, Ordering};
     struct AdvClock(AtomicU64);
     impl Clock for AdvClock {
@@ -506,8 +444,7 @@ async fn analyst_verdictless_waves_do_not_burn_cycles() {
     };
 
     // четыре волны подряд (сессия аналитика гибнет без вердикта, строка
-    // не двигается) — старый код сжигал круг за кругом и эскалировал.
-    // Мастер-сессия (#1607): ретраи едут в ту же сессию, спавн один.
+    // не двигается): ретраи едут в ту же мастер-сессию, спавн один.
     for i in 0..4 {
         let got = u.tick().await.unwrap();
         if i == 0 {
@@ -527,15 +464,6 @@ async fn analyst_verdictless_waves_do_not_burn_cycles() {
         4,
         "каждая волна доставлена промптом"
     );
-    let rounds = state
-        .0
-        .lock()
-        .unwrap()
-        .analys_loops
-        .iter()
-        .find(|(n, _, _)| *n == 1)
-        .map(|(_, _, r)| *r);
-    assert_eq!(rounds, Some(0), "захват волны круг не сжигает");
     assert!(
         !board
             .log
@@ -544,163 +472,6 @@ async fn analyst_verdictless_waves_do_not_burn_cycles() {
             .iter()
             .any(|l| l.starts_with("status#1=")),
         "ложной эскалации нет — строка жива в Analys"
-    );
-}
-
-#[tokio::test]
-async fn analyst_real_circle_increments_counter() {
-    // #1241: реальный круг — последняя увиденная пара (ReviewAnalys, R),
-    // строка снова в Analys: наблюдение инкрементит счётчик
-    assert_eq!(
-        analyst_pair_after_tick((Status::ReviewAnalys, 1), Status::Analys).await,
-        (Status::Analys, 2),
-        "реальный круг засчитан, пара — (Analys, 2)"
-    );
-}
-
-#[tokio::test]
-async fn analyst_review_seen_updates_pair_without_increment() {
-    // строка ушла в Review Analys — наблюдение фиксирует пару без
-    // инкремента: круг завершится только возвратом в Analys
-    assert_eq!(
-        analyst_pair_after_tick((Status::Analys, 1), Status::ReviewAnalys).await,
-        (Status::ReviewAnalys, 1),
-        "наблюдение ревью без инкремента"
-    );
-}
-
-#[tokio::test]
-async fn analyst_three_real_rounds_escalate_with_honest_message() {
-    // #1241: гвард не вырожден — три РЕАЛЬНЫХ круга (уход в Review Analys
-    // и возврат, собранные наблюдением статуса) эскалируют в Needs
-    // attention, спавнов после лимита нет, текст коммента владельцу
-    // честный («реальных круга», не захваты волн); до лимита строка
-    // ретраится волнами как обычно
-    use std::sync::atomic::{AtomicU64, Ordering};
-    struct AdvClock(AtomicU64);
-    impl Clock for AdvClock {
-        fn utc_minute(&self) -> UtcMinute {
-            UtcMinute {
-                minute_of_day: 100,
-                weekday: 3,
-            }
-        }
-        fn now_ms(&self) -> u64 {
-            self.0.load(Ordering::SeqCst)
-        }
-    }
-    let row = |status: Status| vec![titled(1, "закольцованная", status)];
-    let state = Arc::new(MemState(Mutex::default()));
-    let sessions = Arc::new(FakeSessions::new());
-    let clock = Arc::new(AdvClock(AtomicU64::new(2000)));
-    let board = |status: Status| {
-        Arc::new(FakeBoard {
-            rows: std::sync::Mutex::new(row(status)),
-            log: Mutex::default(),
-            comments: vec![],
-            fields_fails: false,
-            set_session_fails: false,
-            set_pr_fails: AtomicBool::new(false),
-            clear_session_fails: AtomicBool::new(false),
-            status_fails: AtomicBool::new(false),
-            comments_fails: AtomicBool::new(false),
-            comment_fails: AtomicBool::new(false),
-        })
-    };
-    let mut u = AnalystUseCase {
-        board: board(Status::Analys),
-        boards: vec![analyst_board()],
-        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        state: state.clone(),
-        clock: clock.clone(),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        peak: PeakWindow {
-            enabled: false,
-            start_min: 0,
-            end_min: 0,
-        },
-        compact: None,
-    };
-    let pair = |state: &Arc<MemState>| {
-        state
-            .0
-            .lock()
-            .unwrap()
-            .analys_loops
-            .iter()
-            .find(|(n, _, _)| *n == 1)
-            .map(|(_, st, r)| (*st, *r))
-    };
-
-    // захват волны: спавн, пара (Analys, 0), круг не сжигается
-    u.tick().await.unwrap();
-    assert_eq!(pair(&state), Some((Status::Analys, 0)), "захват без круга");
-    let mut cur;
-
-    // круг 1 и круг 2 — пинг-понг: волна на возврате ретраит строку
-    for round in 1..=2u32 {
-        cur = board(Status::ReviewAnalys);
-        u.board = cur.clone();
-        u.tick().await.unwrap();
-        assert_eq!(
-            pair(&state),
-            Some((Status::ReviewAnalys, round - 1)),
-            "уход в ревью круга {round} зафиксирован"
-        );
-        clock.0.fetch_add(16 * 60_000, Ordering::SeqCst);
-        cur = board(Status::Analys);
-        u.board = cur.clone();
-        u.tick().await.unwrap();
-        assert_eq!(
-            pair(&state),
-            Some((Status::Analys, round)),
-            "круг {round} засчитан"
-        );
-    }
-    assert_eq!(
-        sessions.spawned.lock().unwrap().len(),
-        1,
-        "захват — один спавн, возвраты едут в ту же мастер-сессию (#1607)"
-    );
-
-    // круг 3: возврат инкрементит до лимита — эскалация на том же тике
-    cur = board(Status::ReviewAnalys);
-    u.board = cur.clone();
-    u.tick().await.unwrap();
-    assert_eq!(
-        pair(&state),
-        Some((Status::ReviewAnalys, 2)),
-        "уход в ревью круга 3 зафиксирован"
-    );
-    clock.0.fetch_add(16 * 60_000, Ordering::SeqCst);
-    cur = board(Status::Analys);
-    u.board = cur.clone();
-    u.tick().await.unwrap();
-    assert_eq!(
-        sessions.spawned.lock().unwrap().len(),
-        1,
-        "за лимитом волна не спавнится — и до лимита спавн был один (#1607)"
-    );
-    let log = cur.log.lock().unwrap().clone(); // борд возврата круга 3 — эскалация здесь
-    assert!(
-        log.iter().any(|l| l == "status#1=NeedsAttention"),
-        "строка ушла в Needs attention: {log:?}"
-    );
-    let comment = log
-        .iter()
-        .find(|l| l.starts_with("comment#1="))
-        .expect("коммент владельцу есть");
-    assert!(
-        comment.contains("3 full rounds (Review Analys → Analys)"),
-        "текст эскалации честный: {comment:?}"
-    );
-    assert!(
-        !comment.contains("Analys↔Review Analys"),
-        "старой формулировки «захваты = круги» нет"
-    );
-    assert!(
-        state.0.lock().unwrap().analys_loops.is_empty(),
-        "счётчик после эскалации сброшен"
     );
 }
 
@@ -736,9 +507,9 @@ async fn wave_then_legacy_review_sweeps_to_todo() {
 }
 
 #[tokio::test]
-async fn analyst_failed_spawn_does_not_charge_cycle_or_cooldown() {
-    // канон tick_tests failed_spawn_does_not_charge_loop_or_cooldown:
-    // сбой гейтвея не сжигает круг волны и не заряжает кулдаун строки
+async fn analyst_failed_spawn_does_not_charge_cooldown() {
+    // канон «failed spawn не заряжает»: сбой гейтвея не заряжает
+    // кулдаун строки — волна ретраится следующим тиком
     let state = Arc::new(MemState(Mutex::default()));
     let (u, _) = analyst_uc(
         vec![titled(1, "a", Status::Analys)],
@@ -747,7 +518,6 @@ async fn analyst_failed_spawn_does_not_charge_cycle_or_cooldown() {
     );
     assert!(u.tick().await.is_err(), "гейтвей упал — тик с ошибкой");
     let inner = state.0.lock().unwrap();
-    assert!(inner.analys_loops.is_empty(), "круг волны не сожжён");
     assert!(inner.analys_ms.is_empty(), "кулдаун не заряжен");
 }
 
@@ -799,33 +569,6 @@ async fn analyst_wave_per_board_own_checkout_and_project() {
     assert!(prompts[0].contains("#1"));
     assert!(prompts[1].contains("proj-2"), "{}", prompts[1]);
     assert!(prompts[1].contains("#2"));
-}
-
-#[tokio::test]
-async fn analyst_prunes_loops_of_gone_rows() {
-    // R2-L3: строка удалена с доски — счётчик из state вычищается
-    let inner = MemStateInner {
-        analys_loops: vec![(9, Status::Analys, 1)],
-        ..Default::default()
-    };
-    let state = Arc::new(MemState(Mutex::new(inner)));
-    let sessions = Arc::new(FakeSessions::new());
-    let (u, _) = analyst_uc(
-        vec![titled(1, "живая", Status::Analys)],
-        state.clone(),
-        sessions,
-    );
-    u.tick().await.unwrap();
-    let inner = state.0.lock().unwrap();
-    assert!(
-        !inner.analys_loops.iter().any(|(n, _, _)| *n == 9),
-        "счётчик мёртвой строки вычищен: {:?}",
-        inner.analys_loops
-    );
-    assert!(
-        inner.analys_loops.iter().any(|(n, _, _)| *n == 1),
-        "счётчик живой строки на месте"
-    );
 }
 
 /// #1619: волна аналитики знает про owner_answer — у неё свой промпт,

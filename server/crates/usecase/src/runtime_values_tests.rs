@@ -126,7 +126,6 @@ fn every_snapshot_field_follows_override() {
     check_field!(limit_signal_threshold);
     check_field!(limit_signal_cooldown_ms);
     check_field!(analyst_wave_cooldown_ms);
-    check_field!(analyst_cycle_limit);
     check_field!(dreamer_idle_ms);
     check_field!(dreamer_max_age_ms);
     check_field!(cron_dir);
