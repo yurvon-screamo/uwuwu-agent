@@ -465,6 +465,67 @@ pub(crate) fn tool_hub_recording(
     (tools, mem, marks)
 }
 
+/// Хаб с пишущим стабом реестра на StubWiki (#2789): журнал живых меток
+/// релея для ассертов идентичности на production dispatch.
+pub(crate) fn recording_hub() -> (Arc<ToolHub>, Arc<MemoryHub>, OwnMarks) {
+    tool_hub_recording(
+        Arc::new(StubWiki),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    )
+}
+
+/// Сырой MCP-вызов хаба: текст успеха или текст ошибки.
+pub(crate) async fn hub_call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
+    let msg = json!({ "params": { "name": name, "arguments": args } });
+    match tools.call(&msg).await {
+        Ok(v) => Ok(v[0]["text"].as_str().unwrap_or_default().to_string()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Строка в Needs attention для проб #1619/#2789 (цепочка быстрой глубины).
+pub(crate) async fn needs_attention_task(tools: &ToolHub, title: &str) -> u64 {
+    let created = hub_call(
+        tools,
+        "task_create",
+        json!({ "title": title, "body": "б", "depth": "fast" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    hub_call(
+        tools,
+        "task_edit",
+        json!({ "number": n, "priority": "medium", "automerge": true }),
+    )
+    .await
+    .expect("поля разбора заполнены");
+    for status in ["Review Analys", "Todo", "In Progress", "Needs attention"] {
+        hub_call(tools, "task_edit", json!({ "number": n, "status": status }))
+            .await
+            .expect("ход к Needs attention легален");
+    }
+    n
+}
+
+/// Метка релея с заданной идентичностью по журналу пишущего стаба (#2789).
+pub(crate) fn relay_mark(
+    marks: &OwnMarks,
+    feed: &[uwuwu_usecase::CommentRef],
+    identity: Option<&str>,
+) -> bool {
+    let relay = feed
+        .iter()
+        .find(|c| c.actor_kind == "owner" && c.body == "владелец: делай так");
+    let Some(relay) = relay else { return false };
+    marks
+        .lock()
+        .expect("marks lock")
+        .iter()
+        .any(|(id, ident)| id == &relay.id && ident.as_deref() == identity)
+}
+
 /// Та же сборка с подменённой доской (пин квитанции Unverified #1437,
 /// тест-ревью C2): tasks/writer смотрят на поданный носитель, остальные
 /// армы — на aux. Исход set_status фейка доходит до поверхности MCP

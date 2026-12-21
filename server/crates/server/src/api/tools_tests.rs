@@ -4,9 +4,9 @@
 //! квитанция полного task_body. Мок-hub — в памяти, без GitHub.
 
 use super::test_support::{
-    blob_usecase, blob_usecase_missing, fm_hash, models_fixture, receipt_number, tool_hub,
-    tool_hub_on_board, tool_hub_recording, OwnMarks, StubCronState, StubSessions, StubState,
-    StubWiki,
+    blob_usecase, blob_usecase_missing, fm_hash, models_fixture, needs_attention_task as na_task,
+    receipt_number, recording_hub, relay_mark, tool_hub, tool_hub_on_board, StubCronState,
+    StubSessions, StubState, StubWiki,
 };
 use super::tools::{tool_descriptors, ToolHub};
 use crate::clock::SystemClock;
@@ -26,33 +26,6 @@ fn hub() -> (Arc<ToolHub>, Arc<MemoryHub>) {
         blob_usecase(),
         Arc::new(StubCronState::default()),
     )
-}
-
-/// #2789: хаб с пишущим стабом реестра — журнал меток для ассертов
-/// идентичности релея на production dispatch.
-fn recording_hub() -> (Arc<ToolHub>, Arc<MemoryHub>, OwnMarks) {
-    tool_hub_recording(
-        Arc::new(StubWiki),
-        blob_usecase(),
-        Arc::new(StubCronState::default()),
-    )
-}
-
-/// Метка релея с заданной идентичностью по журналу пишущего стаба.
-fn relay_mark(
-    marks: &OwnMarks,
-    feed: &[uwuwu_usecase::CommentRef],
-    identity: Option<&str>,
-) -> bool {
-    let relay = feed
-        .iter()
-        .find(|c| c.actor_kind == "owner" && c.body == "владелец: делай так");
-    let Some(relay) = relay else { return false };
-    marks
-        .lock()
-        .expect("marks lock")
-        .iter()
-        .any(|(id, ident)| id == &relay.id && ident.as_deref() == identity)
 }
 
 /// Срез тела карточки task_get: заявленный body_bytes и начало тела
@@ -5628,37 +5601,16 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
     );
 }
 
-/// Строка в Needs attention для проб #1619: вопрос ушёл из Design.
+/// Строка в Needs attention для проб #1619: вопрос ушёл из Design
+/// (фикстура — в test_support, #2789 тест-ревью).
 async fn needs_attention_task(tools: &ToolHub) -> u64 {
-    needs_attention_named(tools, "ответ через чат").await
+    na_task(tools, "ответ через чат").await
 }
 
 /// Та же фикстура с явным тайтлом: в одном тесте строк несколько, а
 /// дубли тайтлов на доске запрещены.
 async fn needs_attention_named(tools: &ToolHub, title: &str) -> u64 {
-    // #2608: Todo → In Progress только Fast/Direct — фикстура быстрой
-    // глубины идёт легальной цепочкой Analys→Review Analys→Todo→IP.
-    let created = call(
-        tools,
-        "task_create",
-        json!({ "title": title, "body": "б", "depth": "fast" }),
-    )
-    .await
-    .expect("create ок");
-    let n = receipt_number(&created);
-    call(
-        tools,
-        "task_edit",
-        json!({ "number": n, "priority": "medium", "automerge": true }),
-    )
-    .await
-    .expect("поля разбора заполнены");
-    for status in ["Review Analys", "Todo", "In Progress", "Needs attention"] {
-        call(tools, "task_edit", json!({ "number": n, "status": status }))
-            .await
-            .expect("ход к Needs attention легален");
-    }
-    n
+    na_task(tools, title).await
 }
 
 /// #1619, красный тест: агент держит дословный ответ владельца и не может
