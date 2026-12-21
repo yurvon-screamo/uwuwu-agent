@@ -85,7 +85,6 @@ session_lost_escalate_after = 3
 limit_signal_threshold = 1
 limit_signal_cooldown_ms = 21600000
 analyst_wave_cooldown_ms = 900000
-analyst_cycle_limit = 3
 dreamer_idle_ms = 1800000
 dreamer_max_age_ms = 604800000
 cron_dir = "cron"

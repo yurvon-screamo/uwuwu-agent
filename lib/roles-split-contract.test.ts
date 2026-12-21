@@ -22,10 +22,9 @@ function flat(s: string): string {
 
 const template = flat(read("TASK-TEMPLATE.md"))
 const analyst = flat(read("agents/analyst.md"))
-const reviewer = flat(read("agents/analyst-reviewer.md"))
 const canon = flat(read("AGENTS.md"))
 const dreamer = flat(read("agents/dreamer.md"))
-const all = [template, analyst, reviewer, canon, dreamer].join(" ")
+const all = [template, analyst, canon, dreamer].join(" ")
 
 describe("роль аналитика: записи требований в теле задачи (#1630)", () => {
   test("TASK-TEMPLATE несёт форму записей (ID · рамка · источник) и классы (а)/(б)/(в)", () => {
@@ -56,13 +55,6 @@ describe("роль аналитика: записи требований в те
     expect(analyst).toContain("a number or link is not evidence")
   })
 
-  test("analyst-reviewer.md: чек-лист «проверка → дефект»: источники, рамка, поля, склейка — request_changes", () => {
-    expect(reviewer).toContain("named carrier opened live")
-    expect(reviewer).toContain("An invented requirement, a record without a source")
-    expect(reviewer).toContain("the body follows the type's `~/uwuwu-agent/TASK-TEMPLATE.md` skeleton")
-    expect(reviewer).toContain("**Filled fields**")
-    expect(reviewer).toContain("**Split and merge**")
-  })
 })
 
 describe("роль дизайна: технический план против записей, трассировка и переходная политика", () => {

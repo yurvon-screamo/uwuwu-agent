@@ -149,9 +149,6 @@ pub(crate) struct StateFile {
     /// ReviewVerdict::parse — мусорное значение читается как None.
     #[serde(default)]
     review_verdicts: BTreeMap<String, String>,
-    /// «board:number» → (статус цикла, кругов) — цикл-гвард аналитики (#1135).
-    #[serde(default)]
-    analys_loops: BTreeMap<String, (String, u32)>,
     /// Seed посессионного пути дримера выполнен (#2302/#2320): старые
     /// state-файлы читаются с false и сеются на первом полном тике.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -553,7 +550,6 @@ impl StateFile {
         enc_map("spawn_loops", &self.spawn_loops, &mut out)?;
         enc_map("review_rounds", &self.review_rounds, &mut out)?;
         enc_map("review_verdicts", &self.review_verdicts, &mut out)?;
-        enc_map("analys_loops", &self.analys_loops, &mut out)?;
         enc_map("crons", &self.crons, &mut out)?;
         enc_map("seen", &self.seen, &mut out)?;
         enc_map("master", &self.master, &mut out)?;
@@ -620,7 +616,6 @@ impl StateFile {
                 "spawn_loops" => state.spawn_loops = dec_map(section, rows),
                 "review_rounds" => state.review_rounds = dec_map(section, rows),
                 "review_verdicts" => state.review_verdicts = dec_map(section, rows),
-                "analys_loops" => state.analys_loops = dec_map(section, rows),
                 "crons" => state.crons = dec_map(section, rows),
                 "seen" => state.seen = dec_map(section, rows),
                 "master" => state.master = dec_map(section, rows),
@@ -1201,35 +1196,6 @@ impl TickStateStore for StateStore {
             .expect("state lock")
             .spawns
             .insert(format!("{board}:{number}:analys"), at_ms);
-    }
-
-    fn analys_loop(&self, board: &str, number: u64) -> Option<(Status, u32)> {
-        self.state
-            .lock()
-            .expect("state lock")
-            .analys_loops
-            .get(&Self::key(board, number))
-            .map(|(s, r)| (naming::parse_status(s), *r))
-    }
-
-    fn set_analys_loop(&self, board: &str, number: u64, status: Status, rounds: u32) {
-        self.state.lock().expect("state lock").analys_loops.insert(
-            Self::key(board, number),
-            (naming::status_name(status).to_string(), rounds),
-        );
-    }
-
-    fn clear_analys_loop(&self, board: &str, number: u64) {
-        self.state
-            .lock()
-            .expect("state lock")
-            .analys_loops
-            .remove(&Self::key(board, number));
-    }
-
-    fn prune_analys_guards(&self, live: &std::collections::HashSet<String>) {
-        let mut guard = self.state.lock().expect("state lock");
-        guard.analys_loops.retain(|k, _| live.contains(k));
     }
 
     fn spawn_loop(&self, board: &str, number: u64, slot: Slot) -> Option<(Status, u32)> {

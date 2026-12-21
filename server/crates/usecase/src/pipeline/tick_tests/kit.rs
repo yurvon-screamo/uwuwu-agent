@@ -1056,9 +1056,6 @@ pub(super) struct MemStateInner {
     /// (number, head, holds) — fail-состояние гейта тестера (#2526)
     pub(super) tester_fail: Vec<(u64, String, u32)>,
 
-    /// (number, status, rounds) — цикл-гвард аналитики (#1135)
-    pub(super) analys_loops: Vec<(u64, Status, u32)>,
-
     /// (number, ts) — кулдаун волны аналитика
     /// (board, number, ts) — ключи борд-скоупные, как в реальном store
     /// ({board}:{number}:analys); number-only маскировал мультиборд-оверселл
@@ -1318,31 +1315,6 @@ impl TickStateStore for MemState {
     fn mark_analys_spawn(&self, b: &str, n: u64, at: u64) {
         self.0.lock().unwrap().analys_ms.push((b.into(), n, at));
     }
-    fn analys_loop(&self, _b: &str, n: u64) -> Option<(Status, u32)> {
-        self.0
-            .lock()
-            .unwrap()
-            .analys_loops
-            .iter()
-            .rev()
-            .find(|(num, _, _)| *num == n)
-            .map(|(_, st, r)| (*st, *r))
-    }
-    fn set_analys_loop(&self, _b: &str, n: u64, status: Status, rounds: u32) {
-        let mut g = self.0.lock().unwrap();
-        if let Some(e) = g.analys_loops.iter_mut().find(|(num, _, _)| *num == n) {
-            *e = (n, status, rounds);
-        } else {
-            g.analys_loops.push((n, status, rounds));
-        }
-    }
-    fn clear_analys_loop(&self, _b: &str, n: u64) {
-        self.0
-            .lock()
-            .unwrap()
-            .analys_loops
-            .retain(|(num, _, _)| *num != n);
-    }
     fn stall_ping(&self, _b: &str, n: u64) -> Option<(Status, u64, u32)> {
         let g = self.0.lock().unwrap();
         let last = g.stalls.iter().rev().find(|(num, ..)| *num == n)?;
@@ -1441,11 +1413,6 @@ impl TickStateStore for MemState {
                 g.probe_episodes.remove(&key);
             }
         }
-    }
-    fn prune_analys_guards(&self, live: &std::collections::HashSet<String>) {
-        let mut g = self.0.lock().unwrap();
-        g.analys_loops
-            .retain(|(num, _, _)| live.contains(&format!("B:{num}")));
     }
     fn spawn_loop(&self, _b: &str, n: u64, s: Slot) -> Option<(Status, u32)> {
         self.0

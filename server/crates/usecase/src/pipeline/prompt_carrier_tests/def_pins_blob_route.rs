@@ -80,16 +80,4 @@ fn reporting_defs_pin_blob_route_2796() {
             "after the scan the literal is not retyped",
         ],
     );
-
-    let analyst_reviewer = agent_doc("analyst-reviewer");
-    assert_clauses(
-        &analyst_reviewer,
-        "analyst-reviewer",
-        &[
-            "A long comment follows the general blob route in `AGENTS.md` (#2796):",
-            "`blob_put` without data",
-            "text_blob: key",
-            "after the scan the literal is not retyped",
-        ],
-    );
 }
