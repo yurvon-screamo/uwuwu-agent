@@ -1,5 +1,6 @@
-//! Карточка задачи (#2370): действия по статусу, параметры, панели тела.
-//! Комментарии живут в `comments` (выделено по объёму в ревью #2370).
+//! Карточка задачи (#2370): параметры и панели тела. Действия по
+//! статусу — `card_action`, причина из поля — `card_reason`,
+//! комментарии — `comments` (выделены по объёму в ревью #2370/#2937).
 
 use super::app::{App, COMPLEXITY_OPTIONS, DEPTH_OPTIONS, KIND_OPTIONS, PRIORITY_OPTIONS};
 use crate::app_board::status_label;
@@ -457,6 +458,10 @@ impl App {
             crate::page::top_bar(ui, "card_top", false, |ui| self.card_top_controls(ui, card));
         if back {
             self.card = None;
+            // Уход с карточки сбрасывает вооружение и подсказку
+            // причины (#2937, ревью Low): возврат не воскрешает их.
+            self.delete_armed = None;
+            self.reason_hint_for = None;
         }
     }
 

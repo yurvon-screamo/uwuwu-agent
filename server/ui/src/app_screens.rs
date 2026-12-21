@@ -310,6 +310,8 @@ impl App {
         self.awaiting_comment = false;
         self.comment_text.clear();
         self.reply_to = None;
+        self.delete_armed = None;
+        self.reason_hint_for = None;
         self.card = None;
         self.project_selector_open = false;
         self.projects = Load::Loading;

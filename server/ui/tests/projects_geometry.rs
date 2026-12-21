@@ -143,7 +143,7 @@ fn project_card_right_edge_matches_column_right() {
             "ширина {w}: вертикальная обводка не найдена (лучший столбец {best_x}, пикселей {best_n})"
         );
         assert!(
-            ((best_x + 1) as f32 - expected).abs() <= 2.0,
+            ((best_x + 1) as f32 - expected).abs() <= 1.0,
             "ширина {w}: рамка до {}, колонка до {expected}",
             best_x + 1
         );

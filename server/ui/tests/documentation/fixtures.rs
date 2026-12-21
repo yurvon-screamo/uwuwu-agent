@@ -48,6 +48,9 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "card-long-key" => ui.seed(|app| seed_for_screen(app, "card-long-key")),
         "card-delete-armed" => ui.seed(|app| seed_for_screen(app, "card-delete-armed")),
         "card-empty-reason" => ui.seed(|app| seed_for_screen(app, "card-empty-reason")),
+        "card-reply-hint" => ui.seed(|app| seed_for_screen(app, "card-reply-hint")),
+        "card-error" => ui.seed(|app| seed_for_screen(app, "card-error")),
+        "card-busy" => ui.seed(|app| seed_for_screen(app, "card-busy")),
         "goal-new" => ui.seed(|app| app.debug_open_new_goal()),
         "goal-edit" => ui.seed(|app| {
             app.debug_seed_goals(vec![goal_row(1, "Довести UI до тестового контура", "open")]);

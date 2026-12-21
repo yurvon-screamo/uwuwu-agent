@@ -9,7 +9,7 @@ mod common;
 
 use common::{comment_row, task_card, UiTest, DESKTOP};
 use egui_kittest::kittest::Queryable;
-use uwuwu_ui::api::TaskCard;
+use uwuwu_ui::api::{Msg, TaskCard};
 
 fn seeded(card: TaskCard) -> UiTest {
     let mut ui = UiTest::new(DESKTOP);
@@ -376,5 +376,68 @@ fn comment_in_flight_blocks_reason_action() {
         0,
         "PATCH следом не двоит текст: {:?}",
         ui.request_paths()
+    );
+}
+
+/// Подсказка пустой причины не переживает уход на другую карточку
+/// и возврат (ревью Low): сброс в экшен-блоке по чужому номеру.
+#[test]
+fn reason_hint_resets_on_card_switch() {
+    let mut ui = seeded(na_card());
+    ui.click_label("Тестирование");
+    ui.settle();
+    assert!(
+        ui.has_label_contains("Напишите причину в поле выше"),
+        "подсказка видна"
+    );
+    ui.seed(|app| app.debug_seed_card(task_card(202, "Другая задача")));
+    ui.settle();
+    ui.seed(|app| app.debug_seed_card(na_card()));
+    ui.settle();
+    assert!(
+        !ui.has_label_contains("Напишите причину в поле выше"),
+        "возврат на карточку: подсказка сброшена"
+    );
+}
+
+/// После успешного действия с причиной подсказка ответа не висит
+/// над очищенным полем: reply_to сброшен в on_done_ok.
+#[test]
+fn reply_to_cleared_after_reason_action() {
+    let mut card = na_card();
+    card.comments = vec![comment_row(5, "owner", "Комментарий для ответа")];
+    let mut ui = seeded(card);
+    ui.click_label("Ответить");
+    ui.settle();
+    assert!(
+        ui.has_label_contains("Ответ на комментарий #5"),
+        "подсказка ответа видна до действия"
+    );
+    ui.type_into("Новый комментарий", "владелец: продолжай");
+    ui.click_label("Тестирование");
+    // Сервер принял сохранение: Done(Ok) чистит поле и reply_to.
+    ui.inject(Msg::Done(Ok(serde_json::json!({ "ok": true }))));
+    ui.settle();
+    assert!(
+        !ui.has_label_contains("Ответ на комментарий #5"),
+        "после действия причины подсказка снята"
+    );
+}
+
+/// Уход с карточки на доску сбрасывает вооружение удаления:
+/// возврат на ту же карточку не воскрешает «Подтвердить удаление».
+#[test]
+fn delete_arm_resets_on_board_return() {
+    let mut ui = seeded(task_card(101, "Первая задача"));
+    ui.click_label("Удалить");
+    ui.settle();
+    assert!(ui.has_label("Подтвердить удаление"), "вооружено");
+    ui.click_label("К доске");
+    ui.settle();
+    ui.seed(|app| app.debug_seed_card(task_card(101, "Первая задача")));
+    ui.settle();
+    assert!(
+        !ui.has_label("Подтвердить удаление"),
+        "после доски вооружение сброшено"
     );
 }

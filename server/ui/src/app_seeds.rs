@@ -121,6 +121,22 @@ impl App {
         self.delete_armed = Some(number);
     }
 
+    /// Привязать поле ответа к комментарию (#2937, снимок состояния).
+    pub fn debug_set_reply_to(&mut self, id: i64) {
+        self.reply_to = Some(id);
+    }
+
+    /// Показать баннер ошибки сохранения (#2937, снимок состояния).
+    pub fn debug_seed_error(&mut self, text: &str) {
+        self.status_line = text.to_string();
+    }
+
+    /// Полётное сохранение карточки (#2937, снимок занятости).
+    pub fn debug_mark_sending(&mut self) {
+        self.save_pending = Some(super::app::SaveKind::CardAction);
+        self.pending_card_action = Some(false);
+    }
+
     /// Показать подсказку пустой причины экшен-блока (#2937, снимок С4).
     pub fn debug_show_reason_hint(&mut self, number: i64) {
         self.reason_hint_for = Some(number);

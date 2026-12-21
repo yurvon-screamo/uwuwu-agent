@@ -157,6 +157,26 @@ pub fn seed_for_screen(app: &mut App, screen: &str) {
             app.debug_seed_card(card);
             app.debug_show_reason_hint(2371);
         }
+        "card-reply-hint" => {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI по образцу foilcap");
+            card.statement = "Собрать контур UI-тестов: снапшоты, клики, defect-batch.".into();
+            card.comments = vec![comment_row(5, "owner", "Комментарий для ответа.")];
+            app.debug_seed_card(card);
+            app.debug_set_reply_to(5);
+        }
+        "card-error" => {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI по образцу foilcap");
+            card.statement = "Собрать контур UI-тестов: снапшоты, клики, defect-batch.".into();
+            app.debug_seed_card(card);
+            app.debug_seed_error("Ошибка: сервер недоступен");
+        }
+        "card-busy" => {
+            let mut card = task_card(2371, "Тестовая экосистема веб-UI по образцу foilcap");
+            card.statement = "Собрать контур UI-тестов: снапшоты, клики, defect-batch.".into();
+            card.result = "Контур собран и зелёный в CI.".into();
+            app.debug_seed_card(card);
+            app.debug_mark_sending();
+        }
         "card-inline-image" => {
             let mut card = task_card(2374, "Картинка в постановке и комментарии");
             card.statement = "Картинка в постановке:\n\n![inline-photo.jpg](file://tests/fixtures/inline-photo.jpg)\n\nТекст после картинки.".into();
