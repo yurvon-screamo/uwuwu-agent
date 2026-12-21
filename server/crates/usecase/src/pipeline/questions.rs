@@ -275,7 +275,7 @@ impl TickUseCase {
             );
             return Ok(());
         }
-        self.actualize_session_model(bp, number, &target, &model)
+        self.actualize_session_model(bp, number, &target, &model, fields.direct())
             .await?;
         if !self.session_idle(bp, &target).await {
             ctx.out.questions_deferred += 1;

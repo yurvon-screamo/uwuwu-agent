@@ -659,6 +659,49 @@ async fn wakeup_actualizes_live_session_model_before_comment_prompt() {
     );
 }
 
+/// #2878: direct-строка — wakeup доставляется без актуализации:
+/// модель сессии не свитчим к карте, промпт уходит как есть.
+#[tokio::test]
+async fn wakeup_direct_task_does_not_actualize_model_2878() {
+    let mut task = dev_task(1, "ses_dev");
+    task.set_direct(true);
+    let expected = crate::spawn_models::models_fixture()
+        .for_agent_shifted(Agent::Developer, task.complexity());
+    let expected_target = format!("ses_dev|{}", model_label(&expected));
+    let (u, sessions, _) = wake_usecase(
+        vec![task],
+        vec![CommentRef {
+            actor_kind: String::new(),
+            actor_ref: None,
+            channel: crate::ports::CommentChannel::System,
+            id: "c1".into(),
+            database_id: None,
+            created_ms: 3000,
+            body: "владелец: продолжай".into(),
+        }],
+        Some(1000),
+        true,
+        Arc::new(MemState(Mutex::default())),
+    );
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+
+    assert_eq!(out.wakeups, 1, "wakeup direct-строки доставлен");
+    let switched = sessions.switched_models.lock().unwrap();
+    assert!(
+        !switched.iter().any(|s| s == &expected_target),
+        "direct не актуализируется к карте: {switched:?}"
+    );
+    let events = sessions.wake_events.lock().unwrap();
+    assert!(
+        events.iter().any(|e| e.starts_with("prompt|ses_dev")),
+        "промпт ушёл в текущую модель сессии: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|e| e.starts_with("switch-model|ses_dev")),
+        "switch-model не звался вообще: {events:?}"
+    );
+}
+
 /// #1933: ось сложности. Смена `Complexity` строки доезжает до живой
 /// сессии: тик считает модель по текущей сложности (сдвиг алиаса
 /// flash → common), а не по спавн-модели сессии. Пин держит путь

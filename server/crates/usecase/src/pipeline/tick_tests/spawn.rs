@@ -362,7 +362,7 @@ async fn actualize_session_model_honors_gateway_no_change() {
     let model = crate::spawn_models::models_fixture()
         .for_stage(Slot::Dev, task(1, Status::InProgress).complexity());
     let changed = u
-        .actualize_session_model(&board_plan(), 1, "ses_dev", &model)
+        .actualize_session_model(&board_plan(), 1, "ses_dev", &model, false)
         .await
         .expect("switch_model");
     assert!(!changed, "совпадающая модель не считается сменой");
@@ -370,6 +370,32 @@ async fn actualize_session_model_honors_gateway_no_change() {
         sessions.switched_models.lock().unwrap().len(),
         1,
         "проверка модели была, POST адаптера не было"
+    );
+}
+
+/// #2878: direct-строка — гейт внутри actualize: гейтвей не пробится
+/// вообще (ни свитча, ни POST проверки), вызывающий идёт дальше с
+/// Ok(false), как в ветке «модель уже совпадала».
+#[tokio::test]
+async fn actualize_session_model_skips_direct_without_gateway_probe_2878() {
+    let fake = FakeSessions::default();
+    let (u, _, sessions, _) = fixture_usecase(
+        vec![],
+        vec![],
+        Arc::new(MemState(Mutex::default())),
+        Arc::new(FixedClock),
+        fake,
+    );
+    let model = crate::spawn_models::models_fixture()
+        .for_stage(Slot::Dev, task(1, Status::InProgress).complexity());
+    let changed = u
+        .actualize_session_model(&board_plan(), 1, "ses_dev", &model, true)
+        .await
+        .expect("direct-skip не ошибка");
+    assert!(!changed, "direct не считается сменой модели");
+    assert!(
+        sessions.switched_models.lock().unwrap().is_empty(),
+        "гейтвей не пробится: ни свитча, ни проверки"
     );
 }
 
