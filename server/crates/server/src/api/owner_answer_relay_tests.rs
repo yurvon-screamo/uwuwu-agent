@@ -121,7 +121,9 @@ async fn external_spoofed_session_arg_does_not_set_relay_identity_2789() {
             ),
         )
         .await
-        .expect("внешний клиент с любым session проходит по транспорту");
+        .unwrap_or_else(|e| {
+            panic!("внешний клиент с session={session} проходит по транспорту: {e}")
+        });
         assert!(
             receipt.contains("relayed to the feed as owner comment"),
             "квитанция называет релей: {receipt}"
