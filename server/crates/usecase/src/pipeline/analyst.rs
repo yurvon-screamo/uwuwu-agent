@@ -110,31 +110,6 @@ impl AnalystUseCase {
             };
             let mut wave: Vec<&Task> = Vec::new();
             for t in &rows {
-                // Этап ревью аналитики удалён (#2968): строки-наследие в
-                // Review Analys переезжают в Todo этим проходом — без
-                // ревьювера они висели бы в этом статусе вечно.
-                if t.status() == Status::ReviewAnalys {
-                    match self
-                        .board
-                        .set_status(&tb.board, t.number(), Status::Todo)
-                        .await
-                    {
-                        Ok(_) => tracing::info!(
-                            event = "analys.legacy_review_swept",
-                            board = %tb.board,
-                            number = t.number(),
-                            "Legacy Review Analys -> Todo (этап ревью аналитики удалён, #2968)"
-                        ),
-                        Err(e) => tracing::warn!(
-                            event = "analys.legacy_review_sweep_failed",
-                            board = %tb.board,
-                            number = t.number(),
-                            error = %e,
-                            "Sweep Review Analys -> Todo не применился — ретрай следующим тиком"
-                        ),
-                    }
-                    continue;
-                }
                 if t.status() != Status::Analys || t.title().is_empty() {
                     continue;
                 }

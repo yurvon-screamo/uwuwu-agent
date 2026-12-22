@@ -56,7 +56,6 @@ impl Status {
             (from, to),
             (S::Draft, S::Analys | S::Wait)
                 | (S::Analys, S::Todo | S::NeedsAttention)
-                | (S::ReviewAnalys, S::Todo | S::Analys | S::NeedsAttention)
                 | (S::Todo, S::Design | S::NeedsAttention | S::Wait)
                 | (S::Wait, S::Todo | S::Analys)
                 | (S::Design, S::ReviewPlan | S::InProgress | S::NeedsAttention)
@@ -118,7 +117,6 @@ impl Status {
         matches!(
             to,
             S::Analys
-                | S::ReviewAnalys
                 | S::Design
                 | S::ReviewPlan
                 | S::InProgress

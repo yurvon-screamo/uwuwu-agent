@@ -304,7 +304,7 @@ async fn wakeup_switches_stale_live_session_model_before_prompt() {
 /// живой opencode отдаёт `"variant":"default"`, поэтому совпадающая
 /// модель не должна вызывать POST /model ни на первом, ни на повторном
 /// wakeup (иначе лента сессии сдвигается каждый poll-тик).
-const MODELS_NO_VARIANT_JSON: &str = "{\"aliases\":{\"flash\":\"test/flash-model\",\"common\":\"test/common-model\",\"smart\":\"test/smart-model\"},\"assignments\":{\"default\":\"common\",\"developer\":\"flash\",\"plan-reviewer\":\"smart\",\"code-quality-reviewer\":\"smart\",\"tester\":\"flash\",\"test-reviewer\":\"smart\",\"analyst\":\"common\",\"analyst-reviewer\":\"common\",\"dreamer\":\"smart\"}}";
+const MODELS_NO_VARIANT_JSON: &str = "{\"aliases\":{\"flash\":\"test/flash-model\",\"common\":\"test/common-model\",\"smart\":\"test/smart-model\"},\"assignments\":{\"default\":\"common\",\"developer\":\"flash\",\"plan-reviewer\":\"smart\",\"code-quality-reviewer\":\"smart\",\"tester\":\"flash\",\"test-reviewer\":\"smart\",\"analyst\":\"common\",\"dreamer\":\"smart\"}}";
 
 #[tokio::test]
 async fn wakeup_without_variant_does_not_loop_model_switch() {

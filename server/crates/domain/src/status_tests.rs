@@ -5,10 +5,9 @@ use super::*;
 use crate::task::{Depth, Status};
 use Status as S;
 
-const ALL16: [Status; 16] = [
+const ALL15: [Status; 15] = [
     S::Draft,
     S::Analys,
-    S::ReviewAnalys,
     S::Todo,
     S::Design,
     S::ReviewPlan,
@@ -30,9 +29,6 @@ fn base_edges() -> Vec<(Status, Status)> {
         (S::Draft, S::Wait),
         (S::Analys, S::Todo),
         (S::Analys, S::NeedsAttention),
-        (S::ReviewAnalys, S::Todo),
-        (S::ReviewAnalys, S::Analys),
-        (S::ReviewAnalys, S::NeedsAttention),
         (S::Todo, S::Design),
         (S::Todo, S::NeedsAttention),
         (S::Todo, S::Wait),
@@ -67,8 +63,8 @@ fn base_edges() -> Vec<(Status, Status)> {
 #[test]
 fn base_matrix_exhaustive() {
     let edges = base_edges();
-    for from in ALL16 {
-        for to in ALL16 {
+    for from in ALL15 {
+        for to in ALL15 {
             let expected = from == to || edges.contains(&(from, to));
             assert_eq!(
                 S::can_transition(from, to),
@@ -325,7 +321,7 @@ fn reason_windows_and_draft() {
 #[test]
 fn repair_predicates() {
     // can_delete: любой, кроме Deleted, только с причиной
-    for from in ALL16 {
+    for from in ALL15 {
         assert_eq!(S::can_delete(from, true), from != S::Deleted, "{from:?}");
         assert!(!S::can_delete(from, false), "{from:?} без причины");
     }
@@ -413,10 +409,6 @@ fn primary_action_table() {
     );
     assert_eq!(
         S::primary_action(S::Analys, false, f, None),
-        Some(P::GoTo(S::Todo))
-    );
-    assert_eq!(
-        S::primary_action(S::ReviewAnalys, false, f, None),
         Some(P::GoTo(S::Todo))
     );
     assert_eq!(
@@ -536,7 +528,11 @@ fn primary_action_table() {
 fn names_roundtrip_and_guards() {
     assert_eq!(S::ALL.len(), 14);
     // Легаси-имя вне ALL читается своим вариантом (#2981).
-    assert_eq!(S::parse_strict("Review Analys"), Some(S::ReviewAnalys));
+    assert_eq!(
+        S::parse_strict("Review Analys"),
+        None,
+        "статус удалён (#2984)"
+    );
     for s in S::ALL {
         assert_eq!(S::parse(s.name()), s, "{s:?}");
         assert_eq!(s.names().first().copied(), Some(s.name()), "{s:?}");

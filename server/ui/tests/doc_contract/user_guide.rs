@@ -127,7 +127,6 @@ fn user_guide_transition_matrix_matches_domain() {
         match s {
             Status::Draft => "Черновик",
             Status::Analys => "Аналитика",
-            Status::ReviewAnalys => "Ревью аналитики",
             Status::Todo => "К выполнению",
             Status::Design => "Дизайн",
             Status::ReviewPlan => "Ревью плана",

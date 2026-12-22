@@ -80,7 +80,7 @@ pub fn awaits(status: Status) -> Awaits {
         Status::UserReview | Status::NeedsAttention => Awaits::Owner,
         Status::Draft => Awaits::Owner,
         Status::Todo => Awaits::Owner,
-        Status::Analys | Status::ReviewAnalys => Awaits::Entry,
+        Status::Analys => Awaits::Entry,
         Status::Wait => Awaits::Schedule,
         Status::Done | Status::Deleted => Awaits::Terminal,
         Status::Empty => Awaits::Untracked,
@@ -820,7 +820,6 @@ mod tests {
         assert_eq!(awaits(Status::Draft), Awaits::Owner);
         assert_eq!(awaits(Status::Todo), Awaits::Owner);
         assert_eq!(awaits(Status::Analys), Awaits::Entry);
-        assert_eq!(awaits(Status::ReviewAnalys), Awaits::Entry);
     }
 
     #[test]
@@ -833,9 +832,7 @@ mod tests {
     fn analysis_statuses_are_not_active_and_have_no_slot() {
         // территория сайдкара: CUP и пик-окно не задеваются, спавн — не тик
         assert!(!Status::Analys.is_active());
-        assert!(!Status::ReviewAnalys.is_active());
         assert_eq!(task(Status::Analys).stage_slot(), None);
-        assert_eq!(task(Status::ReviewAnalys).stage_slot(), None);
         assert!(matches!(
             decide(&task(Status::Analys)),
             Action::Observe { .. }

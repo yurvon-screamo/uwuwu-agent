@@ -10,7 +10,6 @@ use crate::task_type::TaskType;
 pub enum Status {
     Draft,
     Analys,
-    ReviewAnalys,
     Todo,
     Design,
     ReviewPlan,

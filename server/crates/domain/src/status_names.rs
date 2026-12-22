@@ -27,7 +27,6 @@ impl Status {
         match self {
             Status::Draft => "Draft",
             Status::Analys => "Analys",
-            Status::ReviewAnalys => "Review Analys",
             Status::Todo => "Todo",
             Status::Design => "Design",
             Status::ReviewPlan => "Plan review",
@@ -58,7 +57,6 @@ impl Status {
                 match s {
                     Status::Draft => &["Draft"],
                     Status::Analys => &["Analys"],
-                    Status::ReviewAnalys => &["Review Analys"],
                     Status::Todo => &["Todo"],
                     Status::Design => &["Design"],
                     Status::InProgress => &["In Progress"],
@@ -78,14 +76,8 @@ impl Status {
     }
 
     /// Строгий парсинг: имя из `names()` варианта, иначе None.
-    /// `Review Analys` — легаси-имя вне ALL (этап ревью аналитики удалён
-    /// #2968, статус убран из видимых списков #2981): строки-наследие
-    /// читаются своим вариантом и свипаются в Todo проходом аналитика.
     pub fn parse_strict(raw: &str) -> Option<Status> {
         let raw = raw.trim();
-        if raw == "Review Analys" {
-            return Some(Status::ReviewAnalys);
-        }
         Self::ALL.into_iter().find(|s| s.names().contains(&raw))
     }
 }

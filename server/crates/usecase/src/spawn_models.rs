@@ -317,7 +317,6 @@ pub(crate) fn test_assignments() -> HashMap<String, ModelAlias> {
         ("tester", ModelAlias::Flash),
         ("test-reviewer", ModelAlias::Smart),
         ("analyst", ModelAlias::Common),
-        ("analyst-reviewer", ModelAlias::Common),
         ("dreamer", ModelAlias::Smart),
     ]
     .into_iter()

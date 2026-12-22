@@ -86,6 +86,23 @@ fn analyst_sourcing_named_carrier_clause_2837() {
     );
 }
 
+/// uwuwu#2980: гранулярность постановок — смежные хвосты одного контура
+/// правки одной пакетной строкой; строка на находку только при другом
+/// контуре или отдельном слове владельца (инстанс foilcap#2918).
+#[test]
+fn analyst_def_pins_tail_package_clause_2980() {
+    let analyst = agent_doc("analyst");
+    let flat = analyst.replace("\n  ", " ");
+    assert_clauses(
+        &flat,
+        "analyst",
+        &[
+            "Adjacent tails of one edit contour (one workflow file, one doc layer) go into one package row with a section per tail",
+            "a separate row per finding only when its edit contour differs or the owner said so separately",
+        ],
+    );
+}
+
 /// uwuwu#2829: форма ответа мутирующего тула проверяется по схеме из
 /// `search(namespace:"uwuwu")` или на тестовом контуре — не боевым
 /// вызовом на живую доску (дример #2738 создал `test-should-not-create`
