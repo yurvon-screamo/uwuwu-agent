@@ -368,8 +368,7 @@ pub(crate) fn tab_label(channel: &str) -> &'static str {
 /// линейной иконкой `icons::actor_icon`, цвет роли сохранён.
 fn actor_tint(kind: &str) -> egui::Color32 {
     match kind {
-        // #2605: ревьюер аналитики — в семью аналитика.
-        "owner" | "analyst" | "analyst-reviewer" => theme::SKY,
+        "owner" | "analyst" => theme::SKY,
         "developer" | "tester" => theme::MINT,
         "design" | "plan-reviewer" | "code-quality-reviewer" | "test-reviewer" => theme::LAVENDER,
         "dreamer" => theme::AMBER,
@@ -399,7 +398,8 @@ mod tests {
     #[test]
     fn actor_labels_name_every_pipeline_role() {
         use super::super::app::actor_label;
-        assert_eq!(actor_label("analyst-reviewer"), "Ревью аналитики");
+        // Этап ревью аналитики удалён (#2981): исторического актёра подписи нет.
+        assert_eq!(actor_label("analyst-reviewer"), "Агент");
         assert_eq!(actor_label("dreamer"), "Дример");
         assert_eq!(actor_label("tick"), "Система");
     }
@@ -414,10 +414,7 @@ mod tests {
         assert_eq!(actor_caption("agent", None, "analys"), "Агент · Аналитика");
         assert_eq!(actor_caption("agent", None, "user"), "Агент");
         assert_eq!(actor_caption("tick", None, "system"), "Система");
-        assert_eq!(
-            actor_caption("analyst-reviewer", None, "analys"),
-            "Ревью аналитики"
-        );
+        assert_eq!(actor_caption("analyst-reviewer", None, "analys"), "Агент");
     }
 
     /// #2605 (пин тестера): пояс исторического автора — по всем

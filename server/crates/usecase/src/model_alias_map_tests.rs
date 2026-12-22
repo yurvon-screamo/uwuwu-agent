@@ -38,7 +38,6 @@ fn fixture_assignment_raws() -> HashMap<String, String> {
         ("tester", "flash"),
         ("test-reviewer", "smart"),
         ("analyst", "common"),
-        ("analyst-reviewer", "common"),
         ("dreamer", "smart"),
     ])
 }
@@ -137,7 +136,6 @@ fn custom_assignment_moves_agent_and_its_runtime_alias() {
         ("code-quality-reviewer", "smart"),
         ("test-reviewer", "smart"),
         ("analyst", "common"),
-        ("analyst-reviewer", "common"),
         ("dreamer", "smart"),
     ]);
     let models = from_parts(Some(&aliases), Some(&assignments)).expect("карта валидна");
@@ -250,7 +248,6 @@ fn fixture_assignments_cover_every_agent() {
         Agent::Tester,
         Agent::TestReviewer,
         Agent::Analyst,
-        Agent::AnalystReviewer,
         Agent::Dreamer,
     ] {
         let key = crate::naming::agent_name(agent);
@@ -306,16 +303,24 @@ fn peak_filter_follows_shifted_model_including_synthetic_map() {
     );
 }
 
-/// Лишний ключ назначений отклоняется с именем ключа (#2475 ревью Low):
-/// такую карту PATCH /api/spawn-settings в spawn_settings не пишет.
+/// Неизвестный ключ назначений игнорируется с warn (#2981): легаси-роль
+/// вне Agent::ALL (analyst-reviewer) не должна ронять старт на старой
+/// карте в PG. Недостающие ключи ролей из ALL — по-прежнему ошибка.
 #[test]
-fn unknown_assignment_key_is_rejected_by_name() {
+fn unknown_assignment_key_is_ignored_with_tolerance() {
     let mut assignments = fixture_assignment_raws();
     assignments.insert("uwuwu-probe-agent".into(), "flash".into());
-    let error = from_parts(None, Some(&assignments)).expect_err("лишний ключ отклоняется");
+    let models = from_parts(None, Some(&assignments))
+        .expect("неизвестный ключ игнорируется, карта собирается");
     assert!(
-        error.contains("[spawn_settings.assignments].uwuwu-probe-agent"),
-        "{error}"
+        !models.keys().contains(&"uwuwu-probe-agent"),
+        "пробный ключ в карту не попал: {:?}",
+        models.keys()
+    );
+    assert!(
+        models.keys().contains(&"analyst"),
+        "обязательные роли на месте: {:?}",
+        models.keys()
     );
 }
 

@@ -269,7 +269,7 @@ fn status_patch(status: Status) -> TaskPatch {
 async fn analys_exit_requires_priority() {
     let (u, _, _) = case(Status::Analys, &[("Autodone", "on")]);
     let err = u
-        .edit("uwuwu", 1, status_patch(Status::ReviewAnalys))
+        .edit("uwuwu", 1, status_patch(Status::Todo))
         .await
         .expect_err("пустой Приоритет должен отказать");
     let text = err.to_string();
@@ -285,7 +285,7 @@ async fn analys_exit_requires_priority() {
 async fn analys_exit_requires_automerge() {
     let (u, _, _) = case(Status::Analys, &[("Приоритет", "high")]);
     let err = u
-        .edit("uwuwu", 1, status_patch(Status::ReviewAnalys))
+        .edit("uwuwu", 1, status_patch(Status::Todo))
         .await
         .expect_err("пустой Automerge должен отказать");
     let text = err.to_string();
@@ -301,7 +301,7 @@ async fn analys_exit_requires_automerge() {
 async fn analys_exit_lists_both_empty_fields() {
     let (u, _, _) = case(Status::Analys, &[]);
     let err = u
-        .edit("uwuwu", 1, status_patch(Status::ReviewAnalys))
+        .edit("uwuwu", 1, status_patch(Status::Todo))
         .await
         .expect_err("оба пусты — должен отказать");
     let text = err.to_string();
@@ -316,14 +316,10 @@ async fn analys_exit_lists_both_empty_fields() {
 #[tokio::test]
 async fn legacy_autodone_carrier_passes_gate() {
     let (u, board, _) = case(Status::Analys, &[("Приоритет", "high"), ("Autodone", "on")]);
-    u.edit("uwuwu", 1, status_patch(Status::ReviewAnalys))
+    u.edit("uwuwu", 1, status_patch(Status::Todo))
         .await
         .expect("legacy-носитель полон — переход легален");
-    assert_eq!(
-        board.writes(),
-        vec![(1, Status::ReviewAnalys)],
-        "статус не записан"
-    );
+    assert_eq!(board.writes(), vec![(1, Status::Todo)], "статус не записан");
 }
 
 /// Оба поля на носителе → переход проходит, статус записан.
@@ -333,14 +329,10 @@ async fn analys_exit_passes_with_carrier_values() {
         Status::Analys,
         &[("Приоритет", "medium"), ("Autodone", "on")],
     );
-    u.edit("uwuwu", 1, status_patch(Status::ReviewAnalys))
+    u.edit("uwuwu", 1, status_patch(Status::Todo))
         .await
         .expect("носитель полон — переход легален");
-    assert_eq!(
-        board.writes(),
-        vec![(1, Status::ReviewAnalys)],
-        "статус не записан"
-    );
+    assert_eq!(board.writes(), vec![(1, Status::Todo)], "статус не записан");
 }
 
 /// Патч перекрывает пустой носитель: status+priority+automerge одним
@@ -348,7 +340,7 @@ async fn analys_exit_passes_with_carrier_values() {
 #[tokio::test]
 async fn analys_exit_passes_when_patch_carries_values() {
     let (u, _, _) = case(Status::Analys, &[]);
-    let mut p = status_patch(Status::ReviewAnalys);
+    let mut p = status_patch(Status::Todo);
     p.priority = Some("high".into());
     p.automerge = Some(true);
     u.edit("uwuwu", 1, p)
@@ -362,7 +354,7 @@ async fn analys_exit_passes_when_patch_carries_values() {
 #[tokio::test]
 async fn patch_garbage_priority_is_rejected() {
     let (u, board, _) = case(Status::Analys, &[]);
-    let mut p = status_patch(Status::ReviewAnalys);
+    let mut p = status_patch(Status::Todo);
     p.priority = Some("urgent".into());
     p.automerge = Some(true);
     let err = u
@@ -386,7 +378,7 @@ async fn patch_garbage_priority_is_rejected() {
 #[tokio::test]
 async fn patch_garbage_priority_without_automerge_is_rejected() {
     let (u, board, _) = case(Status::Analys, &[]);
-    let mut p = status_patch(Status::ReviewAnalys);
+    let mut p = status_patch(Status::Todo);
     p.priority = Some("urgent".into());
     let err = u
         .edit("uwuwu", 1, p)
@@ -445,7 +437,7 @@ async fn garbage_priority_is_rejected() {
         &[("Приоритет", "urgent"), ("Autodone", "on")],
     );
     let err = u
-        .edit("uwuwu", 1, status_patch(Status::ReviewAnalys))
+        .edit("uwuwu", 1, status_patch(Status::Todo))
         .await
         .expect_err("мусорный приоритет — не явное решение");
     assert!(
@@ -458,7 +450,7 @@ async fn garbage_priority_is_rejected() {
 #[tokio::test]
 async fn gate_refusal_writes_nothing() {
     let (u, board, _) = case(Status::Analys, &[]);
-    let mut p = status_patch(Status::ReviewAnalys);
+    let mut p = status_patch(Status::Todo);
     p.automerge = Some(true);
     let _ = u.edit("uwuwu", 1, p).await;
     assert!(

@@ -1795,15 +1795,11 @@ mod tests {
         let hub = MemoryHub::with_seed(Some((7, Status::Analys)));
         let current = hub.row_status("B", 7).await.expect("чтение до записи");
         assert_eq!(current, Some(Status::Analys));
-        hub.set_status("B", 7, Status::ReviewAnalys)
+        hub.set_status("B", 7, Status::Todo)
             .await
-            .expect("легальное ребро Analys → Review Analys");
+            .expect("легальное ребро Analys → Todo");
         let fresh = hub.row_status("B", 7).await.expect("чтение после записи");
-        assert_eq!(
-            fresh,
-            Some(Status::ReviewAnalys),
-            "свежая запись видна сразу"
-        );
+        assert_eq!(fresh, Some(Status::Todo), "свежая запись видна сразу");
     }
 
     /// #1619: гейт канона пропустил возврат из Needs attention по ответу

@@ -574,9 +574,9 @@ async fn guard_reads_fresh_carrier_not_stale_snapshot() {
         fresh_reads: Mutex::new(0),
         fresh_err: false,
     });
-    // Агент волны: task_edit(Review Analys). На свежем носителе ребро
-    // In Progress → Review Analys вне канона — громкий отказ, мутации нет.
-    let res = edit_status(&board, 11, Status::ReviewAnalys).await;
+    // Агент волны: task_edit(Todo). На свежем носителе ребро
+    // In Progress → Todo вне канона — громкий отказ, мутации нет.
+    let res = edit_status(&board, 11, Status::Todo).await;
     assert!(
         res.is_err(),
         "нелегальная перезапись по стэйл-снапшоту должна быть громким отказом"
@@ -598,10 +598,10 @@ async fn legal_transition_on_fresh_status_writes() {
         fresh_reads: Mutex::new(0),
         fresh_err: false,
     });
-    edit_status(&board, 11, Status::ReviewAnalys)
+    edit_status(&board, 11, Status::Todo)
         .await
-        .expect("ребро Analys → Review Analys легально");
-    assert_eq!(board.writes(), vec![(11, Status::ReviewAnalys)]);
+        .expect("ребро Analys → Todo легально");
+    assert_eq!(board.writes(), vec![(11, Status::Todo)]);
 }
 
 #[tokio::test]
@@ -860,7 +860,7 @@ async fn unparseable_carrier_status_is_fail_closed() {
         fresh_reads: Mutex::new(0),
         fresh_err: false,
     });
-    let err = edit_status(&board, 11, Status::ReviewAnalys)
+    let err = edit_status(&board, 11, Status::Todo)
         .await
         .expect_err("непарсящийся статус носителя — fail-closed отказ");
     assert!(
@@ -942,28 +942,23 @@ async fn stale_idempotent_lag_read_passes_as_legal_edge() {
 
 #[tokio::test]
 async fn stale_cache_rejection_verifies_fresh_carrier_passes_legal_edge() {
-    // #1615 (инстанс #1612, 25.11): wt-окно щита #1346 истекло, кеш-вид
-    // (REST items-индекс, read-лаг листа минутного масштаба) всё ещё
-    // отдаёт до-записный «Analys», носитель живёт «Review Analys».
-    // Легальное ребро Review Analys → Todo гард отвергал по кеш-виду —
-    // «Analys → Todo вне канона» дважды (T0+312с и T0+354с), прошла
-    // лишь третья попытка, вердикт ревьювера висел в воздухе (прод-лог
-    // Railway, раунд 1 код-ревью). Отказная ветка обязана сверить current со свежим
-    // носителем (точечный GraphQL-рид #1437) и провести ребро по
-    // свежему значению — инвариант #1235 на канон-пути: чтение current
-    // гарда = носителю при любом возрасте последней статусной записи.
+    // #1615 (инстанс #1612, 25.11; вилка переведена на Analys→Design
+    // после #2981, когда Analys → Todo стало базовым ребром): кеш-вид
+    // отдаёт до-записный «Analys», носитель живёт в Todo. Ребро по
+    // кеш-виду незаконно (Analys → Design) — отказная ветка обязана
+    // сверить current со свежим носителем и провести ребро по нему.
     let board = Arc::new(StaleBoard {
         snapshot: vec![StaleBoard::task(11, Status::Analys)],
-        carrier: vec![StaleBoard::task(11, Status::ReviewAnalys)],
+        carrier: vec![StaleBoard::task(11, Status::Todo)],
         cached: vec![StaleBoard::task(11, Status::Analys)],
         writes: Mutex::new(vec![]),
         fresh_reads: Mutex::new(0),
         fresh_err: false,
     });
-    edit_status(&board, 11, Status::Todo).await.expect(
-        "ребро Review Analys → Todo легально по свежему носителю — кеш-стейл не отказывает (#1615)",
+    edit_status(&board, 11, Status::Design).await.expect(
+        "ребро Todo → Design легально по свежему носителю — кеш-стейл не отказывает (#1615)",
     );
-    assert_eq!(board.writes(), vec![(11, Status::Todo)]);
+    assert_eq!(board.writes(), vec![(11, Status::Design)]);
     // Один fresh-рид: отказная сверка, кеш-вид Analys расходится с целью
     assert_eq!(board.fresh_reads(), 1);
 }
@@ -1027,9 +1022,10 @@ async fn divergent_rejection_text_names_fresh_carrier_not_cache_view() {
 #[tokio::test]
 async fn rejection_stands_when_fresh_carrier_confirms_stale_cache() {
     // Обратная сторона #1615: fresh-сверка подтвердила кеш-вид — носитель
-    // правда в Analys, ребро Analys → Todo вне канона, отказ честный
+    // правда в Analys, ребро Analys → Design вне канона, отказ честный
     // (текст по свежему значению), мутации нет. Пин против обратного
     // перегиба: отказная сверка не открывает незаконные рёбра.
+    // (Вилка Analys → Todo с #2981 легальна — тест переведён на Design.)
     let board = Arc::new(StaleBoard {
         snapshot: vec![StaleBoard::task(11, Status::Analys)],
         carrier: vec![StaleBoard::task(11, Status::Analys)],
@@ -1038,9 +1034,9 @@ async fn rejection_stands_when_fresh_carrier_confirms_stale_cache() {
         fresh_reads: Mutex::new(0),
         fresh_err: false,
     });
-    let err = edit_status(&board, 11, Status::Todo)
+    let err = edit_status(&board, 11, Status::Design)
         .await
-        .expect_err("Analys → Todo вне канона — отказ по согласию кеш-вида и свежего носителя");
+        .expect_err("Analys → Design вне канона — отказ по согласию кеш-вида и свежего носителя");
     assert!(
         err.to_string().contains("outside the pipeline canon"),
         "текст отказа: {err}"
@@ -1075,21 +1071,16 @@ async fn direct_edge_on_stale_cache_reads_flag_from_fresh_carrier() {
 async fn fresh_current_feeds_analys_exit_gate_not_cache_view() {
     // Common ревью тестов #1615: edit() получает fresh current из
     // guard_canon — гейт полноты #1280 решает по нему. Кеш-вид отстал
-    // (показывает Analys), носитель — Review Analys, триаж-поля на
-    // носителе пусты: ребро Review Analys → Todo проходит, гейт «выход
-    // из Analys» не срабатывает — строка на носителе уже не в Analys.
+    // (показывает Analys), носитель — Todo, триаж-поля на носителе
+    // пусты: ребро Todo → Design проходит, гейт «выход из Analys»
+    // не срабатывает — строка на носителе уже не в Analys.
     // Мутант «вернуть кеш-вид» запускает гейт по кеш-виду и валит
     // легальный переход требованием «fill them in».
-    let board = board(
-        Status::Analys,
-        Status::ReviewAnalys,
-        Some(Status::Analys),
-        false,
-    );
-    edit_status_with(&board, Arc::new(EmptyFields), Status::Todo)
+    let board = board(Status::Analys, Status::Todo, Some(Status::Analys), false);
+    edit_status_with(&board, Arc::new(EmptyFields), Status::Design)
         .await
-        .expect("ребро Review Analys → Todo проходит — гейт полноты #1280 не смотрит в кеш-вид");
-    assert_eq!(board.writes(), vec![(11, Status::Todo)]);
+        .expect("ребро Todo → Design проходит — гейт полноты #1280 не смотрит в кеш-вид");
+    assert_eq!(board.writes(), vec![(11, Status::Design)]);
     assert_eq!(board.fresh_reads(), 1);
 }
 
@@ -1100,16 +1091,11 @@ async fn fresh_transport_failure_on_rejection_branch_fails_closed() {
     // ошибкой (контракт #1235/#1236: мутация либо применяется и видна
     // следующим чтением, либо громкая ошибка), не тихим пропуском и не
     // канон-отказом по непроверенному кеш-виду. Мутации нет.
-    let board = board(
-        Status::Analys,
-        Status::ReviewAnalys,
-        Some(Status::Analys),
-        true,
-    );
+    let board = board(Status::Analys, Status::Todo, Some(Status::Analys), true);
     let text = assert_fresh_transport_fail_closed(
         &board,
         11,
-        Status::Todo,
+        Status::Design,
         "транспортный отказ fresh-рида — громкий fail-closed отказ edit",
     )
     .await;

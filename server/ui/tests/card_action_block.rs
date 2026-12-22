@@ -200,13 +200,13 @@ fn analys_exit_patch_carries_displayed_priority() {
     card.priority = String::new();
     card.automerge = false;
     let mut ui = seeded(card);
-    ui.click_label("Ревью аналитики");
+    ui.click_label("К выполнению");
     let req = ui
         .requests()
         .into_iter()
         .find(|r| r.method == "PATCH")
         .expect("PATCH ушёл на провод");
-    assert_eq!(req.body["status"], "Review Analys");
+    assert_eq!(req.body["status"], "Todo");
     assert_eq!(
         req.body["priority"], "medium",
         "пустой приоритет — medium: {}",

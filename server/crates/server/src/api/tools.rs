@@ -380,7 +380,7 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "number": integer("task number"),
                 "project": string("project; default uwuwu"),
-                "status": string("transition matrix #2608 — canon status: Draft/Analys/Review Analys/Todo/Design/Plan review/In Progress/Result review/Testing/Testing review/Review/Needs attention/Wait"),
+                "status": string("transition matrix #2608 — canon status: Draft/Analys/Todo/Design/Plan review/In Progress/Result review/Testing/Testing review/Review/Needs attention/Wait"),
                 "branch": string("branch name"),
                 "pr": string("PR URL"),
                 "priority": string("high|medium|low"),

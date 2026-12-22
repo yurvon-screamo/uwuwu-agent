@@ -523,12 +523,7 @@ fn peak_gate_applies_only_to_glm_provider_1680() {
         );
     }
     // flash и common — синтетика фикстура (test): без отложек.
-    for agent in [
-        Agent::Developer,
-        Agent::Tester,
-        Agent::Analyst,
-        Agent::AnalystReviewer,
-    ] {
+    for agent in [Agent::Developer, Agent::Tester, Agent::Analyst] {
         assert!(
             !crate::spawn_models::peak_applies(&models.for_agent(agent), "zai-coding-plan"),
             "не-GLM этап не должен попадать под peak: {agent:?}"
