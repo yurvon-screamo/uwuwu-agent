@@ -195,14 +195,12 @@ async fn wait_prompt(dir: &Path, text: &str, log: &Path) {
 async fn wait_holder(log: &Path, exclude: Option<&str>) -> String {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        if let Some(ev) = last_event(log, EV_SPAWN) {
-            if ev["fields"]["number"] == 903 {
-                if let Some(id) = ev["fields"]["session"].as_str() {
-                    if Some(id) != exclude {
-                        return id.to_string();
-                    }
-                }
-            }
+        let found = last_event(log, EV_SPAWN)
+            .filter(|ev| ev["fields"]["number"] == 903)
+            .and_then(|ev| ev["fields"]["session"].as_str().map(str::to_string))
+            .filter(|id| Some(id.as_str()) != exclude);
+        if let Some(id) = found {
+            return id;
         }
         assert!(
             Instant::now() < deadline,
