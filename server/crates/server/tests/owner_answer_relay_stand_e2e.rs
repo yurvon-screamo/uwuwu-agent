@@ -27,6 +27,8 @@ const EXT_TEXT: &str = "владелец: внешний ответ бери р�
 const ECHO_TEXT: &str = "владелец: своё эхо не буди";
 const FOREIGN_TEXT: &str = "владелец: фабричный чужой ответ";
 const RESTART_TEXT: &str = "владелец: после рестарта бери работу";
+const RESTART_FOREIGN_TEXT: &str = "владелец: фабричный чужой после рестарта";
+const RESTART_ECHO_TEXT: &str = "владелец: своё эхо после рестарта не буди";
 
 fn last_event(log: &Path, event: &str) -> Option<Value> {
     std::fs::read_to_string(log)
@@ -188,6 +190,29 @@ async fn wait_prompt(dir: &Path, text: &str, log: &Path) {
     }
 }
 
+/// Держатель строки 903 из последнего `spawn.done` лога: сессия,
+/// отличная от `exclude` (после рестарта — новый spawn).
+async fn wait_holder(log: &Path, exclude: Option<&str>) -> String {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(ev) = last_event(log, EV_SPAWN) {
+            if ev["fields"]["number"] == 903 {
+                if let Some(id) = ev["fields"]["session"].as_str() {
+                    if Some(id) != exclude {
+                        return id.to_string();
+                    }
+                }
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "спавн держателя не дожил\n{}",
+            log_tail(log)
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
 #[tokio::test]
 async fn owner_answer_relay_wakes_foreign_holder_not_caller_echo_2789() {
     if !e2e_enabled() {
@@ -218,22 +243,7 @@ async fn owner_answer_relay_wakes_foreign_holder_not_caller_echo_2789() {
         .expect("фабричный токен стенда");
 
     // Держатель: дев-сессия строки 903, активность устоялась.
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let holder = loop {
-        if let Some(ev) = last_event(&log, EV_SPAWN) {
-            if ev["fields"]["number"] == 903 {
-                if let Some(id) = ev["fields"]["session"].as_str() {
-                    break id.to_string();
-                }
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
-            "спавн держателя не дожил\n{}",
-            log_tail(&log)
-        );
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    };
+    let holder = wait_holder(&log, None).await;
     wait_settled(&http, stand.mock_port, &holder).await;
 
     // Нога внешнего клиента: мусорный session аргумент не читается,
@@ -377,24 +387,7 @@ async fn restart_leg(
         .expect("фабричный токен после рестарта");
     // Новый держатель: второй spawn.done строки 903 с сессией,
     // отличной от дорестартовой; активность двигаем уже ему.
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let holder2 = loop {
-        if let Some(ev) = last_event(log, EV_SPAWN) {
-            if ev["fields"]["number"] == 903 {
-                if let Some(id) = ev["fields"]["session"].as_str() {
-                    if id != holder {
-                        break id.to_string();
-                    }
-                }
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
-            "новый держатель после рестарта не заспавнился\n{}",
-            log_tail(log)
-        );
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    };
+    let holder2 = wait_holder(log, Some(holder)).await;
     let mock_log_text = |needle: &str| {
         std::fs::read_to_string(dir.join("mock.log"))
             .unwrap_or_default()
@@ -417,13 +410,13 @@ async fn restart_leg(
     park(http, stand.port, &ext2).await;
     let wakes = wake_count(log);
     let slices = slice_count(log);
-    clear_na(http, stand.port, &factory2, ECHO_TEXT, &holder2).await;
+    clear_na(http, stand.port, &factory2, RESTART_ECHO_TEXT, &holder2).await;
     bump_activity(http, stand.mock_port, &holder2).await;
     wait_event_count(log, EV_SLICE, slices, "среза эха после рестарта").await;
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(wake_count(log), wakes, "эхо-будки после рестарта нет");
     assert!(
-        !mock_log_text(ECHO_TEXT),
+        !mock_log_text(RESTART_ECHO_TEXT),
         "своё эхо после рестарта дошло новому держателю"
     );
     // Вариант (а) после рестарта: фабричный чужой вызывающий.
@@ -434,7 +427,7 @@ async fn restart_leg(
         http,
         stand.port,
         &factory2,
-        FOREIGN_TEXT,
+        RESTART_FOREIGN_TEXT,
         "ses_caller2789stand",
     )
     .await;
@@ -447,7 +440,7 @@ async fn restart_leg(
     )
     .await;
     assert!(
-        mock_log_text(FOREIGN_TEXT),
+        mock_log_text(RESTART_FOREIGN_TEXT),
         "промпт фабричного чужого релея не дошёл новому держателю"
     );
 }
