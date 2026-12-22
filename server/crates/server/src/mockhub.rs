@@ -1697,7 +1697,7 @@ mod tests {
             fields: hub as Arc<dyn IssueFieldStore>,
             boards: vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
             clock: Arc::new(SystemClock),
-            state: Arc::new(StubState),
+            state: Arc::new(StubState::default()),
         };
         let patch = TaskPatch {
             status: Some(Status::NeedsAttention),

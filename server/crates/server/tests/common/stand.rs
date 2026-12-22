@@ -605,6 +605,17 @@ pub async fn mcp_call(
 /// флоу oauth_stand_e2e без discovery-ассертов: стендам нужен только
 /// живой access-токен. Пути AS известны (support.rs/oauth-роутер).
 pub async fn oauth_access_token(port: u16, password: &str) -> Result<String, String> {
+    oauth_access_token_named(port, password, None).await
+}
+
+/// Тот же OAuth-флоу с именем DCR-клиента (#2789): снимок автора
+/// транспорта тогда равен имени — стенд может объявить клиента
+/// фабричным через `[oauth] factory_actor_refs` конфига.
+pub async fn oauth_access_token_named(
+    port: u16,
+    password: &str,
+    client_name: Option<&str>,
+) -> Result<String, String> {
     use base64::Engine as _;
     use sha2::{Digest, Sha256};
 
@@ -641,13 +652,17 @@ pub async fn oauth_access_token(port: u16, password: &str) -> Result<String, Str
     };
 
     // DCR.
+    let mut dcr = json!({
+        "redirect_uris": [CALLBACK],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "token_endpoint_auth_method": "none",
+    });
+    if let Some(name) = client_name {
+        dcr["client_name"] = json!(name);
+    }
     let resp = http
         .post(format!("{base}/register"))
-        .json(&json!({
-            "redirect_uris": [CALLBACK],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "token_endpoint_auth_method": "none",
-        }))
+        .json(&dcr)
         .send()
         .await
         .map_err(|e| e.to_string())?;

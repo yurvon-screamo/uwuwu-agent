@@ -4,7 +4,6 @@
 
 use super::state::{parse_state_file, StateBackend, StateFile, StateStore};
 use super::state_pg_worker::{spawn, BootOut, Job};
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use uwuwu_usecase::{Clock, UsecaseError, UsecaseResult};
@@ -157,7 +156,7 @@ impl StateStore {
             save_lock: Mutex::default(),
             clock,
             backend: StateBackend::Pg(handle),
-            pg_own: Mutex::new(out.own_ids.into_iter().collect::<HashSet<String>>()),
+            pg_own: Mutex::new(out.own_ids.into_iter().collect()),
             pg_persisted: Mutex::new(Some(out.snapshot)),
         })
     }

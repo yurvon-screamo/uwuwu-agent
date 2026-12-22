@@ -100,7 +100,7 @@ impl TaskBoardRepo for PostgresBoard {
         channel: uwuwu_usecase::CommentChannel,
         actor: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
-        self.w_post_comment_channel(number, body, channel, actor, None)
+        self.w_post_comment_channel(number, body, channel, actor, None, None)
             .await
     }
 
@@ -117,6 +117,7 @@ impl TaskBoardRepo for PostgresBoard {
             channel,
             author.map(|a| a.kind.as_str()),
             author.and_then(|a| a.actor_ref.as_deref()),
+            author.and_then(|a| a.identity.as_deref()),
         )
         .await
     }

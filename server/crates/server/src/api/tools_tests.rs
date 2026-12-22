@@ -4,8 +4,9 @@
 //! квитанция полного task_body. Мок-hub — в памяти, без GitHub.
 
 use super::test_support::{
-    blob_usecase, blob_usecase_missing, fm_hash, models_fixture, receipt_number, tool_hub,
-    tool_hub_on_board, StubCronState, StubSessions, StubState, StubWiki,
+    blob_usecase, blob_usecase_missing, fm_hash, models_fixture, needs_attention_task as na_task,
+    receipt_number, recording_hub, relay_mark, tool_hub, tool_hub_on_board, StubCronState,
+    StubSessions, StubState, StubWiki,
 };
 use super::tools::{tool_descriptors, ToolHub};
 use crate::clock::SystemClock;
@@ -701,7 +702,7 @@ async fn todo_in_progress_only_for_fast_or_direct() {
     let sessions: Arc<dyn uwuwu_usecase::AgentSessionGateway> = Arc::new(StubSessions);
     let boards = vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())];
     let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(sessions));
-    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
+    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState::default());
     let writer = Arc::new(TaskWriteUseCase {
         board: board.clone(),
         fields,
@@ -5592,37 +5593,16 @@ async fn task_comment_by_blob_key_e2e_over_mcp_wire() {
     );
 }
 
-/// Строка в Needs attention для проб #1619: вопрос ушёл из Design.
+/// Строка в Needs attention для проб #1619: вопрос ушёл из Design
+/// (фикстура — в test_support, #2789 тест-ревью).
 async fn needs_attention_task(tools: &ToolHub) -> u64 {
-    needs_attention_named(tools, "ответ через чат").await
+    na_task(tools, "ответ через чат").await
 }
 
 /// Та же фикстура с явным тайтлом: в одном тесте строк несколько, а
 /// дубли тайтлов на доске запрещены.
 async fn needs_attention_named(tools: &ToolHub, title: &str) -> u64 {
-    // #2608: Todo → In Progress только Fast/Direct — фикстура быстрой
-    // глубины идёт легальной цепочкой Analys→Todo→IP.
-    let created = call(
-        tools,
-        "task_create",
-        json!({ "title": title, "body": "б", "depth": "fast" }),
-    )
-    .await
-    .expect("create ок");
-    let n = receipt_number(&created);
-    call(
-        tools,
-        "task_edit",
-        json!({ "number": n, "priority": "medium", "automerge": true }),
-    )
-    .await
-    .expect("поля разбора заполнены");
-    for status in ["Todo", "In Progress", "Needs attention"] {
-        call(tools, "task_edit", json!({ "number": n, "status": status }))
-            .await
-            .expect("ход к Needs attention легален");
-    }
-    n
+    na_task(tools, title).await
 }
 
 /// #1619, красный тест: агент держит дословный ответ владельца и не может
@@ -5754,6 +5734,123 @@ async fn task_edit_owner_answer_relay_failure_warns_transition_stands_2733() {
             .iter()
             .any(|c| c.actor_kind == "owner" && c.body == "владелец: делай так"),
         "поста нет — мок уронил запись: {feed:?}"
+    );
+}
+
+/// #2789: фабричный `task_edit` с `owner_answer` без валидной
+/// `session` отклоняется ДО мутации (событие `edit.session_required`):
+/// статус не сдвинулся, релейного поста нет. Гейт — по наличию
+/// `owner_answer`: та же сцена с невалидной формой `session` и с
+/// валидной в том же скоупе — отказ и проход соответственно.
+#[tokio::test]
+async fn factory_edit_with_owner_answer_requires_session_2789() {
+    let (tools, memory, marks) = recording_hub();
+    let n = needs_attention_task(&tools).await;
+    for session in [None, Some("garbage")] {
+        let mut args = json!({
+            "number": n,
+            "status": "In Progress",
+            "owner_answer": "владелец: делай так",
+        });
+        if let Some(s) = session {
+            args["session"] = json!(s);
+        }
+        let refused = uwuwu_usecase::scoped_comment_transport(
+            "factory",
+            true,
+            call(&tools, "task_edit", args),
+        )
+        .await
+        .expect_err("фабричный вызов без валидной session отклонён до мутации");
+        assert!(
+            refused.contains("`session` is required"),
+            "отказ называет session: {refused}"
+        );
+        let card = call(&tools, "task_get", json!({ "number": n }))
+            .await
+            .expect("card после отказа");
+        assert!(
+            card.contains("Needs attention"),
+            "статус не тронут отказом гейта: {card}"
+        );
+    }
+    let feed = memory.latest_comments(n).await.expect("лента носителя");
+    assert!(
+        !feed
+            .iter()
+            .any(|c| c.actor_kind == "owner" && c.body == "владелец: делай так"),
+        "релея нет — мутации не было: {feed:?}"
+    );
+    // Та же сцена с валидной session в фабричном скоупе проходит.
+    let receipt = uwuwu_usecase::scoped_comment_transport(
+        "factory",
+        true,
+        call(
+            &tools,
+            "task_edit",
+            json!({
+                "number": n,
+                "status": "In Progress",
+                "owner_answer": "владелец: делай так",
+                "session": "ses_gate2789",
+            }),
+        ),
+    )
+    .await
+    .expect("фабричный вызов с валидной session проходит");
+    assert!(
+        receipt.contains("relayed to the feed as owner comment"),
+        "квитанция называет релей: {receipt}"
+    );
+    // #2789 (мутации M8): живая метка релея несёт переданную session —
+    // связка аргумент → живая идентичность на production dispatch.
+    let feed = memory.latest_comments(n).await.expect("лента носителя");
+    assert!(
+        relay_mark(&marks, &feed, Some("ses_gate2789")),
+        "метка релея — переданная session вызывающего: {:?}",
+        marks.lock().expect("marks lock")
+    );
+}
+
+/// #2789: внешний клиент (скоуп транспорта, не фабрика) тот же
+/// переход проходит БЕЗ `session` — идентичность релея даёт снимок
+/// транспорта, аргумент не читается; сообщение об ошибке session
+/// здесь означало бы сломанный источник идентичности.
+#[tokio::test]
+async fn external_edit_with_owner_answer_relays_without_session_2789() {
+    let (tools, memory, marks) = recording_hub();
+    let n = needs_attention_task(&tools).await;
+    let receipt = uwuwu_usecase::scoped_comment_transport(
+        "Claude",
+        false,
+        call(
+            &tools,
+            "task_edit",
+            json!({
+                "number": n,
+                "status": "In Progress",
+                "owner_answer": "владелец: делай так",
+            }),
+        ),
+    )
+    .await
+    .expect("внешний клиент снимает Needs attention без session");
+    assert!(
+        receipt.contains("relayed to the feed as owner comment"),
+        "квитанция называет релей внешнего клиента: {receipt}"
+    );
+    let feed = memory.latest_comments(n).await.expect("лента носителя");
+    assert!(
+        feed.iter()
+            .any(|c| c.actor_kind == "owner" && c.body == "владелец: делай так"),
+        "релейный пост внешнего клиента в ленте: {feed:?}"
+    );
+    // #2789 (мутации M7/M8): метка релея несёт снимок транспорта
+    // `oauth:Claude` — внешний исполнитель не эхо фабрики по построению.
+    assert!(
+        relay_mark(&marks, &feed, Some("oauth:Claude")),
+        "метка релея внешнего клиента — oauth:Claude: {:?}",
+        marks.lock().expect("marks lock")
     );
 }
 

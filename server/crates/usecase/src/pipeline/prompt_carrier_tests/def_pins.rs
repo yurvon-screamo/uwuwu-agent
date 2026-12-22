@@ -480,6 +480,8 @@ fn chat_owner_word_clause_is_pinned_in_stage_defs() {
                 "post no copy of your own",
                 "If the receipt reports NOT relayed",
                 "you record yourself as before",
+                // #2789: клауза session в том же вызове, что и owner_answer.
+                "a factory call with `owner_answer` but no valid `session` is refused before writing (#2789)",
             ],
         );
     }

@@ -94,23 +94,22 @@ impl TaskWriteUseCase {
         ))
     }
 
-    /// Релейный пост использованного `owner_answer` комментарием
-    /// владельца в канал user (#2733, вариант А): актор `owner` —
-    /// self-attested реле вызывающего агента текстом дословно.
-    /// Штамп [`OWNER_ANSWER_RELAY_REF`] при kind `owner`: boot-загрузка
-    /// PG-реестра «своих» поднимает такие посты после рестарта serve,
-    /// UI-комментарии владельца без штампа будят конвейер (#2605).
-    /// Живая метка — сразу (эхо-будки сессии-вызывающей нет). Проверки
-    /// доставки чтением нет — паритет с UI-путём (fire-and-forget,
-    /// провал — предупреждение на стороне адаптера, UC-58).
+    /// Релейный пост использованного `owner_answer` комментарием владельца в канал user
+    /// (#2733): актор `owner`, текст дословно. Штамп [`OWNER_ANSWER_RELAY_REF`] при kind
+    /// `owner`: boot-загрузка PG-реестра поднимает такие посты после рестарта serve,
+    /// UI-комментарии без штампа будят конвейер (#2605). Живая метка — сразу; проверки
+    /// доставки чтением нет (fire-and-forget, провал — UC-58).
+    /// #2789: `identity` вызывающего пишется в строку и живую метку; без неё метки нет.
     pub async fn post_owner_answer_comment(
         &self,
         number: u64,
         text: &str,
+        identity: Option<&str>,
     ) -> UsecaseResult<PostedComment> {
         let author = CommentAuthor {
             kind: "owner".to_string(),
             actor_ref: Some(OWNER_ANSWER_RELAY_REF.to_string()),
+            identity: identity.map(str::to_string),
         };
         let posted = self
             .board
@@ -125,9 +124,9 @@ impl TaskWriteUseCase {
                 number,
                 "node_id пуст — маркировка релея пропущена (fail-open)"
             );
-        } else {
+        } else if let Some(identity) = identity {
             self.state
-                .mark_own_comment(&posted.node_id, self.clock.now_ms());
+                .mark_own_comment(&posted.node_id, self.clock.now_ms(), Some(identity));
         }
         Ok(posted)
     }

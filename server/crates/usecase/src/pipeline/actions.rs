@@ -770,7 +770,7 @@ impl TickUseCase {
             let idle = !fresh && self.session_idle(board, session).await;
             if fresh || idle {
                 let foreign =
-                    self.slice_self_echo(task.number(), &tail, activity, spawned_at, slot);
+                    self.slice_self_echo(task.number(), &tail, activity, spawned_at, slot, session);
                 // Адресованные комменты (#2007: вопрос/ответ роли) держателя
                 // не будят — он не адресат. Читаются карточкой; курсор за
                 // них уходит, иначе они всплывут следующим тиком.
@@ -914,7 +914,9 @@ impl TickUseCase {
     /// Design/Dev срезает оба штампа пары) — свой пост в любом окне,
     /// включая fresh-окно тика ADR-122; доступность активности не нужна,
     /// тождество роли достоверно. Чужие вердикты и свежие юзерские
-    /// комменты будят.
+    /// комменты будят. Реестровый член (#2789) сверяется с
+    /// идентичностью читателя: метка чужой сессии/внешнего
+    /// исполнителя хвост не срезает — только своё эхо (ADR-050).
     fn slice_self_echo<'a>(
         &self,
         number: u64,
@@ -922,6 +924,7 @@ impl TickUseCase {
         activity: Option<u64>,
         spawned_at: Option<u64>,
         slot: Slot,
+        reader_session: &str,
     ) -> Vec<&'a CommentRef> {
         let own_kinds: &[&str] = match slot {
             Slot::Design | Slot::Dev => &["design", "developer"],
@@ -937,8 +940,11 @@ impl TickUseCase {
             // Своя роль (#2682): автор — та же роль (семья у дев-пары).
             let own_role = own_kinds.contains(&c.actor_kind.as_str());
             // Own-эхо по реестру: пост, изданный в ходе этой сессии.
-            let own_registry =
-                self.state.own_comment(&c.id) && activity.is_some_and(|at| c.created_ms <= at);
+            // #2789: метка посессионна — сверка с идентичностью
+            // читателя (его сессией): чужой релей и пост внешнего
+            // исполнителя хвост держателя не срезают.
+            let own_registry = self.state.own_comment(&c.id, Some(reader_session))
+                && activity.is_some_and(|at| c.created_ms <= at);
             if born_before || own_role || own_registry {
                 sliced.push(c);
             } else {
@@ -1833,7 +1839,7 @@ pub const STAGE_PROMPTS: &[(Slot, &str)] = &[
 pub(crate) fn tester_reentry_prompt(number: u64) -> String {
     format!(
         "Repeat testing round for task #{number}: run the delta per Delta mode (agents/tester.md) — verdict only after a real delta run. \
-         If the owner answered a Needs attention question, fix the reply in the body and pass owner_answer when clearing it — the server itself posts the reply verbatim as the owner's comment in the user channel; do not post your own copy. If the receipt reports NOT relayed, post the owner word yourself. \
+         If the owner answered a Needs attention question, fix the reply in the body and pass owner_answer when clearing it, with your session (echo $OPENCODE_SESSION_ID) in the same task_edit call — a factory call with owner_answer but no valid session is refused before the mutation (#2789); the server itself posts the reply verbatim as the owner's comment in the user channel; do not post your own copy. If the receipt reports NOT relayed, post the owner word yourself. \
          If you asked another role of this task a question (tools.uwuwu.task_ask), you may end the turn — the answer arrives as a wakeup."
     )
 }
@@ -1950,7 +1956,9 @@ pub(crate) fn spawn_prompt(board: &BoardPlan, task: &Task, slot: Slot, session: 
          \n\
          After the owner answers a question in Needs attention: fix the reply in the body \
          and call tools.uwuwu.task_edit with owner_answer set to that reply and the source \
-         status — the gate requires it. When the transition uses owner_answer, the server \
+         status — the gate requires it; pass session: \"{session}\" in the same call — a \
+         factory call with owner_answer but no valid session is refused before the \
+         mutation (#2789). When the transition uses owner_answer, the server \
          itself posts the reply verbatim as the owner's comment in the user channel — \
          do not post your own copy of the owner's reply. If the receipt reports NOT \
          relayed, post the owner word yourself. A word that does not clear Needs \

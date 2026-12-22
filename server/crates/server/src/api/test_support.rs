@@ -443,6 +443,90 @@ pub(crate) fn tool_hub(
     tool_hub_on_board(wiki, blobs, crons_state, board, memory.clone())
 }
 
+/// Сборка `tool_hub` с пишущим стабом реестра (#2789): третий элемент —
+/// журнал вызовов `mark_own_comment` (node_id, идентичность).
+pub(crate) fn tool_hub_recording(
+    wiki: Arc<dyn WikiRepo>,
+    blobs: Arc<uwuwu_usecase::BlobUseCase>,
+    crons_state: Arc<dyn uwuwu_usecase::CronStateStore>,
+) -> (Arc<ToolHub>, Arc<MemoryHub>, OwnMarks) {
+    let (state, marks) = StubState::recording();
+    let memory = Arc::new(MemoryHub::from_env());
+    let board: Arc<dyn uwuwu_usecase::TaskBoardRepo> = memory.clone();
+    let (tools, mem) = tool_hub_on_boards_with_state(
+        wiki,
+        blobs,
+        crons_state,
+        board,
+        memory,
+        vec![("uwuwu".to_string(), "Задачи uwuwu".to_string())],
+        Arc::new(state),
+    );
+    (tools, mem, marks)
+}
+
+/// Хаб с пишущим стабом реестра на StubWiki (#2789): журнал живых меток
+/// релея для ассертов идентичности на production dispatch.
+pub(crate) fn recording_hub() -> (Arc<ToolHub>, Arc<MemoryHub>, OwnMarks) {
+    tool_hub_recording(
+        Arc::new(StubWiki),
+        blob_usecase(),
+        Arc::new(StubCronState::default()),
+    )
+}
+
+/// Сырой MCP-вызов хаба: текст успеха или текст ошибки.
+pub(crate) async fn hub_call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
+    let msg = json!({ "params": { "name": name, "arguments": args } });
+    match tools.call(&msg).await {
+        Ok(v) => Ok(v[0]["text"].as_str().unwrap_or_default().to_string()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Строка в Needs attention для проб #1619/#2789 (цепочка быстрой глубины).
+pub(crate) async fn needs_attention_task(tools: &ToolHub, title: &str) -> u64 {
+    let created = hub_call(
+        tools,
+        "task_create",
+        json!({ "title": title, "body": "б", "depth": "fast" }),
+    )
+    .await
+    .expect("create ок");
+    let n = receipt_number(&created);
+    hub_call(
+        tools,
+        "task_edit",
+        json!({ "number": n, "priority": "medium", "automerge": true }),
+    )
+    .await
+    .expect("поля разбора заполнены");
+    // #2981: этап Review Analys удалён — цепочка Analys→Todo→IP→NA.
+    for status in ["Todo", "In Progress", "Needs attention"] {
+        hub_call(tools, "task_edit", json!({ "number": n, "status": status }))
+            .await
+            .expect("ход к Needs attention легален");
+    }
+    n
+}
+
+/// Метка релея с заданной идентичностью по журналу пишущего стаба (#2789).
+pub(crate) fn relay_mark(
+    marks: &OwnMarks,
+    feed: &[uwuwu_usecase::CommentRef],
+    identity: Option<&str>,
+) -> bool {
+    let relay = feed
+        .iter()
+        .find(|c| c.actor_kind == "owner" && c.body == "владелец: делай так");
+    let Some(relay) = relay else { return false };
+    marks
+        .lock()
+        .expect("marks lock")
+        .iter()
+        .any(|(id, ident)| id == &relay.id && ident.as_deref() == identity)
+}
+
 /// Та же сборка с подменённой доской (пин квитанции Unverified #1437,
 /// тест-ревью C2): tasks/writer смотрят на поданный носитель, остальные
 /// армы — на aux. Исход set_status фейка доходит до поверхности MCP
@@ -476,11 +560,33 @@ pub(crate) fn tool_hub_on_boards(
     aux: Arc<MemoryHub>,
     boards: Vec<(String, String)>,
 ) -> (Arc<ToolHub>, Arc<MemoryHub>) {
+    tool_hub_on_boards_with_state(
+        wiki,
+        blobs,
+        crons_state,
+        board,
+        aux,
+        boards,
+        Arc::new(StubState::default()),
+    )
+}
+
+/// Та же сборка с подменённым TickStateStore (#2789: пины релея в tools
+/// ассертят живую метку и её идентичность через пишущий стаб).
+#[allow(clippy::too_many_arguments)]
+fn tool_hub_on_boards_with_state(
+    wiki: Arc<dyn WikiRepo>,
+    blobs: Arc<uwuwu_usecase::BlobUseCase>,
+    crons_state: Arc<dyn uwuwu_usecase::CronStateStore>,
+    board: Arc<dyn uwuwu_usecase::TaskBoardRepo>,
+    aux: Arc<MemoryHub>,
+    boards: Vec<(String, String)>,
+    tick_state: Arc<dyn uwuwu_usecase::TickStateStore>,
+) -> (Arc<ToolHub>, Arc<MemoryHub>) {
     let fields: Arc<dyn uwuwu_usecase::IssueFieldStore> = aux.clone();
     let sessions_router = Arc::new(uwuwu_usecase::SessionRouter::uniform(Arc::new(
         StubSessions,
     )));
-    let tick_state: Arc<dyn uwuwu_usecase::TickStateStore> = Arc::new(StubState);
     let writer = Arc::new(TaskWriteUseCase {
         board: board.clone(),
         fields,
@@ -827,9 +933,30 @@ impl AgentSessionGateway for TransportStubSessions {
     }
 }
 
-/// No-op TickStateStore: писателю нужен факт вызова mark_own_comment,
-/// состояние в пробах не проверяется.
-pub(crate) struct StubState;
+/// Записанные вызовы `mark_own_comment`: (node_id, идентичность) (#2789).
+pub(crate) type OwnMarks = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
+/// No-op TickStateStore: чтение всегда отвечает «чужой» (None/false/пусто),
+/// запись `mark_own_comment` уходит в `marks` (#2789) — пины релея на
+/// production dispatch (`tool_hub_recording`) ассертят метку и её
+/// идентичность, а не только квитанцию; остальное состояние не ведётся.
+#[derive(Default)]
+pub(crate) struct StubState {
+    pub(crate) marks: OwnMarks,
+}
+
+impl StubState {
+    /// Стаб с ручкой записи: второй элемент — тот же `Arc`, что внутри.
+    pub(crate) fn recording() -> (Self, OwnMarks) {
+        let marks: OwnMarks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        (
+            Self {
+                marks: marks.clone(),
+            },
+            marks,
+        )
+    }
+}
 
 impl TickStateStore for StubState {
     fn last_comment_id_for(&self, _: &str, _: u64, _: Slot, _: &str) -> Option<String> {
@@ -899,10 +1026,15 @@ impl TickStateStore for StubState {
         None
     }
     fn set_review_verdict(&self, _: &str, _: u64, _: Option<uwuwu_domain::ReviewVerdict>) {}
-    fn own_comment(&self, _: &str) -> bool {
+    fn own_comment(&self, _: &str, _: Option<&str>) -> bool {
         false
     }
-    fn mark_own_comment(&self, _: &str, _: u64) {}
+    fn mark_own_comment(&self, id: &str, _: u64, identity: Option<&str>) {
+        self.marks
+            .lock()
+            .expect("stub marks lock")
+            .push((id.to_string(), identity.map(str::to_string)));
+    }
     fn master_binding(&self, _: &str, _: &str) -> Option<(String, String, String)> {
         None
     }
@@ -933,7 +1065,7 @@ pub(crate) fn secrets_stand(secrets: Arc<SecretsUseCase>) -> axum::Router {
         fields: pg.clone(),
         boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
         clock: clock.clone(),
-        state: Arc::new(StubState),
+        state: Arc::new(StubState::default()),
     });
     let crons = Arc::new(CronUseCase::new(
         Arc::new(StubWiki),

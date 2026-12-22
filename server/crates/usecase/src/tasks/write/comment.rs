@@ -17,6 +17,24 @@ fn channel_refused(
     ))
 }
 
+/// #2789: идентичность автора поста для посессионной метки и строки
+/// (`author_identity`) — валидная форма сессии из параметра пути
+/// (`SessionRef::parse`); та же идентичность пишется в строку и в
+/// живую метку — один источник (`CommentAuthor.identity`). Пост с
+/// автором kind `oauth` идентичность не несёт никуда: метки нет,
+/// строка NULL (релей внешнего клиента — отдельный путь
+/// `post_owner_answer_comment` с автором kind `owner`).
+fn author_identity(session: Option<&str>, is_oauth: bool) -> Option<String> {
+    if is_oauth {
+        return None;
+    }
+    session
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(uwuwu_domain::SessionRef::parse)
+        .map(|r| r.as_str().to_string())
+}
+
 fn stale_comment_error(number: u64) -> UsecaseError {
     UsecaseError::Board(format!(
         "comment #{number}: the post was not confirmed by reading the carrier feed — \
@@ -310,11 +328,12 @@ impl TaskWriteUseCase {
             Some(anchor) => format!("> {anchor}\n\n{text}"),
             None => text.to_string(),
         };
-        // #2605 Low-3 ревью кода: внешний oauth-пост своим не
-        // маркируется — зеркало boot-исключения oauth в
-        // state_pg_worker; иначе фильтр self-эха срежет внешний
-        // комментарий у держателя. Ролевые посты маркируются как прежде.
-        let mark_own = author.as_ref().is_none_or(|a| a.kind != "oauth");
+        // #2605 Low-3: пост с автором kind `oauth` своим не маркируется
+        // (зеркало boot-исключения); #2789: идентичность — [`author_identity`].
+        let is_oauth = author.as_ref().is_some_and(|a| a.kind == "oauth");
+        let mark_own = !is_oauth;
+        let identity = author_identity(session, is_oauth);
+        let author = author.map(|a| a.with_identity(identity.clone()));
         let posted = self
             .board
             .post_comment_authored(number, &body, effective, author.as_ref())
@@ -347,7 +366,8 @@ impl TaskWriteUseCase {
         {
             Delivery::Verified(_) => {
                 if mark_own {
-                    self.state.mark_own_comment(&id, self.clock.now_ms());
+                    self.state
+                        .mark_own_comment(&id, self.clock.now_ms(), identity.as_deref());
                 }
                 Ok((posted, false))
             }
@@ -368,7 +388,8 @@ impl TaskWriteUseCase {
                     "Чтение ленты носителя не удалось — мутация принята, маркировка сохранена"
                 );
                 if mark_own {
-                    self.state.mark_own_comment(&id, self.clock.now_ms());
+                    self.state
+                        .mark_own_comment(&id, self.clock.now_ms(), identity.as_deref());
                 }
                 Ok((posted, false))
             }

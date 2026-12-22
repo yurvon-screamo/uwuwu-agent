@@ -200,10 +200,10 @@ impl TickStateStore for NoopState {
         None
     }
     fn set_review_verdict(&self, _b: &str, _n: u64, _v: Option<uwuwu_domain::ReviewVerdict>) {}
-    fn own_comment(&self, _id: &str) -> bool {
+    fn own_comment(&self, _id: &str, _reader: Option<&str>) -> bool {
         false
     }
-    fn mark_own_comment(&self, _id: &str, _posted_ms: u64) {}
+    fn mark_own_comment(&self, _id: &str, _posted_ms: u64, _identity: Option<&str>) {}
     fn master_binding(&self, _: &str, _: &str) -> Option<(String, String, String)> {
         None
     }

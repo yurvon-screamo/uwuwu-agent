@@ -168,6 +168,12 @@ pub(crate) struct StateFile {
     /// Id GitHub глобально уникальны — плоский map без ключа доски.
     #[serde(default)]
     own_comments: BTreeMap<String, u64>,
+    /// Идентичности авторов посессионных меток (#2789): node_id →
+    /// идентичность автора (`ses_…`/`oauth:<имя>`). Добавочная карта
+    /// рядом с неизменным `own_comments`: старый файл/бинарник поле
+    /// игнорирует и деградирует к глобальным меткам, не к сбросу.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    own_comment_identities: BTreeMap<String, String>,
     /// Мастер-привязки волн (#1634, форма роль:проект общая с #1607).
     #[serde(default)]
     master: BTreeMap<String, MasterRow>,
@@ -315,7 +321,7 @@ pub struct StateStore {
     /// PG-режим: реестр серверных постов кэшем в памяти (секция
     /// own_comments в server_state не живёт — бут наполняет из
     /// task_comments по actor_kind, mark дополняет вживую, #2347).
-    pub(crate) pg_own: std::sync::Mutex<std::collections::HashSet<String>>,
+    pub(crate) pg_own: std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
     /// PG-режим: последний персистнутый снимок секций (дифф записи).
     pub(crate) pg_persisted: std::sync::Mutex<Option<crate::state_pg::PgSnapshot>>,
 }
@@ -459,19 +465,34 @@ impl StateStore {
             }
             // legacy-ключи триажа (эпоха до #1135) — вечный мёртвый груз
             guard.spawns.retain(|k, _| !k.ends_with(":triage"));
-            // Реестр серверных постов (#1204): записи старше [api] post_retention_days мертвы
-            // (журнал комментов задачи держит последнюю сотню) — возрастной
-            // GC; кап — страховка от аномального роста.
             let week_ago = self.clock.now_ms().saturating_sub(
                 uwuwu_usecase::runtime_values::post_retention_days() * 24 * 60 * 60 * 1000,
             );
-            guard.own_comments.retain(|_, posted| *posted >= week_ago);
-            if guard.own_comments.len() > uwuwu_usecase::runtime_values::state_cap() {
-                let keys: Vec<String> = guard.own_comments.keys().cloned().collect();
-                let cut = guard.own_comments.len() - uwuwu_usecase::runtime_values::state_cap();
-                for k in keys.into_iter().take(cut) {
-                    guard.own_comments.remove(&k);
-                }
+            Self::gc_own_comments(&mut guard, week_ago);
+        }
+    }
+
+    /// GC реестра серверных постов (#1204): записи старше [api]
+    /// post_retention_days мертвы (журнал держит последнюю сотню) —
+    /// возрастной GC; кап — страховка от аномального роста.
+    /// Идентичности (#2789) живут ровно вместе с метками.
+    fn gc_own_comments(guard: &mut StateFile, week_ago: u64) {
+        guard.own_comments.retain(|_, posted| *posted >= week_ago);
+        let orphaned: Vec<String> = guard
+            .own_comment_identities
+            .keys()
+            .filter(|id| !guard.own_comments.contains_key(*id))
+            .cloned()
+            .collect();
+        for id in orphaned {
+            guard.own_comment_identities.remove(&id);
+        }
+        if guard.own_comments.len() > uwuwu_usecase::runtime_values::state_cap() {
+            let keys: Vec<String> = guard.own_comments.keys().cloned().collect();
+            let cut = guard.own_comments.len() - uwuwu_usecase::runtime_values::state_cap();
+            for k in keys.into_iter().take(cut) {
+                guard.own_comments.remove(&k);
+                guard.own_comment_identities.remove(&k);
             }
         }
     }
@@ -1287,33 +1308,51 @@ impl TickStateStore for StateStore {
         }
     }
 
-    fn own_comment(&self, id: &str) -> bool {
+    fn own_comment(&self, id: &str, reader: Option<&str>) -> bool {
+        // #2789: глобальная метка срезает любого читателя; метка с
+        // идентичностью — только читателя с той же идентичностью
+        // (ADR-050: резать можно только эхо самой сессии).
+        let hit = |identity: Option<&str>| match identity {
+            None => true,
+            Some(owner) => reader == Some(owner),
+        };
         match &self.backend {
-            StateBackend::Json => self
-                .state
-                .lock()
-                .expect("state lock")
-                .own_comments
-                .contains_key(id),
+            StateBackend::Json => {
+                let guard = self.state.lock().expect("state lock");
+                guard.own_comments.contains_key(id)
+                    && hit(guard.own_comment_identities.get(id).map(String::as_str))
+            }
             // PG: реестр кэшем из task_comments(actor agent) + живые метки (#2347).
-            StateBackend::Pg(_) => self.pg_own.lock().expect("pg own lock").contains(id),
+            StateBackend::Pg(_) => {
+                let guard = self.pg_own.lock().expect("pg own lock");
+                guard
+                    .get(id)
+                    .is_some_and(|identity| hit(identity.as_deref()))
+            }
         }
     }
 
-    fn mark_own_comment(&self, id: &str, posted_ms: u64) {
+    fn mark_own_comment(&self, id: &str, posted_ms: u64, identity: Option<&str>) {
         match &self.backend {
             StateBackend::Json => {
-                self.state
-                    .lock()
-                    .expect("state lock")
-                    .own_comments
-                    .insert(id.to_string(), posted_ms);
+                let mut guard = self.state.lock().expect("state lock");
+                guard.own_comments.insert(id.to_string(), posted_ms);
+                match identity {
+                    Some(identity) => {
+                        guard
+                            .own_comment_identities
+                            .insert(id.to_string(), identity.to_string());
+                    }
+                    None => {
+                        guard.own_comment_identities.remove(id);
+                    }
+                }
             }
             StateBackend::Pg(_) => {
                 self.pg_own
                     .lock()
                     .expect("pg own lock")
-                    .insert(id.to_string());
+                    .insert(id.to_string(), identity.map(str::to_string));
             }
         }
     }
@@ -2085,14 +2124,48 @@ mod tests {
         let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
         {
             let s = store_at(path.clone(), 10 * week_ms);
-            s.mark_own_comment("MAC_own1", 10 * week_ms - 1000);
-            s.mark_own_comment("MAC_own2", 10 * week_ms - 2000);
+            s.mark_own_comment("MAC_own1", 10 * week_ms - 1000, None);
+            s.mark_own_comment("MAC_own2", 10 * week_ms - 2000, None);
             TickStateStore::save(&s).unwrap();
         }
         let s = store(path.clone());
-        assert!(s.own_comment("MAC_own1"), "марка переживает рестарт");
-        assert!(s.own_comment("MAC_own2"));
-        assert!(!s.own_comment("MAC_user"), "чужой id не в реестре");
+        assert!(s.own_comment("MAC_own1", None), "марка переживает рестарт");
+        assert!(s.own_comment("MAC_own2", None));
+        assert!(!s.own_comment("MAC_user", None), "чужой id не в реестре");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn own_comment_identities_persist_and_legacy_marks_stay_global_2789() {
+        // #2789: параллельная карта идентичностей переживает рестарт;
+        // метки легаси-файла (без карты) остаются глобальными.
+        let dir = std::env::temp_dir().join(format!("uwuwu-state-ownid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let week_ms = 7 * 24 * 60 * 60 * 1000;
+        {
+            let s = store_at(path.clone(), 10 * week_ms);
+            s.mark_own_comment("MAC_scoped", 10 * week_ms - 1000, Some("ses_caller2789"));
+            s.mark_own_comment("MAC_global", 10 * week_ms - 1000, None);
+            TickStateStore::save(&s).unwrap();
+        }
+        let s = store(path.clone());
+        assert!(
+            s.own_comment("MAC_scoped", Some("ses_caller2789")),
+            "идентичность переживает рестарт — своё эхо срезано"
+        );
+        assert!(
+            !s.own_comment("MAC_scoped", Some("ses_holder2789")),
+            "чужая сессия посессионную метку не срезает"
+        );
+        assert!(
+            !s.own_comment("MAC_scoped", None),
+            "читатель без идентичности сессионную метку не видит"
+        );
+        assert!(
+            s.own_comment("MAC_global", Some("ses_any2789")),
+            "глобальная метка срезает любого читателя, как прежде"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2110,12 +2183,15 @@ mod tests {
         .unwrap();
         let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
         let s = store_at(path.clone(), 10 * week_ms);
-        assert!(!s.own_comment("anything"), "легаси-файл — реестр пуст");
-        s.mark_own_comment("MAC_new", 10 * week_ms - 500);
+        assert!(
+            !s.own_comment("anything", None),
+            "легаси-файл — реестр пуст"
+        );
+        s.mark_own_comment("MAC_new", 10 * week_ms - 500, None);
         TickStateStore::save(&s).unwrap();
         let s = store(path.clone());
         assert!(
-            s.own_comment("MAC_new"),
+            s.own_comment("MAC_new", None),
             "марка доезжает после легаси-чтения"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -2372,11 +2448,11 @@ mod tests {
         let path = dir.join("state.json");
         let week_ms = 7 * 24 * 60 * 60 * 1000; // legacy-окно миграции dreamer_done, не [api] post_retention_days
         let s = store_at(path.clone(), 10 * week_ms);
-        s.mark_own_comment("MAC_fresh", 10 * week_ms - 1000);
-        s.mark_own_comment("MAC_stale", week_ms - 1000);
+        s.mark_own_comment("MAC_fresh", 10 * week_ms - 1000, None);
+        s.mark_own_comment("MAC_stale", week_ms - 1000, None);
         TickStateStore::save(&s).unwrap();
-        assert!(s.own_comment("MAC_fresh"), "свежая марка жива");
-        assert!(!s.own_comment("MAC_stale"), "недельная марка срезана");
+        assert!(s.own_comment("MAC_fresh", None), "свежая марка жива");
+        assert!(!s.own_comment("MAC_stale", None), "недельная марка срезана");
         std::fs::remove_dir_all(&dir).ok();
     }
 

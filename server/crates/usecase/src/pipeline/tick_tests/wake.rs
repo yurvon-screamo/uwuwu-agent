@@ -245,7 +245,7 @@ async fn own_comment_of_holding_session_is_not_delivered_and_baseline_stays() {
     // на каждом тике, при смешанном хвосте доставляется только чужой
     // (mixed_tail), свежий читатель следующего раунда поглотит его рождением.
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("own-echo", 10);
+    state.mark_own_comment("own-echo", 10, None);
 
     // геометрия прод-эха: seen-бейзлайн стоит, хвост = свой коммент
     let (u, sessions, state) = wake_tail(state, "old-seen", "own-echo", "мой отчёт");
@@ -269,7 +269,7 @@ async fn own_comment_older_than_reader_birth_is_sliced_and_baseline_moves() {
     // свежий читатель поглощает недостижимый хвост. Имя = ассерт:
     // коммент старше рождения читателя → срез и сдвиг.
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("triage-echo", 10);
+    state.mark_own_comment("triage-echo", 10, None);
     state.mark_spawn("Задачи uwuwu", 61, Slot::Dev, 7000);
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
@@ -338,7 +338,7 @@ async fn mixed_tail_delivers_foreign_comments_only() {
     // #1204: хвост из своего и чужого — чужой доставляется, свой срезается,
     // seen двигается на фактический последний (здесь — чужой).
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("own-echo", 10);
+    state.mark_own_comment("own-echo", 10, None);
     state.set_last_comment_id_for("Задачи uwuwu", 61, Slot::Dev, "ses_dev_61", "old-seen");
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
@@ -418,7 +418,7 @@ async fn fresh_agent_comment_of_another_stage_wakes_holder() {
     // #1204 (регресс-гард): вердикт другой стадии (в реестре — любой
     // MCP-пост, но свежее активности адресата) — foreign, будит.
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("verdict", 10);
+    state.mark_own_comment("verdict", 10, None);
     let (u, sessions, _) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
@@ -440,13 +440,82 @@ async fn fresh_agent_comment_of_another_stage_wakes_holder() {
     assert!(sent.contains("request_changes"));
 }
 
+/// Сцена пинов #2789: релейный `owner_answer` с посессионной меткой
+/// заданной идентичности читается активным держателем `ses_dev_61`
+/// (активность новее поста — по времени своё эхо не отличить, режет
+/// только тождество идентичности). Различие сцен — только литералы.
+fn relay_wake_scene(mark_identity: &str, comment_id: &str) -> (TickUseCase, Arc<FakeSessions>) {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment(comment_id, 10, Some(mark_identity));
+    let (u, sessions, _) = wake_usecase(
+        vec![dev_task(61, "ses_dev_61")],
+        vec![CommentRef {
+            actor_kind: "owner".into(),
+            actor_ref: Some("owner_answer".into()),
+            channel: crate::ports::CommentChannel::User,
+            id: comment_id.into(),
+            database_id: None,
+            created_ms: 3000,
+            body: "владелец: бери работу".into(),
+        }],
+        Some(5000),
+        true,
+        state,
+    );
+    (u, sessions)
+}
+
+/// #2789 (граница (б) #2733): релейный `owner_answer` внешнего
+/// вызывающего — посессионная метка чужой сессии; активный держатель
+/// слота НЕ срезает его как своё эхо и получает будилку.
+#[tokio::test]
+async fn relay_of_foreign_session_wakes_active_holder_2789() {
+    let (u, sessions) = relay_wake_scene("ses_caller_2789", "relay-foreign");
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "чужой релей будит активного держателя");
+    let sent = sessions.prompts.lock().unwrap().join("\n");
+    assert!(sent.contains("бери работу"));
+}
+
+/// #2789: та же сцена с читателем = сессии вызывающего — своё эхо
+/// срезано, эхо-будки нет (вторая половина UC-1).
+#[tokio::test]
+async fn relay_of_calling_session_is_sliced_for_the_caller_2789() {
+    let (u, sessions) = relay_wake_scene("ses_dev_61", "relay-own");
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "своё эхо вызывающего срезано");
+    assert!(sessions.prompts.lock().unwrap().is_empty());
+}
+
+/// Семантика тестового дубля реестра (#2789): метка с идентичностью
+/// срезает только тождественного читателя. Production-реестр теми же
+/// ассертами держат пины state.rs/state_pg_contract; имя честно
+/// называет стаб, а не production-путь.
+#[tokio::test]
+async fn memstate_identity_mark_rules_stub_semantics_2789() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_own_comment("relay-oauth", 10, Some("oauth:Claude"));
+    assert!(
+        !state.own_comment("relay-oauth", Some("ses_dev_61")),
+        "метка внешнего исполнителя сессию фабрики не срезает"
+    );
+    assert!(
+        state.own_comment("relay-oauth", Some("oauth:Claude")),
+        "метка срезает только тождественную идентичность"
+    );
+    assert!(
+        !state.own_comment("relay-oauth", None),
+        "читатель без идентичности посессионной меткой не срезается"
+    );
+}
+
 #[tokio::test]
 async fn own_comment_mid_turn_with_live_journal_is_not_delivered() {
     // #1204 Low-2 (детерминированная часть): свой коммент в активном ходе
     // (журнал жив — активность ≥ коммента) не доставляется и seen не
     // двигает — доставка повторится после ответа (at-least-once).
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("own-echo", 10);
+    state.mark_own_comment("own-echo", 10, None);
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
@@ -479,7 +548,7 @@ async fn fresh_reader_consumes_stale_registry_tail_without_delivery() {
     // контекст (#1204, триаж-класс) — и поглощаются: такой хвост не
     // достанется этому слоту ни в одном будущем раунде.
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("triage-echo", 10);
+    state.mark_own_comment("triage-echo", 10, None);
     state.mark_spawn("Задачи uwuwu", 61, Slot::Dev, 7000);
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
@@ -511,7 +580,7 @@ async fn unknown_activity_fails_open_and_delivers_tail() {
     // #1204 (fail-open): активность недоступна — срез не делается,
     // лишняя эхо-будка лучше потерянного коммента (семантика TS).
     let state = Arc::new(MemState(Mutex::default()));
-    state.mark_own_comment("own-echo", 10);
+    state.mark_own_comment("own-echo", 10, None);
     let (u, sessions, state) = wake_usecase(
         vec![dev_task(61, "ses_dev_61")],
         vec![CommentRef {
@@ -552,7 +621,7 @@ async fn mcp_comment_marks_registry_with_node_id() {
     use crate::tasks::write::TaskWriter;
     writer.comment(61, "мой отчёт", None).await.unwrap();
     assert!(
-        state.own_comment("fakec-1"),
+        state.own_comment("fakec-1", None),
         "MCP-пост промаркирован node_id ответа"
     );
 }
@@ -577,7 +646,7 @@ async fn empty_node_id_post_is_not_marked() {
     use crate::tasks::write::TaskWriter;
     writer.comment(61, "текст", None).await.unwrap();
     assert!(
-        !state.own_comment(""),
+        !state.own_comment("", None),
         "пустой id не маркируется — иначе empty-id класс давал бы ложные срезы"
     );
 }

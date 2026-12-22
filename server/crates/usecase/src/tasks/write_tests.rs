@@ -55,6 +55,9 @@ struct FakeBoard {
     /// Вызовы фейковой пробы (board, branch) — пины «проба не зовётся
     /// на PR-форме/объяснённых путях» (#2610).
     probe_calls: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    /// Посты с автором: (node_id, identity автора) — пины #2789
+    /// «идентичность в строке» (мутация автора релея в None).
+    author_identities: std::sync::Mutex<Vec<(String, Option<String>)>>,
 }
 
 /// Фейковая проба доставки доски (#2610): записывает вызов, отдаёт
@@ -345,6 +348,10 @@ impl TaskBoardRepo for FakeBoard {
         }
         let mut c = self.carrier.lock().expect("fake carrier");
         let id = format!("fakec-{}", c.comments.len() + 1);
+        self.author_identities
+            .lock()
+            .expect("author identities lock")
+            .push((id.clone(), author.and_then(|a| a.identity.clone())));
         c.comments.push(CommentRef {
             actor_kind: author.map(|a| a.kind.clone()).unwrap_or_default(),
             actor_ref: author.and_then(|a| a.actor_ref.clone()),
@@ -3665,9 +3672,16 @@ async fn master_role_project_of_row_wins() {
         comments[0].actor_kind, "analyst",
         "проект строки (BoardA→aaa) побеждает неоднозначность"
     );
+    // #2789: пост с валидной сессией автора метится посессионно —
+    // та же идентичность идёт в живую метку, что и сессия поста
+    // (контроль маркировки Low-3 — теперь по своей идентичности).
     assert!(
-        state.own_comment(&posted.node_id),
-        "ролевой пост конвейера — свой (контроль маркировки, Low-3)"
+        state.own_comment(&posted.node_id, Some("ses_both2605")),
+        "ролевой пост конвейера — свой своей сессии (Low-3)"
+    );
+    assert!(
+        !state.own_comment(&posted.node_id, Some("ses_holder2789")),
+        "чужая сессия ролевой пост автора не срезает"
     );
 }
 
@@ -3733,7 +3747,7 @@ async fn oauth_scope_stamps_oauth_author() {
     // своим в рантайме — как boot-исключение в state_pg_worker,
     // иначе фильтр self-эха срежет внешний комментарий у держателя.
     assert!(
-        !state.own_comment(&posted.node_id),
+        !state.own_comment(&posted.node_id, None),
         "oauth-пост — не свой, обязан будить конвейер"
     );
 }
@@ -3754,7 +3768,7 @@ async fn owner_answer_relay_post_stamps_and_marks_own() {
         state: state.clone(),
     };
     let posted = u
-        .post_owner_answer_comment(7, "владелец: делай так")
+        .post_owner_answer_comment(7, "владелец: делай так", Some("ses_caller2789"))
         .await
         .expect("релейный пост");
     assert_eq!(posted.channel, crate::ports::CommentChannel::User);
@@ -3768,9 +3782,53 @@ async fn owner_answer_relay_post_stamps_and_marks_own() {
     );
     assert_eq!(comments[0].channel, crate::ports::CommentChannel::User);
     assert_eq!(comments[0].body, "владелец: делай так", "тело дословно");
+    // #2789 (мутация M10): идентичность в авторе поста (строка
+    // `author_identity` в проде) — та же, что в живой метке.
+    assert_eq!(
+        board
+            .author_identities
+            .lock()
+            .expect("author identities lock")
+            .as_slice(),
+        [(posted.node_id.clone(), Some("ses_caller2789".to_string()))],
+        "автор релея несёт идентичность вызывающего в строку"
+    );
+    // #2789: живая метка посессионна — свою сессию срезает, чужую и
+    // читателя без идентичности — нет (граница (б) #2733).
     assert!(
-        state.own_comment(&posted.node_id),
-        "релейный пост — свой сразу (эхо-будки нет)"
+        state.own_comment(&posted.node_id, Some("ses_caller2789")),
+        "релейный пост — своё эхо вызывающей сессии (эхо-будки нет)"
+    );
+    assert!(
+        !state.own_comment(&posted.node_id, Some("ses_holder2789")),
+        "активный держатель чужой релей не срезает — получает будилку"
+    );
+    assert!(
+        !state.own_comment(&posted.node_id, None),
+        "сессионная метка читателю без идентичности не видна"
+    );
+}
+
+/// #2789: релей без предъявленной идентичности — без живой метки
+/// (режим UI-поста): пост проходит, реестр пуст.
+#[tokio::test]
+async fn owner_answer_relay_without_identity_is_not_marked_2789() {
+    let board = Arc::new(FakeBoard::default());
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    let u = TaskWriteUseCase {
+        board: board.clone(),
+        fields: Arc::new(FakeFields::default()),
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state: state.clone(),
+    };
+    let posted = u
+        .post_owner_answer_comment(7, "владелец: делай так", None)
+        .await
+        .expect("релейный пост без идентичности");
+    assert!(
+        !state.own_comment(&posted.node_id, None),
+        "без идентичности живой метки нет — как UI-пост владельца"
     );
 }
 

@@ -26,7 +26,7 @@ pub(crate) fn stand(wiki: Arc<MemoryWiki>) -> axum::Router {
         fields: pg.clone(),
         boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
         clock: clock.clone(),
-        state: Arc::new(StubState),
+        state: Arc::new(StubState::default()),
     });
     let crons = Arc::new(CronUseCase::new(
         wiki.clone(),
