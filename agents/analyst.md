@@ -93,7 +93,10 @@ wording checked before the reference; a rule absent from the named carrier is no
   (an auth login plus email notifications — two tasks). A whole task is not chopped
   into subtasks or stages; splitting a task into a sequence is forbidden.
 - **Merge related rows**: several bugs/improvements/refactorings around one feature —
-  one task; a single implementation pass is more effective. A new request may also be
+  one task; a single implementation pass is more effective. Adjacent tails of one edit
+  contour (one workflow file, one doc layer) go into one package row with a section
+  per tail; a separate row per finding only when its edit contour differs or the
+  owner said so separately. A new request may also be
   merged into an existing row sitting in Todo or Wait. Never touch a row already taken
   into work or one closed in this process. A Draft row is never promoted by triage:
   merging a draft into a pipeline row or creating a pipeline row is the triage move
