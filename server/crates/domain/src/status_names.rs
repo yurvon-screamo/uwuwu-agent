@@ -5,10 +5,9 @@ use super::task::Status;
 
 impl Status {
     /// Все статусы канона без Empty (порядок = порядок доски).
-    pub const ALL: [Status; 15] = [
+    pub const ALL: [Status; 14] = [
         Status::Draft,
         Status::Analys,
-        Status::ReviewAnalys,
         Status::Todo,
         Status::Design,
         Status::ReviewPlan,
@@ -79,8 +78,14 @@ impl Status {
     }
 
     /// Строгий парсинг: имя из `names()` варианта, иначе None.
+    /// `Review Analys` — легаси-имя вне ALL (этап ревью аналитики удалён
+    /// #2968, статус убран из видимых списков #2981): строки-наследие
+    /// читаются своим вариантом и свипаются в Todo проходом аналитика.
     pub fn parse_strict(raw: &str) -> Option<Status> {
         let raw = raw.trim();
+        if raw == "Review Analys" {
+            return Some(Status::ReviewAnalys);
+        }
         Self::ALL.into_iter().find(|s| s.names().contains(&raw))
     }
 }

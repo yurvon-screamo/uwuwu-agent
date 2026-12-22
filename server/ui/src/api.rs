@@ -355,7 +355,7 @@ impl CommentRow {
 pub fn channel_of_actor(actor_kind: &str) -> &'static str {
     match actor_kind {
         "owner" => "user",
-        "analyst" | "analyst-reviewer" => "analys",
+        "analyst" => "analys",
         "design" | "plan-reviewer" => "design",
         "developer" | "code-quality-reviewer" => "dev",
         "tester" | "test-reviewer" => "test",

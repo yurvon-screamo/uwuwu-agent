@@ -28,7 +28,7 @@ fn base_edges() -> Vec<(Status, Status)> {
     vec![
         (S::Draft, S::Analys),
         (S::Draft, S::Wait),
-        (S::Analys, S::ReviewAnalys),
+        (S::Analys, S::Todo),
         (S::Analys, S::NeedsAttention),
         (S::ReviewAnalys, S::Todo),
         (S::ReviewAnalys, S::Analys),
@@ -413,7 +413,7 @@ fn primary_action_table() {
     );
     assert_eq!(
         S::primary_action(S::Analys, false, f, None),
-        Some(P::GoTo(S::ReviewAnalys))
+        Some(P::GoTo(S::Todo))
     );
     assert_eq!(
         S::primary_action(S::ReviewAnalys, false, f, None),
@@ -534,7 +534,9 @@ fn primary_action_table() {
 
 #[test]
 fn names_roundtrip_and_guards() {
-    assert_eq!(S::ALL.len(), 15);
+    assert_eq!(S::ALL.len(), 14);
+    // Легаси-имя вне ALL читается своим вариантом (#2981).
+    assert_eq!(S::parse_strict("Review Analys"), Some(S::ReviewAnalys));
     for s in S::ALL {
         assert_eq!(S::parse(s.name()), s, "{s:?}");
         assert_eq!(s.names().first().copied(), Some(s.name()), "{s:?}");

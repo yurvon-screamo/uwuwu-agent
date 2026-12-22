@@ -20,10 +20,10 @@ fn poll_due(last: f64, now: f64) -> bool {
 }
 
 /// Канонические имена статусов — из домена (#2608, единый источник).
-pub const STATUSES: [&str; 15] = {
-    let mut out = [""; 15];
+pub const STATUSES: [&str; 14] = {
+    let mut out = [""; 14];
     let mut i = 0;
-    while i < 15 {
+    while i < 14 {
         out[i] = uwuwu_domain::Status::ALL[i].name();
         i += 1;
     }
@@ -33,7 +33,7 @@ pub const STATUSES: [&str; 15] = {
 pub const GROUPS: [(&str, &[&str]); 7] = [
     // Draft — самостоятельный столбец вне аналитики (#2373, слово владельца).
     ("Черновики", &["Draft"]),
-    ("Аналитика", &["Analys", "Review Analys"]),
+    ("Аналитика", &["Analys"]),
     ("На паузе", &["Wait"]),
     // «К выполнению» — только Todo; Design и Plan review уже в работе (#2368).
     ("К выполнению", &["Todo"]),
@@ -162,7 +162,7 @@ pub(crate) struct DeviceModal {
 }
 
 /// Ключи назначений карт моделей в порядке редактора (#2475).
-pub(crate) const SPAWN_ASSIGNMENT_KEYS: [&str; 9] = [
+pub(crate) const SPAWN_ASSIGNMENT_KEYS: [&str; 8] = [
     "default",
     "developer",
     "plan-reviewer",
@@ -170,7 +170,6 @@ pub(crate) const SPAWN_ASSIGNMENT_KEYS: [&str; 9] = [
     "tester",
     "test-reviewer",
     "analyst",
-    "analyst-reviewer",
     "dreamer",
 ];
 
@@ -949,7 +948,6 @@ pub(crate) fn actor_label(kind: &str) -> &str {
         "developer" => "Разработка",
         "design" => "Дизайн",
         "analyst" => "Аналитика",
-        "analyst-reviewer" => "Ревью аналитики",
         "dreamer" => "Дример",
         "tick" => "Система",
         "tester" => "Тестирование",

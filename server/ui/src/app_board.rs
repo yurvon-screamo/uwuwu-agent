@@ -15,7 +15,6 @@ pub(crate) fn status_label(s: &str) -> &str {
     match s {
         "Draft" => "Черновик",
         "Analys" => "Аналитика",
-        "Review Analys" => "Ревью аналитики",
         "Todo" => "К выполнению",
         "Design" => "Дизайн",
         "Plan review" => "Ревью плана",

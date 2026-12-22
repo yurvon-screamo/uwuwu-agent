@@ -590,22 +590,15 @@ async fn analysis_pipeline_edges_on_mcp_surface() {
     )
     .await
     .expect("заполнение Приоритета решением разбора");
-    // волна аналитика: Analys → Review Analys
-    call(
-        &tools,
-        "task_edit",
-        json!({ "project": "uwuwu", "number": number, "status": "Review Analys" }),
-    )
-    .await
-    .expect("ребро Analys → Review Analys");
-    // approve ревьювера: Review Analys → Todo
+    // волна аналитика завершает разбор сразу в Todo (#2968: этап ревью
+    // аналитики удалён, ребро Analys → Todo — выход аналитика)
     call(
         &tools,
         "task_edit",
         json!({ "project": "uwuwu", "number": number, "status": "Todo" }),
     )
     .await
-    .expect("ребро Review Analys → Todo");
+    .expect("ребро Analys → Todo");
     // владелец поставил на паузу и вернул в аналитику (#2608):
     // Todo → Wait → Analys — легальные рёбра базы.
     call(
@@ -670,7 +663,7 @@ async fn analys_exit_gate_on_mcp_surface() {
     let err = call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": number, "status": "Review Analys" }),
+        json!({ "project": "uwuwu", "number": number, "status": "Todo" }),
     )
     .await
     .expect_err("пустой Приоритет не выпускает строку из Analys");
@@ -691,7 +684,7 @@ async fn analys_exit_gate_on_mcp_surface() {
     call(
         &tools,
         "task_edit",
-        json!({ "project": "uwuwu", "number": number, "status": "Review Analys" }),
+        json!({ "project": "uwuwu", "number": number, "status": "Todo" }),
     )
     .await
     .expect("после дозаполнения переход проходит");
@@ -1360,7 +1353,7 @@ async fn task_create_fast_depth_short_pipe() {
     .expect("task_get ок");
     assert!(card.contains("depth: fast"), "fm depth: {card}");
     // вход рукой легальной цепочкой быстрой глубины (#2608):
-    // Analys → Review Analys → Todo → In Progress (Fast) → Result review
+    // Analys → Todo → In Progress (Fast) → Result review
     call(
         &tools,
         "task_edit",
@@ -1368,7 +1361,7 @@ async fn task_create_fast_depth_short_pipe() {
     )
     .await
     .expect("поля разбора заполнены (гейт Analys)");
-    for to in ["Review Analys", "Todo", "In Progress", "Result review"] {
+    for to in ["Todo", "In Progress", "Result review"] {
         call(
             &tools,
             "task_edit",
@@ -1415,7 +1408,7 @@ async fn task_edit_fast_row_review_without_verdict_is_refused() {
     )
     .await
     .expect("поля разбора заполнены (гейт Analys)");
-    for to in ["Review Analys", "Todo", "In Progress", "Result review"] {
+    for to in ["Todo", "In Progress", "Result review"] {
         call(
             &tools,
             "task_edit",
@@ -1480,7 +1473,7 @@ async fn task_create_lite_depth_accepts_russian_form_and_keeps_design() {
     )
     .await
     .expect("поля разбора заполнены (гейт Analys)");
-    for to in ["Review Analys", "Todo", "Design"] {
+    for to in ["Todo", "Design"] {
         call(&tools, "task_edit", json!({ "number": n, "status": to }))
             .await
             .unwrap_or_else(|e| panic!("ход в {to} легален: {e}"));
@@ -1745,7 +1738,7 @@ async fn task_edit_fast_depth_cannot_enter_testing() {
     )
     .await
     .expect("поля разбора заполнены (гейт Analys)");
-    for to in ["Review Analys", "Todo", "In Progress"] {
+    for to in ["Todo", "In Progress"] {
         call(
             &tools,
             "task_edit",
@@ -1906,7 +1899,7 @@ async fn task_edit_full_depth_with_testing_status_is_allowed() {
     .await
     .expect("create ок");
     let n = class_receipt_number(&created);
-    for to in ["Review Analys", "Todo", "In Progress"] {
+    for to in ["Todo", "In Progress"] {
         call(
             &tools,
             "task_edit",
@@ -2038,7 +2031,7 @@ async fn task_edit_resets_depth_to_full_and_reopens_testing() {
     .await
     .expect("create ок");
     let n = class_receipt_number(&created);
-    for to in ["Review Analys", "Todo", "In Progress"] {
+    for to in ["Todo", "In Progress"] {
         call(
             &tools,
             "task_edit",
@@ -2084,7 +2077,7 @@ async fn task_edit_fast_depth_refused_on_design_row() {
     .await
     .expect("create ок");
     let n = receipt_number(&created);
-    for status in ["Review Analys", "Todo", "Design"] {
+    for status in ["Todo", "Design"] {
         call(
             &tools,
             "task_edit",
@@ -2175,7 +2168,7 @@ async fn task_edit_fast_depth_refused_on_plan_review_row() {
     .await
     .expect("create ок");
     let n = receipt_number(&created);
-    for status in ["Review Analys", "Todo", "Design", "Plan review"] {
+    for status in ["Todo", "Design", "Plan review"] {
         call(
             &tools,
             "task_edit",
@@ -4301,7 +4294,6 @@ async fn mcp_task_edit_schema_lists_canonical_statuses() {
     for canonical in [
         "Draft",
         "Analys",
-        "Review Analys",
         "Todo",
         "Design",
         "Plan review",
@@ -5609,7 +5601,7 @@ async fn needs_attention_task(tools: &ToolHub) -> u64 {
 /// дубли тайтлов на доске запрещены.
 async fn needs_attention_named(tools: &ToolHub, title: &str) -> u64 {
     // #2608: Todo → In Progress только Fast/Direct — фикстура быстрой
-    // глубины идёт легальной цепочкой Analys→Review Analys→Todo→IP.
+    // глубины идёт легальной цепочкой Analys→Todo→IP.
     let created = call(
         tools,
         "task_create",
@@ -5625,7 +5617,7 @@ async fn needs_attention_named(tools: &ToolHub, title: &str) -> u64 {
     )
     .await
     .expect("поля разбора заполнены");
-    for status in ["Review Analys", "Todo", "In Progress", "Needs attention"] {
+    for status in ["Todo", "In Progress", "Needs attention"] {
         call(tools, "task_edit", json!({ "number": n, "status": status }))
             .await
             .expect("ход к Needs attention легален");
