@@ -88,26 +88,31 @@ impl SpawnModels {
             Agent::Tester,
             Agent::TestReviewer,
             Agent::Analyst,
-            Agent::AnalystReviewer,
             Agent::Dreamer,
         ]
         .iter()
         .map(|agent| naming::agent_name(*agent))
         .collect();
         allowed.push("default");
+        // Неизвестные ключи (легаси-роли вне ALL, напр. analyst-reviewer
+        // после #2981) не роняют старт: warn + игнор — иначе старая строка
+        // в PG-назначениях ломает деплой с уменьшенным списком ролей.
+        // Недостающие ключи ролей из ALL — по-прежнему ошибка ниже.
         let mut extra: Vec<&str> = assignment_raw
             .keys()
             .map(String::as_str)
             .filter(|k| !allowed.contains(k))
             .collect();
         extra.sort_unstable();
-        if let Some(key) = extra.first() {
-            return Err(format!(
-                "[spawn_settings.assignments].{key}: лишний ключ назначения"
-            ));
+        if !extra.is_empty() {
+            tracing::warn!(
+                keys = ?extra,
+                "spawn_settings.assignments: неизвестные ключи назначений проигнорированы"
+            );
         }
         let assignments = assignment_raw
             .iter()
+            .filter(|(key, _)| allowed.contains(&key.as_str()))
             .map(|(key, value)| {
                 ModelAlias::parse(value)
                     .map(|alias| (key.clone(), alias))

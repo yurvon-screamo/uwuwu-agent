@@ -5,7 +5,7 @@
 "server/crates/domain/src/guard.rs" = 285
 "server/crates/domain/src/pipeline.rs" = 917
 "server/crates/domain/src/question.rs" = 354
-"server/crates/domain/src/status_tests.rs" = 602
+"server/crates/domain/src/status_tests.rs" = 604
 "server/crates/domain/src/task.rs" = 1427
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/http.rs" = 589
@@ -20,10 +20,10 @@
 "server/crates/server/src/api/public_docs_tests.rs" = 270
 "server/crates/server/src/api/questions_tests.rs" = 520
 "server/crates/server/src/api/secrets_tests.rs" = 940
-"server/crates/server/src/api/test_support.rs" = 1155
+"server/crates/server/src/api/test_support.rs" = 1156
 "server/crates/server/src/api/tools.rs" = 3958
 "server/crates/server/src/api/tools_pins_tests.rs" = 5176
-"server/crates/server/src/api/tools_tests.rs" = 7888
+"server/crates/server/src/api/tools_tests.rs" = 7880
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 283
@@ -56,9 +56,9 @@
 "server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 708
 "server/crates/server/src/github/prgate_tests.rs" = 951
-"server/crates/server/src/main.rs" = 1924
+"server/crates/server/src/main.rs" = 1923
 "server/crates/server/src/mcp_surface_boot_tests.rs" = 289
-"server/crates/server/src/mockhub.rs" = 2414
+"server/crates/server/src/mockhub.rs" = 2410
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700
@@ -113,7 +113,7 @@
 "server/crates/usecase/src/docs_write_tests.rs" = 284
 "server/crates/usecase/src/error.rs" = 289
 "server/crates/usecase/src/fm_guard.rs" = 534
-"server/crates/usecase/src/model_alias_map_tests.rs" = 413
+"server/crates/usecase/src/model_alias_map_tests.rs" = 418
 "server/crates/usecase/src/naming.rs" = 658
 "server/crates/usecase/src/pipeline/actions.rs" = 1984
 "server/crates/usecase/src/pipeline/analyst.rs" = 334
@@ -127,7 +127,7 @@
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1583
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 638
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 447
-"server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 338
+"server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 337
 "server/crates/usecase/src/pipeline/questions.rs" = 648
 "server/crates/usecase/src/pipeline/rate_limit_recovery.rs" = 227
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 311
@@ -167,10 +167,10 @@
 "server/crates/usecase/src/router_tests.rs" = 949
 "server/crates/usecase/src/runtime_values_tests.rs" = 246
 "server/crates/usecase/src/secrets.rs" = 384
-"server/crates/usecase/src/spawn_model_tests.rs" = 542
-"server/crates/usecase/src/spawn_models.rs" = 364
-"server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 469
-"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2480
+"server/crates/usecase/src/spawn_model_tests.rs" = 537
+"server/crates/usecase/src/spawn_models.rs" = 369
+"server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 461
+"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2466
 "server/crates/usecase/src/tasks/md_section.rs" = 556
 "server/crates/usecase/src/tasks/md_section_tests.rs" = 979
 "server/crates/usecase/src/tasks/questions.rs" = 795
@@ -182,8 +182,8 @@
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
 "server/crates/usecase/src/tasks/write_tests.rs" = 4204
 "server/ui/src/api.rs" = 1203
-"server/ui/src/app.rs" = 1067
-"server/ui/src/app_board.rs" = 788
+"server/ui/src/app.rs" = 1065
+"server/ui/src/app_board.rs" = 787
 "server/ui/src/app_devices.rs" = 747
 "server/ui/src/app_public_view.rs" = 306
 "server/ui/src/app_screens.rs" = 1029
@@ -197,7 +197,7 @@
 "server/ui/src/app_wiki_view.rs" = 257
 "server/ui/src/attach.rs" = 694
 "server/ui/src/card.rs" = 958
-"server/ui/src/comments.rs" = 480
+"server/ui/src/comments.rs" = 477
 "server/ui/src/connections_view.rs" = 742
 "server/ui/src/icons.rs" = 792
 "server/ui/src/modals.rs" = 291

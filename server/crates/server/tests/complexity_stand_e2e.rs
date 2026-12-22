@@ -206,7 +206,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
     .await;
     assert!(card.contains("complexity: high"), "карта high: {card}");
     // #2608: Analys → In Progress закрыт — легальная цепочка быстрой
-    // глубины Analys → Review Analys → Todo → In Progress.
+    // глубины Analys → Todo → In Progress.
     mcp_call(
         &http,
         stand.port,
@@ -215,7 +215,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
         json!({ "project": "stand", "number": high, "depth": "fast" }),
     )
     .await;
-    for status in ["Review Analys", "Todo", "In Progress"] {
+    for status in ["Todo", "In Progress"] {
         let moved = mcp_call(
             &http,
             stand.port,
@@ -262,7 +262,7 @@ async fn complexity_shifts_live_stage_spawns_and_survives_roundtrip() {
         json!({ "project": "stand", "number": low, "depth": "fast" }),
     )
     .await;
-    for status in ["Review Analys", "Todo", "In Progress", "Result review"] {
+    for status in ["Todo", "In Progress", "Result review"] {
         let moved = mcp_call(
             &http,
             stand.port,

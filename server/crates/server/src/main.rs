@@ -442,7 +442,6 @@ fn memory_spawn_models(peak_provider: &str) -> Result<uwuwu_usecase::SpawnModels
         ("tester", "flash"),
         ("test-reviewer", "smart"),
         ("analyst", "common"),
-        ("analyst-reviewer", "common"),
         ("dreamer", "smart"),
     ]
     .into_iter()

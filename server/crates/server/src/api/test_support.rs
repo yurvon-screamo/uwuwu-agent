@@ -501,7 +501,8 @@ pub(crate) async fn needs_attention_task(tools: &ToolHub, title: &str) -> u64 {
     )
     .await
     .expect("поля разбора заполнены");
-    for status in ["Review Analys", "Todo", "In Progress", "Needs attention"] {
+    // #2981: этап Review Analys удалён — цепочка Analys→Todo→IP→NA.
+    for status in ["Todo", "In Progress", "Needs attention"] {
         hub_call(tools, "task_edit", json!({ "number": n, "status": status }))
             .await
             .expect("ход к Needs attention легален");

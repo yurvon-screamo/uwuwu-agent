@@ -57,7 +57,6 @@ fn stage_markers_are_unambiguous() {
         let status_names = [
             "Draft",
             "Analys",
-            "Review Analys",
             "Todo",
             "Design",
             "Plan review",

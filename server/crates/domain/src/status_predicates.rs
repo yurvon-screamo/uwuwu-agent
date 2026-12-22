@@ -66,7 +66,8 @@ impl Status {
         let go = |to: S| Some(PrimaryAction::GoTo(to));
         match from {
             S::Draft => go(S::Analys),
-            S::Analys => go(S::ReviewAnalys),
+            // Этап ревью аналитики удалён (#2968/#2981): аналитик завершает в Todo.
+            S::Analys => go(S::Todo),
             S::ReviewAnalys => go(S::Todo),
             S::Todo => {
                 if direct || depth == Depth::Fast {
