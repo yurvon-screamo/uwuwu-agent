@@ -67,7 +67,7 @@ FLASH_MODEL_STAND="$PEAK_PROVIDER_STAND/glm-peak-stand#high"
 # developer — на flash целевого провайдера (пик-сценарий #1310/#1824:
 # прод-карта держит developer на flash/opencode-go — пик его не держит).
 export UWUWU_EXECUTOR_URL="http://127.0.0.1:$PORT_MOCK"
-export UWUWU_MEMORY_MODELS_JSON="{\"aliases\":{\"flash\":\"$FLASH_MODEL_STAND\",\"common\":\"opencode-go/hy4-flash-free\",\"smart\":\"zai-coding-plan/glm-5.4\"},\"assignments\":{\"default\":\"common\",\"developer\":\"flash\",\"plan-reviewer\":\"smart\",\"code-quality-reviewer\":\"smart\",\"tester\":\"flash\",\"test-reviewer\":\"smart\",\"analyst\":\"common\",\"analyst-reviewer\":\"common\",\"dreamer\":\"smart\"}}"
+export UWUWU_MEMORY_MODELS_JSON="{\"aliases\":{\"flash\":\"$FLASH_MODEL_STAND\",\"common\":\"opencode-go/hy4-flash-free\",\"smart\":\"zai-coding-plan/glm-5.4\"},\"assignments\":{\"default\":\"common\",\"developer\":\"flash\",\"plan-reviewer\":\"smart\",\"code-quality-reviewer\":\"smart\",\"tester\":\"flash\",\"test-reviewer\":\"smart\",\"analyst\":\"common\",\"dreamer\":\"smart\"}}"
 CONFIG_OFF="$RUN_DIR/config.nopeak.toml"
 MOCK_PID=""; SRV_PID=""
 

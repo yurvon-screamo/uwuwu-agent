@@ -68,7 +68,6 @@ impl Status {
             S::Draft => go(S::Analys),
             // Этап ревью аналитики удалён (#2968/#2981): аналитик завершает в Todo.
             S::Analys => go(S::Todo),
-            S::ReviewAnalys => go(S::Todo),
             S::Todo => {
                 if direct || depth == Depth::Fast {
                     go(S::InProgress)

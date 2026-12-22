@@ -27,7 +27,7 @@ const TURN_STALE_MS: u64 = 6 * 60 * 60_000;
 pub const TASK_DREAM_RETENTION_MS: u64 = 30 * 24 * 60 * 60_000;
 
 /// Агенты, чьи сессии не являются «рабочими» для дримера.
-const SKIP_AGENTS: [Agent; 3] = [Agent::Dreamer, Agent::Analyst, Agent::AnalystReviewer];
+const SKIP_AGENTS: [Agent; 2] = [Agent::Dreamer, Agent::Analyst];
 
 /// Доска задачного рана: строки читаются с доски, носитель рана живёт в
 /// мастер-чекауте проекта, сессии строки опознаются по env-корню.

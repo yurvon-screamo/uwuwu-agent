@@ -972,7 +972,7 @@ async fn unreadable_cache_view_falls_back_to_fresh_carrier() {
     // миссу; гард различает fresh-ридом и ведёт ребро по носителю.
     let board = Arc::new(StaleBoard {
         snapshot: vec![StaleBoard::task(11, Status::Analys)],
-        carrier: vec![StaleBoard::task(11, Status::ReviewAnalys)],
+        carrier: vec![StaleBoard::task(11, Status::Analys)],
         cached: vec![],
         writes: Mutex::new(vec![]),
         fresh_reads: Mutex::new(0),
@@ -1134,7 +1134,7 @@ async fn fresh_transport_failure_on_unreadable_cache_branch_fails_closed() {
     // REST-листе) уходит в fresh-рид — транспортный отказ и здесь громкий
     // (fail-closed #1235/#1236), не «row is not on board» по кеш-миссе.
     // Мутации нет.
-    let board = board(Status::Analys, Status::ReviewAnalys, None, true);
+    let board = board(Status::Analys, Status::Todo, None, true);
     assert_fresh_transport_fail_closed(
         &board,
         11,
@@ -1307,12 +1307,7 @@ async fn draft_promotion_edge_stale_cache_requires_answer() {
     // запрещён всегда (с ответом и без), Draft→Analys — база без
     // слова владельца. Кеш показывает Review Analys, носитель Draft:
     // вердикт по свежему носителю, мутации при отказе нет.
-    let rejected = board(
-        Status::ReviewAnalys,
-        Status::Draft,
-        Some(Status::ReviewAnalys),
-        false,
-    );
+    let rejected = board(Status::Design, Status::Draft, Some(Status::Design), false);
     let err = edit_status_answer(&rejected, Status::Todo, Some("владелец: в пайп"))
         .await
         .expect_err("Draft → Todo запрещён при любом ответе (#2608)");
@@ -1324,12 +1319,7 @@ async fn draft_promotion_edge_stale_cache_requires_answer() {
     assert!(rejected.writes().is_empty());
     assert_eq!(rejected.fresh_reads(), 1);
 
-    let accepted = board(
-        Status::ReviewAnalys,
-        Status::Draft,
-        Some(Status::ReviewAnalys),
-        false,
-    );
+    let accepted = board(Status::Design, Status::Draft, Some(Status::Design), false);
     edit_status_answer(&accepted, Status::Analys, None)
         .await
         .expect("Draft → Analys — база без слова владельца (#2608)");
@@ -1658,7 +1648,7 @@ async fn owner_word_trigger_covers_every_resume_target() {
     // таблицу счётчиком ридов (0 вместо 1) и записью по кешу.
     let cases: [(Status, Status, bool); 9] = [
         (Status::Todo, Status::Analys, false),
-        (Status::Analys, Status::ReviewAnalys, false),
+        (Status::Design, Status::Analys, false),
         (Status::Todo, Status::Design, false),
         (Status::Design, Status::ReviewPlan, false),
         (Status::Todo, Status::InProgress, false),

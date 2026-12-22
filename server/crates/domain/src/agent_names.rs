@@ -7,8 +7,8 @@ use crate::agent::Agent;
 impl Agent {
     /// Все спавнящиеся роли одним списком: источник перечислений для
     /// селектов UI и прочих потребителей без копии литералов (#2425).
-    /// `AnalystReviewer` вне списка с #2981 (этап ревью аналитики удалён
-    /// #2968): вариант и имя остались для легаси-парсинга сессий/назначений.
+    /// Ролей семь: вариант ревью аналитики снесён с #2984 (этап удалён
+    /// #2968, из видимых списков убран #2981).
     pub const ALL: [Agent; 7] = [
         Agent::Developer,
         Agent::PlanReviewer,
@@ -30,7 +30,6 @@ impl Agent {
             Agent::TestReviewer => "test-reviewer",
             Agent::Dreamer => "dreamer",
             Agent::Analyst => "analyst",
-            Agent::AnalystReviewer => "analyst-reviewer",
         }
     }
 }

@@ -476,37 +476,6 @@ async fn analyst_verdictless_waves_retry_without_escalation() {
 }
 
 #[tokio::test]
-async fn wave_then_legacy_review_sweeps_to_todo() {
-    // Этап ревью аналитики удалён (#2968): строка-наследие в Review Analys
-    // свипается следующим тиком аналитика в Todo без спавна ревьювера.
-    let state = Arc::new(MemState(Mutex::default()));
-    let sessions = Arc::new(FakeSessions::new());
-    let (a, _aboard) = analyst_uc(
-        vec![titled(7, "заявка агента", Status::Analys)],
-        state.clone(),
-        sessions.clone(),
-    );
-    assert_eq!(a.tick().await.unwrap(), 1, "волна забрала заявку");
-
-    let (a2, aboard2) = analyst_uc(
-        vec![titled(7, "заявка агента", Status::ReviewAnalys)],
-        state.clone(),
-        sessions.clone(),
-    );
-    assert_eq!(a2.tick().await.unwrap(), 0, "свип без спавна волны");
-    let log = aboard2.log.lock().unwrap().clone();
-    assert!(
-        log.iter().any(|l| l == "status#7=Todo"),
-        "легаси Review Analys свипнут в Todo: {log:?}"
-    );
-    assert_eq!(
-        sessions.spawned.lock().unwrap().len(),
-        1,
-        "только сессия аналитика — ревью-сессии больше нет"
-    );
-}
-
-#[tokio::test]
 async fn analyst_failed_spawn_does_not_charge_cooldown() {
     // канон «failed spawn не заряжает»: сбой гейтвея не заряжает
     // кулдаун строки — волна ретраится следующим тиком
