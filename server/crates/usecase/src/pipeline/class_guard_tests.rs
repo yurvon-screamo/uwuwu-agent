@@ -235,7 +235,6 @@ fn pair_is_guarded_only_on_active_stages() {
     for status in [
         Status::Draft,
         Status::Analys,
-        Status::ReviewAnalys,
         Status::Todo,
         Status::UserReview,
         Status::NeedsAttention,

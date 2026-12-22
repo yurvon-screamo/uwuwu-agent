@@ -38,7 +38,7 @@ impl CommentChannel {
     /// не имеет.
     pub fn of_agent(agent: Agent) -> Option<Self> {
         Some(match agent {
-            Agent::Analyst | Agent::AnalystReviewer => Self::Analys,
+            Agent::Analyst => Self::Analys,
             Agent::PlanReviewer => Self::Design,
             Agent::Developer | Agent::CodeQualityReviewer => Self::Dev,
             Agent::Tester | Agent::TestReviewer => Self::Test,
@@ -124,7 +124,7 @@ mod tests {
     fn agent_channels_form_pairs() {
         assert_eq!(
             CommentChannel::of_agent(Agent::Analyst),
-            CommentChannel::of_agent(Agent::AnalystReviewer)
+            CommentChannel::of_agent(Agent::Analyst)
         );
         assert_eq!(
             CommentChannel::of_agent(Agent::Developer),

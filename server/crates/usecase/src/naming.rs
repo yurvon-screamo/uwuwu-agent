@@ -39,7 +39,6 @@ pub fn parse_agent(raw: &str) -> Option<Agent> {
         "tester" => Agent::Tester,
         "dreamer" => Agent::Dreamer,
         "analyst" => Agent::Analyst,
-        "analyst-reviewer" => Agent::AnalystReviewer,
         _ => return None,
     })
 }
@@ -424,7 +423,6 @@ mod tests {
         for s in [
             Status::Draft,
             Status::Analys,
-            Status::ReviewAnalys,
             Status::Todo,
             Status::Design,
             Status::ReviewPlan,
@@ -551,7 +549,6 @@ mod tests {
             Agent::Tester,
             Agent::Dreamer,
             Agent::Analyst,
-            Agent::AnalystReviewer,
         ] {
             assert_eq!(parse_agent(agent_name(a)), Some(a));
         }

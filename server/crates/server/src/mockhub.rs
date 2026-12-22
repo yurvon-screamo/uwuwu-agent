@@ -449,7 +449,6 @@ impl MemoryHub {
             const CANON: &[Status] = &[
                 Status::Draft,
                 Status::Analys,
-                Status::ReviewAnalys,
                 Status::Todo,
                 Status::Design,
                 Status::ReviewPlan,

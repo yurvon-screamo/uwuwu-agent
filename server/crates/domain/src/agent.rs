@@ -17,8 +17,6 @@ pub enum Agent {
     Dreamer,
     /// Аналитик: волновая проработка строк Analys (замена триажа, #1135).
     Analyst,
-    /// Ревьювер аналитики: парный контур к волнам аналитика.
-    AnalystReviewer,
 }
 
 impl Slot {
@@ -67,7 +65,6 @@ impl Agent {
             Self::TestReviewer => "🧫",
             Self::Dreamer => "🌙",
             Self::Analyst => "🧠",
-            Self::AnalystReviewer => "⚖️",
         }
     }
 }
@@ -181,14 +178,13 @@ mod tests {
     /// мгновенно видно, где какая стадия).
     #[test]
     fn agent_emojis_are_pairwise_distinct() {
-        let emojis: [&str; 7] = [
+        let emojis: [&str; 6] = [
             Agent::Developer.emoji(),
             Agent::PlanReviewer.emoji(),
             Agent::CodeQualityReviewer.emoji(),
             Agent::Tester.emoji(),
             Agent::Dreamer.emoji(),
             Agent::Analyst.emoji(),
-            Agent::AnalystReviewer.emoji(),
         ];
         for i in 0..emojis.len() {
             for j in i + 1..emojis.len() {
