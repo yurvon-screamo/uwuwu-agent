@@ -544,15 +544,37 @@ impl TickUseCase {
                 } else {
                     slot_model.clone()
                 };
-                let model_changed = self
-                    .actualize_session_model(
+                // Занятой (mid tool-loop) сессии модель не перебиваем (#3024):
+                // свитч действует со следующего шага и ломает идущий ход —
+                // прецедент прод-инцидента 23.12: актуализация на основную
+                // вернула сессию с ручного фолбэка обратно в usage-лимит.
+                // Промпт дальше идёт на текущей модели сессии; актуализация
+                // повторится следующим тиком на idle-границе.
+                let mid_tool_loop = matches!(
+                    self.sessions
+                        .project(&board.project)
+                        .last_assistant_reply(session)
+                        .await,
+                    Ok(Some(reply)) if reply.finish.as_deref() == Some("tool-calls")
+                );
+                let model_changed = if mid_tool_loop {
+                    tracing::debug!(
+                        event = "wakeup.model_actualize_skipped_busy",
+                        number = task.number(),
+                        slot = naming::slot_key(slot),
+                        "Сессия в tool-loop: актуализация модели пропущена до idle-границы (#3024)"
+                    );
+                    false
+                } else {
+                    self.actualize_session_model(
                         board,
                         task.number(),
                         session,
                         &target_model,
                         task.direct(),
                     )
-                    .await?;
+                    .await?
+                };
                 if model_changed && peak_fb.is_some() {
                     tracing::info!(
                         event = "wakeup.peak_fallback",

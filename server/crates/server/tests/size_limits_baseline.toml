@@ -115,7 +115,7 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 418
 "server/crates/usecase/src/naming.rs" = 655
-"server/crates/usecase/src/pipeline/actions.rs" = 1984
+"server/crates/usecase/src/pipeline/actions.rs" = 2006
 "server/crates/usecase/src/pipeline/analyst.rs" = 309
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 251
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
@@ -129,7 +129,7 @@
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 447
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 337
 "server/crates/usecase/src/pipeline/questions.rs" = 648
-"server/crates/usecase/src/pipeline/rate_limit_recovery.rs" = 227
+"server/crates/usecase/src/pipeline/rate_limit_recovery.rs" = 298
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 311
 "server/crates/usecase/src/pipeline/stall_action.rs" = 520
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
@@ -152,7 +152,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 786
 "server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1948
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 983
-"server/crates/usecase/src/pipeline/tick_tests/rate_limit.rs" = 359
+"server/crates/usecase/src/pipeline/tick_tests/rate_limit.rs" = 454
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1136
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1032
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1093
@@ -289,7 +289,7 @@ lines = 117
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "wakeup_if_fresh"
 ordinal = 1
-lines = 491
+lines = 513
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/analyst.rs"

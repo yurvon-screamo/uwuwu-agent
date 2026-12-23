@@ -1,6 +1,10 @@
 //! Фолбэк живой сессии по терминальному 429 хода (#2786): промпт отдаёт
 //! 200 сразу (очередь), отказ модели виден в журнале сессии — assistant
 //! finish=error класса rate-limit; проход переводит на фолбэк и продолжает ход.
+//! Superseded-сигнал (#3024): терминальный usage-отказ уже не последний —
+//! сессию вручную/автоматически продолжили на фолбэке; глубокая проба
+//! (`last_turn_probe`, скан хвоста) всё ещё видит отказ, и проба ставит/
+//! продлевает hold, чтобы актуализация не вернула сессию на мёртвую основную.
 
 use super::actions::WakeAct;
 use super::tick::{BoardPlan, TickUseCase};
@@ -67,15 +71,20 @@ impl TickUseCase {
                 return Ok(None);
             }
         };
-        let Some(err) = reply.error.as_ref() else {
-            return Ok(None);
-        };
         // Concurrency-429 (#2875) сюда не попадает: его долечивает
         // sticky-retry, модель не свитчим. Unknown-429 без сигнатуры
         // по-прежнему уходит в фолбэк (консервативно, #2786).
-        if !reply.is_latest || !err.is_rate_limited() || err.is_concurrency_limited() {
-            return Ok(None);
-        }
+        // Нет терминальной ошибки последним ответом — сигнал мог стать
+        // superseded (сессию уже продолжили вручную на фолбэке, #3024):
+        // глубокая проба хвоста решает, ставить ли hold.
+        let terminal = reply.error.as_ref().filter(|err| {
+            reply.is_latest && err.is_rate_limited() && !err.is_concurrency_limited()
+        });
+        let Some(err) = terminal else {
+            return self
+                .hold_if_superseded_usage(board, task, slot, session, &reply, fallback_model)
+                .await;
+        };
         let Some(fb) = fallback_model else {
             return Ok(None);
         };
@@ -130,6 +139,68 @@ impl TickUseCase {
             );
         self.state.clear_lost_session(&board.board, task.number());
         Ok(Some(WakeAct::Woke))
+    }
+
+    /// Superseded usage-сигнал (#3024): последний ход сессии уже идёт на
+    /// фолбэк-модели алиаса (ручной свитч владельца или прежний recovery),
+    /// а терминальный usage-отказ основной ещё виден глубокой пробой
+    /// хвоста. Ставим/продлеваем hold: актуализация целит фолбэк, ход не
+    /// перебивается обратно на мёртвую основную. Continuation не шлём —
+    /// сессия уже продолжена; на основной после superseded не держим
+    /// (успешный ретрай там = лимит окна прошёл).
+    async fn hold_if_superseded_usage(
+        &self,
+        board: &BoardPlan,
+        task: &Task,
+        slot: Slot,
+        session: &str,
+        reply: &AssistantReply,
+        fallback_model: Option<&SpawnModel>,
+    ) -> UsecaseResult<Option<WakeAct>> {
+        let Some(fb) = fallback_model else {
+            return Ok(None);
+        };
+        let on_fallback = reply
+            .model
+            .as_ref()
+            .is_some_and(|m| m.provider() == fb.model.provider() && m.id() == fb.model.id());
+        if !on_fallback {
+            return Ok(None);
+        }
+        let probe = match self
+            .sessions
+            .project(&board.project)
+            .last_turn_probe(session)
+            .await
+        {
+            Ok(Some(probe)) => probe,
+            _ => return Ok(None),
+        };
+        let Some(err) = probe.error.as_ref() else {
+            return Ok(None);
+        };
+        if !probe.superseded || !err.is_usage_limited() {
+            return Ok(None);
+        }
+        let now_ms = self.clock.now_ms();
+        let entry_key = key(&board.board, task.number(), slot);
+        let handled_ms = probe.death_created_ms.unwrap_or_default();
+        let mut map = self
+            .rate_limit_fallbacks
+            .lock()
+            .expect("rate limit fallbacks");
+        let entry = map.entry(entry_key).or_insert(RateLimitFallback {
+            handled_ms,
+            until_ms: now_ms,
+        });
+        entry.handled_ms = handled_ms;
+        entry.until_ms = now_ms + RATE_LIMIT_FALLBACK_TTL_MS;
+        tracing::info!(event = "wakeup.rate_limit_fallback_held",
+            number = task.number(), slot = naming::slot_key(slot),
+            fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+            error_created_ms = handled_ms,
+            "Superseded usage-отказ в журнале, сессия на фолбэке: hold продлён, модель не перебиваем на основную (#3024)");
+        Ok(None)
     }
 
     /// Фиксация отказа уже на фолбэк-модели (#2817): true — нужен warn
