@@ -111,6 +111,11 @@ impl DreamerUseCase {
                     }
                     let package = task_package(list, &deps.boards, *bi, task);
                     let gateway = self.sessions.project(&b.project);
+                    if self.carrier_usage_limited(&gateway, &carrier).await {
+                        tracing::info!(event = "dreamer.rate_limit_held", row = %key, session = %carrier,
+                            "Дример: носитель в usage-лимите — повтор без финала не пингуем (#3025)");
+                        continue;
+                    }
                     self.actualize_dreamer_model(&gateway, &carrier).await?;
                     gateway
                         .prompt(
@@ -183,6 +188,11 @@ impl DreamerUseCase {
                         continue;
                     }
                     let gateway = self.sessions.default();
+                    if self.carrier_usage_limited(&gateway, &carrier).await {
+                        tracing::info!(event = "dreamer.rate_limit_held", target = %s.id, session = %carrier,
+                            "Дример: носитель в usage-лимите — повтор без финала не пингуем (#3025)");
+                        continue;
+                    }
                     self.actualize_dreamer_model(&gateway, &carrier).await?;
                     gateway
                         .prompt(&carrier, &session_no_final_prompt(&s.id, &snippet(&text)))

@@ -311,6 +311,73 @@ async fn busy_tool_loop_session_model_not_actualized_3024() {
     );
 }
 
+/// #3025: usage-отказ без фолбэка у алиаса — свежий отказ держит wakeup
+/// в Deferred без промпта (прецедент foilcap#3023: пинг ревьюверу на smart
+/// в известном лимите); протухший старше TTL — пробная актуализация идёт.
+#[tokio::test]
+async fn usage_limit_without_fallback_holds_wakeup_3025() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = large_activity_sessions(rate_limit_reply(
+        1500,
+        uwuwu_domain::ModelRef::new("test", "flash-model"),
+    ));
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![live_dev_task()],
+        Vec::new(),
+        state,
+        Arc::new(StepClock::new(2000)),
+        sessions,
+        Arc::new(crate::spawn_models::models_fixture()),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "промпт в лимитную сессию не уходит");
+    assert_eq!(out.wakeups_deferred, 1, "wakeup отложен hold окном лимита");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "никаких промптов: {:?}",
+        sessions.prompts.lock().unwrap()
+    );
+    assert!(
+        sessions.switched_models.lock().unwrap().is_empty(),
+        "актуализации модели нет до промпта"
+    );
+}
+
+#[tokio::test]
+async fn usage_limit_without_fallback_stale_error_probes_again_3025() {
+    // Возраст отказа старше TTL: hold не держит — тик актуализирует модель
+    // (пробная попытка следующим промптом). Окно меряется возрастом отказа,
+    // свежее состояние не нужно.
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = large_activity_sessions(rate_limit_reply(
+        1500,
+        uwuwu_domain::ModelRef::new("test", "flash-model"),
+    ));
+    let stale_now =
+        1500 + crate::pipeline::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS + 60_000;
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![live_dev_task()],
+        Vec::new(),
+        state,
+        Arc::new(StepClock::new(stale_now)),
+        sessions,
+        Arc::new(crate::spawn_models::models_fixture()),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "свежих комментов нет — промпта нет и тут");
+    assert_eq!(out.wakeups_deferred, 0, "протухший отказ wakeup не держит");
+    assert!(
+        sessions
+            .switched_models
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.contains("flash-model")),
+        "актуализация на основную пошла: {:?}",
+        sessions.switched_models.lock().unwrap()
+    );
+}
+
 /// Захват warn-событий `wakeup.rate_limit_fallback_failed` в потоке теста
 /// (прецедент BlindShrinkCapture в write_tests).
 #[derive(Default, Clone)]

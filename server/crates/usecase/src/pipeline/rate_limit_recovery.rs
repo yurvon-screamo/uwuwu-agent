@@ -86,6 +86,10 @@ impl TickUseCase {
                 .await;
         };
         let Some(fb) = fallback_model else {
+            if err.is_usage_limited() && self.usage_hold_deferred(task, slot, err, reply.created_ms)
+            {
+                return Ok(Some(WakeAct::Deferred));
+            }
             return Ok(None);
         };
         let failed_on_fallback = reply
@@ -139,6 +143,30 @@ impl TickUseCase {
             );
         self.state.clear_lost_session(&board.board, task.number());
         Ok(Some(WakeAct::Woke))
+    }
+
+    /// Hold без фолбэка (#3025): свежий терминальный usage-отказ моложе
+    /// TTL — wakeup откладывается без пинга в известном лимите (прецедент
+    /// foilcap#3023: wakeup-промпт ревьюверу на smart умер тем же 1308).
+    /// Старше TTL — false: пробная попытка идёт обычным путём, при новом
+    /// отказе окно меряется от его created_ms.
+    fn usage_hold_deferred(
+        &self,
+        task: &Task,
+        slot: Slot,
+        err: &TurnError,
+        failed_created_ms: u64,
+    ) -> bool {
+        let age_ms = self.clock.now_ms().saturating_sub(failed_created_ms);
+        if age_ms >= RATE_LIMIT_FALLBACK_TTL_MS {
+            return false;
+        }
+        tracing::info!(event = "wakeup.rate_limit_held",
+            number = task.number(), slot = naming::slot_key(slot),
+            error_type = %err.kind, error_status = err.status,
+            failed_age_ms = age_ms,
+            "429 хода usage-класса без фолбэка: wakeup отложен, лимитная сессия не пингуется (#3025)");
+        true
     }
 
     /// Superseded usage-сигнал (#3024): последний ход сессии уже идёт на

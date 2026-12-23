@@ -116,12 +116,13 @@
 "server/crates/usecase/src/model_alias_map_tests.rs" = 418
 "server/crates/usecase/src/naming.rs" = 655
 "server/crates/usecase/src/pipeline/actions.rs" = 2006
-"server/crates/usecase/src/pipeline/analyst.rs" = 309
+"server/crates/usecase/src/pipeline/analyst.rs" = 332
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 251
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 281
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
-"server/crates/usecase/src/pipeline/dreamer.rs" = 980
+"server/crates/usecase/src/pipeline/dreamer.rs" = 1030
+"server/crates/usecase/src/pipeline/dreamer_final.rs" = 209
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 477
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1583
@@ -129,7 +130,7 @@
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 447
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 337
 "server/crates/usecase/src/pipeline/questions.rs" = 648
-"server/crates/usecase/src/pipeline/rate_limit_recovery.rs" = 298
+"server/crates/usecase/src/pipeline/rate_limit_recovery.rs" = 326
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 311
 "server/crates/usecase/src/pipeline/stall_action.rs" = 520
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
@@ -146,13 +147,13 @@
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201
 "server/crates/usecase/src/pipeline/tick_tests/lost.rs" = 1026
 "server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 681
-"server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 600
+"server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 645
 "server/crates/usecase/src/pipeline/tick_tests/pass_compact.rs" = 322
-"server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 881
+"server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 924
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 786
 "server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1948
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 983
-"server/crates/usecase/src/pipeline/tick_tests/rate_limit.rs" = 454
+"server/crates/usecase/src/pipeline/tick_tests/rate_limit.rs" = 521
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1136
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 1032
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1093
@@ -295,7 +296,7 @@ lines = 513
 file = "server/crates/usecase/src/pipeline/analyst.rs"
 name = "tick"
 ordinal = 1
-lines = 197
+lines = 220
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/compact_pass.rs"
@@ -307,7 +308,7 @@ lines = 131
 file = "server/crates/usecase/src/pipeline/dreamer.rs"
 name = "tick"
 ordinal = 1
-lines = 118
+lines = 123
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/env_gc.rs"
@@ -332,6 +333,12 @@ file = "server/crates/usecase/src/pipeline/questions.rs"
 name = "question_leg"
 ordinal = 1
 lines = 143
+
+[[functions]]
+file = "server/crates/usecase/src/pipeline/rate_limit_recovery.rs"
+name = "recover_rate_limited_turn"
+ordinal = 1
+lines = 101
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/stage_transition.rs"
