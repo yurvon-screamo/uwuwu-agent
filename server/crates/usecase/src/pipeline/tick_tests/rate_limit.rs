@@ -2,7 +2,7 @@
 //! (#2786): промпт отдаёт 200 сразу, отказ модели виден в ленте сообщений.
 
 use super::*;
-use crate::ports::{AssistantReply, TurnError};
+use crate::ports::{AssistantReply, TurnError, TurnProbe};
 
 /// Часы вне пик-окна с управляемым now_ms (шаги для TTL-сценария).
 pub(super) struct StepClock(std::sync::atomic::AtomicU64);
@@ -213,6 +213,101 @@ async fn journal_concurrency_limit_does_not_switch_model_2875() {
             .count(),
         0,
         "continuation про резервную не уходит"
+    );
+}
+
+/// #3024 (прод-инцидент 23.12): терминальный usage-отказ superseded —
+/// сессию вручную продолжили на фолбэке. Проба ставит hold: модель на
+/// основную не перебивается ни в этом тике, ни в следующем (когда сигнал
+/// пробы уже погас, hold живёт TTL), continuation не дублируется.
+#[tokio::test]
+async fn superseded_usage_error_holds_fallback_without_clobber_3024() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = large_activity_sessions(success_reply(
+        2500,
+        uwuwu_domain::ModelRef::new("test", "common-model"),
+    ));
+    *sessions.turn_probe.lock().unwrap() = Some(TurnProbe {
+        error: Some(TurnError {
+            kind: "provider.quota".into(),
+            status: Some(429),
+            message:
+                "{\"error\":{\"code\":\"1308\",\"message\":\"Usage limit reached for 5 hour\"}}"
+                    .into(),
+        }),
+        idle_outcome: Some("failed".into()),
+        superseded: true,
+        death_created_ms: Some(1500),
+    });
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![live_dev_task()],
+        Vec::new(),
+        state,
+        Arc::new(StepClock::new(2000)),
+        sessions,
+        flash_fallback_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(
+        out.wakeups, 0,
+        "superseded: continuation не нужен — ход уже продолжен"
+    );
+    let switched = sessions.switched_models.lock().unwrap().clone();
+    assert!(
+        switched.iter().all(|e| !e.contains("flash-model")),
+        "актуализация на основную (flash) не перебивает фолбэк: {switched:?}"
+    );
+    assert_eq!(
+        sessions
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.contains("резервную"))
+            .count(),
+        0,
+        "continuation про резервную не уходит повторно"
+    );
+
+    // Сигнал пробы погас (хвост ушёл) — hold из первого тика держит цель.
+    *sessions.turn_probe.lock().unwrap() = None;
+    let out2 = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out2.wakeups, 0, "второй тик без пробуждений");
+    let switched2 = sessions.switched_models.lock().unwrap().clone();
+    assert!(
+        switched2.iter().all(|e| !e.contains("flash-model")),
+        "hold удерживает фолбэк и без свежего сигнала пробы: {switched2:?}"
+    );
+}
+
+/// #3024: занятая (mid tool-loop) сессия — актуализация модели пропущена:
+/// свитч ломает идущий ход на следующем шаге.
+#[tokio::test]
+async fn busy_tool_loop_session_model_not_actualized_3024() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = large_activity_sessions(AssistantReply {
+        created_ms: 2500,
+        text: String::new(),
+        finished: true,
+        is_latest: true,
+        finish: Some("tool-calls".into()),
+        model: Some(uwuwu_domain::ModelRef::new("test", "flash-model")),
+        error: None,
+    });
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![live_dev_task()],
+        Vec::new(),
+        state,
+        Arc::new(StepClock::new(2000)),
+        sessions,
+        flash_fallback_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 0, "busy-сессия без continuation");
+    assert!(
+        sessions.switched_models.lock().unwrap().is_empty(),
+        "модель занятой сессии не перебивается: {:?}",
+        sessions.switched_models.lock().unwrap()
     );
 }
 
