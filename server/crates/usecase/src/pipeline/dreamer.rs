@@ -84,6 +84,46 @@ impl DreamerUseCase {
         Ok(())
     }
 
+    /// Носитель в usage-лимите (#3025): терминальный usage-отказ без
+    /// superseded моложе TTL хвоста журнала. Пинговать такую сессию —
+    /// сжечь ход тем же 1308 (прецедент 23.12: спавны и повторы дримеров
+    /// в окне лимита GLM).
+    pub(super) async fn carrier_usage_limited(
+        &self,
+        gateway: &crate::router::Gateway,
+        session: &str,
+    ) -> bool {
+        matches!(
+            gateway.last_turn_probe(session).await,
+            Ok(Some(probe))
+                if probe.error.as_ref().is_some_and(|e| e.is_usage_limited())
+                    && !probe.superseded
+                    && self.clock.now_ms().saturating_sub(
+                        probe.death_created_ms.unwrap_or_default()
+                    ) < super::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS
+        )
+    }
+
+    /// Свежайший дример скана в usage-лимите (#3025): спавн нового
+    /// носителя на ту же модель в том же окне — тот же отказ без работы,
+    /// поэтому весь проход откладывается до пробного окна. Провайдер-
+    /// лимит общий для спавнов по разным целям; одна проба по свежей
+    /// дример-сессии скана открывает/держит окно на всех.
+    pub(super) async fn recent_dreamer_limited(
+        &self,
+        list: &[SessionInfo],
+        gateway: &crate::router::Gateway,
+    ) -> bool {
+        let Some(latest) = list
+            .iter()
+            .filter(|s| naming::parse_agent(&s.agent) == Some(Agent::Dreamer))
+            .max_by_key(|s| s.updated_ms)
+        else {
+            return false;
+        };
+        self.carrier_usage_limited(gateway, &latest.id).await
+    }
+
     /// Один проход: до одного дрим-действия за тик (спавн нового носителя
     /// или wakeup существующего — ADR-005 1:1). Сначала задачный ран
     /// (Done-строка — целевой триггер владельца), затем посессионный для
@@ -179,6 +219,11 @@ impl DreamerUseCase {
             return Ok(0);
         };
         let sessions = self.sessions.default();
+        if self.recent_dreamer_limited(&list, &sessions).await {
+            tracing::info!(event = "dreamer.rate_limit_held", target = %target.id,
+                "Дример: свежая дример-сессия в usage-лимите — проход отложен без пинга (#3025)");
+            return Ok(0);
+        }
         let carrier = self.dreamer_carrier(target, &live).await?;
         if matches!(carrier, DreamerCarrier::Woke(_)) {
             self.actualize_dreamer_model(&sessions, carrier.session())
@@ -399,9 +444,14 @@ impl DreamerUseCase {
         if self.task_held(&package, now).await {
             return Ok(false);
         }
+        let gateway = self.sessions.project(&b.project);
+        if self.recent_dreamer_limited(list, &gateway).await {
+            tracing::info!(event = "dreamer.rate_limit_held", row = %key,
+                "Дример: свежая дример-сессия в usage-лимите — задачный ран отложен без пинга (#3025)");
+            return Ok(false);
+        }
         let carrier = self.task_carrier(deps, b, task, live).await?;
         let prompt = carrier.prompt(b, task, &package);
-        let gateway = self.sessions.project(&b.project);
         if matches!(carrier, TaskCarrier::Woke(_)) {
             self.actualize_dreamer_model(&gateway, carrier.session())
                 .await?;

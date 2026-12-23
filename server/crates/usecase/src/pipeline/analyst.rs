@@ -194,6 +194,29 @@ impl AnalystUseCase {
                     continue;
                 }
                 WaveAct::Reuse(session) => {
+                    // Лимитная мастер-сессия (#3025): терминальный usage-отказ
+                    // без superseded моложе TTL — волну не пингуем в известном
+                    // лимите (ночной журнал аналитика: 9 одинаковых 1308 с
+                    // каденсом тика). Кулдаун не заряжаем: следующий тик
+                    // пересмотрит возраст отказа.
+                    let limited = matches!(
+                        gateway.last_turn_probe(&session).await,
+                        Ok(Some(probe))
+                            if probe.error.as_ref().is_some_and(|e| e.is_usage_limited())
+                                && !probe.superseded
+                                && now.saturating_sub(probe.death_created_ms.unwrap_or_default())
+                                    < super::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS
+                    );
+                    if limited {
+                        tracing::info!(
+                            event = "analys.rate_limit_held",
+                            board = %tb.board,
+                            session = %session,
+                            rows = wave.len(),
+                            "Мастер-сессия в usage-лимите: волна пропущена без пинга (#3025)"
+                        );
+                        continue;
+                    }
                     if let Err(e) = gateway.prompt(&session, &prompt).await {
                         tracing::warn!(
                             event = "analys.prompt_failed",

@@ -598,3 +598,48 @@ async fn analyst_wave_orders_by_priority() {
         "high раньше low: {p}"
     );
 }
+
+/// #3025: мастер-сессия аналитика в usage-лимите (терминальный отказ
+/// моложе TTL, не superseded) — волна промпт не пингует и кулдаун строк
+/// не заряжает (ночной журнал: 9 одинаковых 1308 с каденсом тика).
+#[tokio::test]
+async fn analyst_wave_skips_master_in_usage_limit_3025() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.set_master_binding("analyst", "p", "ses_master", &common_raw(), "/tmp/checkout");
+    let sessions = Arc::new(FakeSessions::new());
+    *sessions.turn_probe.lock().unwrap() = Some(crate::ports::TurnProbe {
+        error: Some(crate::ports::TurnError {
+            kind: "provider.quota".into(),
+            status: Some(429),
+            message:
+                "{\"error\":{\"code\":\"1308\",\"message\":\"Usage limit reached for 5 hour\"}}"
+                    .into(),
+        }),
+        idle_outcome: Some("failed".into()),
+        superseded: false,
+        death_created_ms: Some(1500),
+    });
+    let (u, _) = analyst_uc(
+        vec![titled(71, "заявка", Status::Analys)],
+        state.clone(),
+        sessions.clone(),
+    );
+    let spawned = u.tick().await.unwrap();
+    assert_eq!(spawned, 0, "волна пропущена без спавна");
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "промпта в лимитную мастер-сессию нет: {:?}",
+        sessions.prompts.lock().unwrap()
+    );
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "новой сессии не создано"
+    );
+    {
+        let inner = state.0.lock().unwrap();
+        assert!(
+            inner.analys_ms.is_empty(),
+            "кулдаун строки не заряжен — следующий тик пересмотрит"
+        );
+    }
+}

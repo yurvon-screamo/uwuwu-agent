@@ -879,3 +879,46 @@ async fn session_older_than_max_age_is_not_a_candidate() {
         );
     }
 }
+
+/// #3025: свежая дример-сессия в usage-лимите — посессионный проход не
+/// спавнит новый носитель и не пингует в известное окно лимита (прецедент
+/// 23.12: спавны дримеров на каждый законченный ход в окне 1308 GLM).
+#[tokio::test]
+async fn dreamer_pass_held_when_recent_dreamer_in_usage_limit_3025() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let sessions = Arc::new(FakeSessions::new());
+    *sessions.turn_probe.lock().unwrap() = Some(crate::ports::TurnProbe {
+        error: Some(crate::ports::TurnError {
+            kind: "provider.quota".into(),
+            status: Some(429),
+            message:
+                "{\"error\":{\"code\":\"1308\",\"message\":\"Usage limit reached for 5 hour\"}}"
+                    .into(),
+        }),
+        idle_outcome: Some("failed".into()),
+        superseded: false,
+        death_created_ms: Some(DREAM_NOW - 60_000),
+    });
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(crate::ports::SessionInfo {
+            updated_ms: DREAM_NOW - 60_000,
+            ..fake_session("ses_dream_recent", "dreamer", "failed", 700, false)
+        });
+    sessions.extra.lock().unwrap().push(revived_target());
+    let u = dreamer_uc(state.clone(), sessions.clone(), 7);
+    let spawned = u.tick().await.unwrap();
+    assert_eq!(spawned, 0, "проход отложен окном лимита");
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "новый носитель не спавнится: {:?}",
+        sessions.spawned.lock().unwrap()
+    );
+    assert!(
+        sessions.prompts.lock().unwrap().is_empty(),
+        "промптов нет: {:?}",
+        sessions.prompts.lock().unwrap()
+    );
+}
