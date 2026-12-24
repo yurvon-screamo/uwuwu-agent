@@ -99,15 +99,14 @@ async fn fan_all_none_is_none() {
 }
 
 #[tokio::test]
-async fn fan_mixed_none_and_err_is_none() {
-    assert_eq!(
-        router(Tail::Fail, Tail::None)
-            .last_activity_any("s")
-            .await
-            .unwrap(),
-        None,
-        "`None` не маскируется чужим отказом"
-    );
+async fn fan_mixed_none_and_err_is_err() {
+    // Отказавший исполнитель мог оказаться владельцем: тишина не скрывает
+    // отказ, вызывающая сторона отвечает warn и берёт карточку.
+    let err = router(Tail::None, Tail::Fail)
+        .last_activity_any("s")
+        .await
+        .expect_err("отказ без единого `Some` — Err");
+    assert!(err.to_string().contains('b'), "{err}");
 }
 
 #[tokio::test]

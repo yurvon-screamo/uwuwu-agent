@@ -4,7 +4,7 @@
 //! и прежняя метка `UpTo(updated_ms)` перезаряжала дримера с пустой дельтой.
 
 use super::dreamer::DreamerUseCase;
-use crate::ports::SessionInfo;
+use crate::ports::{DreamerMark, SessionInfo};
 
 /// Запас на шум хвоста: карточка пишется раньше финального `idle`-сообщения,
 /// хвост бывает новее карточки на секунды (замер `opencode.db`, 24.12.2026:
@@ -38,9 +38,7 @@ impl DreamerUseCase {
     pub(super) async fn revived(&self, s: &SessionInfo, pos: u64) -> bool {
         s.updated_ms > pos && self.content_pos(s).await > pos.saturating_add(CONTENT_SLACK_MS)
     }
-}
 
-impl DreamerUseCase {
     /// Кандидат тика (#2961): синхронные фильтры `is_fresh_candidate`
     /// (для `UpTo` — предфильтр «карточка новее метки»), затем `revived` —
     /// первой из асинхронных проб: один GET хвоста отсекает attach-сдвиг
@@ -51,15 +49,15 @@ impl DreamerUseCase {
 
     /// Метка после рана — позиция контента, не ниже карточки: верхний
     /// предел и для attach после рана, и для отстающей карточки.
-    pub(super) async fn content_mark(&self, s: &SessionInfo) -> crate::ports::DreamerMark {
-        crate::ports::DreamerMark::UpTo(self.content_pos(s).await.max(s.updated_ms))
+    pub(super) async fn content_mark(&self, s: &SessionInfo) -> DreamerMark {
+        DreamerMark::UpTo(self.content_pos(s).await.max(s.updated_ms))
     }
 
     /// Возобновление по метке тика: без метки — кандидат без пробы
     /// (первый прогон), `Forever` отсеян синхронно, `UpTo` — `revived`.
     pub(super) async fn revived_after_mark(&self, s: &SessionInfo) -> bool {
         match self.state.dreamer_mark(&s.id) {
-            Some(crate::ports::DreamerMark::UpTo(pos)) => self.revived(s, pos).await,
+            Some(DreamerMark::UpTo(pos)) => self.revived(s, pos).await,
             _ => true,
         }
     }

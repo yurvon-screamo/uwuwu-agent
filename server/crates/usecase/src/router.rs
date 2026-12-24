@@ -540,8 +540,8 @@ impl SessionRouter {
     /// Позиция контента сессии — ms последнего события хвоста журнала —
     /// с веером по исполнителям (#2961). Первый `Some` выигрывает; `None`
     /// веер не останавливает (чужой исполнитель без сессии не маскирует
-    /// владельца); отказавшие есть, но не все — `Ok(None)` (упавшая сторона
-    /// могла бы ответить «пусто»); отказали все — `Err` с именами.
+    /// владельца); есть хотя бы один отказ и ни одного `Some` — `Err` с
+    /// именами: отказавший мог оказаться владельцем, тишина его не скроет.
     pub async fn last_activity_any(&self, session: &str) -> UsecaseResult<Option<u64>> {
         let all = &self.snapshot().all;
         let mut failures: Vec<String> = Vec::new();
@@ -552,7 +552,7 @@ impl SessionRouter {
                 Err(e) => failures.push(format!("«{name}»: {e}")),
             }
         }
-        if failures.len() < all.len() {
+        if failures.is_empty() {
             return Ok(None);
         }
         Err(UsecaseError::Session(format!(
