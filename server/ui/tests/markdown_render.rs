@@ -341,7 +341,7 @@ fn markdown_line_endings_render_identically_trees() {
     let cr = lf.replace('\n', "\r");
     let trees: Vec<Vec<String>> = [lf, crlf.as_str(), cr.as_str()]
         .into_iter()
-        .map(|body| tree_of(body))
+        .map(tree_of)
         .collect();
     assert!(
         !trees[0].is_empty(),
@@ -367,7 +367,12 @@ fn markdown_line_endings_render_identically_trees() {
 /// Список узлов карточки: роль, метка, прямоугольник с точностью до
 /// 0.5 px (раскладка в пунктах), в порядке обхода дерева доступности.
 fn tree_of(body: &str) -> Vec<String> {
-    let ui = card_with(2740, "Препрод после отложенного осеннего релиза", body, None);
+    let ui = card_with(
+        2740,
+        "Препрод после отложенного осеннего релиза",
+        body,
+        None,
+    );
     let mut out = Vec::new();
     fn walk(node: egui_kittest::kittest::AccessKitNode<'_>, out: &mut Vec<String>) {
         let rect = node.bounding_box().map(|r| {
