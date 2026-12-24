@@ -1,4 +1,4 @@
-//! Приём текста для task_comment/task_body (#1915): инлайн-строка или
+//! Приём текста для task_comment/task_body/docs_* (#1915, #2982): инлайн-строка или
 //! blob-ключ. Вынесено из tools.rs — тот же прецедент, что
 //! gate_timeout_pin_tests: инлайновый рост file-complexity тронутого
 //! файла — Common (ревью раунд 1).
@@ -34,6 +34,14 @@ pub(crate) async fn resolve_text(
 }
 
 /// Отказ при отсутствии обоих форм текста: имена легальных ключей —
+/// #2982: ключ blob-канала передан непустой строкой (пробелы не в счёт).
+/// Нужен тулам, которые проверяют «обязательные ключи» до приёма текста.
+pub(crate) fn blob_key_given(args: &Value, key: &str) -> bool {
+    args.get(key)
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.trim().is_empty())
+}
+
 /// в тексте ошибки, чтобы опечатка не превращалась в пустую мутацию.
 pub(crate) fn text_source_error(inline_key: &str, blob_key: &str) -> String {
     format!(

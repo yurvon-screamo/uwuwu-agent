@@ -83,6 +83,9 @@ mod tools_tests;
 mod owner_answer_relay_tests;
 
 #[cfg(test)]
+mod docs_blob_pins_tests;
+
+#[cfg(test)]
 mod first_edit_pins_tests;
 
 #[cfg(test)]
