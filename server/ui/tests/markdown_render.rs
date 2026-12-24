@@ -205,7 +205,7 @@ fn paragraph_after_spaced_blockquote_table_stays_outside_next_table() {
 /// месте. Формы CRLF и префиксов добавлены по ревью тестов.
 #[test]
 fn paragraph_after_quoted_table_forms_keeps_tail() {
-    let forms: [(&str, &str); 8] = [
+    let forms: [(&str, &str); 9] = [
         (
             "незамкнутая",
             "До таблицы.\n\n> | Q | W |\n> | --- | ---\n> | кью | даблъю |\n\nАбзац после таблицы обязан остаться.",
@@ -225,6 +225,10 @@ fn paragraph_after_quoted_table_forms_keeps_tail() {
         (
             "CRLF",
             "До таблицы.\r\n\r\n> | Q | W |\r\n> | --- | --- |\r\n> | кью | даблъю |\r\n\r\nАбзац после таблицы обязан остаться.",
+        ),
+        (
+            "CR",
+            "До таблицы.\r\r> | Q | W |\r> | --- | --- |\r> | кью | даблъю |\r\rАбзац после таблицы обязан остаться.",
         ),
         (
             "отступ перед цитатой",
@@ -303,6 +307,90 @@ fn paragraph_after_spaced_blockquote_table_in_comment_stays_visible() {
         has_label_contains(&ui, "Абзац после таблицы"),
         "текст после spaced-таблицы в blockquote пропал из комментария"
     );
+}
+
+/// Тело с одиночными CR на поверхности комментария (#3042): сканер
+/// узнавал начало строки только по `\n`, цитатный разделитель уходил
+/// в парсер дословно, хвост после цитаты пропадал; после нормализации
+/// на входе `soft_breaks_markdown` тело идёт путём LF-тела.
+#[test]
+fn paragraph_after_cr_blockquote_table_in_comment_stays_visible() {
+    let ui = card_with(
+        2740,
+        "Препрод после отложенного осеннего релиза",
+        "Постановка без таблицы.",
+        Some(
+            "До таблицы.\r\r> | Q | W |\r> | --- | --- |\r> | кью | даблъю |\r\rАбзац после таблицы обязан остаться.",
+        ),
+    );
+    assert!(
+        has_label_contains(&ui, "Абзац после таблицы"),
+        "текст после таблицы в blockquote пропал из комментария с переводами CR"
+    );
+}
+
+/// Деревья рендера карточки для тел LF, CRLF и CR равны (#3042):
+/// список узлов (роль, метка, прямоугольник) совпадает попарно для
+/// трёх видов перевода строки. Тело собирает механику начала строки
+/// сканера: цитатный разделитель, fence, определение ссылки, сноску,
+/// thematic break и блочную картинку.
+#[test]
+fn markdown_line_endings_render_identically_trees() {
+    let lf = "До.\n\n> | Q | W |\n> | --- | --- |\n> | кью | даблъю |\n\nАбзац после цитаты.\n\n```\nconst a = 1;\n```\n\n[alpha]: https://example.com/x\n\nСноска[^n] и [alpha].\n\n[^n]: текст\n\n---\n\n![alt](http://127.0.0.1/i.png)";
+    let crlf = lf.replace('\n', "\r\n");
+    let cr = lf.replace('\n', "\r");
+    let trees: Vec<Vec<String>> = [lf, crlf.as_str(), cr.as_str()]
+        .into_iter()
+        .map(tree_of)
+        .collect();
+    assert!(
+        !trees[0].is_empty(),
+        "дерево LF-тела пусто — обход узлов не собрал карточку"
+    );
+    for (name, other) in [("CRLF", &trees[1]), ("CR", &trees[2])] {
+        let diff: Vec<String> = trees[0]
+            .iter()
+            .zip(other.iter())
+            .filter(|(a, b)| a != b)
+            .take(5)
+            .map(|(a, b)| format!("LF {a} против {name} {b}"))
+            .collect();
+        assert!(
+            trees[0] == *other,
+            "дерево {name}-тела отличается от LF: узлов {} против {}, расхождения {diff:?}",
+            other.len(),
+            trees[0].len()
+        );
+    }
+}
+
+/// Список узлов карточки: роль, метка, прямоугольник с точностью до
+/// 0.5 px (раскладка в пунктах), в порядке обхода дерева доступности.
+fn tree_of(body: &str) -> Vec<String> {
+    let ui = card_with(
+        2740,
+        "Препрод после отложенного осеннего релиза",
+        body,
+        None,
+    );
+    let mut out = Vec::new();
+    fn walk(node: egui_kittest::kittest::AccessKitNode<'_>, out: &mut Vec<String>) {
+        let rect = node.bounding_box().map(|r| {
+            format!(
+                "[{:.1},{:.1} {:.1}x{:.1}]",
+                r.x0,
+                r.y0,
+                r.width(),
+                r.height()
+            )
+        });
+        out.push(format!("{:?} {:?} {:?}", node.role(), node.label(), rect));
+        for child in node.children() {
+            walk(child, out);
+        }
+    }
+    walk(ui.harness.root().accesskit_node(), &mut out);
+    out
 }
 
 /// Сканер понижает цитатный разделитель без ведущего пайпа (#2790,

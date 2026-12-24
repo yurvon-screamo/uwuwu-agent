@@ -4,6 +4,8 @@
 //! контракт — `soft_breaks_markdown` и `soft_breaks` (лейблы);
 //! поведение посимвольно как до выноса (характеризация в тестах).
 
+use std::borrow::Cow;
+
 /// Мягкие точки разрыва для длинных токенов (#2397-overflow, скрин
 /// владельца): обычный Wrap переносит только по пробелам, и слово
 /// длиннее колонки (пути, DIRTY/FOREIGN-…) уезжало за рамку карточки
@@ -2323,8 +2325,46 @@ fn scan_refdef_form(s: &str, ctx: &LabelCtx) -> Option<usize> {
 /// (#2397-overflow-4, скрин владельца): родной autolink commonmark
 /// рисует первую строку ссылки уезжающей влево за панель, а явная
 /// форма врапается внутри (доказано снапшотом board-card).
+///
+/// Постусловие (#3042): выход не содержит одиночных `\r` — на входе
+/// они нормализуются в `\n`, пара `\r\n` сохраняется байт в байт.
+/// Сканер узнаёт начало строки только по `\n`; без нормализации тело
+/// с переводами CR обходит синтаксические строки (цитатный разделитель
+/// таблицы уходил в парсер дословно и съедал абзац после цитаты).
 pub fn soft_breaks_markdown(md: &str) -> String {
-    SoftBreakScanner::new(md).run()
+    SoftBreakScanner::new(&normalize_lone_cr(md)).run()
+}
+
+/// Одиночный `\r` становится `\n`, `\r\n` остаётся как есть. Тело без
+/// `\r` и тело с одними парами `\r\n` не копируется.
+fn normalize_lone_cr(md: &str) -> Cow<'_, str> {
+    let mut search = 0;
+    let lone = loop {
+        let Some(i) = md[search..].find('\r') else {
+            return Cow::Borrowed(md);
+        };
+        let i = search + i;
+        if !md[i + 1..].starts_with('\n') {
+            break i;
+        }
+        search = i + 2;
+    };
+    let mut out = String::with_capacity(md.len());
+    let mut start = 0;
+    let mut at = lone;
+    while let Some(rel) = md[at..].find('\r') {
+        let i = at + rel;
+        if md[i + 1..].starts_with('\n') {
+            at = i + 2;
+            continue;
+        }
+        out.push_str(&md[start..i]);
+        out.push('\n');
+        start = i + 1;
+        at = i + 1;
+    }
+    out.push_str(&md[start..]);
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
