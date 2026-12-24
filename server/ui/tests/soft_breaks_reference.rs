@@ -189,3 +189,34 @@ fn tester_duplicate_definition_keeps_first_destination() {
         "dest при дублях — первое назначение: {tooltip:?}"
     );
 }
+
+/// Тело с одиночными CR даёт тот же выход сканера, что и тело с LF
+/// (#3042): на входе `soft_breaks_markdown` одиночный `\r`
+/// нормализуется в `\n`. Набор — формы, которые держатся на механике
+/// начала строки сканера (цитатный разделитель замкнутый, незамкнутый,
+/// spaced; fence с bare-URL внутри; определение ссылки; сноска;
+/// блочная картинка; thematic break). Дословные формы при этом
+/// остаются дословными: CR-выход не содержит одиночных `\r`.
+#[test]
+fn soft_breaks_markdown_cr_body_matches_lf_body() {
+    let fixtures: &[&str] = &[
+        "До.\n\n> | Q | W |\n> | --- | --- |\n> | кью | даблъю |\n\nАбзац после цитаты.",
+        "До.\n\n> | Q | W |\n> | --- | ---\n> | кью | даблъю |\n\nАбзац после цитаты.",
+        "До.\n\n> | Q | W |\n> |  ---  |  ---  |\n> | кью | даблъю |\n\nАбзац после цитаты.",
+        "Текст https://example.com/very_long_path.\n\n```\nlet a = 1; https://example.com/very_long_path\n```\n\nХвост.",
+        "См. [alpha] тут.\n\n[alpha]: https://example.com/x\n\nХвост.",
+        "Сноска[^n].\n\n[^n]: текст сноски\n\nХвост.",
+        "До.\n\n![alt](https://example.com/i.png)\n\nПосле.",
+        "До.\n\n---\n\nПосле.",
+    ];
+    for lf in fixtures {
+        let cr = lf.replace('\n', "\r");
+        let want = soft_breaks_markdown(lf);
+        let got = soft_breaks_markdown(&cr);
+        assert_eq!(got, want, "CR-выход отличается от LF-выхода для {lf:?}");
+        assert!(
+            !got.contains('\r'),
+            "в выходе для CR-тела {lf:?} остался одиночный \\r: {got:?}"
+        );
+    }
+}
