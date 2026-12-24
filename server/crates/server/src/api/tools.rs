@@ -1,7 +1,7 @@
 //! Реестр MCP-инструментов: дескрипторы + диспетчер. Тонкие обёртки
 //! юзкейсов (views) — никакой бизнес-логики в presentation.
 
-use super::text_input::{resolve_text, text_source_error};
+use super::text_input::{blob_key_given, resolve_text, text_source_error};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -2738,13 +2738,6 @@ fn require_args(args: &Value, keys: &[&str]) -> Result<(), String> {
     }
     let verb = if keys.len() == 1 { "is" } else { "are" };
     Err(format!("{} {} required", keys.join(" and "), verb))
-}
-
-/// #2982: ключ blob-канала передан непустой строкой (пробелы не в счёт).
-fn blob_key_given(args: &Value, key: &str) -> bool {
-    args.get(key)
-        .and_then(Value::as_str)
-        .is_some_and(|v| !v.trim().is_empty())
 }
 
 /// message из аргументов или дефолт (например, «append: слаг»).
