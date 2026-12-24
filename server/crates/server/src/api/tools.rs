@@ -507,6 +507,10 @@ pub fn tool_descriptors() -> Value {
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the block to append (markdown; may be multiline — \
                                inner newlines kept verbatim)"),
+                "line_blob": string("blob key holding the block as UTF-8 bytes (uploaded via \
+                                     blob_put; the server reads it — no manual escaping). \
+                                     Exactly one of line/line_blob; an empty or \
+                                     whitespace-only blob object is refused before the write"),
                 "message": string("revision message; default append")
             }))
         ),
@@ -525,6 +529,10 @@ pub fn tool_descriptors() -> Value {
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "content": string("full markdown"),
+                "content_blob": string("blob key holding the full doc as UTF-8 bytes (uploaded \
+                                       via blob_put; the server reads it — no manual escaping). \
+                                       Exactly one of content/content_blob; an empty or \
+                                       whitespace-only blob object is refused before the write"),
                 "message": string("revision message; default write")
             }))
         ),
@@ -546,6 +554,10 @@ pub fn tool_descriptors() -> Value {
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "old": string("literal fragment to replace (non-empty; a part of the doc, not the whole doc contract)"),
                 "new": string("replacement fragment; required argument, empty string deletes the fragment deliberately"),
+                "new_blob": string("blob key holding the replacement fragment as UTF-8 bytes \
+                                   (uploaded via blob_put; the server reads it — no manual \
+                                   escaping). Exactly one of new/new_blob; an empty or \
+                                   whitespace-only blob object is refused before the write"),
                 "replace_all": json!({"type":"boolean","description":"true — replace every occurrence; default false (a multiple anchor without it is refused with line numbers)"}),
                 "message": string("revision message; default edit")
             }))
@@ -1240,8 +1252,12 @@ impl ToolHub {
         // #2332: require_args не годится для `line` — пустая строка обязана
         // получить доменный отказ append-empty ниже, а не «required».
         // Требуем присутствие ключей прежним текстом отказа.
+        // #2982: blob-канал (`line_blob`) — тот же приём, что у task_comment;
+        // без обоих источников отказ прежним текстом.
+        let has_line_blob = blob_key_given(args, "line_blob");
         if args.get("slug").and_then(Value::as_str).is_none()
-            || args.get("line").and_then(Value::as_str).is_none()
+            || (args.get("line").and_then(Value::as_str).is_none() && !has_line_blob)
+            || (args.get("line").is_some_and(|v| !v.is_string()))
         {
             return Err("slug and line are required".to_string());
         }
@@ -1253,8 +1269,10 @@ impl ToolHub {
         // до писателя и до cron-гарда (порядок с проверкой существования
         // пинит тест: пустой блок по отсутствующему slug получает
         // append-empty, а не append-nonexistent). Образец — отказ пустых
-        // blob-объектов.
-        let line = arg_str(args, "line");
+        // blob-объектов. Пустой/пробельный blob отказывает в read_text.
+        let line = resolve_text(&self.blobs, args, "line", "line_blob")
+            .await?
+            .unwrap_or_default();
         if line.trim().is_empty() {
             return Err(
                 "refused: append-empty — line is empty or whitespace-only; nothing was written"
@@ -1275,8 +1293,11 @@ impl ToolHub {
         // не зависит: писатель читает авторитетно)
         match self.wiki.append_doc(&slug, &line, &message, &now).await {
             Ok(outcome) => {
-                let mut fact =
-                    format!("appended to «{slug}» — lines in the doc: {}", outcome.lines);
+                let mut fact = format!(
+                    "appended to «{slug}» — lines in the doc: {}; {} bytes appended",
+                    outcome.lines,
+                    line.len()
+                );
                 match outcome.fm {
                     fm_guard::AppendFm::Refreshed => fact.push_str("; lastmod refreshed"),
                     fm_guard::AppendFm::NoHeader => {
@@ -1298,7 +1319,17 @@ impl ToolHub {
     }
 
     async fn docs_write(&self, args: &Value) -> Result<Value, String> {
-        require_args(args, &["slug", "content"])?;
+        // #2982: blob-канал (`content_blob`); без обоих источников и при
+        // пустом inline — прежний отказ require_args.
+        if arg_str(args, "slug").is_empty()
+            || (arg_str(args, "content").is_empty() && !blob_key_given(args, "content_blob"))
+        {
+            return Err("slug and content are required".to_string());
+        }
+        let content = resolve_text(&self.blobs, args, "content", "content_blob")
+            .await?
+            .unwrap_or_default();
+        let bytes = content.len();
         // Общий проверяемый путь (#2414): санитизация, журнальный и
         // слаг-гарды, fm-гвард и проверяемая запись живут в
         // `DocsWriteUseCase`; здесь — только форматирование квитанции
@@ -1306,7 +1337,7 @@ impl ToolHub {
         let slug = sanitize_slug(&arg_str(args, "slug"));
         let request = WriteRequest {
             slug: slug.clone(),
-            content: arg_str(args, "content"),
+            content,
             message: message_or(args, format!("write: {slug}")),
             expected: ExpectedSha::FromSnapshot,
         };
@@ -1347,6 +1378,7 @@ impl ToolHub {
             }
         };
         fact.push_str(&degraded_clause(outcome.degraded));
+        fact.push_str(&format!("; {bytes} bytes written"));
         ok_text(fact)
     }
 
@@ -1498,10 +1530,10 @@ impl ToolHub {
             "old is required and must be non-empty (the literal fragment to replace)".to_string()
         })?;
         // new: обязательный аргумент; пустая строка — осознанное удаление.
-        let new = args
-            .get("new")
-            .and_then(|v| v.as_str())
-            .map(str::to_string)
+        // #2982: blob-канал (`new_blob`) — пустой blob отказывает в
+        // read_text и никогда не удаляет фрагмент.
+        let new = resolve_text(&self.blobs, args, "new", "new_blob")
+            .await?
             .ok_or_else(|| {
                 "new is required (pass an explicit empty string to delete the fragment)".to_string()
             })?;
@@ -2706,6 +2738,13 @@ fn require_args(args: &Value, keys: &[&str]) -> Result<(), String> {
     }
     let verb = if keys.len() == 1 { "is" } else { "are" };
     Err(format!("{} {} required", keys.join(" and "), verb))
+}
+
+/// #2982: ключ blob-канала передан непустой строкой (пробелы не в счёт).
+fn blob_key_given(args: &Value, key: &str) -> bool {
+    args.get(key)
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.trim().is_empty())
 }
 
 /// message из аргументов или дефолт (например, «append: слаг»).
