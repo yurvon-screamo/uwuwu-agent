@@ -116,9 +116,9 @@ async fn attach_without_messages_is_silent_and_new_message_wakes_carrier() {
         log_tail(&log)
     );
 
-    // 3. Новое сообщение после дрима: запас позиции 10 с, поэтому сессия
-    //    должна пережить момент первого рана хотя бы на 11 секунд.
-    tokio::time::sleep(born + Duration::from_secs(30) - Instant::now()).await;
+    // 3. Новое сообщение после дрима: запас позиции 10 с, поэтому хвост
+    //    должен отстоять от карточки первого рана больше 10 секунд.
+    tokio::time::sleep(born + Duration::from_secs(13) - Instant::now()).await;
     mock_post(
         &http,
         stand.mock_port,
