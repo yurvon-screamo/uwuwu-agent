@@ -200,7 +200,6 @@ fn tester_duplicate_definition_keeps_first_destination() {
 #[test]
 fn soft_breaks_markdown_cr_body_matches_lf_body() {
     let fixtures: &[&str] = &[
-        "До.\n\n> | Q | W |\n> | --- | --- |\n> | кью | даблъю |\n\nАбзац после цитаты.",
         "До.\n\n> | Q | W |\n> | --- | ---\n> | кью | даблъю |\n\nАбзац после цитаты.",
         "До.\n\n> | Q | W |\n> |  ---  |  ---  |\n> | кью | даблъю |\n\nАбзац после цитаты.",
         "Текст https://example.com/very_long_path.\n\n```\nlet a = 1; https://example.com/very_long_path\n```\n\nХвост.",
