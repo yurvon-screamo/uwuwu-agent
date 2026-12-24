@@ -193,8 +193,8 @@ fn tester_duplicate_definition_keeps_first_destination() {
 /// Тело с одиночными CR даёт тот же выход сканера, что и тело с LF
 /// (#3042): на входе `soft_breaks_markdown` одиночный `\r`
 /// нормализуется в `\n`. Набор — формы, которые держатся на механике
-/// начала строки сканера (цитатный разделитель замкнутый, незамкнутый,
-/// spaced; fence с bare-URL внутри; определение ссылки; сноска;
+/// начала строки сканера (цитатный разделитель замкнутый и spaced;
+/// fence с bare-URL внутри; определение ссылки; сноска;
 /// блочная картинка; thematic break). Дословные формы при этом
 /// остаются дословными: CR-выход не содержит одиночных `\r`.
 #[test]
@@ -205,7 +205,7 @@ fn soft_breaks_markdown_cr_body_matches_lf_body() {
         "Текст https://example.com/very_long_path.\n\n```\nlet a = 1; https://example.com/very_long_path\n```\n\nХвост.",
         "См. [alpha] тут.\n\n[alpha]: https://example.com/x\n\nХвост.",
         "Сноска[^n].\n\n[^n]: текст сноски\n\nХвост.",
-        "До.\n\n![alt](https://example.com/i.png)\n\nПосле.",
+        "До.\n\n![alt](http://127.0.0.1/i.png)\n\nПосле.",
         "До.\n\n---\n\nПосле.",
     ];
     for lf in fixtures {

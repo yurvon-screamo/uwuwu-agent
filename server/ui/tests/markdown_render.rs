@@ -336,7 +336,7 @@ fn paragraph_after_cr_blockquote_table_in_comment_stays_visible() {
 /// thematic break и блочную картинку.
 #[test]
 fn markdown_line_endings_render_identically_trees() {
-    let lf = "До.\n\n> | Q | W |\n> | --- | --- |\n> | кью | даблъю |\n\nАбзац после цитаты.\n\n```\nconst a = 1;\n```\n\n[alpha]: https://example.com/x\n\nСноска[^n] и [alpha].\n\n[^n]: текст\n\n---\n\n![alt](https://example.com/i.png)";
+    let lf = "До.\n\n> | Q | W |\n> | --- | --- |\n> | кью | даблъю |\n\nАбзац после цитаты.\n\n```\nconst a = 1;\n```\n\n[alpha]: https://example.com/x\n\nСноска[^n] и [alpha].\n\n[^n]: текст\n\n---\n\n![alt](http://127.0.0.1/i.png)";
     let crlf = lf.replace('\n', "\r\n");
     let cr = lf.replace('\n', "\r");
     let trees: Vec<Vec<String>> = [lf, crlf.as_str(), cr.as_str()]
