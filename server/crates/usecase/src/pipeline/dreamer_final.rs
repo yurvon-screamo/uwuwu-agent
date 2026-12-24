@@ -151,7 +151,7 @@ impl DreamerUseCase {
             let Some(DreamerMark::UpTo(pos)) = self.state.dreamer_mark(&s.id) else {
                 continue;
             };
-            if s.updated_ms > pos {
+            if self.revived(s, pos).await {
                 continue;
             }
             let (checked, retries) = self.state.dreamer_final(&s.id);

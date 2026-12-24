@@ -537,6 +537,30 @@ impl SessionRouter {
         )))
     }
 
+    /// Позиция контента сессии — ms последнего события хвоста журнала —
+    /// с веером по исполнителям (#2961). Первый `Some` выигрывает; `None`
+    /// веер не останавливает (чужой исполнитель без сессии не маскирует
+    /// владельца); отказавшие есть, но не все — `Ok(None)` (упавшая сторона
+    /// могла бы ответить «пусто»); отказали все — `Err` с именами.
+    pub async fn last_activity_any(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        let all = &self.snapshot().all;
+        let mut failures: Vec<String> = Vec::new();
+        for (name, gateway) in all {
+            match gateway.last_activity_ms(session).await {
+                Ok(Some(ms)) => return Ok(Some(ms)),
+                Ok(None) => {}
+                Err(e) => failures.push(format!("«{name}»: {e}")),
+            }
+        }
+        if failures.len() < all.len() {
+            return Ok(None);
+        }
+        Err(UsecaseError::Session(format!(
+            "last_activity {session} — executors: {}",
+            failures.join("; ")
+        )))
+    }
+
     /// Хвост assistant-сообщения с веером по исполнителям (#2150).
     pub async fn last_assistant_reply_any(
         &self,

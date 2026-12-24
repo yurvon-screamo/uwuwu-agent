@@ -1543,8 +1543,8 @@ pub trait IssueIndexSource: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DreamerMark {
-    /// Прогон дримера покрывал активность сессии до этой метки
-    /// (ms последнего обновления источника на момент прогона).
+    /// Прогон дримера покрывал активность сессии до этой метки (ms последнего
+    /// события журнала на момент прогона; `time.updated` карточки не входит, #2961).
     UpTo(u64),
     /// Не источник опыта (боты): никогда не дримить.
     Forever,

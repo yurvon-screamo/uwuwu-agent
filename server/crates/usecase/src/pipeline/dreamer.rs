@@ -205,7 +205,7 @@ impl DreamerUseCase {
         // (#2150).
         let mut candidate = None;
         for s in &list {
-            if !self.is_fresh_candidate(s, now)
+            if !self.eligible(s, now).await
                 || self.held_by_live_job(s).await
                 || self.held_by_unfinished_turn(s, now).await
                 || self.held_by_compaction(s, now).await
@@ -233,7 +233,7 @@ impl DreamerUseCase {
             .prompt(carrier.session(), &carrier.prompt(&target.id))
             .await?;
         self.state
-            .mark_dreamer(&target.id, DreamerMark::UpTo(target.updated_ms));
+            .mark_dreamer(&target.id, self.content_mark(target).await);
         // Финал шага 10 этого рана сверится на следующих тиках (#2826).
         self.state.set_dreamer_final(&target.id, false, 0);
         self.save_state();
@@ -538,8 +538,8 @@ impl DreamerUseCase {
     /// Кандидат пост-обработки: финал + реальная работа (токены > 0,
     /// не пустышки) + idle ≥ crate::runtime_values::dreamer_idle_ms() + не сайдкар-агент + свежесть против
     /// watermark (#1306): UpTo-позиция ниже активности — сессия снова
-    /// кандидат (revival); Forever — вечный скип (боты).
-    fn is_fresh_candidate(&self, s: &SessionInfo, now: u64) -> bool {
+    /// кандидат (revival); Forever — вечный скип. `UpTo` — предфильтр (#2961).
+    pub(super) fn is_fresh_candidate(&self, s: &SessionInfo, now: u64) -> bool {
         // Дефансивный busy-гард (#2150): outcome — атрибут ПОСЛЕДНЕГО
         // завершённого хода, при новом не очищается. У opencode свежий
         // busy несовместим с idle-порогом ниже, поэтому рабочий признак —
@@ -921,8 +921,8 @@ fn dreamer_prompt(target: &str) -> String {
 }
 
 /// Wakeup-промпт повторного прогона (ADR-005): сессия дополнилась после
-/// позиции прошлого дрима — дример-сессия уже несёт методичку и контекст
-/// дедупа, промпт несёт только факт дельты.
+/// позиции прошлого дрима (последнее событие журнала, #2961) — дример-сессия
+/// уже несёт методичку и контекст дедупа, промпт несёт только факт дельты.
 fn repeat_prompt(target: &str) -> String {
     format!(
         "Repeat run: session {target} gained new messages after the previous dream.\n\

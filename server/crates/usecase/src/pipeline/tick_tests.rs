@@ -40,6 +40,7 @@ mod master_ci;
 mod pass_analyst;
 mod pass_compact;
 mod pass_dreamer;
+mod pass_dreamer_pos;
 mod pass_dreamer_task;
 mod peak;
 mod questions;

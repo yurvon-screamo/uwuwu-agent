@@ -114,6 +114,7 @@ pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeS
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms,
+        content_pos: ContentPos::default(),
         compacted_activity_ms: AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: false,
