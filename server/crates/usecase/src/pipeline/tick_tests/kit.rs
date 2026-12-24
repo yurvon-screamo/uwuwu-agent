@@ -287,6 +287,14 @@ impl TaskBoardRepo for FakeBoard {
     }
 }
 
+/// Карта «сессия → ms последнего события журнала» для дример-пинов
+/// позиции контента (#2961).
+#[derive(Default)]
+pub(super) struct ContentPos {
+    pub(super) by_session: Mutex<BTreeMap<String, u64>>,
+    pub(super) probes: AtomicU64,
+}
+
 #[derive(Default)]
 pub(super) struct FakeSessions {
     pub(super) prompts: Mutex<Vec<String>>,
@@ -295,6 +303,11 @@ pub(super) struct FakeSessions {
     /// ms последней активности любой сессии (сталл-детект/wake-тесты);
     /// None — активность недоступна (fail-open own-теста #1204).
     pub(super) activity_ms: Option<u64>,
+
+    /// Позиция контента по сессиям (#2961): запись в словаре отвечает на
+    /// `last_activity_ms` раньше общего значения; без записи — прежняя
+    /// величина `activity_ms`. `probes` — счётчик проб хвоста.
+    pub(super) content_pos: ContentPos,
 
     /// компакция двигает активность сессии мимо свежего вердикта —
     /// геометрия реального исполнителя (ход саммари), #1993
@@ -468,6 +481,7 @@ impl FakeSessions {
             specs: Mutex::default(),
             live: Mutex::default(),
             activity_ms: Some(1000),
+            content_pos: ContentPos::default(),
             compacted_activity_ms: AtomicU64::new(0),
             dead_sessions: Mutex::default(),
             list_fails: false,
@@ -712,6 +726,17 @@ impl AgentSessionGateway for FakeSessions {
             return Err(UsecaseError::Session(
                 "activity probe недоступен (мок #1281)".into(),
             ));
+        }
+        self.content_pos.probes.fetch_add(1, Ordering::SeqCst);
+        if let Some(ms) = self.content_pos.by_session.lock().unwrap().get(s) {
+            return Ok(Some(*ms));
+        }
+        // Сессия листинга без записи: хвост на уровне её карточки — тихая
+        // сессия живого исполнителя; сдвиг карточки (attach, #2961) или
+        // новое сообщение задаётся явной записью в словаре.
+        let extra = self.extra.lock().unwrap();
+        if let Some(card) = extra.iter().find(|x| x.id == s) {
+            return Ok(Some(card.updated_ms));
         }
         let compacted = self.compacted_activity_ms.load(Ordering::SeqCst);
         Ok(match self.activity_ms {

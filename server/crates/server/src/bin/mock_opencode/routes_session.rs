@@ -6,6 +6,13 @@ pub(super) fn routes_switch(ctx: &RouteCtx) -> Router {
     let mode = ctx.mode.clone();
     Router::new()
         .route(
+            "/api/session/{id}/touch",
+            post({
+                let store = store.clone();
+                move |Path(id): Path<String>| touch_card(store, id)
+            }),
+        )
+        .route(
             "/api/session/{id}/agent",
             post({
                 let store = store.clone();
@@ -144,5 +151,25 @@ async fn jobs_handler(params: HashMap<String, String>) -> Response {
             (StatusCode::OK, Json(body)).into_response()
         }
         None => (StatusCode::OK, Json(json!({ "data": [] }))).into_response(),
+    }
+}
+
+/// Стендовая ручка #2961: карточка сессии свежее, хвост журнала не тронут.
+/// Так её двигает `POST /api/rpc/experimental.browser/attach` (клиент UI)
+/// без нового сообщения; contracts реального опенкода здесь нет.
+pub(super) async fn touch_card(store: Arc<Store>, id: String) -> Resp {
+    let mut sessions = store.sessions.lock().expect("store");
+    match sessions.get_mut(&id) {
+        Some(s) => {
+            s.updated_ms = now_ms();
+            let updated = s.updated_ms;
+            tracing::info!(event = "mock.session_touched", %id, updated,
+                "POST /session/{id}/touch");
+            (
+                StatusCode::OK,
+                Json(json!({ "data": { "id": id, "updated": updated } })),
+            )
+        }
+        None => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
     }
 }

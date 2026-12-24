@@ -18,6 +18,7 @@ mod dev_steps;
 mod dev_tail;
 pub mod dreamer;
 mod dreamer_final;
+mod dreamer_pos;
 pub mod env_gc;
 #[cfg(test)]
 mod env_gc_tests;

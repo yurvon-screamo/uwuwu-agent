@@ -82,6 +82,7 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         prompts: Mutex::default(),
         spawned: Mutex::default(),
         activity_ms: Some(1000),
+        content_pos: ContentPos::default(),
         compacted_activity_ms: std::sync::atomic::AtomicU64::new(0),
         dead_sessions: Mutex::default(),
         list_fails: true,

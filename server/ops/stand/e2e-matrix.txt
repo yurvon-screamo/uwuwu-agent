@@ -10,8 +10,9 @@
 # class_conflict 1, comments_window 0, compaction 51, complexity_model 20,
 # complexity 11, cron 82, depth_route 121 rc101, env_gc 34, mcp_2270 1 rc101,
 # model_alias 91 rc101, oauth 1, question 30 rc101, quota >60 (прерван),
-# stall_turn_return 50 (20.12.2026, smoke), wakeup_model 70 rc101.
-# Сумма smoke: 199 c.
+# stall_turn_return 50 (20.12.2026, smoke), wakeup_model 70 rc101,
+# dreamer_attach 50 rc0 (24.12.2026, smoke).
+# Сумма smoke: 249 c.
 # quota: фаза возобновления ждёт TTL кэша пробы (300 c) — полный прогон
 # длиннее 300 c, поэтому CI-таймаут стенда 600 c (шаг stand-e2e в ci.yml).
 attachments_stand_e2e smoke
@@ -23,6 +24,7 @@ compaction_stall_stand_e2e smoke
 complexity_model_stand_e2e smoke
 complexity_stand_e2e smoke
 cron_stand_e2e full
+dreamer_attach_stand_e2e smoke
 depth_route_stand_e2e full
 env_gc_stand_e2e smoke
 mcp_2270_stand_e2e full
