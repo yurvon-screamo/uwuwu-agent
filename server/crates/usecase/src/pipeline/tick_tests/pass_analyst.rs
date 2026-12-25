@@ -242,9 +242,11 @@ async fn analyst_wave_defers_on_unknown_master_session_1607() {
 }
 
 #[tokio::test]
-async fn analyst_master_recreated_on_model_divergence_1607() {
-    // Расхождение с картой (C1 #1607): модель рождения ≠ карта —
-    // пересоздание на модели карты, привязка перезаписывается.
+async fn analyst_master_switches_model_on_divergence_3125() {
+    // Расхождение только по модели (#3125, владелец 26.12): живая сессия
+    // свитчится на модель карты и волна едет в неё же — контекст
+    // сохраняется, спавна нет. Прежнее поведение #1607 (пересоздание)
+    // теряло мастер-сессию на каждой правке spawn_settings.
     let state = Arc::new(MemState(Mutex::default()));
     state.set_master_binding(
         "analyst",
@@ -260,21 +262,36 @@ async fn analyst_master_recreated_on_model_divergence_1607() {
         sessions.clone(),
     );
     let spawned = u.tick().await.unwrap();
-    assert_eq!(spawned, 1, "расхождение модели — пересоздание");
-    let specs = sessions.specs.lock().unwrap();
-    assert_eq!(
-        specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&common_raw())
-            .unwrap()
-            .model,
-        "новая сессия — на модели карты, не рождения"
+    assert_eq!(spawned, 0, "смена модели — не спавн");
+    assert!(
+        sessions.spawned.lock().unwrap().is_empty(),
+        "новой сессии нет"
+    );
+    assert!(
+        sessions.specs.lock().unwrap().is_empty(),
+        "спеков спавна нет"
+    );
+    let switched = sessions.switched_models.lock().unwrap().clone();
+    assert!(
+        switched.iter().any(|e| e.starts_with("ses_old|")),
+        "живая сессия свитчена на модель карты: {switched:?}"
+    );
+    let prompts = sessions.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "волна доставлена одним промптом");
+    assert!(
+        prompts[0].starts_with("ses_old|"),
+        "волна едет в ту же сессию: {prompts:?}"
     );
     assert!(
         state
             .master_binding("analyst", "p")
-            .is_some_and(|(_, m, _)| m == common_raw()),
-        "модель рождения в привязке обновлена"
+            .is_some_and(|(s, m, _)| s == "ses_old" && m == common_raw()),
+        "привязка та же сессия, модель обновлена"
     );
+    {
+        let inner = state.0.lock().unwrap();
+        assert_eq!(inner.analys_ms.len(), 1, "кулдаун волны заряжен");
+    }
 }
 
 #[tokio::test]

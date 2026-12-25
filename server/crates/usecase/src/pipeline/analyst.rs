@@ -143,6 +143,7 @@ impl AnalystUseCase {
                 .models
                 .peak_model_for_agent(Agent::Analyst, self.peak.holds(self.clock.utc_minute()));
             let expected = model_raw(&sm);
+            let sm_card = sm.clone();
             let spec = SessionSpec {
                 directory: tb.checkout.clone(),
                 title: format!("{} аналитика волны", Agent::Analyst.emoji()),
@@ -157,18 +158,23 @@ impl AnalystUseCase {
             let prompt = analyst_prompt(&tb.project, &wave);
             enum WaveAct {
                 Reuse(String),
+                Switch(String),
                 Recreate,
                 Defer,
             }
             // Мастер-сессия проекта (#1607, срез 2б; форма — #1634):
-            // привязка жива — волна едет в неё же; мёртвая или
-            // разошедшаяся с картой/конфигом — пересоздание.
+            // привязка жива — волна едет в неё же. Расхождение только по
+            // модели (#3125): живая сессия свитчится на модель карты и
+            // контекст сохраняется — пересоздание ради смены карты теряло
+            // мастер-сессию на каждой правке spawn_settings. Мёртвая или
+            // разошедшаяся по checkout — пересоздание.
             let act = match self.state.master_binding(role, &tb.project) {
-                Some((session, bound_model, bound_checkout))
-                    if bound_model == expected && bound_checkout == tb.checkout =>
-                {
+                Some((session, bound_model, bound_checkout)) if bound_checkout == tb.checkout => {
                     match gateway.liveness(&session).await {
-                        crate::ports::Liveness::Alive => WaveAct::Reuse(session),
+                        crate::ports::Liveness::Alive if bound_model == expected => {
+                            WaveAct::Reuse(session)
+                        }
+                        crate::ports::Liveness::Alive => WaveAct::Switch(session),
                         crate::ports::Liveness::Dead => WaveAct::Recreate,
                         crate::ports::Liveness::Unknown => WaveAct::Defer,
                     }
@@ -178,12 +184,44 @@ impl AnalystUseCase {
                         event = "analys.diverged",
                         project = %tb.project,
                         session = %session,
-                        "Привязка разошлась с картой/конфигом — пересоздание"
+                        "Привязка разошлась по checkout — пересоздание"
                     );
                     WaveAct::Recreate
                 }
                 None => WaveAct::Recreate,
             };
+            // Switch-шаг (#3125): модель на живой сессии + обновлённая
+            // привязка ДО промпта; сбой свитча волну не доставляет.
+            let switched = matches!(act, WaveAct::Switch(_));
+            if let WaveAct::Switch(session) = &act {
+                if let Err(e) = gateway.switch_model(session, sm_card.clone()).await {
+                    tracing::warn!(
+                        event = "analys.model_switch_failed",
+                        board = %tb.board,
+                        session = %session,
+                        error = %e,
+                        "Свитч модели мастер-сессии не доставлен — волна следующим тиком"
+                    );
+                    continue;
+                }
+                self.state
+                    .set_master_binding(role, &tb.project, session, &expected, &tb.checkout);
+                if let Err(e) = self.state.save() {
+                    tracing::warn!(
+                        event = "analys.state_save_failed",
+                        board = %tb.board,
+                        error = %e,
+                        "Привязка не персистится — рестарт может дать дубль"
+                    );
+                }
+                tracing::info!(
+                    event = "analys.model_switched",
+                    board = %tb.board,
+                    session = %session,
+                    model = %expected,
+                    "Мастер-сессия переведена на модель карты без пересоздания (#3125)"
+                );
+            }
             match act {
                 WaveAct::Defer => {
                     tracing::info!(
@@ -193,20 +231,24 @@ impl AnalystUseCase {
                     );
                     continue;
                 }
-                WaveAct::Reuse(session) => {
+                WaveAct::Reuse(session) | WaveAct::Switch(session) => {
                     // Лимитная мастер-сессия (#3025): терминальный usage-отказ
                     // без superseded моложе TTL — волну не пингуем в известном
                     // лимите (ночной журнал аналитика: 9 одинаковых 1308 с
                     // каденсом тика). Кулдаун не заряжаем: следующий тик
                     // пересмотрит возраст отказа.
-                    let limited = matches!(
-                        gateway.last_turn_probe(&session).await,
-                        Ok(Some(probe))
-                            if probe.error.as_ref().is_some_and(|e| e.is_usage_limited())
-                                && !probe.superseded
-                                && now.saturating_sub(probe.death_created_ms.unwrap_or_default())
-                                    < super::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS
-                    );
+                    // После свитча модели (#3125) прошлый отказ был на другой
+                    // модели — лимит-проба не держит волну.
+                    let limited = !switched
+                        && matches!(
+                            gateway.last_turn_probe(&session).await,
+                            Ok(Some(probe))
+                                if probe.error.as_ref().is_some_and(|e| e.is_usage_limited())
+                                    && !probe.superseded
+                                    && now.saturating_sub(
+                                        probe.death_created_ms.unwrap_or_default()
+                                    ) < super::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS
+                        );
                     if limited {
                         tracing::info!(
                             event = "analys.rate_limit_held",
