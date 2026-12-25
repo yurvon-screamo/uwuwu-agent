@@ -20,6 +20,7 @@
 #   UWUWU_MOCK_SEED="1148:Design" cargo run --bin uwuwu-server
 mode = "live"
 poll_sec = 10
+flow_poll_sec = 10
 port = 8090
 
 [policy]

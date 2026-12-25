@@ -81,6 +81,7 @@ macro_rules! check_field {
 #[test]
 fn every_snapshot_field_follows_override() {
     check_field!(poll_sec);
+    check_field!(flow_poll_sec);
     check_field!(verify_attempts);
     check_field!(spawns_max_per_hour);
     check_field!(sidecar_timeout_ms);

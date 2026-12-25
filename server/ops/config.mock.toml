@@ -9,6 +9,7 @@
 # нужна тестовая доска/строка; observe — только решения в лог.
 mode = "observe"
 poll_sec = 30
+flow_poll_sec = 30
 port = 8090
 
 # basic-пароль: env UWUWU_OPENCODE_PASSWORD (мок не проверяет — любое);

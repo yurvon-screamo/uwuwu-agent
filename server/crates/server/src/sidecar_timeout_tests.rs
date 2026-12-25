@@ -29,7 +29,7 @@ async fn sidecar_without_timeout_waits_for_completion() {
     let sidecars = vec![slow_sidecar(done.clone(), None)];
 
     // Act
-    sidecar_ticks(&sidecars)
+    sidecar_ticks(&sidecars, true)
         .await
         .expect("тик без таймаута завершается");
 
@@ -62,7 +62,7 @@ async fn timed_out_sidecar_does_not_block_the_queue() {
     ];
 
     // Act
-    sidecar_ticks(&sidecars)
+    sidecar_ticks(&sidecars, true)
         .await
         .expect("таймаут одного тика не роняет очередь");
 
