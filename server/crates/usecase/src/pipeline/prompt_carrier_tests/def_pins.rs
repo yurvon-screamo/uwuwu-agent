@@ -45,6 +45,8 @@ fn analyst_def_pins_depth_activation_clause() {
             "The analyst may change any task field except `status`, including `depth` of a live row (`task_edit(depth: …)`), regardless of the row's status; the server-side class gate still refuses a value that conflicts with the resulting stage",
             "`fast` rows enter In Progress only from the owner's hand",
             "a non-full depth is mutually exclusive with direct and draft",
+            "never duplicate its values into the body or comments",
+            "the card field is the single source of truth",
         ],
     );
     assert!(
@@ -329,6 +331,22 @@ fn developer_def_pins_low_only_short_depth_route() {
     );
 }
 
+/// #3127: поле карточки — источник правды по мете задачи; расхождение
+/// поля с прозой аналитика не эскалируется (владелец меняет глубину
+/// перед работой — это норма).
+#[test]
+fn developer_def_pins_card_field_source_of_truth_3127() {
+    let developer = agent_doc("developer");
+    assert_clauses(
+        &developer,
+        "developer",
+        &[
+            "Card fields are the source of truth for task meta",
+            "Never escalate on a field-vs-prose mismatch; work by the card field value.",
+        ],
+    );
+}
+
 /// uwuwu#2600: у дева для docs-only финиша каталогов нет — правки вики
 /// перечисляются в отчёте по слагам, каталоги не трогаются.
 #[test]
@@ -407,9 +425,7 @@ fn analyst_def_pins_depth_matrix_rows() {
     assert_clauses(
         &analyst,
         "analyst",
-        &[
-            "The matrix is a recommendation for triage, not a ban: a deviation is legal, fix the reason in the body",
-        ],
+        &["The matrix is a recommendation for triage, not a ban: a deviation is legal."],
     );
 }
 
