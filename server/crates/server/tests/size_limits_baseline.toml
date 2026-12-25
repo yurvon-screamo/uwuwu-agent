@@ -117,7 +117,7 @@
 "server/crates/usecase/src/model_alias_map_tests.rs" = 418
 "server/crates/usecase/src/naming.rs" = 655
 "server/crates/usecase/src/pipeline/actions.rs" = 2006
-"server/crates/usecase/src/pipeline/analyst.rs" = 332
+"server/crates/usecase/src/pipeline/analyst.rs" = 374
 "server/crates/usecase/src/pipeline/class_guard_tests.rs" = 251
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 281
@@ -148,7 +148,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/limit.rs" = 201
 "server/crates/usecase/src/pipeline/tick_tests/lost.rs" = 1026
 "server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 681
-"server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 645
+"server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 662
 "server/crates/usecase/src/pipeline/tick_tests/pass_compact.rs" = 322
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 924
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 786
@@ -297,7 +297,7 @@ lines = 513
 file = "server/crates/usecase/src/pipeline/analyst.rs"
 name = "tick"
 ordinal = 1
-lines = 220
+lines = 262
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/compact_pass.rs"
