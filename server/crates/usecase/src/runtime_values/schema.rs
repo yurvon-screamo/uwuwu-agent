@@ -3,6 +3,7 @@
 #[derive(Debug, Clone)]
 pub struct RuntimeValues {
     pub poll_sec: u64,
+    pub flow_poll_sec: u64,
     pub verify_attempts: usize,
     pub spawns_max_per_hour: usize,
     pub sidecar_timeout_ms: u64,

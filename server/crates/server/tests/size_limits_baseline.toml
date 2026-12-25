@@ -41,7 +41,7 @@
 "server/crates/server/src/board/repo_repair.rs" = 315
 "server/crates/server/src/board/repo_write.rs" = 227
 "server/crates/server/src/board/repo_write2.rs" = 273
-"server/crates/server/src/config.rs" = 2110
+"server/crates/server/src/config.rs" = 2123
 "server/crates/server/src/db/mod.rs" = 246
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 475
@@ -57,7 +57,7 @@
 "server/crates/server/src/gitea_tests.rs" = 772
 "server/crates/server/src/github/prgate.rs" = 708
 "server/crates/server/src/github/prgate_tests.rs" = 951
-"server/crates/server/src/main.rs" = 1923
+"server/crates/server/src/main.rs" = 1942
 "server/crates/server/src/mcp_surface_boot_tests.rs" = 289
 "server/crates/server/src/mockhub.rs" = 2409
 "server/crates/server/src/prgate.rs" = 326
@@ -167,7 +167,7 @@
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 684
 "server/crates/usecase/src/router_tests.rs" = 949
-"server/crates/usecase/src/runtime_values_tests.rs" = 246
+"server/crates/usecase/src/runtime_values_tests.rs" = 247
 "server/crates/usecase/src/secrets.rs" = 384
 "server/crates/usecase/src/spawn_model_tests.rs" = 537
 "server/crates/usecase/src/spawn_models.rs" = 368
@@ -255,7 +255,7 @@ lines = 415
 file = "server/crates/server/src/main.rs"
 name = "tick_loop"
 ordinal = 1
-lines = 127
+lines = 138
 
 [[functions]]
 file = "server/crates/server/src/mockhub.rs"

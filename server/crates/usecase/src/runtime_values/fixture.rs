@@ -8,6 +8,7 @@ use super::RuntimeValues;
 pub fn test_values() -> RuntimeValues {
     RuntimeValues {
         poll_sec: 180,
+        flow_poll_sec: 180,
         verify_attempts: 3,
         spawns_max_per_hour: 10,
         sidecar_timeout_ms: 120_000,

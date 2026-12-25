@@ -1354,7 +1354,7 @@ async fn run(
     )
     .await;
     let tick_task = tokio::spawn(tick_loop(TickLoopArgs {
-        poll_sec: uwuwu_usecase::runtime_values::poll_sec(),
+        flow_poll_sec: uwuwu_usecase::runtime_values::flow_poll_sec(),
         plan,
         usecase,
         board: board.clone(),
@@ -1591,8 +1591,16 @@ struct Sidecar {
     >,
 }
 
-async fn sidecar_ticks(sidecars: &[Sidecar]) -> Result<(), uwuwu_usecase::UsecaseError> {
+async fn sidecar_ticks(
+    sidecars: &[Sidecar],
+    slow_due: bool,
+) -> Result<(), uwuwu_usecase::UsecaseError> {
     for s in sidecars {
+        // Тяжёлые сайдкары (#3126): analys и semantic-sync идут с каденцией
+        // волны аналитика (analyst_wave_cooldown_ms), не с ритмом флоу.
+        if !slow_due && (s.name == "analys" || s.name == "semantic-sync") {
+            continue;
+        }
         // Таймаут — политика сайдкара, а не глобальный предохранитель.
         // semantic-sync индексирует до завершения: обрыв по времени (#1730)
         // не давал дойти до события semantic.index_state и stagnировал индекс.
@@ -1618,7 +1626,7 @@ async fn sidecar_ticks(sidecars: &[Sidecar]) -> Result<(), uwuwu_usecase::Usecas
 
 /// Аргументы тик-лупа: группировка (qlty function-parameters #1281).
 struct TickLoopArgs {
-    poll_sec: u64,
+    flow_poll_sec: u64,
     plan: Arc<uwuwu_usecase::TickPlan>,
     usecase: Arc<TickUseCase>,
     /// Коммент на строку при потере работы (#1980): один на эпизод.
@@ -1775,7 +1783,7 @@ async fn preempt_pressure_signal(loudness: &mut IncidentLoudness, now_ms: u64) {
 
 async fn tick_loop(args: TickLoopArgs) {
     let TickLoopArgs {
-        poll_sec,
+        flow_poll_sec,
         plan,
         usecase,
         board,
@@ -1825,9 +1833,11 @@ async fn tick_loop(args: TickLoopArgs) {
         uwuwu_usecase::runtime_values::incident_cooldown_ms(),
     );
     let mut loss_commented: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    let mut last_slow: Option<std::time::Instant> = None;
     // Приказ владельца 22.12.2026 (#2968): wakeup-механика удалена —
-    // проход и сайдкары строго раз в poll_sec (15 минут живого конфига);
-    // аналитика при пустой волне не спавнится (пустой тик аналитика — no-op).
+    // мутации доски тик не будят. Ритм флоу — flow_poll_sec (3 мин,
+    // #3126); тяжёлые сайдкары (analys, semantic-sync) гейтятся каденцией
+    // волны аналитика ниже. Пустая волна аналитика не спавнится.
     loop {
         let started = std::time::Instant::now();
         // Проход и пост-обработка outcome — под актором tick.
@@ -1888,16 +1898,25 @@ async fn tick_loop(args: TickLoopArgs) {
             }
         })
         .await;
-        if let Err(e) = sidecar_ticks(&sidecars).await {
+        let slow_due = last_slow.is_none_or(|t| {
+            t.elapsed()
+                >= std::time::Duration::from_millis(
+                    uwuwu_usecase::runtime_values::analyst_wave_cooldown_ms(),
+                )
+        });
+        if let Err(e) = sidecar_ticks(&sidecars, slow_due).await {
             tracing::error!(event = "sidecar.failed", error = %e, "Sidecar tick failed");
+        }
+        if slow_due {
+            last_slow = Some(std::time::Instant::now());
         }
         tracing::info!(
             event = "tick.pass_done",
             elapsed_ms = started.elapsed().as_millis() as u64,
-            poll_sec,
+            flow_poll_sec,
             "Tick pass finished"
         );
-        tokio::time::sleep(std::time::Duration::from_secs(poll_sec)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(flow_poll_sec)).await;
     }
 }
 

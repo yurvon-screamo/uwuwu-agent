@@ -3,6 +3,7 @@
 # UWUWU_MEMORY_ROUTES_JSON (mock1 — дефолт agent-режим, mock2).
 mode = "live"
 poll_sec = 10
+flow_poll_sec = 10
 port = 8090
 
 [policy]
