@@ -244,8 +244,10 @@ pub struct Config {
     /// волны аналитика остаются на analyst_wave_cooldown_ms (15 мин),
     /// а флоу идёт быстрее. poll_sec выше — каденция медленных лупов
     /// (env-gc, attachments-gc) и коридора search-таймаутов.
-    #[serde(default = "default_poll")]
-    pub flow_poll_sec: u64,
+    /// Отсутствует — ритм главного тика = poll_sec этого конфига
+    /// (стендовые конфиги с poll_sec=10 не должны замедляться дефолтом).
+    #[serde(default)]
+    pub flow_poll_sec: Option<u64>,
     /// env-gc (#1431): снос env терминальных строк, чей issue закрыт
     /// строго старше этого числа часов (боевой 1 = «строго больше 1 ч»).
     /// 0 = выключен (дефолт кода — kill-switch).
@@ -563,7 +565,7 @@ impl Config {
     fn snapshot(&self) -> uwuwu_usecase::RuntimeValues {
         uwuwu_usecase::RuntimeValues {
             poll_sec: self.poll_sec,
-            flow_poll_sec: self.flow_poll_sec,
+            flow_poll_sec: self.flow_poll_sec.unwrap_or(self.poll_sec),
             verify_attempts: self.pipeline.verify_attempts,
             spawns_max_per_hour: self.pipeline.spawns_max_per_hour,
             sidecar_timeout_ms: self.pipeline.sidecar_timeout_ms,
@@ -910,10 +912,12 @@ impl Config {
         if self.poll_sec < 10 || self.poll_sec > 3600 {
             return Err(ConfigError::Validation("poll_sec вне 10..=3600".into()));
         }
-        if self.flow_poll_sec < 10 || self.flow_poll_sec > 3600 {
-            return Err(ConfigError::Validation(
-                "flow_poll_sec вне 10..=3600".into(),
-            ));
+        if let Some(flow) = self.flow_poll_sec {
+            if !(10..=3600).contains(&flow) {
+                return Err(ConfigError::Validation(
+                    "flow_poll_sec вне 10..=3600".into(),
+                ));
+            }
         }
         if self.project.is_empty() {
             return Err(ConfigError::Validation("нет ни одного [[project]]".into()));
