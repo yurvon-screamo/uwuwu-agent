@@ -41,7 +41,6 @@ impl TickUseCase {
             live_job_suppressed = out.live_job_suppressed,
             review_flagged = out.review_flagged,
             tester_gate_flagged = out.tester_gate_flagged,
-            classes_conflict = out.classes_conflict,
             session_lost_flagged = out.session_lost_flagged,
             observed = out.observed,
             spawns_allowed = out.spawns_allowed,

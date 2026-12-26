@@ -1757,10 +1757,10 @@ async fn task_edit_fast_depth_cannot_enter_testing() {
     assert!(res.is_err(), "прямая отправка на тест закрыта флагом");
 }
 
-/// #2163: классы взаимоисключающи и на правке живой строки —
-/// direct-строке нельзя поставить быструю глубину, ячейка не пишется.
+/// #3158 (слово владельца): direct + быстрая глубина легальны —
+/// глубина direct-трубу не маршрутизирует; ячейка пишется.
 #[tokio::test]
-async fn task_edit_fast_depth_refused_on_direct_row() {
+async fn task_edit_fast_depth_on_direct_row_passes_3158() {
     let (tools, _memory) = hub();
     let created = call(
         &tools,
@@ -1775,20 +1775,18 @@ async fn task_edit_fast_depth_refused_on_direct_row() {
         "task_edit",
         json!({ "project": "uwuwu", "number": n, "depth": "fast" }),
     )
-    .await;
-    assert!(res.is_err(), "direct + fact_track: {res:?}");
+    .await
+    .expect("direct + fast правка проходит (#3158)");
     assert!(
-        res.as_ref()
-            .err()
-            .is_some_and(|e| e.contains("mutually exclusive")),
-        "отказ называет причину: {res:?}"
+        res.contains("updated"),
+        "receipt подтверждает правку: {res:?}"
     );
     let card = call(&tools, "task_get", json!({ "number": n }))
         .await
         .expect("task_get ок");
     assert!(
-        card.contains("depth: full"),
-        "ячейка глубины не записана: {card}"
+        card.contains("depth: fast"),
+        "ячейка глубины записана: {card}"
     );
 }
 
@@ -2311,15 +2309,16 @@ async fn task_edit_retired_legacy_type_keeps_carrier() {
 /// direct + не-Полная глубина взаимоисключающи (#2163): create с обоими —
 /// громкий отказ, строка не рождается.
 #[tokio::test]
-async fn task_create_direct_and_fast_depth_are_mutually_exclusive() {
+async fn task_create_direct_and_fast_depth_passes_3158() {
     let (tools, _memory) = hub();
     let res = call(
         &tools,
         "task_create",
         json!({ "project": "uwuwu", "title": "оба флага", "body": "б", "direct": true, "depth": "fast" }),
     )
-    .await;
-    assert!(res.is_err(), "оба флага — отказ: {res:?}");
+    .await
+    .expect("direct + fast create проходит (#3158)");
+    assert!(res.contains("direct"), "receipt direct-строки: {res:?}");
 }
 
 /// task_edit с одним automerge — непустой патч: до фикса edit не нёс

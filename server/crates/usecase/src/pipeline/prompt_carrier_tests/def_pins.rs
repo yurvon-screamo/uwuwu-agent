@@ -44,7 +44,7 @@ fn analyst_def_pins_depth_activation_clause() {
             "pass `depth` from the matrix to `task_create` for every new row",
             "The analyst may change any task field except `status`, including `depth` of a live row (`task_edit(depth: …)`), regardless of the row's status; the server-side class gate still refuses a value that conflicts with the resulting stage",
             "`fast` rows enter In Progress only from the owner's hand",
-            "a non-full depth is mutually exclusive with direct and draft",
+            "a non-full depth is mutually exclusive with draft only",
             "never duplicate its values into the body or comments",
             "the card field is the single source of truth",
         ],
@@ -512,7 +512,7 @@ fn developer_def_pins_direct_entry_and_delta_stop_clauses() {
         &developer,
         "developer",
         &[
-            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth",
+            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft (any depth — depth does not affect the direct pipe, #3158)",
             "other rows' PRs under the shared account — ask the owner with a «PR → строка → статус» list",
             "zeros in `gh pr view --json additions,deletions,changedFiles` or an empty `git diff --cached origin/master`",
             "дельта снята — закрыть PR или восстановить?",

@@ -1920,13 +1920,12 @@ fn in_progress_board() -> Arc<StaleBoard> {
     })
 }
 
-/// #2270 (п. 9, недостающий пин): комбинированный патч direct + не-полная
-/// глубина одной правкой на чистой полной строке отказывает до записи
-/// (guard_class_pair в мастере после PR 657).
+/// #3158: комбинированный патч direct + не-полная глубина одной правкой
+/// проходит — пара легализована (глубина direct не маршрутизирует).
 #[tokio::test]
-async fn combined_direct_and_short_depth_patch_refused_on_clean_row() {
+async fn combined_direct_and_short_depth_patch_passes_3158() {
     let board = in_progress_board();
-    let err = writer_with(board.clone(), Arc::new(EmptyFields))
+    let res = writer_with(board.clone(), Arc::new(EmptyFields))
         .edit(
             "uwuwu",
             11,
@@ -1936,19 +1935,23 @@ async fn combined_direct_and_short_depth_patch_refused_on_clean_row() {
                 ..Default::default()
             },
         )
-        .await
-        .expect_err("direct + lite одной правкой — отказ");
-    assert!(
-        format!("{err}").contains("mutually exclusive"),
-        "отказ называет пару: {err}"
-    );
-    assert!(board.writes().is_empty(), "до гарда мутаций нет");
+        .await;
+    if let Err(e) = &res {
+        assert!(
+            !e.to_string().contains("mutually exclusive"),
+            "гард пары снят: отказ не про пару: {e}"
+        );
+    }
+    // StaleBoard мерит только статус-переходы (writes), полевые записи
+    // в carrier не применяет — happy-path пинят write_tests на writecase.
 }
 
 #[tokio::test]
-async fn direct_flag_edit_refused_on_fact_track_row() {
+async fn direct_flag_edit_passes_on_fact_track_row_3158() {
+    // fact_track-носитель читается глубиной lite; пара direct × short
+    // легализована (#3158) — флаг direct ставится без отказа.
     let board = in_progress_board();
-    let err = writer_with(board.clone(), Arc::new(FactTrackFields))
+    let res = writer_with(board.clone(), Arc::new(FactTrackFields))
         .edit(
             "uwuwu",
             11,
@@ -1957,13 +1960,15 @@ async fn direct_flag_edit_refused_on_fact_track_row() {
                 ..Default::default()
             },
         )
-        .await
-        .expect_err("классы direct и fact_track взаимоисключающи");
-    assert!(
-        format!("{err}").contains("mutually exclusive"),
-        "отказ называет причину: {err}"
-    );
-    assert!(board.writes().is_empty(), "до гарда мутаций нет");
+        .await;
+    if let Err(e) = &res {
+        assert!(
+            !e.to_string().contains("mutually exclusive"),
+            "гард пары снят: отказ не про пару: {e}"
+        );
+    }
+    // StaleBoard мерит только статус-переходы (writes), полевые записи
+    // в carrier не применяет — happy-path пинят write_tests на writecase.
 }
 
 // ── Гард перехода в Review для no-PR строк (#2352) ──

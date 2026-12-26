@@ -69,16 +69,13 @@ impl TaskWriteUseCase {
         // Глубина (#2163) и классы строки — взаимоисключающие оси:
         // direct-строка идёт мимо всех стадий, укороченная глубина
         // закрывает тест-контур, draft вне пайплайна. Пары «draft × direct»
-        // и «draft/direct × не-Полная глубина» — отказ громкий, носитель чист.
+        // и «draft × не-Полная глубина» — отказ громкий, носитель чист.
+        // Direct × не-полная глубина легальна (#3158): глубина direct-трубу
+        // не маршрутизирует, пара безвредна.
         let create_depth = spec.depth.unwrap_or_default();
         if spec.draft && spec.direct {
             return Err(UsecaseError::Board(
                 "draft and direct are mutually exclusive — a row cannot be outside the pipeline and run the direct pipe at once".into(),
-            ));
-        }
-        if spec.direct && create_depth.is_short() {
-            return Err(UsecaseError::Board(
-                "direct and a non-full depth are mutually exclusive — a direct row bypasses every stage, so its depth stays full".into(),
             ));
         }
         if spec.draft && create_depth.is_short() {

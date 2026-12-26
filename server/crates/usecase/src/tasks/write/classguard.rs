@@ -89,10 +89,10 @@ impl TaskWriteUseCase {
     }
 
     /// Классовая пара строки на правке (#2163, было guard_fact_track_edit и
-    /// guard_direct_edit #1989): судятся результирующие значения обоих
-    /// ключей — значение патча сильнее носителя (#654), статус патча
-    /// сильнее текущей стадии. Границы:
-    /// - direct + не-Полная глубина несовместимы (direct минует стадии);
+    /// guard_direct_edit #1989): статус патча сильнее текущей стадии.
+    /// Границы:
+    /// - direct + не-Полная глубина легальны (#3158: глубина direct-трубу
+    ///   не маршрутизирует);
     /// - черновик вне пайпа: не-Полная глубина на Draft отклоняется;
     /// - тест-контур закрыт для не-Полной глубины (Testing/Testing review);
     /// - Fast не ставится на строку в Design/Plan review (слово владельца,
@@ -117,23 +117,6 @@ impl TaskWriteUseCase {
             )?,
         };
         let resulting_stage = patch.status.unwrap_or(status);
-        let fields = self.fields.load(number).await.map_err(|e| {
-            UsecaseError::Board(format!("edit #{number}: class flags unreadable — {e}"))
-        })?;
-        let carrier_direct = fields.get(naming::F_DIRECT).is_some_and(|v| v == "on");
-        let carrier_depth = naming::depth_from_carrier(
-            fields.get(naming::F_DEPTH).map(String::as_str),
-            fields.get(naming::F_FACT_TRACK).map(String::as_str),
-            number,
-        );
-        let direct = patch.direct.unwrap_or(carrier_direct);
-        let depth = patch.depth.unwrap_or(carrier_depth);
-
-        if direct && depth.is_short() {
-            return Err(UsecaseError::Board(format!(
-                "edit #{number}: direct and a non-full depth are mutually exclusive — a direct row bypasses every stage, so its depth stays full (set depth: \"full\" first, or drop direct)"
-            )));
-        }
         if let Some(depth_patch) = patch.depth {
             if depth_patch.is_short() {
                 if resulting_stage == Status::Draft {

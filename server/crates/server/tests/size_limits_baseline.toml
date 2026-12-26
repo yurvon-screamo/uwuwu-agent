@@ -24,7 +24,7 @@
 "server/crates/server/src/api/test_support.rs" = 1156
 "server/crates/server/src/api/tools.rs" = 3990
 "server/crates/server/src/api/tools_pins_tests.rs" = 5176
-"server/crates/server/src/api/tools_tests.rs" = 7880
+"server/crates/server/src/api/tools_tests.rs" = 7879
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
 "server/crates/server/src/api/ui_crons.rs" = 283
@@ -118,7 +118,6 @@
 "server/crates/usecase/src/naming.rs" = 655
 "server/crates/usecase/src/pipeline/actions.rs" = 2006
 "server/crates/usecase/src/pipeline/analyst.rs" = 374
-"server/crates/usecase/src/pipeline/class_guard_tests.rs" = 251
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 281
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
@@ -138,7 +137,6 @@
 "server/crates/usecase/src/pipeline/tick/delivery.rs" = 290
 "server/crates/usecase/src/pipeline/tick/master_ci.rs" = 291
 "server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1664
-"server/crates/usecase/src/pipeline/tick_tests/class_pair.rs" = 348
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 472
 "server/crates/usecase/src/pipeline/tick_tests/cup.rs" = 1244
 "server/crates/usecase/src/pipeline/tick_tests/dev_boundary.rs" = 1862
@@ -172,7 +170,7 @@
 "server/crates/usecase/src/spawn_model_tests.rs" = 537
 "server/crates/usecase/src/spawn_models.rs" = 368
 "server/crates/usecase/src/tasks/analys_exit_gate_tests.rs" = 461
-"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2456
+"server/crates/usecase/src/tasks/edit_guard_tests.rs" = 2461
 "server/crates/usecase/src/tasks/md_section.rs" = 556
 "server/crates/usecase/src/tasks/md_section_tests.rs" = 979
 "server/crates/usecase/src/tasks/questions.rs" = 795
@@ -182,7 +180,7 @@
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 398
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 4204
+"server/crates/usecase/src/tasks/write_tests.rs" = 4217
 "server/ui/src/api.rs" = 1203
 "server/ui/src/app.rs" = 1065
 "server/ui/src/app_board.rs" = 787

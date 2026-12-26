@@ -100,7 +100,7 @@ fn depth_route_clauses_are_pinned_in_agents_md() {
             // строка ролей: approve ревьювера результата по глубине
             "| Result reviewer | In Progress (request_changes, Low-only approve), Testing (clean approve), Review (lite/fast approve) |",
             // буллет Fast-track: точка правки глубины и пара с direct/draft
-            "Pipeline depth (`depth` on `task_create` or `task_edit(depth: …)` — no recreation; a non-full depth is mutually exclusive with direct and draft)",
+            "Pipeline depth (`depth` on `task_create` or `task_edit(depth: …)` — no recreation; a non-full depth is mutually exclusive with draft only; a direct row keeps whatever depth it carries — depth does not affect the direct pipe, #3158)",
             // route lite/fast — «Design остаётся» и «Design нет»
             "sets the route: `full` — Design + dev + testing; `lite` — Design + dev, no tester; `fast` — In Progress → Result review → Review, no Design and no tester.",
             // закрытый тест-контур укороченной глубины
@@ -322,7 +322,7 @@ fn direct_entry_on_live_row_clause_is_present_in_agents_md() {
         &canon,
         "AGENTS.md",
         &[
-            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft with full depth, then `task_claim` and the direct-row finish (Review + PR cell); the flag cannot be set — a question to the owner before the first factory status.",
+            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft (any depth — depth does not affect the direct pipe, #3158), then `task_claim` and the direct-row finish (Review + PR cell); the flag cannot be set — a question to the owner before the first factory status.",
         ],
     );
 }
