@@ -558,3 +558,49 @@ fn wide_second_column_does_not_overlap_first() {
         "ячейка колонки 2 за правым краем карточки: {d2:?}"
     );
 }
+
+/// #3148: prose после таблицы переносится внутри ширины панели, а не
+/// по расширенной Grid'ом ширине за правый край (скриншот владельца,
+/// карточка #3108). Правый край панели — кнопка «Вложение» её шапки.
+#[test]
+fn text_after_table_wraps_inside_panel_3148() {
+    let after = "Абзац после таблицы: очень длинная строка текста которая никак не помещается в ширину карточки и обязана переноситься на несколько строк внутри доступной ширины иначе она уедет за правый край экрана";
+    let statement = format!("| Вопрос | Решение |\n|---|---|\n| Форматы | png и jpeg; остальное отказ с причиной дальше очень длинный текст ячейки который не помещается в ширину карточки и обязан переноситься |\n\n{after}\n\n- буллет после таблицы: также очень длинная строка которая обязана переноситься внутри ширины карточки а не ехать за правый край экрана");
+    let mut ui = UiTest::new(egui::vec2(720.0, 1400.0));
+    let st = statement.clone();
+    ui.seed(move |app| {
+        let mut card = common::task_card(3148, "Врап после таблицы");
+        card.statement = st;
+        card.result = "Итог.".into();
+        app.debug_seed_card(card);
+        app.debug_set_comment_filter("user");
+    });
+    ui.harness.run_steps(30);
+    ui.settle();
+    let after_rect = cell_rect(&ui, after);
+    let bullet_rect = ui
+        .harness
+        .query_all_by_label_contains("буллет после таблицы")
+        .next()
+        .expect("буллет отрисован")
+        .rect();
+    let panel_right = ui
+        .harness
+        .query_all_by_label_contains("Вложение")
+        .last()
+        .expect("кнопка вложения панели отрисована")
+        .rect()
+        .right();
+    assert!(
+        after_rect.right() <= panel_right + 1.0,
+        "абзац после таблицы за правым краем панели: {after_rect:?} > {panel_right}"
+    );
+    assert!(
+        bullet_rect.right() <= panel_right + 1.0,
+        "буллет после таблицы за правым краем панели: {bullet_rect:?} > {panel_right}"
+    );
+    assert!(
+        after_rect.bottom() - after_rect.top() > 40.0,
+        "абзац не перенесён на несколько строк: {after_rect:?}"
+    );
+}

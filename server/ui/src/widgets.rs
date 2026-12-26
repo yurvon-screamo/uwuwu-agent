@@ -27,7 +27,15 @@ pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache,
     // public-read выглядит верхним индексом). Фикс — только
     // патч/замена зависимости, вне стека этой задачи.
     let md = soft_breaks_markdown(md);
+    // Ширина панели на входе (#3148): Grid таблицы расширяет max_rect
+    // Ui за пределы панели, и следующий prose берёт расширенную ширину
+    // — текст переносился по ширине окна и уезжал за правый край
+    // панели. Захваченную ширину переутверждаем перед каждым сегментом.
+    let avail = ui.available_width();
     ui.scope(|ui| {
+        if avail.is_finite() {
+            ui.set_max_width(avail);
+        }
         ui.style_mut().text_styles.insert(
             egui::TextStyle::Body,
             egui::FontId::proportional(theme::TEXT_16),
@@ -37,6 +45,9 @@ pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache,
         // открытия. Inline-embed в середине абзаца не режем.
         // (wrap_mode BreakAnywhere в egui нет — см. soft_breaks_markdown #2449.)
         for seg in split_md_blocks(&md) {
+            if avail.is_finite() {
+                ui.set_max_width(avail);
+            }
             match seg {
                 MdSeg::Text(text) => {
                     if !text.trim().is_empty() {
@@ -194,18 +205,46 @@ fn table_column_widths(ui: &egui::Ui, header: &[String], rows: &[Vec<String>]) -
         }
     });
     const PAD: f32 = 12.0;
-    // Минимум колонки — её самое широкое слово (+паддинг): слово обязано влезать.
+    // Минимум колонки — её самое широкое слово (+паддинг): слово обязано
+    // влезать, пока сумма минимумов помещается в доступную ширину.
     let mins: Vec<f32> = widest_word.iter().map(|w| w + PAD).collect();
-    let avail = ui.available_width().max(1.0);
+    // Жёсткий кап (#3148): сумма колонок не превышает доступную ширину
+    // (минус межколоночные отступы Grid) — иначе Grid раздвигает панель
+    // за вьюпорт, и prose после таблицы переносится по расширенной
+    // ширине за правый край экрана. Минимум-слово здесь уступает капу:
+    // длинные токены уже несут soft-breaks из soft_breaks_markdown.
+    let spacing_reserve = 8.0 * cols.saturating_sub(1) as f32;
+    let avail = (ui.available_width() - spacing_reserve).max(1.0);
     let fulls: Vec<f32> = widest_full.iter().map(|w| w + PAD).collect();
-    let sum: f32 = fulls.iter().sum();
-    if sum <= avail || sum == 0.0 {
-        return fulls.into_iter().zip(mins).map(|(f, m)| f.max(m)).collect();
-    }
-    fulls
+    let fits: Vec<f32> = fulls
         .into_iter()
-        .zip(mins)
-        .map(|(f, m)| (f * avail / sum).max(m))
+        .zip(mins.clone())
+        .map(|(f, m)| f.max(m))
+        .collect();
+    let sum: f32 = fits.iter().sum();
+    if sum <= avail || sum == 0.0 {
+        return fits;
+    }
+    // Water-filling: сначала минимум-слово каждой колонки, остаток
+    // распределяется пропорционально (желаемое − минимум). Пропорциональное
+    // сжатие целиком ломало короткие колонки посреди слова (#3148 снимок).
+    let sum_min: f32 = mins.iter().sum();
+    if sum_min >= avail {
+        return mins.into_iter().map(|m| m * avail / sum_min).collect();
+    }
+    let extra_pool = avail - sum_min;
+    let extra_want: Vec<f32> = fits
+        .iter()
+        .zip(mins.iter())
+        .map(|(f, m)| (f - m).max(0.0))
+        .collect();
+    let sum_extra: f32 = extra_want.iter().sum();
+    if sum_extra == 0.0 {
+        return mins;
+    }
+    mins.into_iter()
+        .zip(extra_want)
+        .map(|(m, e)| m + extra_pool * e / sum_extra)
         .collect()
 }
 
@@ -217,6 +256,7 @@ fn table_cell(
 ) {
     ui.horizontal(|ui| {
         ui.set_width(width);
+        ui.set_max_width(width);
         egui_commonmark::CommonMarkViewer::new().show(ui, state, text);
     });
 }
@@ -230,13 +270,20 @@ fn table_block(
     header: &[String],
     rows: &[Vec<String>],
 ) {
-    let widths = table_column_widths(ui, header, rows);
     use std::hash::Hasher as _;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     std::hash::Hash::hash_slice(header, &mut hasher);
     std::hash::Hash::hash_slice(rows, &mut hasher);
     let id = ui.make_persistent_id(("_table3130", hasher.finish()));
     egui::Frame::group(ui.style()).show(ui, |ui| {
+        // Ширины — от внутренней ширины Frame (уже минус его margin):
+        // внешняя доступная ширина + margin рамки раздувала таблицу
+        // и max_rect следующего prose за пределы панели (#3148).
+        let inner_avail = ui.available_width();
+        if inner_avail.is_finite() {
+            ui.set_max_width(inner_avail);
+        }
+        let widths = table_column_widths(ui, header, rows);
         egui::Grid::new(id).striped(true).show(ui, |ui| {
             for (ci, cell) in header.iter().enumerate() {
                 table_cell(ui, state, cell, widths[ci]);
