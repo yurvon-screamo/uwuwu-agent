@@ -61,6 +61,14 @@ sweep_one() {
     return 0
   fi
   if [ ! -e "$repo/.git" ]; then
+    # Каркас без repo (#3156): worktree уже снёс ручной cleanup после
+    # мержа, остались только logs/scratch — доказывать нечего, снос
+    # env-каталога целиком. Присутствующий битый repo — прежний NOREPO.
+    if [ ! -d "$repo" ] && [ -z "$(find "$env_dir" -mindepth 1 -maxdepth 1 ! -name logs ! -name scratch -print -quit)" ]; then
+      rm -rf "$env_dir" || { echo "ENV-GC $safe FAIL (rm -rf каркаса)"; return 0; }
+      echo "ENV-GC $safe SWEPT"
+      return 0
+    fi
     echo "ENV-GC $safe NOREPO"
     return 0
   fi

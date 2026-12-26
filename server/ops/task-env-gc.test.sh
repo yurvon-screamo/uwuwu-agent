@@ -167,6 +167,11 @@ mkdir -p "$ENV_ROOT/44/repo"
 check "no repo/.git is NOREPO" "ENV-GC 44 NOREPO" "$(sweep "$TMP/src" 44)"
 check_exists "norepo env untouched" "$ENV_ROOT/44/repo"
 
+# Каркас без repo (#3156): repo/ нет вовсе, только logs/scratch — сносится.
+mkdir -p "$ENV_ROOT/51/logs" "$ENV_ROOT/51/scratch"
+check "shell without repo is SWEPT" "ENV-GC 51 SWEPT" "$(sweep "$TMP/src" 51)"
+check_absent "shell env 51 removed" "$ENV_ROOT/51"
+
 git_init "$TMP/foreign-src"
 echo f > "$TMP/foreign-src/f.txt"
 git -C "$TMP/foreign-src" add . && git -C "$TMP/foreign-src" commit -qm f

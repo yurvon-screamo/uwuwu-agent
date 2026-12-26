@@ -6,7 +6,7 @@
 "server/crates/domain/src/pipeline.rs" = 914
 "server/crates/domain/src/question.rs" = 354
 "server/crates/domain/src/status_tests.rs" = 600
-"server/crates/domain/src/task.rs" = 1426
+"server/crates/domain/src/task.rs" = 1478
 "server/crates/server/src/api/collision_tests.rs" = 344
 "server/crates/server/src/api/docs_blob_pins_tests.rs" = 309
 "server/crates/server/src/api/http.rs" = 589
@@ -35,7 +35,7 @@
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 296
 "server/crates/server/src/board/attachments.rs" = 221
 "server/crates/server/src/board/fields_goals.rs" = 222
-"server/crates/server/src/board/mod.rs" = 353
+"server/crates/server/src/board/mod.rs" = 357
 "server/crates/server/src/board/repo.rs" = 266
 "server/crates/server/src/board/repo_read.rs" = 212
 "server/crates/server/src/board/repo_repair.rs" = 315
@@ -122,8 +122,8 @@
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 281
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
-"server/crates/usecase/src/pipeline/dreamer.rs" = 1032
-"server/crates/usecase/src/pipeline/dreamer_final.rs" = 259
+"server/crates/usecase/src/pipeline/dreamer.rs" = 1048
+"server/crates/usecase/src/pipeline/dreamer_final.rs" = 261
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 477
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1583
@@ -151,7 +151,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/pass_analyst.rs" = 662
 "server/crates/usecase/src/pipeline/tick_tests/pass_compact.rs" = 322
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 924
-"server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 855
+"server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 923
 "server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1948
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 983
 "server/crates/usecase/src/pipeline/tick_tests/rate_limit.rs" = 521
@@ -206,7 +206,7 @@
 "server/ui/src/modals_new_task.rs" = 349
 "server/ui/src/soft_breaks.rs" = 3299
 "server/ui/src/web_transport.rs" = 486
-"server/ui/src/widgets.rs" = 1624
+"server/ui/src/widgets.rs" = 1728
 "server/ui/src/wiki.rs" = 247
 
 [[functions]]

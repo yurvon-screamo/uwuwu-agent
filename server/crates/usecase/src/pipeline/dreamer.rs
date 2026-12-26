@@ -198,7 +198,7 @@ impl DreamerUseCase {
         if self.session_final_pass(&list, failed.is_empty()).await? {
             return Ok(1);
         }
-        if self.task_pass(&list, &live, failed.is_empty()).await? {
+        if self.task_pass(&list, &live, &failed).await? {
             return Ok(1);
         }
         // Последовательный обход вместо `find`: живой джоб и ход с тулой —
@@ -289,14 +289,16 @@ impl DreamerUseCase {
     // ===== Задачный ран (#1956): Done-строка → один ран по задаче =====
 
     /// Проход задачного рана: до одного действия за тик.
-    /// `list_complete` — скан сессий полон (без отказавших исполнителей):
-    /// пакет сессий строки при деградации неполон, ран откладывается, иначе
-    /// недоступный исполнитель навсегда потерял бы свои сессии из пакета.
+    /// Полнота скана судится по устройству доски (#3156): пакет сессии
+    /// строки живёт на исполнителе её проекта; упавший чужой исполнитель
+    /// (redmi) больше не блокирует задачные раны всех прочих досок
+    /// вечно — метки не ставились, env-gc держал env по held_dream
+    /// бессрочно. Кандидаты доски упавшего устройства пропускаются.
     async fn task_pass(
         &self,
         list: &[SessionInfo],
         live: &HashSet<String>,
-        list_complete: bool,
+        failed: &[String],
     ) -> UsecaseResult<bool> {
         let Some(deps) = &self.tasks else {
             return Ok(false);
@@ -316,22 +318,36 @@ impl DreamerUseCase {
         if !self.task_seed(deps, &rows, boards_ok, now) {
             return Ok(false);
         }
-        if !list_complete {
-            tracing::info!(
-                event = "dreamer.task_deferred_degraded",
-                "Дример: задачный ран отложен — неполный скан сессий"
-            );
-            return Ok(false);
-        }
         // Сверка финала шага 10 уже запущенных ранов (#2826) — раньше
         // новых кандидатов: повтор оборванного рана важнее свежего.
-        if self.task_final_pass(deps, &rows, list).await? {
+        // Полнота скана нужна только вердикту carrier-gone (носитель вне
+        // списка при деградации невидим, а не мёртв).
+        if self
+            .task_final_pass(deps, &rows, list, failed.is_empty())
+            .await?
+        {
             return Ok(true);
         }
+        let mut deferred_boards: Vec<&str> = Vec::new();
         for cand in self.task_candidates(deps, &rows, now) {
+            let b = &deps.boards[cand.board_idx];
+            if failed.contains(&self.sessions.project_executor_name(&b.project)) {
+                if !deferred_boards.contains(&b.board.as_str()) {
+                    deferred_boards.push(b.board.as_str());
+                }
+                continue;
+            }
             if self.try_task_run(deps, list, live, &cand, now).await? {
                 return Ok(true);
             }
+        }
+        if !deferred_boards.is_empty() {
+            tracing::info!(
+                event = "dreamer.task_deferred_degraded",
+                boards = ?deferred_boards,
+                executors = ?failed,
+                "Дример: задачные раны отложены — исполнитель доски недоступен"
+            );
         }
         Ok(false)
     }

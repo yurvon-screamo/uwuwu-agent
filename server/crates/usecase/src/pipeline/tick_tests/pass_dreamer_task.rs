@@ -781,6 +781,74 @@ async fn task_run_usage_failure_retries_without_burning_cap_3129() {
     assert_eq!(mark.no_final_retries, 0, "кап так и не потрачен");
 }
 
+/// #3156: упавший ЧУЖОЙ исполнитель (redmi в проде) не блокирует
+/// задачный ран доски живого устройства. Прежний глобальный гейт
+/// неполного скана откладывал task_pass каждый тик вечно: метки
+/// Done-строк не ставились, env-gc держал env по held_dream, swept=0.
+#[tokio::test]
+async fn task_run_proceeds_when_other_executor_down_3156() {
+    use crate::pipeline::degraded_list_support::RecordingGw;
+
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    state.mark_dreamer_sessions_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    *sessions.assistant_reply.lock().unwrap() = Some(settled_reply("нечего взять"));
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(env_session("ses_dev", 77));
+    let board = Arc::new(FakeBoard {
+        rows: Mutex::new(vec![done_row(77, DREAM_NOW - 60_000)]),
+        log: Mutex::default(),
+        comments: vec![],
+        fields_fails: false,
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    });
+    let router = SessionRouter::new(
+        "node-a",
+        sessions.clone(),
+        vec![("redmi".into(), RecordingGw::new(true, vec![]))],
+        std::collections::HashMap::new(),
+    );
+    let u = DreamerUseCase {
+        sessions: Arc::new(router),
+        state: state.clone(),
+        clock: Arc::new(TaskDreamClock(DREAM_NOW)),
+        models: Arc::new(crate::spawn_models::models_fixture()),
+        checkout: "/tmp/checkout".into(),
+        cup: 7,
+        peak: PeakWindow::default(),
+        tasks: Some(TaskDreamerDeps {
+            board: board.clone(),
+            boards: vec![dream_board()],
+            state: state.clone(),
+        }),
+    };
+
+    assert_eq!(
+        u.tick().await.unwrap(),
+        1,
+        "задачный ран идёт при падении чужого исполнителя"
+    );
+    assert_eq!(
+        sessions.prompts.lock().unwrap().len(),
+        1,
+        "промпт носителя доставлен: {:?}",
+        sessions.prompts.lock().unwrap()
+    );
+    let mark = state
+        .task_dream(&format!("{BOARD}#77"))
+        .expect("метка задачного рана поставлена");
+    assert!(mark.final_pending, "ран запущен, финал ожидает сверки");
+}
+
 #[tokio::test]
 async fn task_run_with_final_line_is_not_retried() {
     let state = Arc::new(MemState(Mutex::default()));

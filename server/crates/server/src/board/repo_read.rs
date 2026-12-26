@@ -6,7 +6,7 @@ use crate::db;
 use uwuwu_domain::{Status, Task, TaskFields};
 use uwuwu_usecase::{CommentRef, IssueView, RowRef, StatusDelivery, TaskBoardRepo, UsecaseResult};
 
-const COLS: &str = "number, project, title, status, kind, priority, complexity, automerge, direct, depth, (extract(epoch from closed_at)*1000)::bigint AS closed_ms, branch, pr_url, prev_status";
+const COLS: &str = "number, project, title, status, kind, priority, complexity, automerge, direct, depth, (extract(epoch from closed_at)*1000)::bigint AS closed_ms, (extract(epoch from updated_at)*1000)::bigint AS updated_ms, branch, pr_url, prev_status";
 
 impl PostgresBoard {
     pub(crate) async fn w_read_board(&self, board: &str) -> UsecaseResult<Vec<Task>> {

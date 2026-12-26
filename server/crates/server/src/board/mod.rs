@@ -257,6 +257,10 @@ pub fn row_to_task(row: &tokio_postgres::Row) -> Task {
     if let Some(c) = closed_ms {
         task.set_closed_at(c as u64);
     }
+    let updated_ms: Option<i64> = row.try_get("updated_ms").ok().flatten();
+    if let Some(u) = updated_ms {
+        task.set_updated_at(u as u64);
+    }
     task
 }
 
