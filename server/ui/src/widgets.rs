@@ -36,7 +36,7 @@ pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache,
         // commonmark рисует голый прямоугольник без имени и аффорданса
         // открытия. Inline-embed в середине абзаца не режем.
         // (wrap_mode BreakAnywhere в egui нет — см. soft_breaks_markdown #2449.)
-        for seg in split_block_images(&md) {
+        for seg in split_md_blocks(&md) {
             match seg {
                 MdSeg::Text(text) => {
                     if !text.trim().is_empty() {
@@ -44,6 +44,7 @@ pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache,
                     }
                 }
                 MdSeg::Image { alt, url } => framed_image(ui, &alt, &url),
+                MdSeg::Table { header, rows } => table_block(ui, state, &header, &rows),
             }
         }
     });
@@ -51,7 +52,193 @@ pub fn markdown(ui: &mut egui::Ui, state: &mut egui_commonmark::CommonMarkCache,
 
 enum MdSeg {
     Text(String),
-    Image { alt: String, url: String },
+    Image {
+        alt: String,
+        url: String,
+    },
+    Table {
+        header: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
+}
+
+/// Режет markdown на текст/картинки/таблицы: таблицы рендерит
+/// [`table_block`] своим Grid'ом (ширины колонок — по самому широкому
+/// слову каждой колонки), потому что egui_commonmark 0.26 определяет
+/// ширину колонок по заголовку и длинные данные залезают под
+/// следующую колонку (#3130). Внутри fenced-блоков и blockquote
+/// таблицы не режутся — их путь прежний (commonmark).
+fn split_md_blocks(md: &str) -> Vec<MdSeg> {
+    let mut segs: Vec<MdSeg> = Vec::new();
+    let lines: Vec<&str> = md.lines().collect();
+    let mut text_start = 0usize;
+    let mut offset = 0usize;
+    let mut in_fence = false;
+    let mut i = 0usize;
+    while i < lines.len() {
+        let line = lines[i];
+        let line_start = offset;
+        offset += line.len() + 1;
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            i += 1;
+            continue;
+        }
+        if !in_fence {
+            if let Some((header, rows, consumed)) = parse_table_at(&lines, i) {
+                if line_start > text_start {
+                    segs.extend(split_block_images(&md[text_start..line_start]));
+                }
+                segs.push(MdSeg::Table { header, rows });
+                for _ in 0..consumed {
+                    offset += lines.get(i).map_or(0, |l| l.len() + 1);
+                    i += 1;
+                }
+                text_start = offset;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if text_start < md.len() {
+        segs.extend(split_block_images(&md[text_start..]));
+    }
+    segs
+}
+
+fn split_row_cells(line: &str) -> Vec<String> {
+    let t = line.trim().trim_start_matches('|').trim_end_matches('|');
+    t.split('|').map(|c| c.trim().to_string()).collect()
+}
+
+fn is_delimiter_row(line: &str) -> bool {
+    let cells = split_row_cells(line);
+    !cells.is_empty()
+        && cells.iter().all(|c| {
+            let c = c.trim().trim_matches(':');
+            !c.is_empty() && c.chars().all(|ch| ch == '-')
+        })
+}
+
+/// Таблица с позиции `i` (заголовок + разделитель + строки `|…|`):
+/// (header, rows, строкconsumed).null — не таблица.
+fn parse_table_at(lines: &[&str], i: usize) -> Option<(Vec<String>, Vec<Vec<String>>, usize)> {
+    let header_line = lines.get(i)?;
+    if !header_line.trim_start().starts_with('|') {
+        return None;
+    }
+    let delim = lines.get(i + 1)?;
+    if !is_delimiter_row(delim) {
+        return None;
+    }
+    let header = split_row_cells(header_line);
+    if header.len() != split_row_cells(delim).len() {
+        return None;
+    }
+    let mut rows = Vec::new();
+    let mut consumed = 2usize;
+    while let Some(row_line) = lines.get(i + consumed) {
+        if !row_line.trim_start().starts_with('|') {
+            break;
+        }
+        let mut cells = split_row_cells(row_line);
+        cells.resize(header.len(), String::new());
+        rows.push(cells);
+        consumed += 1;
+    }
+    Some((header, rows, consumed))
+}
+
+/// Ширины колонок таблицы: самое широкое слово ячейки — минимум
+/// (иначе слово не влезет и залезает под следующую колонку),
+/// распределение полного желаемого — пропорционально доступной ширине.
+fn table_column_widths(ui: &egui::Ui, header: &[String], rows: &[Vec<String>]) -> Vec<f32> {
+    let cols = header.len();
+    let font = egui::FontId::proportional(theme::TEXT_16);
+    let mut widest_word = vec![0.0f32; cols];
+    let mut widest_full = vec![0.0f32; cols];
+    let cells: Vec<&String> = header
+        .iter()
+        .chain(rows.iter().flat_map(|r| r.iter()))
+        .collect();
+    ui.ctx().fonts_mut(|fonts| {
+        for (idx, text) in cells.iter().enumerate() {
+            let ci = idx % cols.max(1);
+            if cols == 0 {
+                break;
+            }
+            let full = fonts
+                .layout_no_wrap(text.to_string(), font.clone(), Color32::TRANSPARENT)
+                .size()
+                .x;
+            widest_full[ci] = widest_full[ci].max(full);
+            for word in text.split_whitespace() {
+                let w = fonts
+                    .layout_no_wrap(word.to_string(), font.clone(), Color32::TRANSPARENT)
+                    .size()
+                    .x;
+                widest_word[ci] = widest_word[ci].max(w);
+            }
+        }
+    });
+    const PAD: f32 = 12.0;
+    // Минимум колонки — её самое широкое слово (+паддинг): слово обязано влезать.
+    let mins: Vec<f32> = widest_word.iter().map(|w| w + PAD).collect();
+    let avail = ui.available_width().max(1.0);
+    let fulls: Vec<f32> = widest_full.iter().map(|w| w + PAD).collect();
+    let sum: f32 = fulls.iter().sum();
+    if sum <= avail || sum == 0.0 {
+        return fulls.into_iter().zip(mins).map(|(f, m)| f.max(m)).collect();
+    }
+    fulls
+        .into_iter()
+        .zip(mins)
+        .map(|(f, m)| (f * avail / sum).max(m))
+        .collect()
+}
+
+fn table_cell(
+    ui: &mut egui::Ui,
+    state: &mut egui_commonmark::CommonMarkCache,
+    text: &str,
+    width: f32,
+) {
+    ui.horizontal(|ui| {
+        ui.set_width(width);
+        egui_commonmark::CommonMarkViewer::new().show(ui, state, text);
+    });
+}
+
+/// Блочная таблица своим Grid'ом (#3130): ширины колонок заданы
+/// заголовку явно (Grid берёт ширины по первой строке), данные
+/// переносятся внутри отведённой ширины и не залезают под соседа.
+fn table_block(
+    ui: &mut egui::Ui,
+    state: &mut egui_commonmark::CommonMarkCache,
+    header: &[String],
+    rows: &[Vec<String>],
+) {
+    let widths = table_column_widths(ui, header, rows);
+    use std::hash::Hasher as _;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash_slice(header, &mut hasher);
+    std::hash::Hash::hash_slice(rows, &mut hasher);
+    let id = ui.make_persistent_id(("_table3130", hasher.finish()));
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        egui::Grid::new(id).striped(true).show(ui, |ui| {
+            for (ci, cell) in header.iter().enumerate() {
+                table_cell(ui, state, cell, widths[ci]);
+            }
+            ui.end_row();
+            for row in rows {
+                for (ci, w) in widths.iter().enumerate() {
+                    let cell = row.get(ci).map(String::as_str).unwrap_or("");
+                    table_cell(ui, state, cell, *w);
+                }
+                ui.end_row();
+            }
+        });
+    });
 }
 
 /// Режет markdown по блочным `![alt](url)` (начало строки): текст —
@@ -1352,6 +1539,7 @@ mod tests {
             .map(|s| match s {
                 MdSeg::Text(_) => "text",
                 MdSeg::Image { .. } => "image",
+                MdSeg::Table { .. } => "table",
             })
             .collect();
         assert_eq!(kinds, vec!["text", "image", "text"]);
@@ -1360,13 +1548,13 @@ mod tests {
                 assert_eq!(alt, "a.jpg");
                 assert_eq!(url, "file://x/a.jpg");
             }
-            MdSeg::Text(_) => panic!("ожидалась картинка"),
+            MdSeg::Text(_) | MdSeg::Table { .. } => panic!("ожидалась картинка"),
         }
         // Заголовок у destination и скобка внутри голого URL (#2443 L1).
         let titled = split_block_images("![x](https://e.test/a_(b).png \"Заголовок\")");
         match &titled[0] {
             MdSeg::Image { url, .. } => assert_eq!(url, "https://e.test/a_(b).png"),
-            MdSeg::Text(_) => panic!("ожидалась картинка с заголовком"),
+            MdSeg::Text(_) | MdSeg::Table { .. } => panic!("ожидалась картинка с заголовком"),
         }
         // Внутри fenced code block embed не вынимается из кода.
         let fenced = split_block_images("```\n![x](u)\n```\n\n![y](v)");
@@ -1374,7 +1562,7 @@ mod tests {
             .iter()
             .filter_map(|s| match s {
                 MdSeg::Image { url, .. } => Some(url.as_str()),
-                MdSeg::Text(_) => None,
+                MdSeg::Text(_) | MdSeg::Table { .. } => None,
             })
             .collect();
         assert_eq!(urls, vec!["v"], "fenced embed остался текстом: {urls:?}");
