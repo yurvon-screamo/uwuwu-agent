@@ -69,16 +69,31 @@ enum MdSeg {
 /// следующую колонку (#3130). Внутри fenced-блоков и blockquote
 /// таблицы не режутся — их путь прежний (commonmark).
 fn split_md_blocks(md: &str) -> Vec<MdSeg> {
+    // Смещения строк — префиксные суммы длин чанков split_inclusive:
+    // резы по границам строк всегда на границах char (#3147: прежний
+    // ручной счёт дважды учитывал заголовок таблицы и резал внутри
+    // многобайтового символа — panic открытия карточки).
+    let chunks: Vec<&str> = md.split_inclusive('\n').collect();
+    let mut starts: Vec<usize> = Vec::with_capacity(chunks.len() + 1);
+    let mut acc = 0usize;
+    for chunk in &chunks {
+        starts.push(acc);
+        acc += chunk.len();
+    }
+    starts.push(acc);
+    let lines: Vec<&str> = chunks
+        .iter()
+        .map(|c| {
+            let c = c.strip_suffix('\n').unwrap_or(c);
+            c.strip_suffix('\r').unwrap_or(c)
+        })
+        .collect();
     let mut segs: Vec<MdSeg> = Vec::new();
-    let lines: Vec<&str> = md.lines().collect();
     let mut text_start = 0usize;
-    let mut offset = 0usize;
     let mut in_fence = false;
     let mut i = 0usize;
     while i < lines.len() {
         let line = lines[i];
-        let line_start = offset;
-        offset += line.len() + 1;
         if line.trim_start().starts_with("```") {
             in_fence = !in_fence;
             i += 1;
@@ -86,15 +101,13 @@ fn split_md_blocks(md: &str) -> Vec<MdSeg> {
         }
         if !in_fence {
             if let Some((header, rows, consumed)) = parse_table_at(&lines, i) {
+                let line_start = starts[i];
                 if line_start > text_start {
                     segs.extend(split_block_images(&md[text_start..line_start]));
                 }
                 segs.push(MdSeg::Table { header, rows });
-                for _ in 0..consumed {
-                    offset += lines.get(i).map_or(0, |l| l.len() + 1);
-                    i += 1;
-                }
-                text_start = offset;
+                text_start = *starts.get(i + consumed).unwrap_or(&md.len());
+                i += consumed;
                 continue;
             }
         }
@@ -105,7 +118,6 @@ fn split_md_blocks(md: &str) -> Vec<MdSeg> {
     }
     segs
 }
-
 fn split_row_cells(line: &str) -> Vec<String> {
     let t = line.trim().trim_start_matches('|').trim_end_matches('|');
     t.split('|').map(|c| c.trim().to_string()).collect()
@@ -1566,6 +1578,51 @@ mod tests {
             })
             .collect();
         assert_eq!(urls, vec!["v"], "fenced embed остался текстом: {urls:?}");
+    }
+
+    /// #3147: текст после таблицы режется по границам строк — прежний
+    /// двойной учёт заголовка уводил срез внутрь многобайтового символа
+    /// (panic открытия карточки в проде). Текст до/после и вторая
+    /// таблица — сегментами без потерь.
+    #[test]
+    fn split_md_blocks_text_around_and_after_table_3147() {
+        let md = "до таблицы текст\n\n| A | B |\n|---|---|\n| 1 | две |\n| 3 | четыре |\n\nпосле «таблицы» — кириллица и ррр\n\n| C | D |\n|---|---|\n| 5 | шесть |\n\nхвост 🎉 конец";
+        let segs = split_md_blocks(md);
+        let texts: Vec<String> = segs
+            .iter()
+            .filter_map(|s| match s {
+                MdSeg::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        let joined = texts.concat();
+        for needle in ["до таблицы текст", "после «таблицы»", "хвост 🎉 конец"]
+        {
+            assert!(
+                joined.contains(needle),
+                "потерян текст «{needle}»: {joined:?}"
+            );
+        }
+        let tables = segs
+            .iter()
+            .filter(|s| matches!(s, MdSeg::Table { .. }))
+            .count();
+        assert_eq!(tables, 2, "обе таблицы вырезаны");
+        // CRLF-тело: смещения не плывут по \r.
+        let crlf = "шапка\r\n\r\n| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\nхвост после таблицы";
+        let segs = split_md_blocks(crlf);
+        let joined: String = segs
+            .iter()
+            .filter_map(|s| match s {
+                MdSeg::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            joined.contains("хвост после таблицы"),
+            "CRLF хвост: {joined:?}"
+        );
+        assert!(joined.contains("шапка"), "CRLF шапка: {joined:?}");
     }
 
     /// Узкая колонка: длинная пилюля идёт в свою строку с флагом переноса,
