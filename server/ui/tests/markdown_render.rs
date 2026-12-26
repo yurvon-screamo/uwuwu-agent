@@ -604,3 +604,31 @@ fn text_after_table_wraps_inside_panel_3148() {
         "абзац не перенесён на несколько строк: {after_rect:?}"
     );
 }
+
+/// #3176: двухстрочная ячейка на широкой карточке — вторая строка не
+/// перекрывается следующей строкой (скриншот владельца). Аллокационные
+/// rect-ы баг не видят (paint выходит за аллокацию при horizontal-
+/// обёртке ячейки), поэтому пин визуальный: снимок карточки 2400px.
+/// Ячейка рендерится вертикальной обёрткой (widgets::table_cell).
+#[test]
+fn wrapped_cell_row_height_probe() {
+    let statement = "| Механизм | Значение | Где |\n|---|---|---|\n| Бюджет ядра урока | 22 карты | `lesson_builder/mod.rs:17`, `MAX_LESSON_SIZE` |\n| Премьеры примеров | до 15 за урок, по одной на слово в освоении или свободной очереди | `example_companions.rs:25`, `MAX_EXAMPLE_COMPANIONS_PER_LESSON` |\n| Повторы примеров | до 5 за урок | `example_companions.rs:135`, `MAX_DUE_EXAMPLES_PER_LESSON` |\n| Новые якорные фразы | 2 × новые слова в день, на каждый урок | `value_objects.rs:360-367`, `new_phrases_per_lesson`, `TOTAL_NEW_PHRASES` |\n| На одно слово-якорь | до 2 фраз | `interleave.rs:7`, `INTERLEAVED_PHRASES_PER_WORD` |";
+    let mut ui = UiTest::new(egui::vec2(2400.0, 1800.0));
+    let st = statement.to_string();
+    ui.seed(move |app| {
+        let mut card = common::task_card(3176, "Высота строки");
+        card.statement = st;
+        card.result = "Итог.".into();
+        app.debug_seed_card(card);
+        app.debug_set_comment_filter("user");
+    });
+    ui.harness.run_steps(30);
+    ui.settle();
+    // Снимок — в fixtures3176 (не snapshots/: там только инвентарные экраны,
+    // doc_contract сверяет каталог с inventory.toml дословно).
+    let _serial = common::snapshot_serial_lock();
+    let options = egui_kittest::SnapshotOptions::new().output_path("tests/fixtures3176");
+    ui.harness
+        .try_snapshot_options("rowh3176wide", &options)
+        .unwrap_or_else(|e| panic!("rowh3176wide snapshot failed: {e}"));
+}
