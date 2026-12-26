@@ -254,7 +254,10 @@ fn table_cell(
     text: &str,
     width: f32,
 ) {
-    ui.horizontal(|ui| {
+    // Вертикальная обёртка (#3176): viewer — блочный рендер; в horizontal
+    // Ui аллокация высоты лейбла не учитывала перенос по ширине колонки
+    // (вторая строка налезала на следующую строку Grid на широкой карточке).
+    ui.vertical(|ui| {
         ui.set_width(width);
         ui.set_max_width(width);
         egui_commonmark::CommonMarkViewer::new().show(ui, state, text);
