@@ -795,17 +795,28 @@ async fn create_depth_writes_cell_and_stays_in_analys() {
     assert_eq!(carrier.depth.as_deref(), Some("fast"));
 }
 
-/// direct + не-Полная глубина взаимоисключающи (#2163): отказ громкий,
-/// строка не рождается.
+/// direct + не-Полная глубина легальны (#3158, слово владельца):
+/// глубина direct-трубу не маршрутизирует — строка рождается в
+/// In Progress с глубиной fast на носителе.
 #[tokio::test]
-async fn create_direct_and_short_depth_conflict() {
+async fn create_direct_with_short_depth_born_3158() {
     let fields = Arc::new(FakeFields::default());
-    let (u, _) = writecase(fields);
+    let (u, board) = writecase(fields);
     let mut s = spec("тело");
     s.direct = true;
     s.depth = Some(Depth::Fast);
-    let res = u.create("uwuwu", s).await;
-    assert!(res.is_err(), "direct + fast — отказ");
+    u.create("uwuwu", s).await.unwrap();
+    let carrier = board.carrier.lock().expect("fake carrier");
+    assert_eq!(
+        carrier.status,
+        Status::InProgress,
+        "direct рождается в работу"
+    );
+    assert_eq!(
+        carrier.depth.as_deref(),
+        Some("fast"),
+        "глубина fast на носителе"
+    );
 }
 
 /// Обычная create-строка — канон как был: Analys (set_status не звался),
@@ -976,9 +987,10 @@ async fn phantom_edit_depth_is_loud() {
     );
 }
 
-/// #2163: отказ по паре Direct × глубина — на уровне юзкейса, до мутаций.
+/// #3158: смена глубины на direct-строке проходит (глубина трубу не
+/// маршрутизирует) — правка пишется на носитель.
 #[tokio::test]
-async fn edit_depth_refused_on_direct_row() {
+async fn edit_depth_on_direct_row_passes_3158() {
     let fields = Arc::new(FakeFields::default());
     fields
         .stored
@@ -987,19 +999,20 @@ async fn edit_depth_refused_on_direct_row() {
         .insert(naming::F_DIRECT.into(), "on".into());
     let (u, board) = writecase(fields);
     board.carrier.lock().expect("fake carrier").status = Status::InProgress;
-    let err = u
-        .edit(
-            "uwuwu",
-            1,
-            TaskPatch {
-                depth: Some(Depth::Fast),
-                ..Default::default()
-            },
-        )
-        .await
-        .expect_err("direct + fast — отказ");
-    assert!(err.to_string().contains("mutually exclusive"), "{err}");
-    assert!(board.cells.lock().expect("fake board").is_empty());
+    u.edit(
+        "uwuwu",
+        1,
+        TaskPatch {
+            depth: Some(Depth::Fast),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("direct + fast — правка проходит (#3158)");
+    assert!(
+        !board.cells.lock().expect("fake board").is_empty(),
+        "правка записана на носитель"
+    );
 }
 
 /// #2163: пара direct × глубина судится по результирующим значениям —

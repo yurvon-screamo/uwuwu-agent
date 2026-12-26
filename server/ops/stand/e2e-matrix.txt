@@ -18,7 +18,6 @@
 attachments_stand_e2e smoke
 background_job_suppress_stand_e2e smoke
 body_history_stand_e2e smoke
-class_conflict_stand_e2e smoke
 comments_window_stand_e2e smoke
 compaction_stall_stand_e2e smoke
 complexity_model_stand_e2e smoke

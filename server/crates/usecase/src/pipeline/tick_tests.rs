@@ -19,7 +19,6 @@ use uwuwu_domain::{
 
 mod automerge;
 mod automerge_closed;
-mod class_pair;
 mod compaction;
 mod cup;
 mod degraded;

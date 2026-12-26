@@ -1,5 +1,4 @@
 use super::*;
-use crate::pipeline::class_guard;
 
 /// Контекст строки тика: данные union-скана и enrichment, общие для
 /// прохода доски (#1163). Не решение — вход решений.
@@ -98,21 +97,6 @@ impl TickUseCase {
         // Live-only: observe стейт не пишет.
         if view.plan.mode != Mode::Live {
             return RowPreparation::Snapshot;
-        }
-        // Гард классовой пары (#1933) — до выхода «статус не менялся»:
-        // пара, выставленная при неизменном статусе, иначе не замечается.
-        // Сначала объяснение владельцу, потом парковка; исходы — ниже.
-        // Парковка (подтверждённая, неподтверждённая или отказавшая)
-        // снимает строку с тика — укороченный контур не стартует; отказ
-        // объяснения строку не снимает (фриза нет), повтор следующим тиком.
-        let class_sink = class_guard::BoardSink {
-            board: self.board.as_ref(),
-            name: &view.board.board,
-        };
-        if class_guard::guard_row(&class_sink, self.state.as_ref(), view.task_ref, effects.out)
-            .await
-        {
-            return RowPreparation::Skip;
         }
         self.state.reset_stale_spawn_loops(
             &view.board.board,
