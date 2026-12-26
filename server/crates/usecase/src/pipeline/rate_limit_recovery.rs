@@ -300,6 +300,37 @@ impl TickUseCase {
         Ok(())
     }
 
+    /// Холд фолбэка по streak-порогу доставки (#3170): запись та же,
+    /// что у журнального пути (#2786), поэтому `journal_fallback_active`
+    /// держит цель на резервной модели до TTL и после сброса streak
+    /// успешной доставкой — без пинг-понга свитчей туда-обратно.
+    /// `handled_ms = 0` у новой записи: анти-повтор журнального пути
+    /// сравнивает его с created_ms реального терминального ответа.
+    pub(crate) fn hold_rate_limit_fallback(
+        &self,
+        board: &str,
+        number: u64,
+        slot: Slot,
+        now_ms: u64,
+    ) {
+        use std::collections::hash_map::Entry;
+        let mut map = self
+            .rate_limit_fallbacks
+            .lock()
+            .expect("rate limit fallbacks");
+        match map.entry(key(board, number, slot)) {
+            Entry::Vacant(vacant) => {
+                vacant.insert(RateLimitFallback {
+                    handled_ms: 0,
+                    until_ms: now_ms + RATE_LIMIT_FALLBACK_TTL_MS,
+                });
+            }
+            Entry::Occupied(mut occupied) => {
+                occupied.get_mut().until_ms = now_ms + RATE_LIMIT_FALLBACK_TTL_MS;
+            }
+        }
+    }
+
     /// Активен ли удерживаемый фолбэк: цель актуализации модели — фолбэк.
     /// Истёкший TTL снимает запись (следующий тик пробует основную).
     pub(crate) fn journal_fallback_active(

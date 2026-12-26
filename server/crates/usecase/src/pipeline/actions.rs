@@ -503,47 +503,22 @@ impl TickUseCase {
                 {
                     return Ok(act);
                 }
-                let journal_fb = self.journal_fallback_active(
-                    &board.board,
-                    task.number(),
-                    slot,
-                    self.clock.now_ms(),
-                );
                 // #1923: карта моделей сменилась (#1919) — живая сессия
                 // держит stale-модель с рождения. Актуализируем её по
                 // текущей карте ДО любого хода: раунд-промпта, re-entry
                 // тестера и wakeup по свежим комментам. Идемпотентность —
                 // в адаптере: совпадающая модель не шлёт POST. Отказ —
                 // Err без seen-маркера, доставка повторится тиком (#1288).
-                // #2739: подряд идущие 429-отказы доставки (>= порога)
-                // переводят цель актуализации на фолбэк алиаса —
-                // живая сессия не ступорится на мёртвой основной модели;
-                // успешная доставка сбрасывает streak и сессия вернётся
-                // на основную следующим актуализированным ходом.
-                let streak = self.rate_limit_streak(&board.board, task.number(), slot);
-                let target_model = if let Some(fb) = &peak_fb {
-                    fb.clone()
-                } else if journal_fb {
-                    fallback_model.clone().unwrap_or_else(|| slot_model.clone())
-                } else if streak >= crate::pipeline::tick::RATE_LIMIT_FALLBACK_THRESHOLD {
-                    match self.models.fallback_for_stage(slot, complexity) {
-                        Some(fb) => {
-                            tracing::info!(
-                                event = "wakeup.rate_limit_fallback",
-                                number = task.number(),
-                                slot = naming::slot_key(slot),
-                                streak,
-                                main = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
-                                fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
-                                "Повторные 429 доставки: сессия актуализируется на фолбэк-модель алиаса"
-                            );
-                            fb
-                        }
-                        None => slot_model.clone(),
-                    }
-                } else {
-                    slot_model.clone()
-                };
+                // Выбор цели — `wakeup_target_model` (#2739 + холд #3170).
+                let target_model = self.wakeup_target_model(
+                    &board.board,
+                    task,
+                    slot,
+                    peak_fb.as_ref(),
+                    fallback_model.as_ref(),
+                    &slot_model,
+                    self.clock.now_ms(),
+                );
                 // Занятой (mid tool-loop) сессии модель не перебиваем (#3024):
                 // свитч действует со следующего шага и ломает идущий ход —
                 // прецедент прод-инцидента 23.12: актуализация на основную
@@ -1056,6 +1031,51 @@ impl TickUseCase {
             .lock()
             .expect("rate limit streaks")
             .remove(&key);
+    }
+
+    /// Цель актуализации модели на wakeup (#1923, #2739, #3170):
+    /// пик-фолбэк окна — первым; живой холд фолбэка (журнальный #2786
+    /// или streak-холд #3170) — следующим; подряд идущие 429 доставки
+    /// не ниже порога переводят цель на фолбэк алиаса и ставят холд,
+    /// чтобы сброс streak успешной доставкой не вернул сессию на
+    /// основную следующим ходом (пинг-понг свитчей). После истечения
+    /// холда цель — основная модель слота.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn wakeup_target_model(
+        &self,
+        board: &str,
+        task: &Task,
+        slot: Slot,
+        peak_fb: Option<&uwuwu_domain::SpawnModel>,
+        fallback_model: Option<&uwuwu_domain::SpawnModel>,
+        slot_model: &uwuwu_domain::SpawnModel,
+        now_ms: u64,
+    ) -> uwuwu_domain::SpawnModel {
+        if let Some(fb) = peak_fb {
+            return fb.clone();
+        }
+        if self.journal_fallback_active(board, task.number(), slot, now_ms) {
+            return fallback_model
+                .cloned()
+                .unwrap_or_else(|| slot_model.clone());
+        }
+        let streak = self.rate_limit_streak(board, task.number(), slot);
+        if streak >= crate::pipeline::tick::RATE_LIMIT_FALLBACK_THRESHOLD {
+            if let Some(fb) = self.models.fallback_for_stage(slot, task.complexity()) {
+                tracing::info!(
+                    event = "wakeup.rate_limit_fallback",
+                    number = task.number(),
+                    slot = naming::slot_key(slot),
+                    streak,
+                    main = %format!("{}/{}", slot_model.model.provider(), slot_model.model.id()),
+                    fallback = %format!("{}/{}", fb.model.provider(), fb.model.id()),
+                    "Повторные 429 доставки: сессия актуализируется на фолбэк-модель алиаса, холд до TTL (#3170)"
+                );
+                self.hold_rate_limit_fallback(board, task.number(), slot, now_ms);
+                return fb;
+            }
+        }
+        slot_model.clone()
     }
 
     /// Актуализация модели перед любым промптом в живую сессию (#1923):

@@ -55,6 +55,61 @@ async fn journal_fallback_held_until_ttl_then_main_2786() {
     );
 }
 
+/// #3170: streak-фолбэк доставки (#2739) ставит холд на резервной
+/// модели: после сброса streak успешной доставкой цель актуализации
+/// остаётся фолбэком до истечения TTL, а не возвращается на основную
+/// следующим ходом (пинг-понг свитчей на холодном префиксе).
+#[tokio::test]
+async fn streak_fallback_target_holds_after_streak_reset_3170() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let models = flash_fallback_models();
+    let (u, _, _, _) = fixture_usecase_with_models(
+        vec![live_dev_task()],
+        Vec::new(),
+        state,
+        Arc::new(StepClock::new(2000)),
+        FakeSessions::new(),
+        models.clone(),
+    );
+    let task = live_dev_task();
+    let slot = uwuwu_domain::Slot::Dev;
+    let board = board_plan().board;
+    let fallback = models.fallback_for_stage(slot, task.complexity());
+    let slot_model = models.for_stage(slot, task.complexity());
+    let target = |now_ms: u64| {
+        u.wakeup_target_model(
+            &board,
+            &task,
+            slot,
+            None,
+            fallback.as_ref(),
+            &slot_model,
+            now_ms,
+        )
+    };
+    u.note_rate_limit(&board, task.number(), slot);
+    u.note_rate_limit(&board, task.number(), slot);
+    let first = target(2000);
+    assert_eq!(
+        first.model.id(),
+        "common-model",
+        "порог streak достигнут — цель фолбэк"
+    );
+    u.clear_rate_limit_streak(&board, task.number(), slot);
+    let held = target(2000 + 10_000);
+    assert_eq!(
+        held.model.id(),
+        "common-model",
+        "streak сброшен, но холд ещё жив — цель остаётся фолбэком"
+    );
+    let after_ttl = target(2000 + RATE_LIMIT_FALLBACK_TTL_MS + 1);
+    assert_eq!(
+        after_ttl.model.id(),
+        "flash-model",
+        "холд истёк — цель снова основная модель"
+    );
+}
+
 /// #2786: отказ уже на фолбэк-модели — ход не лупим (нет switch/промпта
 /// и нет возврата на основную, пока запись активна).
 #[tokio::test]
