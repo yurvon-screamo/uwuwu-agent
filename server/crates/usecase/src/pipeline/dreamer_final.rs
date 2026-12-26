@@ -80,6 +80,7 @@ impl DreamerUseCase {
         deps: &TaskDreamerDeps,
         rows: &[(usize, Task)],
         list: &[SessionInfo],
+        scan_complete: bool,
     ) -> UsecaseResult<bool> {
         for (bi, task) in rows {
             if task.status() != Status::Done {
@@ -101,6 +102,7 @@ impl DreamerUseCase {
                 continue;
             };
             match list.iter().find(|s| s.id == carrier) {
+                None if !scan_complete => continue,
                 None => {
                     tracing::warn!(event = "dreamer.final_carrier_gone", row = %key, session = %carrier, "Дример: носитель непроверенного рана отсутствует в скане — проверка снята");
                     deps.state.resolve_task_final(&key);
@@ -177,10 +179,9 @@ impl DreamerUseCase {
         list: &[SessionInfo],
         list_complete: bool,
     ) -> UsecaseResult<bool> {
-        // Неполный скан: носитель вне списка невидим, а не мёртв (ревью #2826).
-        if !list_complete {
-            return Ok(false);
-        }
+        // Неполный скан (#3156): пробы и повторы по видимым носителям
+        // идут; откладывается только вердикт carrier-gone ниже
+        // (носитель вне списка невидим, а не мёртв — ревью #2826).
         for s in list {
             let Some(carrier) = self.state.dreamer_session(&s.id) else {
                 continue;
@@ -196,6 +197,7 @@ impl DreamerUseCase {
                 continue;
             }
             match list.iter().find(|x| x.id == carrier) {
+                None if !list_complete => continue,
                 None => {
                     tracing::warn!(event = "dreamer.final_carrier_gone", target = %s.id, session = %carrier, "Дример: носитель непроверенного рана отсутствует в скане — проверка снята");
                     self.state.set_dreamer_final(&s.id, true, retries);

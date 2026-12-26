@@ -515,6 +515,9 @@ pub struct Task {
     /// дату не сообщает. Клин холодного ящика (#1293) отбирает
     /// терминальные строки по возрасту закрытия.
     closed_at: Option<u64>,
+    /// Дата последнего обновления строки (PG updated_at): возраст
+    /// Deleted-строк без closed_at для env-gc (#3156).
+    updated_at: Option<u64>,
     fields: TaskFields,
 }
 
@@ -531,6 +534,7 @@ impl Task {
             depth: Depth::Full,
             kind: None,
             closed_at: None,
+            updated_at: None,
             fields: TaskFields::default(),
         }
     }
@@ -670,8 +674,30 @@ impl Task {
     /// от клина холодного ящика (сутки), порог сноса — часовой: решение
     /// владельца 27.11, env не должен висеть сутками после закрытия.
     /// Дата закрытия — доказательство, без даты — консервативный пропуск.
+    pub fn updated_at(&self) -> Option<u64> {
+        self.updated_at
+    }
+
+    pub fn set_updated_at(&mut self, ms: u64) {
+        self.updated_at = Some(ms);
+    }
+
+    fn updated_older_than_hours(&self, now_ms: u64, age_hours: u32) -> bool {
+        let Some(updated) = self.updated_at else {
+            return false;
+        };
+        now_ms.saturating_sub(updated) > u64::from(age_hours) * 3_600_000
+    }
+
     pub fn is_env_gc_candidate(&self, now_ms: u64, age_hours: u32) -> bool {
-        self.status.is_terminal() && self.closed_older_than_hours(now_ms, age_hours)
+        if self.status.is_terminal() && self.closed_older_than_hours(now_ms, age_hours) {
+            return true;
+        }
+        // Deleted без closed_at (#3156): repo_repair при удалении ставит
+        // closed_at=NULL — терминальная строка иначе не кандидат никогда.
+        // Возраст — по updated_at. Review сюда не входит (логика владельца:
+        // env живёт, пока строка не принята/закрыта).
+        self.status == Status::Deleted && self.updated_older_than_hours(now_ms, age_hours)
     }
 
     /// Issue закрыт строго старше `age_hours` часов; без даты — false.
@@ -1361,6 +1387,32 @@ mod tests {
         let mut mature = task(Status::Done);
         mature.set_closed_at(now - 61 * 60_000);
         assert!(mature.is_env_gc_candidate(now, 1), "61 мин — кандидат");
+    }
+
+    #[test]
+    fn env_gc_candidate_deleted_by_updated_age_3156() {
+        // #3156: Deleted с закрытым=пустым closed_at (NULL из repo_repair)
+        // — кандидат по возрасту updated_at; Review — никогда (env живёт
+        // до принятия строки владельцем).
+        let now = 1_800_000_000_000;
+        let mut deleted_old = task(Status::Deleted);
+        deleted_old.set_updated_at(now - 2 * 3_600_000);
+        assert!(
+            deleted_old.is_env_gc_candidate(now, 1),
+            "Deleted 2ч по updated_at, без closed_at — кандидат"
+        );
+        let mut deleted_fresh = task(Status::Deleted);
+        deleted_fresh.set_updated_at(now - 30 * 60_000);
+        assert!(
+            !deleted_fresh.is_env_gc_candidate(now, 1),
+            "Deleted 30 мин — свежее порога"
+        );
+        let mut review_old = task(Status::UserReview);
+        review_old.set_updated_at(now - 30 * 86_400_000);
+        assert!(
+            !review_old.is_env_gc_candidate(now, 1),
+            "Review — не кандидат никогда, даже старше месяца"
+        );
     }
 
     #[test]
