@@ -22,8 +22,14 @@ pub(crate) fn has_final_marker(text: &str) -> bool {
 
 /// Вердикт пробы: Settled — текст завершённого хода (пустой — ответов не было);
 /// Pending — ход идёт; Failed — проба недоступна (fail-open, как у соседей).
+/// `usage_failed_at` — created_ms терминального usage-отказа хода (#3129):
+/// такие провалы не тратят ка четвёрки повторов, иначе после сброса
+/// лимита повторять уже некому.
 enum FinalProbe {
-    Settled(String),
+    Settled {
+        text: String,
+        usage_failed_at: Option<u64>,
+    },
     Pending,
     Failed(String),
 }
@@ -40,15 +46,29 @@ fn snippet(text: &str) -> String {
 impl DreamerUseCase {
     async fn probe_final(&self, carrier: &str) -> FinalProbe {
         match self.sessions.last_assistant_reply_any(carrier).await {
+            // Error-ход — тоже Settled (#3129): finished у error-ответа в
+            // живой форме может отсутствовать, иначе проба висит Pending
+            // вечно и повтор не случится никогда.
             Ok(Some(reply))
-                if reply.finished
-                    && reply.is_latest
+                if reply.is_latest
+                    && (reply.finished || reply.error.is_some())
                     && reply.finish.as_deref() != Some("tool-calls") =>
             {
-                FinalProbe::Settled(reply.text)
+                let usage_failed_at = reply
+                    .error
+                    .as_ref()
+                    .filter(|e| e.is_usage_limited())
+                    .map(|_| reply.created_ms);
+                FinalProbe::Settled {
+                    text: reply.text,
+                    usage_failed_at,
+                }
             }
             Ok(Some(_)) => FinalProbe::Pending,
-            Ok(None) => FinalProbe::Settled(String::new()),
+            Ok(None) => FinalProbe::Settled {
+                text: String::new(),
+                usage_failed_at: None,
+            },
             Err(e) => FinalProbe::Failed(e.to_string()),
         }
     }
@@ -97,12 +117,34 @@ impl DreamerUseCase {
                     deps.state.resolve_task_final(&key);
                     self.save_state();
                 }
-                FinalProbe::Settled(text) if has_final_marker(&text) => {
+                FinalProbe::Settled { text, .. } if has_final_marker(&text) => {
                     tracing::info!(event = "dreamer.final_ok", row = %key, session = %carrier, "Дример: финал шага 10 на месте");
                     deps.state.resolve_task_final(&key);
                     self.save_state();
                 }
-                FinalProbe::Settled(text) => {
+                FinalProbe::Settled {
+                    text,
+                    usage_failed_at,
+                } => {
+                    if let Some(failed_at) = usage_failed_at {
+                        let age_ms = self.clock.now_ms().saturating_sub(failed_at);
+                        if age_ms < super::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS {
+                            tracing::info!(event = "dreamer.rate_limit_held", row = %key, session = %carrier,
+                                "Дример: носитель в usage-лимите — повтор без финала не пингуем (#3025)");
+                            continue;
+                        }
+                        let package = task_package(list, &deps.boards, *bi, task);
+                        let gateway = self.sessions.project(&b.project);
+                        self.actualize_dreamer_model(&gateway, &carrier).await?;
+                        gateway
+                            .prompt(
+                                &carrier,
+                                &task_no_final_prompt(b, task, &package, &snippet(&text)),
+                            )
+                            .await?;
+                        tracing::warn!(event = "dreamer.rate_limit_retry", row = %key, session = %carrier, failed_age_ms = age_ms, "Дример: повтор после окна usage-лимита, ка четвёрки повторов не тратится (#3129)");
+                        return Ok(true);
+                    }
                     if mark.no_final_retries >= NO_FINAL_RETRY_CAP {
                         tracing::warn!(event = "dreamer.no_final_exhausted", row = %key, session = %carrier, attempts = mark.no_final_retries, "Дример: повторы без финала исчерпаны — ран оставлен как есть");
                         deps.state.resolve_task_final(&key);
@@ -111,11 +153,6 @@ impl DreamerUseCase {
                     }
                     let package = task_package(list, &deps.boards, *bi, task);
                     let gateway = self.sessions.project(&b.project);
-                    if self.carrier_usage_limited(&gateway, &carrier).await {
-                        tracing::info!(event = "dreamer.rate_limit_held", row = %key, session = %carrier,
-                            "Дример: носитель в usage-лимите — повтор без финала не пингуем (#3025)");
-                        continue;
-                    }
                     self.actualize_dreamer_model(&gateway, &carrier).await?;
                     gateway
                         .prompt(
@@ -175,12 +212,30 @@ impl DreamerUseCase {
                     self.state.set_dreamer_final(&s.id, true, retries);
                     self.save_state();
                 }
-                FinalProbe::Settled(text) if has_final_marker(&text) => {
+                FinalProbe::Settled { text, .. } if has_final_marker(&text) => {
                     tracing::info!(event = "dreamer.final_ok", target = %s.id, session = %carrier, "Дример: финал шага 10 на месте");
                     self.state.set_dreamer_final(&s.id, true, retries);
                     self.save_state();
                 }
-                FinalProbe::Settled(text) => {
+                FinalProbe::Settled {
+                    text,
+                    usage_failed_at,
+                } => {
+                    if let Some(failed_at) = usage_failed_at {
+                        let age_ms = self.clock.now_ms().saturating_sub(failed_at);
+                        if age_ms < super::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS {
+                            tracing::info!(event = "dreamer.rate_limit_held", target = %s.id, session = %carrier,
+                                "Дример: носитель в usage-лимите — повтор без финала не пингуем (#3025)");
+                            continue;
+                        }
+                        let gateway = self.sessions.default();
+                        self.actualize_dreamer_model(&gateway, &carrier).await?;
+                        gateway
+                            .prompt(&carrier, &session_no_final_prompt(&s.id, &snippet(&text)))
+                            .await?;
+                        tracing::warn!(event = "dreamer.rate_limit_retry", target = %s.id, session = %carrier, failed_age_ms = age_ms, "Дример: повтор после окна usage-лимита, ка четвёрки повторов не тратится (#3129)");
+                        return Ok(true);
+                    }
                     if retries >= NO_FINAL_RETRY_CAP {
                         tracing::warn!(event = "dreamer.no_final_exhausted", target = %s.id, session = %carrier, attempts = retries, "Дример: повторы без финала исчерпаны — ран оставлен как есть");
                         self.state.set_dreamer_final(&s.id, true, retries);
@@ -188,11 +243,6 @@ impl DreamerUseCase {
                         continue;
                     }
                     let gateway = self.sessions.default();
-                    if self.carrier_usage_limited(&gateway, &carrier).await {
-                        tracing::info!(event = "dreamer.rate_limit_held", target = %s.id, session = %carrier,
-                            "Дример: носитель в usage-лимите — повтор без финала не пингуем (#3025)");
-                        continue;
-                    }
                     self.actualize_dreamer_model(&gateway, &carrier).await?;
                     gateway
                         .prompt(&carrier, &session_no_final_prompt(&s.id, &snippet(&text)))

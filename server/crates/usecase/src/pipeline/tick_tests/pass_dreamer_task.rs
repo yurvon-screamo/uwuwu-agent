@@ -712,6 +712,75 @@ async fn task_run_without_final_line_is_retried_then_capped() {
     );
 }
 
+/// #3129: терминальный usage-отказ носителя не тратит ка четвёрки
+/// повторов без финала и не резолвится внутри окна лимита — после
+/// «сброса» (успешный финал) ран закрывается штатно с нулём повторов.
+#[tokio::test]
+async fn task_run_usage_failure_retries_without_burning_cap_3129() {
+    let state = Arc::new(MemState(Mutex::default()));
+    state.mark_seeded();
+    let sessions = Arc::new(FakeSessions::new());
+    let stale =
+        DREAM_NOW - crate::pipeline::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS - 60_000;
+    *sessions.assistant_reply.lock().unwrap() = Some(AssistantReply {
+        created_ms: stale,
+        text: String::new(),
+        finished: true,
+        is_latest: true,
+        finish: Some("error".into()),
+        model: None,
+        error: Some(crate::ports::TurnError {
+            kind: "provider.quota".into(),
+            status: Some(429),
+            message: "Usage limit reached for 5 hour {\"code\":\"1308\"}".into(),
+        }),
+    });
+    sessions
+        .extra
+        .lock()
+        .unwrap()
+        .push(env_session("ses_dev", 77));
+    let closed_at = DREAM_NOW - 60_000;
+    let (u, _) = task_uc(
+        state.clone(),
+        sessions.clone(),
+        vec![done_row(77, closed_at)],
+    );
+
+    assert_eq!(u.tick().await.unwrap(), 1, "первый ран по Done-строке");
+    let row = format!("{BOARD}#77");
+    assert_eq!(
+        u.tick().await.unwrap(),
+        1,
+        "usage-провал старше TTL — повтор"
+    );
+    assert_eq!(u.tick().await.unwrap(), 1, "ещё один usage-повтор без капа");
+    {
+        let mark = state.task_dream(&row).expect("метка на месте");
+        assert!(mark.final_pending, "pending жив внутри окна лимита");
+        assert_eq!(
+            mark.no_final_retries, 0,
+            "usage-повторы ка четвёрки не тратят"
+        );
+    }
+    assert_eq!(
+        sessions.prompts.lock().unwrap().len(),
+        3,
+        "ран + два usage-повтора: {:?}",
+        sessions.prompts.lock().unwrap()
+    );
+
+    *sessions.assistant_reply.lock().unwrap() = Some(settled_reply("нечего взять"));
+    assert_eq!(
+        u.tick().await.unwrap(),
+        0,
+        "финал после сброса — действий нет"
+    );
+    let mark = state.task_dream(&row).expect("метка на месте");
+    assert!(!mark.final_pending, "pending снят финалом");
+    assert_eq!(mark.no_final_retries, 0, "кап так и не потрачен");
+}
+
 #[tokio::test]
 async fn task_run_with_final_line_is_not_retried() {
     let state = Arc::new(MemState(Mutex::default()));

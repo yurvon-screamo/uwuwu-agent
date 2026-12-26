@@ -192,11 +192,13 @@ impl DreamerUseCase {
         // Задачный ран первым (#1956): Done-строка владельца — главный
         // триггер, посессионный путь ниже обслуживает только сессии вне
         // задач (кроны) и ждёт своей очереди.
-        if self.task_pass(&list, &live, failed.is_empty()).await? {
+        // Сверка финала посессионных ранов впереди задачного прохода
+        // (#3129): иначе бэклог Done-строк голодает её на весь тик,
+        // и оборванный лимитом ран не повторяется после сброса окна.
+        if self.session_final_pass(&list, failed.is_empty()).await? {
             return Ok(1);
         }
-        // Сверка финала шага 10 посессионных ранов (#2826) — как у задачного.
-        if self.session_final_pass(&list, failed.is_empty()).await? {
+        if self.task_pass(&list, &live, failed.is_empty()).await? {
             return Ok(1);
         }
         // Последовательный обход вместо `find`: живой джоб и ход с тулой —
