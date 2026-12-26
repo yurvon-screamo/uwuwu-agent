@@ -1370,6 +1370,9 @@ pub enum MasterCiVerdictMark {
 pub struct CronRunTrack {
     pub session: String,
     pub fired_ms: u64,
+    /// last_fire до этого рана: повтор после usage-лимита (#3132) идёт
+    /// с исходным окном аудита, не сдвигая его на попытку повтора.
+    pub prev_fire_ms: Option<u64>,
 }
 
 /// Машинный учёт крона (state.json, секция `crons`, #1480 — снос журнала):

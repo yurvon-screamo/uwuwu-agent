@@ -195,9 +195,17 @@ impl CronUseCase {
             let mut row = self.state.cron_row(&name);
             let now = self.clock.now_ms();
             // 1. Завершение рана: факт снимается с сессии исполнителя
-            // (#1480 — замена журнальной строки-закрытия).
-            self.settle_run(&master.slug, &mut row, &list, &failed, now)
-                .await;
+            // (#1480 — замена журнальной строки-закрытия). Usage-провал
+            // после окна лимита повторяется в ту же сессию (#3132) —
+            // такой повтор занимает слот капа и закрывает тик мастера.
+            if self
+                .settle_run(&master, &mut row, &list, &failed, now, busy)
+                .await
+            {
+                busy += 1;
+                self.state.set_cron_row(&name, row);
+                continue;
+            }
             // 2. Тишина рана (UC-02): файр был, завершения нет > порога.
             if let Some(run) = row.run.take() {
                 if now.saturating_sub(run.fired_ms) > crate::runtime_values::cron_run_silence_ms() {
@@ -407,39 +415,99 @@ impl CronUseCase {
     /// сессии (краш между записью и спавном) не сеттлится — тишина-детект
     /// закроет его по порогу. Отказные исполнители — слепой hold: их сессии
     /// невидимы скану, ложной тревоги нет (семантика #1263).
+    /// Сеттлмент рана по живому union-скану (#1480) + повтор после
+    /// usage-лимита (#3132): терминальный usage-отказ сессии не
+    /// закрывает ран с note_fail — после окна TTL тот же ран
+    /// повторно промптится в ту же сессию с исходным prev_fire
+    /// (окно аудита не сдвигается), fired_ms обновляется на попытку.
+    /// true — повторный промпт доставлен (слот капа занят, тик мастера
+    /// закрыт). Трек без сессии (краш между записью и спавном) не
+    /// сеттлится — тишина-детект закроет его по порогу. Отказные
+    /// исполнители — слепой hold (#1263).
     async fn settle_run(
         &self,
-        slug: &str,
+        master: &CronMaster,
         row: &mut CronRow,
         list: &[crate::ports::SessionInfo],
         failed: &[String],
         now: u64,
-    ) {
+        busy: usize,
+    ) -> bool {
         let Some(track) = row.run.clone() else {
-            return;
+            return false;
         };
         if track.session.is_empty() {
-            return;
+            return false;
         }
         if !failed.is_empty() {
-            return; // частичная деградация — суждение откладывается
+            return false; // частичная деградация — суждение откладывается
         }
         let Some(info) = list.iter().find(|s| s.id == track.session) else {
             // Все исполнители живы, сессии нет — ран погиб (снесён/потерян).
             row.run = None;
             note_fail(row, now, "сессия рана исчезла у исполнителя");
-            self.signal(slug, "сессия рана исчезла у исполнителя").await;
-            return;
+            self.signal(&master.slug, "сессия рана исчезла у исполнителя")
+                .await;
+            return false;
         };
         if info.busy || info.outcome.is_empty() {
-            return; // ход ещё в полёте либо финала нет
+            return false; // ход ещё в полёте либо финала нет
+        }
+        if !info.outcome.eq_ignore_ascii_case("failed") {
+            row.run = None;
+            return false;
+        }
+        // Провал хода: usage-лимит — не терминальный отказ рана (#3132).
+        let gateway = self.sessions.project(&master.project);
+        match gateway.last_turn_probe(&track.session).await {
+            Ok(Some(probe))
+                if probe.error.as_ref().is_some_and(|e| e.is_usage_limited())
+                    && !probe.superseded =>
+            {
+                let failed_at = probe.death_created_ms.unwrap_or(track.fired_ms);
+                let age_ms = now.saturating_sub(failed_at);
+                if age_ms < crate::pipeline::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS {
+                    return false; // окно лимита ещё живо — ран ждёт, без note_fail
+                }
+                if busy >= self.cup {
+                    return false; // кап полон — повтор следующим тиком
+                }
+                let prompt = run_prompt(&master.project, master, track.prev_fire_ms);
+                return match gateway.prompt(&track.session, &prompt).await {
+                    Ok(()) => {
+                        let session = track.session.clone();
+                        row.run = Some(CronRunTrack {
+                            fired_ms: now,
+                            ..track
+                        });
+                        tracing::warn!(event = "cron.rate_limit_retry", cron = %master.slug,
+                            session = %session, failed_age_ms = age_ms,
+                            "Крон-ран повторён после окна usage-лимита в ту же сессию (#3132)");
+                        true
+                    }
+                    Err(e) => {
+                        tracing::warn!(event = "cron.rate_limit_retry_failed", cron = %master.slug,
+                            session = %track.session, error = %e,
+                            "Повтор крон-рана после лимита не доставлен — ран жив, ретрай следующим тиком");
+                        false
+                    }
+                };
+            }
+            Ok(_) => {}
+            Err(e) => {
+                // Проба недоступна: ран не закрываем вслепую — тишина-детект
+                // остаётся предохранителем, повтор случится следующей пробой.
+                tracing::warn!(event = "cron.settle_probe_failed", cron = %master.slug,
+                    session = %track.session, error = %e,
+                    "Проба исхода крон-рана недоступна — сеттлмент отложен");
+                return false;
+            }
         }
         row.run = None;
-        if info.outcome.eq_ignore_ascii_case("failed") {
-            note_fail(row, now, "ран завершился ошибкой исполнителя");
-            self.signal(slug, "ран завершился ошибкой исполнителя")
-                .await;
-        }
+        note_fail(row, now, "ран завершился ошибкой исполнителя");
+        self.signal(&master.slug, "ран завершился ошибкой исполнителя")
+            .await;
+        false
     }
 
     /// Крон-сбой: анти-повтор (раз за cooldown на все кроны), сигнал
@@ -536,6 +604,7 @@ impl CronUseCase {
         row.run = Some(CronRunTrack {
             session: String::new(),
             fired_ms: now,
+            prev_fire_ms: prev_fire,
         });
         self.state.set_cron_row(name, row.clone());
         self.state.save()?;
@@ -634,6 +703,7 @@ impl CronUseCase {
         row.run = Some(CronRunTrack {
             session,
             fired_ms: now,
+            prev_fire_ms: prev_fire,
         });
         self.state.set_cron_row(name, row.clone());
         self.state.save()?;
@@ -1355,12 +1425,16 @@ mod tests {
 
     /// Сканируемый исполнитель для сеттлмента (#1480): список сессий
     /// задаёт тест — сессии ранов с их outcome/busy.
-    struct ScanSessions(Mutex<Vec<crate::ports::SessionInfo>>);
+    struct ScanSessions {
+        list: Mutex<Vec<crate::ports::SessionInfo>>,
+        prompts: Mutex<Vec<(String, String)>>,
+        probe: Mutex<Option<crate::ports::TurnProbe>>,
+    }
     #[async_trait::async_trait]
     impl crate::ports::AgentSessionGateway for ScanSessions {
         async fn create_session(&self, _spec: &crate::ports::SessionSpec) -> UsecaseResult<String> {
-            let id = format!("ses_new_{}", self.0.lock().unwrap().len() + 1);
-            self.0.lock().unwrap().push(crate::ports::SessionInfo {
+            let id = format!("ses_new_{}", self.list.lock().unwrap().len() + 1);
+            self.list.lock().unwrap().push(crate::ports::SessionInfo {
                 id: id.clone(),
                 parent_id: None,
                 title: String::new(),
@@ -1373,7 +1447,8 @@ mod tests {
             });
             Ok(id)
         }
-        async fn prompt(&self, _s: &str, _t: &str) -> UsecaseResult<()> {
+        async fn prompt(&self, s: &str, t: &str) -> UsecaseResult<()> {
+            self.prompts.lock().unwrap().push((s.into(), t.into()));
             Ok(())
         }
         async fn run_command(&self, _s: &str, _n: &str, _a: &str, _b: u64) -> UsecaseResult<()> {
@@ -1395,7 +1470,13 @@ mod tests {
             Ok(None)
         }
         async fn list_sessions(&self) -> UsecaseResult<Vec<crate::ports::SessionInfo>> {
-            Ok(self.0.lock().unwrap().clone())
+            Ok(self.list.lock().unwrap().clone())
+        }
+        async fn last_turn_probe(
+            &self,
+            _s: &str,
+        ) -> UsecaseResult<Option<crate::ports::TurnProbe>> {
+            Ok(self.probe.lock().unwrap().clone())
         }
         async fn export_session(&self, _s: &str) -> UsecaseResult<String> {
             Ok(String::new())
@@ -1683,7 +1764,11 @@ mod tests {
         listed: Vec<crate::ports::SessionInfo>,
         now_ms: u64,
     ) -> (CronUseCase, Arc<MemCronState>) {
-        let scan: crate::router::Gateway = Arc::new(ScanSessions(Mutex::new(listed)));
+        let scan: crate::router::Gateway = Arc::new(ScanSessions {
+            list: Mutex::new(listed),
+            prompts: Mutex::default(),
+            probe: Mutex::default(),
+        });
         cron_uc_router(SessionRouter::uniform(scan), now_ms, 7)
     }
 
@@ -1699,6 +1784,7 @@ mod tests {
             run: Some(CronRunTrack {
                 session: session.into(),
                 fired_ms,
+                prev_fire_ms: None,
             }),
             fails: 0,
             ..CronRow::default()
@@ -1747,6 +1833,67 @@ mod tests {
         );
     }
 
+    /// #3132: usage-упавший ран не закрывается отказом — после окна
+    /// TTL повторный промпт в ту же сессию с исходным prev_fire,
+    /// last_fire не двигается; успешный ход после повтора сеттлится
+    /// без fail-записи.
+    #[tokio::test]
+    async fn usage_failed_run_reprompts_after_window_3132() {
+        let now = 1_000_000_000_000u64;
+        let fake = Arc::new(ScanSessions {
+            list: Mutex::new(vec![sess("ses_1", "failed", false)]),
+            prompts: Mutex::default(),
+            probe: Mutex::new(Some(crate::ports::TurnProbe {
+                error: Some(crate::ports::TurnError {
+                    kind: "provider.quota".into(),
+                    status: Some(429),
+                    message: "Usage limit reached for 5 hour {\"code\":\"1308\"}".into(),
+                }),
+                idle_outcome: Some("failed".into()),
+                superseded: false,
+                death_created_ms: Some(
+                    now - crate::pipeline::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS - 60_000,
+                ),
+            })),
+        });
+        let gateway: crate::router::Gateway = fake.clone();
+        let (u, state) = cron_uc_router(SessionRouter::uniform(gateway), now, 7);
+        let fired = now - 3_600_000;
+        let mut row = run_track("ses_1", fired, fired);
+        row.run.as_mut().unwrap().prev_fire_ms = Some(fired - 86_400_000);
+        // last_fire свежий (5m-расписание не due): рефайр поверх сеттлмента не нужен.
+        row.last_fire_ms = Some(now - 60_000);
+        state.set_cron_row("тест", row);
+
+        u.tick().await.unwrap();
+        let prompts = fake.prompts.lock().unwrap().clone();
+        assert_eq!(prompts.len(), 1, "повторный промпт после окна: {prompts:?}");
+        assert_eq!(prompts[0].0, "ses_1", "повтор — в ту же сессию");
+        let row = state.row("тест");
+        assert!(row.run.is_some(), "ран жив после повтора");
+        assert_eq!(row.run.as_ref().unwrap().fired_ms, now, "попытка в треке");
+        assert_eq!(
+            row.run.as_ref().unwrap().prev_fire_ms,
+            Some(fired - 86_400_000),
+            "prev_fire исходного рана сохранён"
+        );
+        assert_eq!(
+            row.last_fire_ms,
+            Some(now - 60_000),
+            "слот расписания не двигался"
+        );
+        assert_eq!(row.fails, 0, "usage-провал — не отказ");
+
+        // Ход после повтора завершается успешно — сеттлмент без fail.
+        *fake.list.lock().unwrap() = vec![sess("ses_1", "succeeded", false)];
+        *fake.probe.lock().unwrap() = None;
+        u.tick().await.unwrap();
+        let row = state.row("тест");
+        assert!(row.run.is_none(), "успешный ран закрыт");
+        assert_eq!(row.fails, 0, "отказов нет");
+        assert_eq!(fake.prompts.lock().unwrap().len(), 1, "дальше промптов нет");
+    }
+
     #[tokio::test]
     async fn settlement_missing_session_signals() {
         // Все исполнители живы, сессии рана нет — ран погиб (снесён).
@@ -1772,11 +1919,11 @@ mod tests {
         u.tick().await.unwrap();
         assert!(state.row("тест").run.is_some(), "busy — ран жив");
 
-        let scan: crate::router::Gateway = Arc::new(ScanSessions(Mutex::new(vec![sess(
-            "ses_x",
-            "succeeded",
-            false,
-        )])));
+        let scan: crate::router::Gateway = Arc::new(ScanSessions {
+            list: Mutex::new(vec![sess("ses_x", "succeeded", false)]),
+            prompts: Mutex::default(),
+            probe: Mutex::default(),
+        });
         let failing: crate::router::Gateway = Arc::new(FailingSessions);
         let (u2, state2) = cron_uc_router(
             SessionRouter::new(

@@ -257,6 +257,8 @@ struct CronRowState {
 struct CronRunState {
     session: String,
     fired_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prev_fire_ms: Option<u64>,
 }
 
 impl From<&CronRow> for CronRowState {
@@ -270,6 +272,7 @@ impl From<&CronRow> for CronRowState {
             run: row.run.as_ref().map(|r| CronRunState {
                 session: r.session.clone(),
                 fired_ms: r.fired_ms,
+                prev_fire_ms: r.prev_fire_ms,
             }),
             fails: row.fails,
             last_fail_ms: row.last_fail_ms,
@@ -291,6 +294,7 @@ impl From<CronRowState> for CronRow {
             run: s.run.map(|r| CronRunTrack {
                 session: r.session,
                 fired_ms: r.fired_ms,
+                prev_fire_ms: r.prev_fire_ms,
             }),
             fails: s.fails,
             last_fail_ms: s.last_fail_ms,
@@ -1839,6 +1843,7 @@ mod tests {
                     run: Some(CronRunTrack {
                         session: "ses_run".into(),
                         fired_ms: 1_000,
+                        prev_fire_ms: Some(500),
                     }),
                     fails: 2,
                     last_fail_ms: Some(2_000),
