@@ -265,6 +265,8 @@ jobs:
         run: bash scripts/uwu-text-scan.test.sh
       - name: use-railway analyze-postgres tests (2635)
         run: python3 skills/use-railway/scripts/analyze-postgres.test.py
+      - name: use-railway railway-api helper tests (2665)
+        run: bash skills/use-railway/scripts/railway-api.test.sh
 
   design-sync:
     # design/sync.py (Stitch-синк): python3 на раннере есть всегда, тесты

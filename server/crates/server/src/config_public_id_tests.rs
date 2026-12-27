@@ -12,12 +12,29 @@ mod tests {
             + marker.len()
     }
 
-    /// Проект `name` в носителе получает ключ `public_id = <id>`.
-    fn with_public_id(src: &str, name: &str, id: &str) -> String {
+    /// Носитель без единого `public_id`: живой конфиг несёт их с #946,
+    /// а тесты вставляют свои значения — без снятия дублей TOML падает
+    /// раньше валидации (#2665: мастер-красный пин, тесты чинят фикстуру).
+    fn without_public_id(src: &str) -> String {
+        src.lines()
+            .filter(|l| !l.trim_start().starts_with("public_id"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Вставка `public_id` в проект `name` без снятия существующих
+    /// (для теста дубля: две вставки одного id в stripped-носитель).
+    fn insert_public_id(src: &str, name: &str, id: &str) -> String {
         let at = find_project(src, name);
         let mut src = src.to_string();
         src.insert_str(at, &format!("public_id = \"{id}\"\n"));
         src
+    }
+
+    /// Проект `name` в носителе получает ключ `public_id = <id>`
+    /// (носитель предварительно stripped от живых id).
+    fn with_public_id(src: &str, name: &str, id: &str) -> String {
+        insert_public_id(&without_public_id(src), name, id)
     }
 
     fn rejected(src: &str) -> String {
@@ -35,8 +52,9 @@ mod tests {
             "qwertyuiopasdfghjk",
         ))
         .expect("уникальный ID грузится");
-        let twice = with_public_id(
-            &with_public_id(&committed_config(), "uwuwu", "qwertyuiopasdfghjk"),
+        let base = without_public_id(&committed_config());
+        let twice = insert_public_id(
+            &insert_public_id(&base, "uwuwu", "qwertyuiopasdfghjk"),
             "origa",
             "qwertyuiopasdfghjk",
         );
@@ -71,7 +89,7 @@ mod tests {
     /// Ключ отсутствует — старт обычный (эндпоинт проекта ответит 404).
     #[test]
     fn public_id_is_optional() {
-        let cfg = load_text(&committed_config()).expect("носитель грузится");
+        let cfg = load_text(&without_public_id(&committed_config())).expect("носитель грузится");
         assert!(cfg.project.iter().all(|p| p.public_id.is_none()));
     }
 }
