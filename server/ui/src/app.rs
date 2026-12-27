@@ -569,7 +569,7 @@ impl App {
         self.api.spawn_goals(self.tx(), self.project.clone());
     }
     pub(crate) fn refresh_crons(&self) {
-        self.api.spawn_crons(self.tx());
+        self.api.spawn_crons(self.tx(), self.project.clone());
     }
     /// Перечитать список секретов без сброса Loaded (опрос и
     /// перечитывание после мутации не моргают списком).

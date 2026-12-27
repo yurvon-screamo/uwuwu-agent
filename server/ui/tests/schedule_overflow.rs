@@ -215,3 +215,31 @@ fn desktop_schedule_header_and_meta_row_stay_one_line() {
         "на десктопе мета-ряд крона обязан остаться одной строкой"
     );
 }
+
+/// #3237 (скриншот владельца): вкладка «Расписание» проекта показывает
+/// только кроны своего проекта — крон другого проекта в выборке не рисуется,
+/// даже если загружен общий список.
+#[test]
+fn schedule_shows_only_current_project_crons_3237() {
+    let mut own = cron_row("own-cron", "Свой крон проекта", "0 2 * * *");
+    own.project = "uwuwu".into();
+    let mut foreign = cron_row("foreign-cron", "Чужой крон проекта", "0 3 * * *");
+    foreign.project = "origa".into();
+    let mut ui = schedule_ui(DESKTOP, vec![own, foreign]);
+    assert!(
+        ui.has_label("Свой крон проекта"),
+        "свой крон не показан: {:?}",
+        ui.request_paths()
+    );
+    assert!(
+        !ui.has_label("Чужой крон проекта"),
+        "чужой крон попал в расписание проекта"
+    );
+    // Визуальный страж: снимок расписания со смешанной выборкой
+    // (фикстура вне инвентарного каталога, как rowh3176wide).
+    let _serial = common::snapshot_serial_lock();
+    let options = egui_kittest::SnapshotOptions::new().output_path("tests/fixtures3176");
+    ui.harness
+        .try_snapshot_options("sched3237", &options)
+        .unwrap_or_else(|e| panic!("sched3237 snapshot failed: {e}"));
+}

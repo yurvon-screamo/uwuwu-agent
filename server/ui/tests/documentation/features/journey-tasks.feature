@@ -91,5 +91,5 @@
     Тогда на экране не видно "Создать"
     И сервер получил запрос "GET /api/projects/uwuwu/board"
     И сервер получил запрос "GET /api/projects/uwuwu/goals"
-    И сервер получил запрос "GET /api/crons"
+    И сервер получил запрос "GET /api/crons?project=uwuwu"
     Тогда на экране видно "Черновики"

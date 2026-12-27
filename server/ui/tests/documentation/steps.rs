@@ -215,7 +215,7 @@ async fn request_refresh(world: &mut UiWorld) {
         vec![
             "GET /api/projects/uwuwu/board".to_string(),
             "GET /api/projects/uwuwu/goals".to_string(),
-            "GET /api/crons".to_string(),
+            "GET /api/crons?project=uwuwu".to_string(),
             "GET /api/tasks/2371".to_string(),
         ]
     );

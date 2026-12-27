@@ -134,6 +134,9 @@ impl App {
             self.revealing.clear();
             self.refresh_board();
             self.refresh_goals();
+            if self.tab == Tab::Schedule {
+                self.refresh_crons();
+            }
             if self.tab == Tab::Secrets {
                 self.load_secrets();
             }
