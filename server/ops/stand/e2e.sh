@@ -1392,6 +1392,72 @@ SRV_PID=""; MOCK_PID=""
 sleep 1
 say "фаза 16 ок: мастер-тестер (1 спавн + re-entry wake)"
 
+say "фаза 16f: мастер-пара fast-строк — батч одним PR (uwuwu#3258)"
+# Свой стек: конфиг с секцией [fast_pair], две fast-строки в In Progress без
+# claim. Ожидание: батч открыт (anchor — меньший номер), одна сессия
+# девелопера (перенесена в env батча), дев ведёт обе в Result review и
+# ставит PR; ревьювер просыпается один раз на батч, обе строки в Review.
+kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
+SRV_PID=""; MOCK_PID=""
+sleep 1
+rm -f "$STATE"
+CONFIG_FP="$RUN_DIR/config.memory.fp.toml"
+cp "$CONFIG" "$CONFIG_FP"
+printf '\n[fast_pair]\nprojects = ["uwuwu"]\n' >> "$CONFIG_FP"
+LOG_SRV_FP="$RUN_DIR/server-fastpair.log"
+MOCK_MODE=agent MOCK_PORT=$PORT_MOCK MOCK_MCP_URL="http://127.0.0.1:$PORT_SRV" \
+  MOCK_MCP_TOKEN_FILE="$TOKEN_FILE" MOCK_STEP_MS=300 \
+  "$BIN_MOCK" >"$LOG_MOCK" 2>&1 &
+MOCK_PID=$!
+sleep 1
+UWUWU_SERVER_CONFIG=$CONFIG_FP UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
+  UWUWU_SERVER_MODE=live \
+  UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
+  UWUWU_MOCK_SEED="2070:In Progress:classes=ft;2071:In Progress:classes=ft" \
+  RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_FP" 2>&1 &
+SRV_PID=$!
+stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
+SEEN=0
+while [ $SEEN -lt 24 ]; do
+  SEEN=$((SEEN + 1))
+  sleep 5
+  grep -q '"event":"fast_pair.review_prompt_delivered"' "$LOG_SRV_FP" 2>/dev/null && break
+done
+grep -q '"event":"fast_pair.batch_opened"' "$LOG_SRV_FP" \
+  || fail "батч мастер-пары не открыт (fast_pair.batch_opened нет)"
+grep -q '"event":"fast_pair.dev_prompt_delivered"' "$LOG_SRV_FP" \
+  || fail "промпт батча девелоперу не доставлен (fast_pair.dev_prompt_delivered нет)"
+grep -q '"event":"fast_pair.review_prompt_delivered"' "$LOG_SRV_FP" \
+  || fail "промпт ревью батча не доставлен (fast_pair.review_prompt_delivered нет)"
+# раунд ревью отработан (вердикт approve на обе строки) → мерж открыт
+SEEN=0
+while [ $SEEN -lt 12 ]; do
+  SEEN=$((SEEN + 1))
+  sleep 5
+  grep -q '"merge_ready": true' "$STATE" 2>/dev/null && break
+done
+[ "$(grep -c '"event":"fast_pair.session_created"' "$LOG_SRV_FP")" = "2" ] \
+  || fail "сессий пары не две (девелопер + ревьювер)"
+grep -q '"event":"spawn.done"' "$LOG_SRV_FP" \
+  && fail "построчный спавн по fast-строкам пошёл мимо пары (spawn.done есть)"
+[ "$(grep -c '"event":"mock.session_moved"' "$LOG_MOCK" 2>/dev/null)" = "1" ] \
+  || fail "девелопер пары не перенесён в env батча (mock.session_moved)"
+python3 - "$STATE" <<'PY' || fail "батч мастер-пары в state.json неверен"
+import json, sys
+st = json.load(open(sys.argv[1]))
+b = (st.get("fast_pair") or {}).get("uwuwu")
+assert b, f"батча uwuwu нет: {list((st.get('fast_pair') or {}).keys())}"
+assert b["anchor"] == 2070 and sorted(b["tasks"]) == [2070, 2071], f"состав батча: {b}"
+assert b["merge_ready"] is True, f"мерж должен быть открыт: {b}"
+print(f"[e2e] батч пары: anchor {b['anchor']}, строки {b['tasks']}, merge_ready")
+PY
+for n in 2070 2071; do
+  mcp task_get "{\"number\":$n,\"project\":\"uwuwu\"}" | grep -q "Review" \
+    || fail "строка $n не в Review после раунда пары"
+done
+say "16f ок: батч 2070+2071 — одна пара, дев → Result review, ревью один раз, обе строки в Review"
+
 say "фаза 17: ответ владельца через агента снимает Needs attention (#1607/#1619)"
 # Свой стек: строка ушла в Needs attention из Design по вопросу агента,
 # ответ владельца пришёл в чат (моделируется аргументом owner_answer).

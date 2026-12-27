@@ -67,6 +67,7 @@ fn plan() -> TickPlan {
             checkout: "/tmp/checkout".into(),
             env_root: "/tmp/env".into(),
             master_ci_applies: false,
+            fast_pair: false,
         }],
     }
 }
@@ -84,6 +85,7 @@ fn usecase(board: Arc<MemoryHub>) -> TickUseCase {
         quota: None,
         master_ci: None,
         writer: None,
+        fast_pair_policy: None,
         rate_limit_streaks: Default::default(),
         rate_limit_fallbacks: Default::default(),
         turn_returns: Default::default(),

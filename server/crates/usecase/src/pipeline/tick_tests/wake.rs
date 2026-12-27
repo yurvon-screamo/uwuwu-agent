@@ -1083,6 +1083,8 @@ async fn undelivered_comment_is_not_marked_seen() {
             turn_probe: Mutex::default(),
             turn_probe_fails: std::sync::atomic::AtomicBool::new(false),
             turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
+            moved: Mutex::default(),
+            tokens_by_session: Mutex::default(),
         });
         let prs = Arc::new(FakePrs {
             state: PrState::Missing,
@@ -1190,6 +1192,8 @@ async fn undelivered_comment_is_not_marked_seen() {
         turn_probe: Mutex::default(),
         turn_probe_fails: std::sync::atomic::AtomicBool::new(false),
         turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
+        moved: Mutex::default(),
+        tokens_by_session: Mutex::default(),
     });
     let u2 = TickUseCase {
         board: board.clone(),
@@ -1307,6 +1311,8 @@ async fn multi_comment_tail_delivered_together() {
         turn_probe: Mutex::default(),
         turn_probe_fails: std::sync::atomic::AtomicBool::new(false),
         turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
+        moved: Mutex::default(),
+        tokens_by_session: Mutex::default(),
     });
     let u = TickUseCase {
         board: board.clone(),

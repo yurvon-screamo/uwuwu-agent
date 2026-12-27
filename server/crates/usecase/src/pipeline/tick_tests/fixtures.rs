@@ -17,6 +17,7 @@ pub(super) fn board_plan() -> BoardPlan {
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
         master_ci_applies: false,
+        fast_pair: false,
     }
 }
 
@@ -97,6 +98,7 @@ pub(super) fn usecase_with_state(
         peak_continued_sessions: Default::default(),
         quota: None,
         master_ci: None,
+        fast_pair_policy: None,
         writer: None,
         rate_limit_streaks: Default::default(),
         rate_limit_fallbacks: Default::default(),
@@ -351,6 +353,7 @@ pub(super) fn routed_plan(mode: Mode) -> TickPlan {
             checkout: "/tmp/checkout".into(),
             env_root: "/tmp/env".into(),
             master_ci_applies: false,
+            fast_pair: false,
         }],
     }
 }

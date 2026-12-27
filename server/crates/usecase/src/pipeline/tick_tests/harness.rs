@@ -157,6 +157,8 @@ pub(super) fn fake_sessions(activity_ms: Option<u64>, idle_reply: bool) -> FakeS
         turn_probe: Mutex::default(),
         turn_probe_fails: std::sync::atomic::AtomicBool::new(false),
         turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
+        moved: Mutex::default(),
+        tokens_by_session: Mutex::default(),
     }
 }
 

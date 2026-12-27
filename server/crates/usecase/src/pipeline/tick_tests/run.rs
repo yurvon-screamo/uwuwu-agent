@@ -663,6 +663,7 @@ async fn several_boards_read_failure_tick_survives_with_full_composition() {
         checkout: "/tmp/c3".into(),
         env_root: "/tmp/env".into(),
         master_ci_applies: false,
+        fast_pair: false,
     });
     let u = multi_board_usecase(board);
     let out = u

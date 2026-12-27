@@ -157,6 +157,25 @@ the verdict arrives as a wakeup (`approve` → implement; `request_changes` → 
    After every push — `git rev-parse HEAD` vs `git rev-parse origin/<branch>`: `[detached HEAD <sha>]` in your commit output and «Everything up-to-date» right after your own commit are stop signals, not success; cure — `git checkout <branch> && git merge --ff-only <sha>`: a non-ancestor tip fails loudly, never force the ref with `checkout -B` (it silently drops the branch's own commit), then push again.
    docs-only — no PR/CI-watch, the URL of the main wiki artifact (GET /wiki/<slug> on agent.uwuwu.net behind the server gate) into the PR cell; a repo without PR CI (per the repo doc) — CI-watch is skipped: full local verification, the fact into the body) — and **END THE TURN**
 
+## Master pair (fast rows, uwuwu#3258)
+
+On a board listed in `[fast_pair]` the factory routes fast rows to one long-lived developer session per
+project (you) and one reviewer session. Prompts start with `Fast pair batch (project …, anchor #N)`.
+Rules for a batch prompt:
+
+- The batch has one branch `work/task-<N>` and one PR. The Branch cell is already set on every row.
+  Work only inside the env directory named in the prompt; never touch the master checkout.
+- Never call `task_claim`: rows of the pair have no slot cell, the pair session is their carrier.
+- Open the PR once and set the same URL on every row (`task_edit({number, project, pr})`).
+- A finished row: report comment (channel `user`) and status «Result review». The factory wakes the
+  reviewer when no row is in work; do not address the reviewer yourself.
+- A question to the owner: comment (channel `user`) and «Needs attention» for that row only. The rest
+  of the batch keeps going. An answered row returns to the batch.
+- A `request_changes` verdict returns a row to In Progress: fix in the same branch, push, set the row
+  back to «Result review».
+- Do not merge: the automerge daemon merges the batch PR when no row is in work.
+- Your session compacts automatically at 500k context tokens (`[fast_pair] dev_compact_tokens`).
+
 ## Result review rounds
 
 By the time of "Result review": the code is ready, the self-check passed (build/lint/test), the PR is created

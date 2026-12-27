@@ -32,6 +32,8 @@ pub const MOCK_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/session/{id}/model"),
     ("GET", "/api/session/{id}/message"),
     ("POST", "/api/session/{id}/compact"),
+    // Перенос сессии в другой каталог (uwuwu#3258): девелопер пары едет в env батча
+    ("POST", "/api/session/{id}/move"),
     ("GET", "/api/experimental/job"),
     ("GET", "/api/model"),
     // Префлайт спавна (#2519): клиентская проба + контрольная ручка

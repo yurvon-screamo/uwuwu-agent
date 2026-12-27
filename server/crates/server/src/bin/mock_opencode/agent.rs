@@ -113,6 +113,10 @@ pub(super) async fn agent_stage(
                     status = "Тестирование";
                     verdict = "тест-ревью request_changes (мок) — находки тестировщику";
                 }
+                "fast-review" => {
+                    status = "In Progress";
+                    verdict = "ревью батча request_changes (мок) — на доработку";
+                }
                 _ => {}
             }
             if die {

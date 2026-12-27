@@ -1,0 +1,131 @@
+//! Приём строк и жизнь батча (правила 2 и 6 плана): fast-строка в In
+//! Progress без claim входит в открытый батч или открывает новый; закрытие —
+//! PR смёржен и строк в работе нет. Подготовка env и размещение девелопера.
+
+use super::PairCtx;
+use crate::error::{UsecaseError, UsecaseResult};
+use crate::pipeline::tick::TickUseCase;
+use crate::ports::PrState;
+use crate::ports_fast_pair::FastBatch;
+use uwuwu_domain::Status;
+
+impl TickUseCase {
+    /// Приём: батч пересобирается по живым строкам — терминальные и ушедшие
+    /// с доски номера снимаются, новые In Progress без claim добавляются.
+    pub(super) async fn pair_intake(
+        &self,
+        ctx: &PairCtx<'_>,
+        batch: &mut Option<FastBatch>,
+    ) -> UsecaseResult<()> {
+        let mut numbers: Vec<u64> = batch.as_ref().map(|b| b.tasks.clone()).unwrap_or_default();
+        numbers.retain(|n| {
+            ctx.rows
+                .iter()
+                .any(|t| t.number() == *n && !t.status().is_terminal())
+        });
+        let mut opened: Option<u64> = None;
+        let mut fresh: Vec<u64> = ctx
+            .rows
+            .iter()
+            .filter(|t| {
+                matches!(t.status(), Status::InProgress | Status::ReviewResult)
+                    && !numbers.contains(&t.number())
+            })
+            .map(|t| t.number())
+            .collect();
+        fresh.sort_unstable();
+        for n in fresh {
+            if batch.is_none() {
+                opened = Some(n);
+                *batch = Some(FastBatch {
+                    anchor: n,
+                    opened_ms: ctx.now_ms,
+                    ..FastBatch::default()
+                });
+            }
+            numbers.push(n);
+        }
+        numbers.sort_unstable();
+        match batch.as_mut() {
+            Some(b) => {
+                let added = b.tasks != numbers;
+                b.tasks = numbers;
+                b.merge_ready = !ctx.rows.iter().any(|t| {
+                    b.tasks.contains(&t.number())
+                        && matches!(t.status(), Status::InProgress | Status::ReviewResult)
+                });
+                if let Some(anchor) = opened {
+                    tracing::info!(
+                        event = "fast_pair.batch_opened",
+                        project = %ctx.bp.project,
+                        anchor,
+                        "Открыт батч мастер-пары"
+                    );
+                }
+                if added || opened.is_some() {
+                    let anchor = b.anchor;
+                    self.pair_set_branches(ctx, &b.tasks, anchor).await?;
+                }
+            }
+            None => return Ok(()),
+        }
+        Ok(())
+    }
+
+    /// Ячейка Branch всех строк батча — ветка батча (`work/task-<anchor>`):
+    /// перезаписывается на приёме, в том числе для строки, вернувшейся из
+    /// Needs attention уже после мержа (новый батч от смёржнутой базы).
+    async fn pair_set_branches(
+        &self,
+        ctx: &PairCtx<'_>,
+        tasks: &[u64],
+        anchor: u64,
+    ) -> UsecaseResult<()> {
+        let branch =
+            uwuwu_domain::BranchName::parse(&format!("work/task-{anchor}")).ok_or_else(|| {
+                UsecaseError::Board(format!("branch work/task-{anchor} fails BranchName::parse"))
+            })?;
+        for n in tasks {
+            let same = ctx
+                .rows
+                .iter()
+                .find(|t| t.number() == *n)
+                .and_then(|t| t.branch())
+                .is_some_and(|b| b.as_str() == branch.as_str());
+            if !same {
+                self.board.set_branch(&ctx.bp.board, *n, &branch).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Закрытие батча (правило 6): строк в работе нет, PR смёржен (или все
+    /// строки ушли терминально). Проба идёт через кэш PR по URL.
+    pub(super) async fn pair_batch_closed(
+        &self,
+        ctx: &PairCtx<'_>,
+        b: &FastBatch,
+    ) -> UsecaseResult<bool> {
+        if !b.merge_ready {
+            return Ok(false);
+        }
+        // PR ещё нет (девелопер не открыл или ячейка не видна) — закрывать нечего.
+        let Some(pr) = ctx.rows.iter().find_map(|t| t.pr()) else {
+            return Ok(false);
+        };
+        match self.prs.probe(&ctx.bp.repo, Some(pr.as_str()), None).await {
+            Ok(probe) if probe.state == PrState::Merged => Ok(true),
+            Ok(_) => Ok(false),
+            Err(e) => {
+                tracing::info!(
+                    event = "fast_pair.close_probe_failed",
+                    project = %ctx.bp.project,
+                    anchor = b.anchor,
+                    error = %e,
+                    "Проба PR батча отказала — закрытие следующим тиком"
+                );
+                Ok(false)
+            }
+        }
+    }
+}

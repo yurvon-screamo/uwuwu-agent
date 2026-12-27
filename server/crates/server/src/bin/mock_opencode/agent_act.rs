@@ -1,5 +1,7 @@
 use super::agent::{agent_question, agent_stage, agent_succeed, AgentVerdict};
-use super::logic::{mcp_call, mcp_with_session, task_number_of, wave_numbers, McpCtx};
+use super::logic::{
+    fast_pair_rows, mcp_call, mcp_with_session, task_number_of, wave_numbers, McpCtx,
+};
 use super::*;
 
 pub(super) async fn agent_actions(
@@ -10,6 +12,9 @@ pub(super) async fn agent_actions(
 ) {
     let status = verdict_of_stage.status;
     let verdict = verdict_of_stage.verdict;
+    if pair_actions(session, prompt_text, verdict_of_stage, mcp).await {
+        return;
+    }
     if wave_numbers(prompt_text).is_empty() {
         if let Some(number) = task_number_of(&session.title) {
             tracing::info!(event = "mock.agent_work", id = %session.id,
@@ -83,6 +88,55 @@ pub(super) async fn agent_actions(
             }
         }
     }
+}
+
+/// Батч мастер-пары (uwuwu#3258): рабочий список из промпта пары → коммент
+/// и канон-переход на каждую строку; дев ставит PR-ячейку батча, ревьювер
+/// несёт вердикт ключом. true — промпт пары обработан.
+pub(super) async fn pair_actions(
+    session: &MockSession,
+    prompt_text: &str,
+    verdict_of_stage: &AgentVerdict,
+    mcp: &McpCtx,
+) -> bool {
+    let header = if prompt_text.contains(uwuwu_usecase::FAST_PAIR_DEV_MARKER) {
+        "do them now"
+    } else if prompt_text.contains(uwuwu_usecase::FAST_PAIR_REVIEW_MARKER) {
+        "Rows to review now"
+    } else {
+        return false;
+    };
+    let is_dev = header == "do them now";
+    let status = verdict_of_stage.status;
+    let verdict = verdict_of_stage.verdict;
+    let nums = fast_pair_rows(prompt_text, header);
+    tracing::info!(event = "mock.agent_work", id = %session.id,
+        agent = %session.agent, rows = nums.len(), status = %status, "батч мастер-пары");
+    for n in nums {
+        mcp_call(
+            &mcp.base,
+            &mcp.token,
+            "task_comment",
+            mcp.session_of(
+                &session.id,
+                mcp.project_of(json!({ "number": n, "text": format!("[мок] {verdict}") })),
+            ),
+        )
+        .await;
+        if status.is_empty() {
+            continue;
+        }
+        let mut edit = json!({ "number": n, "status": status });
+        if is_dev {
+            edit["pr"] = json!(cfg("MOCK_FAST_PR", "https://github.com/mock/repo/pull/1"));
+        } else if status == "Review" {
+            edit["verdict"] = json!("approve");
+        } else {
+            edit["verdict"] = json!("request_changes");
+        }
+        mcp_call(&mcp.base, &mcp.token, "task_edit", mcp.project_of(edit)).await;
+    }
+    true
 }
 
 /// «Работа агента»: sleep → стадия из промпта → коммент + канон-переход

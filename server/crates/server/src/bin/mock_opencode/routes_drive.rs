@@ -110,3 +110,24 @@ pub(super) fn routes_special(ctx: &RouteCtx) -> Router {
             }),
         )
 }
+
+/// POST /session/{id}/move (uwuwu#3258): перенос сессии в другой каталог
+/// — контракт живого исполнителя 2.6.7 (проба среза 0: 204, сессия в
+/// листинге нового directory). Мок меняет directory сессии.
+pub(super) async fn move_session(store: Arc<Store>, id: String, body: Value) -> Resp {
+    let directory = body["directory"]
+        .as_str()
+        .or(body["destination"]["directory"].as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut sessions = store.sessions.lock().expect("store");
+    match sessions.get_mut(&id) {
+        Some(s) => {
+            // пустой directory (проба манифеста маршрутов) — no-op 204
+            s.directory = directory.clone();
+            tracing::info!(event = "mock.session_moved", %id, directory, "POST /session/{id}/move");
+            (StatusCode::NO_CONTENT, Json(json!({})))
+        }
+        _ => (StatusCode::NOT_FOUND, Json(json!({ "status": "404" }))),
+    }
+}

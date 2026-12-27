@@ -411,6 +411,7 @@ fn stage_prompts_spawned_per_slot() {
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
         master_ci_applies: false,
+        fast_pair: false,
     };
     let task = Task::new(7, "t".into(), Status::Design);
     for (slot, marker) in crate::pipeline::actions::STAGE_PROMPTS {
@@ -433,6 +434,7 @@ async fn spawn_prompt_demands_finish_transaction() {
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
         master_ci_applies: false,
+        fast_pair: false,
     };
     let task = Task::new(7, "t".into(), Status::Design);
     let prompt = crate::pipeline::actions::spawn_prompt(&board, &task, Slot::Design, "ses_pin");
@@ -499,6 +501,7 @@ async fn spawn_prompt_test_stage_marker_contract() {
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
         master_ci_applies: false,
+        fast_pair: false,
     };
     let tester_prompt = crate::pipeline::actions::spawn_prompt(
         &board,

@@ -635,6 +635,7 @@ pub(super) fn two_board_plan(mode: Mode) -> TickPlan {
                 checkout: "/tmp/c1".into(),
                 env_root: "/tmp/env".into(),
                 master_ci_applies: false,
+                fast_pair: false,
             },
             BoardPlan {
                 project: "p2".into(),
@@ -643,6 +644,7 @@ pub(super) fn two_board_plan(mode: Mode) -> TickPlan {
                 checkout: "/tmp/c2".into(),
                 env_root: "/tmp/env".into(),
                 master_ci_applies: false,
+                fast_pair: false,
             },
         ],
     }

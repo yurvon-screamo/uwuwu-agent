@@ -101,6 +101,14 @@ impl AgentSessionGateway for OpencodeClient {
         self.compact_session_op(session).await
     }
 
+    async fn context_tokens(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        self.context_tokens_op(session).await
+    }
+
+    async fn move_session(&self, session: &str, directory: &str) -> UsecaseResult<()> {
+        self.move_session_op(session, directory).await
+    }
+
     async fn background_busy(&self, session: &str) -> UsecaseResult<Option<u64>> {
         self.background_busy_op(session).await
     }

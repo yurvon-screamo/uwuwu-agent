@@ -33,6 +33,7 @@ pub struct OpencodeClient {
 /// сверки модели в том же тике (poll_sec конфига — минуты).
 const SESSION_DOC_TTL: Duration = Duration::from_secs(2);
 mod export;
+mod fast_pair;
 mod gateway;
 mod liveness;
 mod mcp;

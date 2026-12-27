@@ -1317,6 +1317,7 @@ fn candidate_queue_keeps_continuation_tier_and_priority_order() {
             checkout: "checkout".into(),
             env_root: "env".into(),
             master_ci_applies: false,
+            fast_pair: false,
         }
     }
     let b1 = plan("p1", "B1");
@@ -1364,6 +1365,7 @@ fn candidate_queue_only_filter_keeps_single_row() {
         checkout: "checkout".into(),
         env_root: "env".into(),
         master_ci_applies: false,
+        fast_pair: false,
     };
     let mut boards = vec![(
         &board,

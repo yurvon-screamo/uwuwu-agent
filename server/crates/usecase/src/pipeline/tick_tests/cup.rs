@@ -125,6 +125,8 @@ async fn dead_stage_and_candidate_hold_blind_when_list_unavailable() {
         turn_probe: Mutex::default(),
         turn_probe_fails: std::sync::atomic::AtomicBool::new(false),
         turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
+        moved: Mutex::default(),
+        tokens_by_session: Mutex::default(),
     };
     let (u, _, _, _) = usecase_with_sessions(
         vec![dead, candidate],

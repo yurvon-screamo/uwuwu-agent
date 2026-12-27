@@ -276,6 +276,10 @@ pub struct Config {
     /// Автокомпакт вечных сессий ботов (#1221); нет секции — off.
     #[serde(default)]
     pub compact: Option<CompactCfg>,
+    /// Мастер-пара девелопер+ревьювер для fast-строк (uwuwu#3258); нет
+    /// секции — off, fast-строки идут построчным контуром.
+    #[serde(default)]
+    pub fast_pair: Option<super::config_fast_pair::FastPairCfg>,
     /// Проба квоты подписки провайдера (#1477); нет секции — off.
     #[serde(default)]
     pub quota: Option<QuotaCfg>,
@@ -1207,6 +1211,7 @@ impl Config {
                         checkout: p.checkout.as_deref().unwrap_or_default().trim().to_string(),
                         env_root: p.env_root.as_deref().unwrap_or_default().trim().to_string(),
                         master_ci_applies: p.master_ci_watch,
+                        fast_pair: super::config_fast_pair::applies(self, p.name.trim()),
                     })
                 })
                 .collect(),
