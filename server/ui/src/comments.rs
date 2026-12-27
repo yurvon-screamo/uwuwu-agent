@@ -220,13 +220,17 @@ impl App {
         // Без вложенной рамки (#2654 S4): аватар + колонка текста
         // внутри общей секции, разделитель ставит лента.
         ui.scope(|ui| {
+            // Ширина панели на входе (#3228): колонке текста задаём её
+            // явно (панель минус аватар) — аллокация viewer'а длинного
+            // URL на широком окне выходила за край панели комментария.
+            let panel_avail = ui.available_width();
             // Аватар слева, текст — колонкой у него (макет): тело
             // комментария выровнено по имени актора, не под аватар.
             ui.horizontal_top(|ui| {
                 // Квадратная аватарка 4px макета: линейная иконка
                 // актора по роли внутри бокса (#2531 S4 — вместо
                 // шрифтовых глифов и примитивов).
-                egui::Frame::new()
+                let avatar = egui::Frame::new()
                     .fill(theme::alpha(tint, 24))
                     .stroke(egui::Stroke::new(1.0, theme::alpha(tint, 160)))
                     .corner_radius(egui::CornerRadius::same(theme::RADIUS_CONTAINER))
@@ -234,7 +238,12 @@ impl App {
                     .show(ui, |ui| {
                         crate::icons::actor_icon(ui, &c.actor_kind, 22.0, tint);
                     });
+                let column_w =
+                    (panel_avail - avatar.response.rect.width() - ui.spacing().item_spacing.x)
+                        .max(0.0);
                 ui.vertical(|ui| {
+                    ui.set_width(column_w);
+                    ui.set_max_width(column_w);
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(actor_caption(

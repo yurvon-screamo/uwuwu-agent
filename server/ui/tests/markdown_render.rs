@@ -632,3 +632,28 @@ fn wrapped_cell_row_height_probe() {
         .try_snapshot_options("rowh3176wide", &options)
         .unwrap_or_else(|e| panic!("rowh3176wide snapshot failed: {e}"));
 }
+
+/// #3228: длинный URL в комментарии на широкой карточке — снимок-пин
+/// (фикстура вне инвентарного каталога, как rowh3176wide).
+#[test]
+fn long_url_in_comment_wide_card_3228() {
+    let url = "https://uwuwu-server-data.example.dev/blobs/origa/3228/7f3d7d2a-add-words-audio-two-record-buttons.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=tid_tMuprRfaSCHnSxuCGzrvjWsHQDPbnPdkRJPjDWHzxgll_uAvAi%2F20261227%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=20261227T030451Z&X-Amz-Expires=604800&X-Amz-SignedHeaders=host&X-Amz-Signature=5744929abab1a36a53a064d87d4d6833061";
+    let comment = format!("Скриншот владельца, Android, 2026-12-27: экран «Добавить слова», вкладка «Аудио», кнопки «Записать с микрофона» и ниже «Записать». Результат blob_put: {{\"content\": [{{\"text\": \"key: blobs/origa/3228/7f3d7d2a-add-words-audio-two-record-buttons.jpg\\nURL (TTL 604800 s):\n{url}\"}}]}}");
+    let mut ui = UiTest::new(egui::vec2(2400.0, 1800.0));
+    let c = comment.clone();
+    ui.seed(move |app| {
+        let mut card = common::task_card(3228, "Длинный URL");
+        card.statement = "Постановка.".into();
+        card.result = "Итог.".into();
+        card.comments = vec![common::comment_row(1, "owner", &c)];
+        app.debug_seed_card(card);
+        app.debug_set_comment_filter("user");
+    });
+    ui.harness.run_steps(30);
+    ui.settle();
+    let _serial = common::snapshot_serial_lock();
+    let options = egui_kittest::SnapshotOptions::new().output_path("tests/fixtures3176");
+    ui.harness
+        .try_snapshot_options("url3228wide", &options)
+        .unwrap_or_else(|e| panic!("url3228wide snapshot failed: {e}"));
+}
