@@ -262,7 +262,13 @@ class RailwayApiHelperCallTest(unittest.TestCase):
             os.chmod(target, 0o644)
             home = os.path.join(tmp, "home")
             os.makedirs(home)
-            env = dict(os.environ, HOME=home)
+            # Hermetic PATH (#2665): without `railway` on PATH the helper
+            # takes its curl fallback and its own error JSON is what this
+            # pin asserts; the agent machine's CLI would otherwise take
+            # the `railway api` shim path and error to stderr instead.
+            bindir = os.path.join(tmp, "bin")
+            os.makedirs(bindir)
+            env = dict(os.environ, HOME=home, PATH=bindir + ":/usr/bin:/bin")
             proc = subprocess.run(
                 ["bash", target, "query {}", "{}"],
                 capture_output=True, text=True, timeout=30, env=env)

@@ -15,6 +15,22 @@ if ! command -v jq &>/dev/null; then
   exit 1
 fi
 
+if [[ -z "${1:-}" ]]; then
+  echo '{"error": "No query provided"}'
+  exit 1
+fi
+
+# Prefer the CLI's own GraphQL surface (#2665): current CLIs store an
+# access/refresh pair instead of user.token and refresh it transparently,
+# so a static token read from config goes stale. Delegate when `railway api`
+# exists; the curl path below stays as the fallback for older CLIs.
+if command -v railway >/dev/null 2>&1 && railway api --help >/dev/null 2>&1; then
+  if [[ -n "${2:-}" ]]; then
+    exec railway api "$1" --variables "$2"
+  fi
+  exec railway api "$1"
+fi
+
 CONFIG_FILE="$HOME/.railway/config.json"
 
 if [[ ! -f "$CONFIG_FILE" ]]; then
@@ -22,15 +38,11 @@ if [[ ! -f "$CONFIG_FILE" ]]; then
   exit 1
 fi
 
-TOKEN=$(jq -r '.user.token' "$CONFIG_FILE")
+# Legacy storage: .token; current storage: .accessToken (token may be null).
+TOKEN=$(jq -r '.user.token // .user.accessToken // empty' "$CONFIG_FILE")
 
-if [[ -z "$TOKEN" || "$TOKEN" == "null" ]]; then
+if [[ -z "$TOKEN" ]]; then
   echo '{"error": "No Railway token found. Run: railway login"}'
-  exit 1
-fi
-
-if [[ -z "$1" ]]; then
-  echo '{"error": "No query provided"}'
   exit 1
 fi
 
