@@ -148,3 +148,21 @@ async fn row_leaving_analys_disappears_from_next_snapshot() {
         .collect();
     assert_eq!(numbers, vec![b]);
 }
+
+/// Сбой чтения доски — отличимый 503 (ревью кода #3250): «очередь
+/// недоступна» не сливается с «очередь пуста»; неизвестный ID на том же
+/// упавшем носителе остаётся неразличимым 404.
+#[tokio::test]
+async fn board_read_failure_is_503_distinct_from_unknown_id_404() {
+    let hub = Arc::new(MemoryHub::from_env());
+    row(&hub, SECRET_TITLE, Status::Analys).await;
+    hub.set_fail_read_board(true);
+    let app = app(Some(hub));
+    let (status, cache, json) = get(app.clone(), &format!("/queue/analys/{PUBLIC_ID}")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(cache.as_deref(), Some("no-store"));
+    assert_eq!(json, serde_json::json!({ "error": "unavailable" }));
+    let (status, _, json) = get(app, "/queue/analys/uwuwu").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json, serde_json::json!({ "error": "not_found" }));
+}

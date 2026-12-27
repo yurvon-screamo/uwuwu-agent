@@ -58,7 +58,7 @@
 "server/crates/server/src/github/prgate_tests.rs" = 951
 "server/crates/server/src/main.rs" = 1915
 "server/crates/server/src/mcp_surface_boot_tests.rs" = 289
-"server/crates/server/src/mockhub.rs" = 2409
+"server/crates/server/src/mockhub.rs" = 2426
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700

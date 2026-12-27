@@ -3,6 +3,8 @@
 //! непрозрачный `public_id` из конфига проекта. Ответ несёт только ID,
 //! номера строк в Analys и время; неизвестный ID, имя проекта вместо ID
 //! и memory-стенд без доски дают одинаковый 404 — имя проекта не отличить.
+//! Сбой чтения доски — отличимый 503: «очередь недоступна» не сливается
+//! с «очередь пуста» (ревью кода #3250).
 
 use super::http::AppState;
 use axum::extract::{Path, State};
@@ -46,14 +48,24 @@ async fn snapshot(
             )
                 .into_response()
         }
-        result => {
-            if let Err(e) = &result {
-                tracing::warn!(event = "public.analys_queue_failed", error = %e, "queue snapshot failed");
-            }
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({ "error": "not_found" })),
+        )
+            .into_response(),
+        Err(_) => {
+            // В лог — только код ответа: текст ошибки носителя не несём
+            // (контракт плана: ни названий, ни содержимого носителя).
+            tracing::warn!(
+                event = "public.analys_queue_failed",
+                status = 503,
+                "queue snapshot failed"
+            );
             (
-                StatusCode::NOT_FOUND,
+                StatusCode::SERVICE_UNAVAILABLE,
                 [(header::CACHE_CONTROL, "no-store")],
-                Json(json!({ "error": "not_found" })),
+                Json(json!({ "error": "unavailable" })),
             )
                 .into_response()
         }
