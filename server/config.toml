@@ -44,6 +44,7 @@ cooldown_min = 0
 
 [[project]]
 name = "uwuwu"
+public_id = "BIVjrUbeHNwBtGx09u_w8mMRvr8W9fZ1"
 repo = "yurvon-screamo/uwuwu-agent"
 # Публичный ID очереди аналитики (uwuwu#3250): формат [A-Za-z0-9_-]{16,64},
 # уникален, не равен name; без ключа эндпоинт /queue/analys/<id> отвечает 404.
@@ -64,6 +65,7 @@ master_ci_watch = true
 # true-wash/detector (checkout = Forgejo-клон; #1333). Детали — их Деплоймент в вики.
 [[project]]
 name = "origa"
+public_id = "Oa8SLwlrdCVOAqhbw58N-oNRU78DLSM_"
 repo = "yurvon-screamo/origa"
 checkout = "/home/yurvon/origa"
 env_root = "/home/yurvon/agents-env"
@@ -74,12 +76,14 @@ master_ci_watch = true
 
 [[project]]
 name = "true-washing"
+public_id = "kjkWLCJVxr8TiCbbIZMopZH3iQYeVJag"
 repo = "yurvon-screamo/true-washing"
 checkout = "/home/yurvon/true-wash/detector"
 env_root = "/home/yurvon/agents-env"
 
 [[project]]
 name = "foilcap"
+public_id = "EnhwFbxOhRUQZsm-U-ugg_UR9TcGpx25"
 repo = "yurvon-screamo/foilcap"
 checkout = "/home/yurvon/foilcap"
 env_root = "/home/yurvon/agents-env"
@@ -89,6 +93,7 @@ env_root = "/home/yurvon/agents-env"
 # Привязка к устройству redmi — в реестре устройств (#2475).
 [[project]]
 name = "1xgames"
+public_id = "BLKXDSN6I7HhQ06GMf3BcN9ngmaiF5oS"
 repo = "yurvon-screamo/1xgames"
 checkout = "D:/1xgames/game-service"
 env_root = "D:/agents-env"
