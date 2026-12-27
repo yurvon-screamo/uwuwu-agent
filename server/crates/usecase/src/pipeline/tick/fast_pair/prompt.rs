@@ -80,6 +80,8 @@ pub(super) fn dev_prompt(ctx: &PairCtx<'_>, b: &FastBatch, work: &[u64]) -> Stri
          the rest of the batch keeps going. If the owner answers, the row returns to this batch.\n\
          - Reviewer's request_changes returns a row to In Progress: fix it in the same branch, push, \
          set the row back to «Result review».\n\
+         - A row on its own branch (own PR) that the reviewer returned to In Progress: fix it on the \
+         batch branch, close its old PR, set the batch PR on the row.\n\
          - Do not merge: the automerge daemon merges the batch PR when no row is in work.\n\
          ⚠ Turn contract: your session SLEEPS after the reply. Close the transaction for every row you \
          touched: status transition, or a question + Needs attention, or a background command still \

@@ -89,9 +89,20 @@ async fn enrich_failed_row_stays_in_batch() {
 }
 
 #[tokio::test]
-async fn pair_session_claim_is_refused_by_role_list() {
-    use crate::pipeline::FAST_PAIR_ROLES;
-    assert!(FAST_PAIR_ROLES.contains(&"developer"));
-    assert!(FAST_PAIR_ROLES.contains(&"code-quality-reviewer"));
-    assert!(!FAST_PAIR_ROLES.contains(&"analyst"));
+async fn batch_close_probe_ignores_pr_of_rows_on_their_own_branch() {
+    // строка 11 со своей веткой и PR идёт первой; проба даёт Merged, но это
+    // не PR батча — у строк ветки батча PR ещё нет, батч не закрывается
+    let mut own = fast(11, Status::ReviewResult);
+    carrier(&mut own, 77, true);
+    own.set_depth(Depth::Fast);
+    let rows = vec![own, fast(12, Status::InProgress)];
+    let (u, board, _s, state, plan) = setup_pr(rows, PrState::Merged);
+    u.run(&plan).await.unwrap();
+    status(&board, 11, Status::UserReview);
+    status(&board, 12, Status::UserReview);
+    u.run(&plan).await.unwrap();
+    assert!(
+        batch(&state).is_some(),
+        "чужой смёрженный PR не закрывает батч"
+    );
 }

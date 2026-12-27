@@ -4215,3 +4215,26 @@ async fn close_already_done_is_idempotent_without_probe() {
         "проба не звалась на уже Done"
     );
 }
+
+#[tokio::test]
+async fn claim_by_pair_session_is_refused_before_cell_write() {
+    let state = Arc::new(crate::pipeline::tick_tests::MemState::empty());
+    state.set_master_binding("developer", "uwuwu", "ses_pair", "m", "/c");
+    let (u, board) = writecase(Arc::new(FakeFields::default()));
+    let fields = u.fields.clone();
+    let u = TaskWriteUseCase {
+        board,
+        fields,
+        boards: vec![("uwuwu".into(), "Задачи uwuwu".into())],
+        clock: Arc::new(crate::pipeline::tick_tests::FixedClock),
+        state,
+    };
+    let err = u.claim(7, "ses_pair", None).await.unwrap_err().to_string();
+    assert!(
+        err.contains("мастер-пары"),
+        "сессия пары не заявляет ячейку: {err}"
+    );
+    u.claim(7, "ses_row", None)
+        .await
+        .expect("построчная сессия заявляет ячейку как раньше");
+}

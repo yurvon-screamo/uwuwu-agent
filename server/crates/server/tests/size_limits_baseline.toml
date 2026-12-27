@@ -177,7 +177,7 @@
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 398
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 4217
+"server/crates/usecase/src/tasks/write_tests.rs" = 4240
 "server/ui/src/api.rs" = 1205
 "server/ui/src/app.rs" = 1065
 "server/ui/src/app_board.rs" = 787
