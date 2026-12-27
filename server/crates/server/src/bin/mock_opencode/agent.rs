@@ -14,7 +14,6 @@ pub(super) fn agent_succeed(store: &Store, id: &str) {
 }
 
 pub(super) struct AgentVerdict {
-    pub(super) stage: &'static str,
     pub(super) status: &'static str,
     pub(super) verdict: &'static str,
     pub(super) silent_hold: bool,
@@ -150,7 +149,6 @@ pub(super) async fn agent_stage(
         }
     }
     AgentVerdict {
-        stage,
         status,
         verdict,
         silent_hold,

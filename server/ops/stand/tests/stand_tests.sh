@@ -49,11 +49,9 @@
 #      ни в одном стенд-скрипте; проза комментариев детектор не красит.
 #   10. Единый источник моделей стендов (#2629): прод-литералы
 #      (opencode-go/, zai-coding-plan/ и голые "opencode-go"/"zai-coding-plan")
-#      запрещены в ожиданиях analyst-/
-#      квотного стендов (файл целиком, не-комментарные строки) и в блоке
-#      фазы 16 e2e.sh; литерал фазы 16 сверяется с common-константой
-#      фикстуры usecase. Shell Rust-константы импортировать не может —
-#      равенство держит гард. Пустое извлечение = FAIL с именем якоря.
+#      запрещены в ожиданиях квотного стенда (файл целиком,
+#      не-комментарные строки) и в блоке фазы 16 e2e.sh. Пин литерала
+#      фазы 16 снесён вместе с волной аналитика (#3250).
 #      Самотест репликами (§6) обязателен: зелёная реплика проходит,
 #      прод-литерал и рассинхрон краснеют.
 #
@@ -650,9 +648,10 @@ fi
 # Класс #2597: три ожидания спавна жили литералами и разошлись с
 # fallback-картой memory-режима. Теперь значения алиасов — константы
 # TEST_FIXTURE_*_MODEL в usecase: их читают fallback бинаря, test_aliases
-# и Rust-стенды (ожидания выводятся из models_fixture). Shell константы
-# импортировать не может: литерал фазы 16 остаётся, но гард сверяет его
-# с источником локально. По построению НЕ накрыто: e2e_peak.sh (легитимно
+# и Rust-стенды (ожидания выводятся из models_fixture). Литерал ожидания
+# фазы 16 сверялся отсюда же до сноса волны аналитика (#3250): пина
+# больше нет, остался только запрет прод-литералов в блоке фазы 16.
+# По построению НЕ накрыто: e2e_peak.sh (легитимно
 # несёт прод-провайдеры пик-гейта) и peak_provider фикстуры; комментарии
 # детектор не красит (прецедент §9) — исторические упоминания продовых
 # провайдеров в комментариях ложными красными не становятся. Формы
@@ -664,24 +663,8 @@ model_pin_prod_literal_in() { # $1 — текст; rc=0 — прод-литер�
   nocmt="$(grep -vE '^[[:space:]]*(//|#)' <<<"$1" || true)"
   grep -qE '(opencode-go|zai-coding-plan)(/|")' <<<"$nocmt"
 }
-phase16_model_literal_in() { # $1 — текст блока; эхо литерала ожидания фазы 16 или пусто
-  grep -oE 'bound\.get\("model"\) == "[^"]+"' <<<"$1" | head -1 | sed 's/.*== "//; s/"$//'
-}
 QUOTA_STAND="$SERVER_DIR/crates/server/tests/quota_limit_pause_stand_e2e.rs"
 PHASE16_BLOCK="$(awk '/^say "фаза 16:/{on=1} on{print} on && /^say "фаза 16 ок:/{exit}' "$STAND_DIR/e2e.sh")"
-COMMON_CONST="$(grep -oE 'pub const TEST_FIXTURE_COMMON_MODEL: &str = "[^"]+"' "$SERVER_DIR/crates/usecase/src/model_aliases.rs" | head -1 | sed 's/.*= "//; s/"$//')"
-PHASE16_MODEL="$(phase16_model_literal_in "$PHASE16_BLOCK")"
-if [ -z "$PHASE16_BLOCK" ]; then
-  bad "модели стендов (#2629): якорь блока фазы 16 (say «фаза 16:» … «фаза 16 ок:») не найден — гард слеп"
-elif [ -z "$COMMON_CONST" ]; then
-  bad "модели стендов (#2629): якорь TEST_FIXTURE_COMMON_MODEL в model_aliases.rs не извлечён — гард слеп"
-elif [ -z "$PHASE16_MODEL" ]; then
-  bad "модели стендов (#2629): литерал ожидания фазы 16 (bound.get(\"model\")) не извлечён из e2e.sh — гард слеп"
-elif [ "$PHASE16_MODEL" != "$COMMON_CONST" ]; then
-  bad "модели стендов (#2629): фаза 16 ждёт '$PHASE16_MODEL', источник TEST_FIXTURE_COMMON_MODEL = '$COMMON_CONST' — расхождение (класс #2597)"
-else
-  ok "модели стендов (#2629): литерал фазы 16 == TEST_FIXTURE_COMMON_MODEL ($COMMON_CONST)"
-fi
 hits="$(awk '/(opencode-go|zai-coding-plan)(\/|")/ && $0 !~ /^[[:space:]]*(\/\/|#)/ {print FILENAME":"FNR}' "$QUOTA_STAND")"
 if [ -n "$hits" ]; then
   bad "модели стендов (#2629): прод-литерал в $(basename "$QUOTA_STAND") (${hits}) — ожидание обязано выводиться из models_fixture"
@@ -693,24 +676,21 @@ if [ -n "$PHASE16_BLOCK" ] && model_pin_prod_literal_in "$PHASE16_BLOCK"; then
 elif [ -n "$PHASE16_BLOCK" ]; then
   ok "модели стендов (#2629): прод-литералов в блоке фазы 16 нет"
 fi
-# Self-test гарда репликами (§6): зелёная реплика проходит обе проверки,
-# прод-литерал и рассинхрон обязаны краснеть — слепого пина не будет.
-REPLICA_OK='assert bound.get("model") == "'"$COMMON_CONST"'", "ok"
-'
+# Self-test гарда репликами (§6): прод-литерал обязан краснеть,
+# слепого пина не будет.
 REPLICA_PROD='assert bound.get("model") == "opencode-go/hy4-flash-free", "prod"
 '
-REPLICA_DESYNC='assert bound.get("model") == "test/other-model#high", "desync"
-'
-replica_model="$(phase16_model_literal_in "$REPLICA_OK")"
-if [ "$replica_model" = "$COMMON_CONST" ] && ! model_pin_prod_literal_in "$REPLICA_OK"; then
-  ok "гард моделей (#2629): зелёная реплика проходит обе проверки"
-else
-  bad "гард моделей (#2629): зелёная реплика красная — детектор сломан"
-fi
 if model_pin_prod_literal_in "$REPLICA_PROD"; then
   ok "гард моделей (#2629): реплика с прод-литералом краснеет"
 else
   bad "гард моделей (#2629): реплика с прод-литералом пропущена — слепой пин"
+fi
+REPLICA_OK='assert bound.get("model") == "test/common-model#high", "ok"
+'
+if ! model_pin_prod_literal_in "$REPLICA_OK"; then
+  ok "гард моделей (#2629): зелёная реплика проходит проверку"
+else
+  bad "гард моделей (#2629): зелёная реплика красная — детектор сломан"
 fi
 REPLICA_BARE='provider = "opencode-go"
 '
@@ -718,11 +698,6 @@ if model_pin_prod_literal_in "$REPLICA_BARE"; then
   ok "гард моделей (#2629): реплика с голым провайдером краснеет"
 else
   bad "гард моделей (#2629): реплика с голым провайдером пропущена — слепой пин"
-fi
-if [ "$(phase16_model_literal_in "$REPLICA_DESYNC")" != "$COMMON_CONST" ]; then
-  ok "гард моделей (#2629): реплика с рассинхроном краснеет"
-else
-  bad "гард моделей (#2629): реплика с рассинхроном пропущена — слепой пин"
 fi
 
 finish

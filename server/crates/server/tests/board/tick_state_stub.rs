@@ -60,10 +60,6 @@ impl uwuwu_usecase::TickStateStore for NoopTickState {
         None
     }
     fn set_dev_resume(&self, _: &str, _: u64, _: Option<u32>) {}
-    fn last_analys_ms(&self, _: &str, _: u64) -> Option<u64> {
-        None
-    }
-    fn mark_analys_spawn(&self, _: &str, _: u64, _: u64) {}
     fn spawn_loop(&self, _: &str, _: u64, _: Slot) -> Option<(Status, u32)> {
         None
     }

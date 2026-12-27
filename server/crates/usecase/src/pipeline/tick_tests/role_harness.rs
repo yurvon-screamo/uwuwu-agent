@@ -14,65 +14,9 @@ use uwuwu_domain::{PeakWindow, Priority, Slot, SpawnPolicy, Status, Task, TaskFi
 use super::fixtures::*;
 use super::harness::board_with_rows;
 use super::kit::*;
-use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
 use crate::pipeline::dreamer::DreamerUseCase;
 
 // ===== Аналитика (#1135): волновой сайдкар + парный ревьювер =====
-
-pub(super) fn analyst_board() -> AnalystBoard {
-    AnalystBoard {
-        project: "p".into(),
-        board: "B".into(),
-        checkout: "/tmp/checkout".into(),
-    }
-}
-
-pub(super) fn analyst_uc(
-    rows: Vec<Task>,
-    state: Arc<MemState>,
-    sessions: Arc<dyn AgentSessionGateway>,
-) -> (AnalystUseCase, Arc<FakeBoard>) {
-    analyst_uc_with_cup(rows, state, sessions, 7)
-}
-
-pub(super) fn analyst_uc_with_cup(
-    rows: Vec<Task>,
-    state: Arc<MemState>,
-    sessions: Arc<dyn AgentSessionGateway>,
-    _cup: usize,
-) -> (AnalystUseCase, Arc<FakeBoard>) {
-    let board = Arc::new(FakeBoard {
-        rows: rows.into(),
-        log: Mutex::default(),
-        comments: vec![],
-        fields_fails: false,
-        set_session_fails: false,
-        set_pr_fails: AtomicBool::new(false),
-        clear_session_fails: AtomicBool::new(false),
-        status_fails: AtomicBool::new(false),
-        comments_fails: AtomicBool::new(false),
-        comment_fails: AtomicBool::new(false),
-    });
-    let u = AnalystUseCase {
-        board: board.clone(),
-        boards: vec![analyst_board()],
-        sessions: Arc::new(SessionRouter::uniform(sessions)),
-        state,
-        clock: Arc::new(FixedClock),
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        peak: PeakWindow {
-            enabled: false,
-            start_min: 0,
-            end_min: 0,
-        },
-        compact: None,
-    };
-    (u, board.clone())
-}
-
-pub(super) fn titled(n: u64, title: &str, status: Status) -> Task {
-    Task::new(n, title.into(), status)
-}
 
 pub(super) fn fake_session(
     id: &str,
@@ -138,67 +82,6 @@ pub(super) fn revived_target() -> crate::ports::SessionInfo {
     crate::ports::SessionInfo {
         updated_ms: DREAM_NOW - 31 * 60_000,
         ..fake_session("ses_target", "developer", "succeeded", 700, false)
-    }
-}
-
-/// Билдер аналитика с компакт-политикой (#1607, срез 4): часы и политика
-/// задаются явно — проход проверяется изолированно от волн (пустая доска).
-pub(super) fn analyst_compact_uc(
-    state: Arc<MemState>,
-    sessions: Arc<FakeSessions>,
-    clock: Arc<dyn Clock>,
-    policy: Option<crate::compact::CompactPolicy>,
-    _cup: usize,
-) -> AnalystUseCase {
-    AnalystUseCase {
-        board: Arc::new(FakeBoard {
-            rows: std::sync::Mutex::new(vec![]),
-            log: Mutex::default(),
-            comments: vec![],
-            fields_fails: false,
-            set_session_fails: false,
-            set_pr_fails: AtomicBool::new(false),
-            clear_session_fails: AtomicBool::new(false),
-            status_fails: AtomicBool::new(false),
-            comments_fails: AtomicBool::new(false),
-            comment_fails: AtomicBool::new(false),
-        }),
-        boards: vec![analyst_board()],
-        sessions: Arc::new(SessionRouter::uniform(sessions)),
-        state,
-        clock,
-        models: Arc::new(crate::spawn_models::models_fixture()),
-        peak: PeakWindow {
-            enabled: false,
-            start_min: 0,
-            end_min: 0,
-        },
-        compact: policy,
-    }
-}
-
-/// Политика прохода тестов: те же числа, что в живом конфиге — idle 4ч,
-/// доля 62%, коулдаун 1ч (санкция владельца 25.11 в #1607).
-pub(super) fn compact_policy_1607() -> crate::compact::CompactPolicy {
-    crate::compact::CompactPolicy {
-        idle_ms: 240 * 60_000,
-        min_context_pct: 62.0,
-        cooldown_ms: 60 * 60_000,
-    }
-}
-
-/// Часы внутри пик-окна и с большим now_ms: idle-порог компакта
-/// подтверждён, но запуск хода должен быть отложен окном.
-pub(super) struct PeakCompactClock;
-impl Clock for PeakCompactClock {
-    fn utc_minute(&self) -> UtcMinute {
-        UtcMinute {
-            minute_of_day: 400,
-            weekday: 3,
-        }
-    }
-    fn now_ms(&self) -> u64 {
-        20_000_000
     }
 }
 

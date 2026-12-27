@@ -186,13 +186,18 @@ fn default_oauth_client_ttl_days() -> u64 {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CompactCfg {
     /// Неактивность ≥ этого числа минут (ms-порог — 60_000×).
+    /// С uwuwu#3250 секцию читает только валидация: потребитель политики
+    /// (компакт-проход аналитика) снесён вместе с волной; ключи оставлены
+    /// ради совместимости живого конфига без правки прод-носителя.
     #[serde(default = "default_compact_idle_min")]
+    #[allow(dead_code)]
     pub idle_min: u64,
     /// Занятость окна контекста ≥ этого % лимита модели.
     #[serde(default = "default_compact_min_context_pct")]
     pub min_context_pct: f64,
     /// Не чаще раза в это число минут (адмиссия — метка state ДО POST).
     #[serde(default = "default_compact_cooldown_min")]
+    #[allow(dead_code)]
     pub cooldown_min: u64,
 }
 

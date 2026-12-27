@@ -994,10 +994,6 @@ impl TickStateStore for StubState {
         None
     }
     fn set_dev_resume(&self, _: &str, _: u64, _: Option<u32>) {}
-    fn last_analys_ms(&self, _: &str, _: u64) -> Option<u64> {
-        None
-    }
-    fn mark_analys_spawn(&self, _: &str, _: u64, _: u64) {}
     fn stall_ping(&self, _: &str, _: u64) -> Option<(Status, u64, u32)> {
         None
     }

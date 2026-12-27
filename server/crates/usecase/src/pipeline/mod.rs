@@ -1,8 +1,6 @@
 //! Конвейер: тик (tick), действия (actions), аналитика (#1135), дример.
 
 pub mod actions;
-pub mod analyst;
-mod compact_pass;
 #[cfg(test)]
 mod cup_pins_tests;
 #[cfg(test)]
@@ -36,7 +34,6 @@ pub mod tick;
 pub(crate) mod tick_tests;
 
 pub use actions::STAGE_PROMPTS;
-pub use analyst::{AnalystBoard, AnalystUseCase, ANALYST_WAVE_MARKER};
 pub use dreamer::{DreamerBoard, DreamerUseCase, TaskDreamerDeps, TASK_DREAM_RETENTION_MS};
 pub use questions::QUESTION_PROMPT_MARKER;
 pub use tick::{BoardPlan, Mode, TickOutcome, TickPlan, TickUseCase};

@@ -276,7 +276,6 @@ async fn observe_stand_from_real_config_is_read_only_and_quiet() {
     // В live на тех же входах сайдкары тикают — это и есть различающий ассерт.
     for sidecar in [
         "bot.scan",
-        "analys.list_degraded",
         "analyst_review.list_degraded",
         "dreamer.list_degraded",
         "cron.list_sessions_failed",

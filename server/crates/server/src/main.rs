@@ -720,7 +720,6 @@ struct SidecarCfgView {
     env_gc_hours: u32,
     env_gc_observe: bool,
     pipeline: config::PipelineCfg,
-    compact: Option<config::CompactCfg>,
 }
 
 struct SidecarDeps {
@@ -737,7 +736,6 @@ struct SidecarDeps {
     env_gc_hours: u32,
     env_gc_observe: bool,
     pipeline: config::PipelineCfg,
-    compact: Option<config::CompactCfg>,
 }
 
 fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
@@ -755,13 +753,11 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
         env_gc_hours,
         env_gc_observe,
         pipeline,
-        compact,
     } = deps;
     let cfg = SidecarCfgView {
         env_gc_hours,
         env_gc_observe,
         pipeline,
-        compact,
     };
     let mut sidecars: Vec<Sidecar> = Vec::new();
     // observe — полностью без мутаций: сайдкары (кроны/триаж/дример/семантика)
@@ -770,7 +766,7 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
     if is_observe {
         tracing::info!(
             event = "sidecars.observe_mode",
-            "observe: кроны/триаж/дример/семантика не исполняются"
+            "observe: кроны/дример/семантика не исполняются"
         );
     }
     {
@@ -806,41 +802,8 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
             }),
         });
     }
-    // Автокомпакт (#1221 + #1607 срез 4): секция [compact] конфига;
-    // отсутствует — off (safe default). Пороги — ms-арифметика поверх
-    // минутных полей секции. Одна политика — два потребителя: проход
-    // ботов и проход мастер-сессий аналитики (доля 40% — санкция
-    // владельца 26.11 в #1676: flash ~192k, 5.4 ~312k).
-    let compact_policy: Option<uwuwu_usecase::compact::CompactPolicy> =
-        cfg.compact
-            .clone()
-            .map(|c| uwuwu_usecase::compact::CompactPolicy {
-                idle_ms: c.idle_min * 60_000,
-                min_context_pct: c.min_context_pct,
-                cooldown_ms: c.cooldown_min * 60_000,
-            });
     {
-        // аналитика (#1135, замена триажа): волны со всех досок; дример — чекаут первой
-        let analyst_boards: Vec<uwuwu_usecase::AnalystBoard> = boards_info
-            .iter()
-            .map(
-                |(project, board_title, checkout)| uwuwu_usecase::AnalystBoard {
-                    project: project.clone(),
-                    board: board_title.clone(),
-                    checkout: checkout.clone(),
-                },
-            )
-            .collect();
-        let analyst = Arc::new(uwuwu_usecase::AnalystUseCase {
-            board: board.clone(),
-            boards: analyst_boards.clone(),
-            sessions: sessions.clone(),
-            state: state.clone(),
-            clock: clock.clone(),
-            models: spawn_models.clone(),
-            peak: plan.policy.peak,
-            compact: compact_policy,
-        });
+        // дример — чекаут первой доски
         let dreamer = Arc::new(uwuwu_usecase::DreamerUseCase {
             sessions: sessions.clone(),
             state: state.clone(),
@@ -867,19 +830,6 @@ fn build_sidecars(deps: SidecarDeps) -> Vec<Sidecar> {
                     })
                     .collect(),
                 state: state.clone(),
-            }),
-        });
-        sidecars.push(Sidecar {
-            name: "analys".into(),
-            timeout: Some(sidecar_timeout()),
-            tick: Box::new(move || {
-                let a = analyst.clone();
-                Box::pin(async move {
-                    if is_observe {
-                        return Ok(());
-                    }
-                    a.tick().await.map(|_| ())
-                })
             }),
         });
         sidecars.push(Sidecar {
@@ -1350,7 +1300,6 @@ async fn run(
         env_gc_hours: cfg.env_gc_hours,
         env_gc_observe: cfg.env_gc_observe,
         pipeline: cfg.pipeline.clone(),
-        compact: cfg.compact.clone(),
     });
 
     // GC висячих/pending вложений (#2484): отдельный фоновый луп по
@@ -1620,9 +1569,9 @@ async fn sidecar_ticks(
     slow_due: bool,
 ) -> Result<(), uwuwu_usecase::UsecaseError> {
     for s in sidecars {
-        // Тяжёлые сайдкары (#3126): analys и semantic-sync идут с каденцией
-        // волны аналитика (analyst_wave_cooldown_ms), не с ритмом флоу.
-        if !slow_due && (s.name == "analys" || s.name == "semantic-sync") {
+        // Тяжёлый сайдкар semantic-sync (#3126) идёт с каденцией
+        // analyst_wave_cooldown_ms, не с ритмом флоу.
+        if !slow_due && s.name == "semantic-sync" {
             continue;
         }
         // Таймаут — политика сайдкара, а не глобальный предохранитель.
@@ -1860,8 +1809,8 @@ async fn tick_loop(args: TickLoopArgs) {
     let mut last_slow: Option<std::time::Instant> = None;
     // Приказ владельца 22.12.2026 (#2968): wakeup-механика удалена —
     // мутации доски тик не будят. Ритм флоу — flow_poll_sec (3 мин,
-    // #3126); тяжёлые сайдкары (analys, semantic-sync) гейтятся каденцией
-    // волны аналитика ниже. Пустая волна аналитика не спавнится.
+    // #3126); тяжёлый сайдкар semantic-sync гейтится каденцией
+    // analyst_wave_cooldown_ms ниже.
     loop {
         let started = std::time::Instant::now();
         // Проход и пост-обработка outcome — под актором tick.

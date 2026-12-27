@@ -1206,23 +1206,6 @@ impl TickStateStore for StateStore {
             .dev_resume = value;
     }
 
-    fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64> {
-        self.state
-            .lock()
-            .expect("state lock")
-            .spawns
-            .get(&format!("{board}:{number}:analys"))
-            .copied()
-    }
-
-    fn mark_analys_spawn(&self, board: &str, number: u64, at_ms: u64) {
-        self.state
-            .lock()
-            .expect("state lock")
-            .spawns
-            .insert(format!("{board}:{number}:analys"), at_ms);
-    }
-
     fn spawn_loop(&self, board: &str, number: u64, slot: Slot) -> Option<(Status, u32)> {
         self.state
             .lock()
