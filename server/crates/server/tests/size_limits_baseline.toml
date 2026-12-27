@@ -27,7 +27,7 @@
 "server/crates/server/src/api/tools_tests.rs" = 7879
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 366
-"server/crates/server/src/api/ui_crons.rs" = 283
+"server/crates/server/src/api/ui_crons.rs" = 292
 "server/crates/server/src/api/ui_repair.rs" = 353
 "server/crates/server/src/api/ui_repair_tests.rs" = 770
 "server/crates/server/src/api/web_ui.rs" = 232
@@ -181,7 +181,7 @@
 "server/crates/usecase/src/tasks/write/comment.rs" = 398
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
 "server/crates/usecase/src/tasks/write_tests.rs" = 4217
-"server/ui/src/api.rs" = 1203
+"server/ui/src/api.rs" = 1205
 "server/ui/src/app.rs" = 1065
 "server/ui/src/app_board.rs" = 787
 "server/ui/src/app_devices.rs" = 747
@@ -191,20 +191,20 @@
 "server/ui/src/app_secrets_modals.rs" = 252
 "server/ui/src/app_secrets_rows.rs" = 230
 "server/ui/src/app_seeds.rs" = 442
-"server/ui/src/app_topbar.rs" = 472
-"server/ui/src/app_views.rs" = 415
+"server/ui/src/app_topbar.rs" = 475
+"server/ui/src/app_views.rs" = 428
 "server/ui/src/app_wiki_edit.rs" = 485
 "server/ui/src/app_wiki_view.rs" = 257
 "server/ui/src/attach.rs" = 694
 "server/ui/src/card.rs" = 958
-"server/ui/src/comments.rs" = 477
+"server/ui/src/comments.rs" = 486
 "server/ui/src/connections_view.rs" = 742
 "server/ui/src/icons.rs" = 792
 "server/ui/src/modals.rs" = 291
 "server/ui/src/modals_new_task.rs" = 349
 "server/ui/src/soft_breaks.rs" = 3299
 "server/ui/src/web_transport.rs" = 486
-"server/ui/src/widgets.rs" = 1728
+"server/ui/src/widgets.rs" = 1731
 "server/ui/src/wiki.rs" = 247
 
 [[functions]]

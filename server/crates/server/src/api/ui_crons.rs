@@ -1,7 +1,7 @@
 //! REST-обработчики интерфейса задач (#1531 С6), часть: расписание.
 
 use super::http::AppState;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde::Deserialize;
@@ -10,8 +10,16 @@ use std::sync::Arc;
 use uwuwu_domain::AgentSlot;
 
 use super::ui::{err, gate, ok, ui};
+#[derive(Debug, Deserialize)]
+pub(crate) struct CronListQuery {
+    /// Фильтр по проекту (#3237): вкладка «Расписание» проекта показывает
+    /// только свои кроны. Без параметра (или пустой) — все, как прежде.
+    project: Option<String>,
+}
+
 pub(crate) async fn list_crons(
     State(state): State<Arc<AppState>>,
+    Query(q): Query<CronListQuery>,
     headers: HeaderMap,
 ) -> axum::response::Response {
     if !gate(&state, &headers) {
@@ -20,7 +28,8 @@ pub(crate) async fn list_crons(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    match ui.crons.masters(None).await {
+    let filter = q.project.filter(|p| !p.is_empty());
+    match ui.crons.masters(filter.as_deref()).await {
         Ok(masters) => ok(json!({
             "crons": masters.iter().map(|m| {
                 let agent = match &m.agent {

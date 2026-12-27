@@ -602,8 +602,10 @@ impl Api {
         }
     }
 
-    pub fn spawn_crons(&self, tx: Sender<Msg>) {
-        if !self.record("GET", "/api/crons".into(), Value::Null) {
+    pub fn spawn_crons(&self, tx: Sender<Msg>, project: String) {
+        // Проектная выборка (#3237): вкладка «Расписание» показывает
+        // только кроны текущего проекта, фильтр — на сервере.
+        if !self.record("GET", format!("/api/crons?project={project}"), Value::Null) {
             Self::stub(tx);
         }
     }

@@ -118,10 +118,10 @@ impl Api {
         });
     }
 
-    pub fn spawn_crons(&self, tx: Sender<Msg>) {
+    pub fn spawn_crons(&self, tx: Sender<Msg>, project: String) {
         let api = self.clone();
         go(tx, async move {
-            match request(&api, "GET", "/api/crons", None).await {
+            match request(&api, "GET", &format!("/api/crons?project={project}"), None).await {
                 Ok(v) => match parse_crons(&v) {
                     Ok(rows) => Msg::Crons(rows),
                     Err(e) => Msg::Done(Err(e)),

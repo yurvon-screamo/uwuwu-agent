@@ -336,7 +336,8 @@ impl App {
             .show(ui, |ui| {
                 crate::backdrop::paint(ui.painter(), ui.max_rect());
                 page_scroll(ui, "crons-page-scroll", |ui| {
-                    let count_text = widgets::plural(self.crons.len(), "задача", "задачи", "задач");
+                    let count_text =
+                        widgets::plural(self.project_crons().len(), "задача", "задачи", "задач");
                     if page_header(
                         ui,
                         PageHead {
@@ -368,11 +369,23 @@ impl App {
             });
     }
 
+    /// Кроны текущего проекта (#3237): расписание проекта не показывает
+    /// чужие кроны — выборка режется здесь, на показе, чтобы запоздавший
+    /// ответ прежнего проекта не всплыл после переключения.
+    fn project_crons(&self) -> Vec<CronRow> {
+        self.crons
+            .iter()
+            .filter(|c| c.project == self.project)
+            .cloned()
+            .collect()
+    }
+
     /// Список расписания внутри страничного скролла (#2397) — вынесено
     /// из view по объёму; свой ScrollArea здесь не нужен и не работает.
     fn crons_list(&mut self, ui: &mut egui::Ui) {
         {
-            if self.crons.is_empty() {
+            let project_crons = self.project_crons();
+            if project_crons.is_empty() {
                 crate::empty::empty_state(
                     ui,
                     crate::empty::Empty::new("Расписаний пока нет")
@@ -382,7 +395,7 @@ impl App {
             }
             let mut edit: Option<CronRow> = None;
             let mut del: Option<String> = None;
-            for c in self.crons.clone() {
+            for c in project_crons {
                 match self.cron_row(ui, &c) {
                     RowAction::Edit => edit = Some(c.clone()),
                     RowAction::Delete => del = Some(c.name.clone()),
