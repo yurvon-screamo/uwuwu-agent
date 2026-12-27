@@ -29,6 +29,7 @@ mod prgate;
 mod quota;
 #[cfg(test)]
 mod quota_tests;
+mod role_prompt;
 mod s3;
 mod search;
 mod secrets;

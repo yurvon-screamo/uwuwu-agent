@@ -4282,6 +4282,7 @@ fn return_form_every_descriptor_declares_form() {
             "Returns a string: tab-separated lines with a summary header; not an object",
         ),
         ("person_show", "Returns a string:"),
+        ("role_prompt", "Returns a string:"),
         ("goal_list", "Returns a string:"),
         ("projects", "Returns a string:"),
         ("task_create", "Returns a JSON object:"),
