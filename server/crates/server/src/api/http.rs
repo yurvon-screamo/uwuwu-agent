@@ -34,6 +34,9 @@ pub struct AppState {
     /// идёт через него, список и удаление — через его стор;
     /// None — секции [oauth] нет, контур честно недоступен.
     pub oauth: Option<Arc<oauth_as::AuthorizationServer<super::oauth::FileClientStore>>>,
+    /// Публичная очередь аналитики по ID проекта (uwuwu#3250); None —
+    /// memory-стенд без досок: любой ID получает 404.
+    pub analys_queue: Option<Arc<uwuwu_usecase::AnalysQueueUseCase>>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -45,6 +48,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(super::ui_attachments::serve_attachment),
         )
         .route("/wiki/{*slug}", get(wiki_artifact))
+        .merge(super::public_queue::router())
         .merge(super::public_docs::router())
         .merge(super::ui::router(state.clone()))
         .merge(super::web_ui::router(state.clone()))
@@ -430,6 +434,7 @@ mod tests {
             ui: None,
             attachments: None,
             oauth: None,
+            analys_queue: None,
         });
         router(state)
     }

@@ -16,7 +16,7 @@ mod db;
 #[path = "common/http_mirror.rs"]
 mod mirror;
 #[allow(dead_code)]
-use mirror::{login, oauth, public_docs, ui, ui_attachments, web_ui};
+use mirror::{login, oauth, public_docs, public_queue, ui, ui_attachments, web_ui};
 #[allow(dead_code)]
 #[path = "../src/api/http.rs"]
 mod http_api;
@@ -157,6 +157,7 @@ fn state(wiki_db: Option<deadpool_postgres::Pool>) -> Arc<http_api::AppState> {
         ui: None,
         attachments: None,
         oauth: None,
+        analys_queue: None,
     })
 }
 

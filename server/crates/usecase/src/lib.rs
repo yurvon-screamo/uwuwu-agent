@@ -3,8 +3,12 @@
 //! pub use из lib. Папки: pipeline/ (тик, действия, триаж, дример),
 //! tasks/ (запись, вьюхи), crons/, search/.
 
+mod analys_queue;
 mod attachment_guard;
 mod attachment_meta;
+pub use analys_queue::{
+    in_analys_queue, AnalysQueue, AnalysQueueBoard, AnalysQueueRow, AnalysQueueUseCase,
+};
 pub mod attachments;
 mod attachments_gc;
 mod attachments_link;

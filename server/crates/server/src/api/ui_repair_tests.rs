@@ -131,6 +131,7 @@ async fn delete_with_attachment_links_to_task_and_reason_comment() {
             ui: Some(ui_state),
             attachments: Some(att.clone()),
             oauth: None,
+            analys_queue: None,
         });
         let app = crate::api::http::router(state);
         let url_text = att.public_url(&placed.id).expect("url");
@@ -276,6 +277,7 @@ async fn owner_comment_channel_system_refused_valid_written() {
             ui: Some(ui_state),
             attachments: Some(att),
             oauth: None,
+            analys_queue: None,
         });
         let app = crate::api::http::router(state);
         let post = |payload: serde_json::Value| {
@@ -423,6 +425,7 @@ async fn review_composite_edit_and_rest_refusal_on_pg() {
             ui: Some(ui_state),
             attachments: Some(att),
             oauth: None,
+            analys_queue: None,
         });
         let app = crate::api::http::router(state);
         let client = pool.get().await.expect("client");
@@ -666,6 +669,7 @@ async fn close_with_reason_rest_passes_and_without_reason_refused() {
             ui: Some(ui_state),
             attachments: Some(att),
             oauth: None,
+            analys_queue: None,
         });
         let app = crate::api::http::router(state);
         let mk = |title: &'static str| {

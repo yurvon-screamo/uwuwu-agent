@@ -1106,6 +1106,7 @@ pub(crate) fn secrets_stand(secrets: Arc<SecretsUseCase>) -> axum::Router {
         ui: Some(ui_state),
         attachments: Some(att),
         oauth: None,
+        analys_queue: None,
     });
     crate::api::http::router(state)
 }

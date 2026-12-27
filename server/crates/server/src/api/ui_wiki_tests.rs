@@ -68,6 +68,7 @@ pub(crate) fn stand(wiki: Arc<MemoryWiki>) -> axum::Router {
         ui: Some(ui_state),
         attachments: Some(att),
         oauth: None,
+        analys_queue: None,
     });
     crate::api::http::router(state)
 }

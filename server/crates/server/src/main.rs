@@ -10,6 +10,8 @@ mod clock;
 #[cfg(test)]
 mod committed_configs_tests;
 mod config;
+#[cfg(test)]
+mod config_public_id_tests;
 mod db;
 mod diag;
 #[cfg(test)]
@@ -1282,6 +1284,26 @@ async fn run(
         mcp_oauth = Some(gate);
         oauth_server = Some(server);
     }
+    // Публичная очередь аналитики (uwuwu#3250): доски проектов, у которых
+    // задан `public_id`; остальные для эндпоинта не существуют (404).
+    let analys_queue = Some(Arc::new(uwuwu_usecase::AnalysQueueUseCase {
+        board: board.clone(),
+        boards: plan
+            .boards
+            .iter()
+            .filter_map(|b| {
+                cfg.project
+                    .iter()
+                    .find(|p| p.name == b.project)
+                    .and_then(|p| p.public_id.as_deref())
+                    .map(|public_id| uwuwu_usecase::AnalysQueueBoard {
+                        public_id: public_id.to_string(),
+                        board: b.board.clone(),
+                    })
+            })
+            .collect(),
+        clock: clock.clone(),
+    }));
     let http_state = Arc::new(api::AppState {
         mode: mode_label,
         wiki_db: wiki_pool.clone(),
@@ -1295,6 +1317,7 @@ async fn run(
         ui: ui_state,
         attachments: attachments_ready.then(|| attachments_usecase.clone()),
         oauth: oauth_server,
+        analys_queue,
     });
     let mut app = api::http_router(http_state);
     if let Some(oauth_routes) = oauth_routes_opt {
