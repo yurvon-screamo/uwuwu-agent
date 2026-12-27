@@ -45,6 +45,8 @@ cooldown_min = 0
 [[project]]
 name = "uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"
+# Публичный ID очереди аналитики (uwuwu#3250): формат [A-Za-z0-9_-]{16,64},
+# уникален, не равен name; без ключа эндпоинт /queue/analys/<id> отвечает 404.
 # мастер-чекаут проекта на исполнителе (cwd bootstrap-сессии)
 checkout = "/home/yurvon/uwuwu-agent"
 # корень env задач на исполнителе (~/agents-env)

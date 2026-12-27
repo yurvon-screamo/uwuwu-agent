@@ -4,7 +4,6 @@
 //! красным.
 
 use crate::pipeline::actions::{spawn_prompt, STAGE_PROMPTS};
-use crate::pipeline::analyst::analyst_prompt;
 use crate::pipeline::stall_action::soft_ping_prompt;
 use crate::pipeline::tick::BoardPlan;
 use uwuwu_domain::{Slot, Status, Task};
@@ -264,50 +263,6 @@ fn spawn_prompt_claim_hint_names_the_session_literal() {
         assert!(
             !prompt.contains("your ses_") && !prompt.contains("process.env"),
             "{slot:?}: в промпте не осталось плейсхолдера, который нельзя вычислить в Code Mode"
-        );
-    }
-}
-
-#[test]
-fn analyst_waves_point_to_their_defs_and_keep_owner_answer() {
-    let task = Task::new(9, "t".into(), Status::Analys);
-    let wave = analyst_prompt("p", &[&task]);
-
-    assert!(wave.contains("Methodology: agents/analyst.md"));
-    assert!(wave.contains("Analytics wave"));
-    for prompt in [&wave] {
-        assert!(prompt.contains("owner_answer") && prompt.contains("verbatim"));
-        // #2788: канон вызывающего под серверный релей (#2733) — слово
-        // постит сервер, своей копии нет; ветки (б) и (в) на месте.
-        for fragment in [
-            "the server itself posts the reply verbatim",
-            "do not post your own copy",
-            "NOT relayed",
-            "you record as a comment in the user channel as before",
-        ] {
-            assert!(
-                prompt.contains(fragment),
-                "волна потеряла канон релея «{fragment}»: {prompt}"
-            );
-        }
-        for stale in ["body/thread", "body or thread"] {
-            assert!(
-                !prompt.contains(stale),
-                "волна вернула пре-пост «{stale}»: {prompt}"
-            );
-        }
-        // #2605: волна обязана передать session — иначе сервер не
-        // разрешит автора комментария в роль волны.
-        assert!(
-            prompt.contains("Pass session (echo $OPENCODE_SESSION_ID)"),
-            "промпт волны не велит передавать session: {prompt}"
-        );
-        // #2789: та же сессия — в task_edit с owner_answer фабричной волны.
-        assert!(
-            prompt.contains(
-                "with owner_answer but no valid session is refused before the mutation (#2789)"
-            ),
-            "промпт волны не велит session в task_edit с owner_answer: {prompt}"
         );
     }
 }

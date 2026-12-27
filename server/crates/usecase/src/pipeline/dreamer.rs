@@ -31,7 +31,7 @@ const SKIP_AGENTS: [Agent; 2] = [Agent::Dreamer, Agent::Analyst];
 
 /// Доска задачного рана: строки читаются с доски, носитель рана живёт в
 /// мастер-чекауте проекта, сессии строки опознаются по env-корню.
-/// Форма повторяет AnalystBoard, плюс env_root (#1956).
+/// Форма: (проект, доска, чекаут, env_root) (#1956).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DreamerBoard {
     pub project: String,

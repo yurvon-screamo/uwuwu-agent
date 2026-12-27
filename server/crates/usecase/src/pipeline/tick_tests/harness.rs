@@ -15,7 +15,7 @@ use super::fixtures::*;
 use super::kit::*;
 
 /// Гейтвей с N busy-сессиями union-скана — харнес held_cup-пинов
-/// сайдкаров (#1313): dreamer/analyst/analyst_review решают по busy.
+/// сайдкаров (#1313): dreamer решает по busy.
 /// Непустой outcome делает последнего филлера idle-кандидатом дримера: busy не кандидат (#2150).
 pub(crate) fn gateway_with_busy_sessions(
     count: usize,

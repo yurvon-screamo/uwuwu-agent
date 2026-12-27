@@ -10,6 +10,10 @@ pub(crate) mod oauth;
 pub(crate) mod public_docs;
 pub(crate) mod public_docs_assets;
 pub(crate) mod public_docs_split;
+mod public_queue;
+#[cfg(test)]
+#[path = "public_queue_tests.rs"]
+mod public_queue_tests;
 mod text_input;
 mod tools;
 pub mod ui;

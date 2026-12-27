@@ -139,3 +139,45 @@ async fn tick_never_spawns_direct_row_but_spawns_untracked_control() {
         "контрольная строка получила исполнителя"
     );
 }
+
+/// Пин сноса волны фабричного аналитика (uwuwu#3250, срез 3): в сборке
+/// сайдкаров нет `analys` — строки в Analys фабрика больше не разбирает.
+#[test]
+fn sidecars_have_no_analys_3250() {
+    use crate::api::test_support::StubWiki;
+    use crate::state::StateStore;
+    let cfg = crate::config::tests::load_text(&crate::config::tests::committed_config())
+        .expect("носитель грузится");
+    let plan = Arc::new(cfg.to_tick_plan().expect("план тика строится"));
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock);
+    let hub = Arc::new(MemoryHub::from_env());
+    let state_path =
+        std::env::temp_dir().join(format!("uwu-3250-sidecars-{}.json", std::process::id()));
+    let state = Arc::new(StateStore::load(state_path.clone(), clock.clone()));
+    let board: Arc<dyn TaskBoardRepo> = hub.clone();
+    let sidecars = crate::build_sidecars(crate::SidecarDeps {
+        boards_info: plan
+            .boards
+            .iter()
+            .map(|b| (b.project.clone(), b.board.clone(), b.checkout.clone()))
+            .collect(),
+        wiki: Arc::new(StubWiki),
+        sessions: Arc::new(SessionRouter::uniform(Arc::new(StubSessions))),
+        clock: clock.clone(),
+        spawn_models: Arc::new(models_fixture()),
+        plan: plan.clone(),
+        state: state.clone(),
+        board: board.clone(),
+        usecase: Arc::new(usecase(hub)),
+        semantic_backend: None,
+        env_gc_hours: 0,
+        env_gc_observe: true,
+        pipeline: cfg.pipeline.clone(),
+    });
+    let _ = std::fs::remove_file(&state_path);
+    let names: Vec<&str> = sidecars.iter().map(|s| s.name.as_str()).collect();
+    assert!(
+        !names.contains(&"analys"),
+        "сайдкара analys нет после сноса волны (#3250): {names:?}"
+    );
+}

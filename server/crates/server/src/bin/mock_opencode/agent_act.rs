@@ -8,7 +8,6 @@ pub(super) async fn agent_actions(
     verdict_of_stage: &AgentVerdict,
     mcp: &McpCtx,
 ) {
-    let stage = verdict_of_stage.stage;
     let status = verdict_of_stage.status;
     let verdict = verdict_of_stage.verdict;
     if wave_numbers(prompt_text).is_empty() {
@@ -63,34 +62,24 @@ pub(super) async fn agent_actions(
             .await;
         }
         for n in rest {
-            if stage == "analys" {
+            mcp_call(
+                &mcp.base,
+                &mcp.token,
+                "task_comment",
+                mcp.session_of(
+                    &session.id,
+                    mcp.project_of(json!({ "number": n, "text": format!("[мок] {verdict}") })),
+                ),
+            )
+            .await;
+            if !status.is_empty() {
                 mcp_call(
                     &mcp.base,
                     &mcp.token,
-                    "task_close",
-                    mcp.project_of(json!({ "number": n, "not_planned": true })),
+                    "task_edit",
+                    mcp.project_of(json!({ "number": n, "status": status })),
                 )
                 .await;
-            } else {
-                mcp_call(
-                    &mcp.base,
-                    &mcp.token,
-                    "task_comment",
-                    mcp.session_of(
-                        &session.id,
-                        mcp.project_of(json!({ "number": n, "text": format!("[мок] {verdict}") })),
-                    ),
-                )
-                .await;
-                if !status.is_empty() {
-                    mcp_call(
-                        &mcp.base,
-                        &mcp.token,
-                        "task_edit",
-                        mcp.project_of(json!({ "number": n, "status": status })),
-                    )
-                    .await;
-                }
             }
         }
     }

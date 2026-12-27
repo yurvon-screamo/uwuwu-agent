@@ -92,6 +92,8 @@ struct HubState {
     /// Fault-режим (#2733): посты комментариев падают ошибкой —
     /// fail-open релея `owner_answer` запинен на падающем носителе.
     fail_comment_posts: bool,
+    /// Fault-режим чтения доски (#3250): `read_board` падает ошибкой.
+    fail_read_board: bool,
     /// Скоуп-актор последнего поста (#2733 Low-2 ревью кода): мок не
     /// моделирует журнал `task_events`, поэтому звено «адаптер зовёт
     /// порт под `scoped_actor("owner")`» держит эта запись.
@@ -312,6 +314,13 @@ impl MemoryHub {
     #[cfg(test)]
     pub fn set_fail_comment_posts(&self, on: bool) {
         self.state.lock().expect("mockhub lock").fail_comment_posts = on;
+    }
+
+    /// Fault-режим чтения доски (#3250): дальнейшие `read_board` падают
+    /// ошибкой — пин 503 публичной очереди на упавшем носителе.
+    #[cfg(test)]
+    pub fn set_fail_read_board(&self, on: bool) {
+        self.state.lock().expect("mockhub lock").fail_read_board = on;
     }
 
     /// Скоуп-актор (`ACTOR_KIND`) последнего успешного поста (#2733).
@@ -556,6 +565,14 @@ impl TaskBoardRepo for MemoryHub {
     }
 
     async fn read_board(&self, board: &str) -> UsecaseResult<Vec<Task>> {
+        if self
+            .with_state(|state| Ok(state.fail_read_board))
+            .unwrap_or(false)
+        {
+            return Err(UsecaseError::Board(
+                "mockhub: fault-режим — чтение доски упало (#3250)".into(),
+            ));
+        }
         self.with_state(|state| {
             self.ensure_seed(state);
             let mut rows: Vec<Task> = state

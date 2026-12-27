@@ -64,3 +64,9 @@ pub mod public_docs {
         axum::Router::new()
     }
 }
+
+pub mod public_queue {
+    pub fn router() -> axum::Router<std::sync::Arc<super::super::http_api::AppState>> {
+        axum::Router::new()
+    }
+}

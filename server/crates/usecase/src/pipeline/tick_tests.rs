@@ -5,7 +5,6 @@
 //! `harness`/`role_harness` — общие харнесы, остальные модули — сцены
 //! по контурам тика. Новые сцены ложатся в модуль своего контура.
 
-use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
 use crate::pipeline::dreamer::DreamerUseCase;
 use crate::pipeline::tick::{BoardPlan, Mode, TickOutcome, TickUseCase};
 use crate::ports::{AgentSessionGateway, Clock, CommentRef, DreamerMark, PrState, TickStateStore};
@@ -36,8 +35,6 @@ mod limit;
 mod loss;
 mod lost;
 mod master_ci;
-mod pass_analyst;
-mod pass_compact;
 mod pass_dreamer;
 mod pass_dreamer_pos;
 mod pass_dreamer_task;

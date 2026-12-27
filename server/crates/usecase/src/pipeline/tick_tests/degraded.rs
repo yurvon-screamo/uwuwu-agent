@@ -74,44 +74,6 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
 }
 
 #[tokio::test]
-async fn analyst_wave_degrades_on_partial_outage() {
-    // Смешанное здоровье (ревью #1450): один исполнитель отказной, живой
-    // отвечает — волна идёт; живой union читает alive-гвард (#2112: путь
-    // волны больше не считает busy). Бывший strict-скан падал Err на любом
-    // отказе и ставил волну.
-    let state = Arc::new(MemState(Mutex::default()));
-    let live = Arc::new(FakeSessions::new());
-    let mut failing = FakeSessions::new();
-    failing.list_fails = true;
-    let failing = Arc::new(failing);
-    let (mut u, _) = analyst_uc_with_cup(
-        vec![titled(302, "заявка на разбор", Status::Analys)],
-        state,
-        live.clone(),
-        7,
-    );
-    u.sessions = Arc::new(SessionRouter::new(
-        "node-a",
-        live.clone(),
-        vec![("node-b".into(), failing)],
-        std::collections::HashMap::new(),
-    ));
-    let spawned = u
-        .tick()
-        .await
-        .expect("частичный отказ — не Err, деградация по исполнителю");
-    assert_eq!(
-        spawned, 1,
-        "волна идёт при частичном отказе — alive-гвард по живому union"
-    );
-    assert_eq!(
-        live.specs.lock().unwrap().len(),
-        1,
-        "спавн ушёл живому исполнителю"
-    );
-}
-
-#[tokio::test]
 async fn cup_preempt_clear_session_failure_degrades_to_respawn() {
     // Краш-окно: гашение исполнителя удалось, запись на доску (снятие
     // ячейки) упала → гашение засчитано, строка остаётся с мёртвым id

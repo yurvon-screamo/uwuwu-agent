@@ -18,17 +18,16 @@ fn aliases() -> std::collections::HashMap<String, String> {
 }
 use crate::crons::CronUseCase;
 use crate::error::UsecaseResult;
-use crate::pipeline::analyst::{AnalystBoard, AnalystUseCase};
 use crate::pipeline::dreamer::DreamerUseCase;
 use crate::ports::{
-    AgentSessionGateway, AssistantReply, Clock, CommentRef, DreamerMark, IssueView, Liveness,
-    SessionInfo, SessionSpec, TaskBoardRepo, TickStateStore, WikiRepo,
+    AgentSessionGateway, AssistantReply, Clock, DreamerMark, Liveness, SessionInfo, SessionSpec,
+    TickStateStore, WikiRepo,
 };
 use crate::router::SessionRouter;
 use crate::spawn_models::SpawnModels;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use uwuwu_domain::{Agent, Complexity, PeakWindow, Slot, SpawnModel, Status, Task};
+use uwuwu_domain::{Agent, Complexity, PeakWindow, Slot, SpawnModel, Status};
 
 /// Канон-карта владельца (единственный механизм моделей — #1154).
 fn models() -> Arc<SpawnModels> {
@@ -182,10 +181,6 @@ impl TickStateStore for NoopState {
     }
     fn set_dev_resume(&self, _b: &str, _n: u64, _: Option<u32>) {}
     /// Аналитика: кулдаун волны и цикл-гвард (#1135).
-    fn last_analys_ms(&self, _b: &str, _n: u64) -> Option<u64> {
-        None
-    }
-    fn mark_analys_spawn(&self, _b: &str, _n: u64, _at: u64) {}
     fn spawn_loop(&self, _b: &str, _n: u64, _s: Slot) -> Option<(Status, u32)> {
         None
     }
@@ -216,123 +211,6 @@ impl TickStateStore for NoopState {
         false
     }
     fn save(&self) -> UsecaseResult<()> {
-        Ok(())
-    }
-}
-
-/// Доска с заданными строками (фантом спавн-контрактов).
-struct RowsBoard {
-    rows: Vec<Task>,
-}
-
-#[async_trait]
-impl TaskBoardRepo for RowsBoard {
-    async fn read_board(&self, _b: &str) -> UsecaseResult<Vec<Task>> {
-        Ok(self.rows.clone())
-    }
-    async fn set_status(
-        &self,
-        _b: &str,
-        _n: u64,
-        _s: Status,
-    ) -> UsecaseResult<crate::ports::StatusDelivery> {
-        Ok(crate::ports::StatusDelivery::Confirmed {
-            actual: crate::naming::status_name(_s).to_string(),
-        })
-    }
-    async fn row_status(&self, _b: &str, _n: u64) -> UsecaseResult<Option<Status>> {
-        Ok(None)
-    }
-    async fn row_exists(&self, _b: &str, n: u64) -> UsecaseResult<bool> {
-        Ok(self.rows.iter().any(|t| t.number() == n))
-    }
-    async fn set_session(&self, _b: &str, _n: u64, _s: Slot, _sess: &str) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn set_board_cells(
-        &self,
-        _b: &str,
-        _n: u64,
-        _priority: Option<&str>,
-        _automerge: Option<bool>,
-        _direct: Option<bool>,
-        _depth: Option<&str>,
-        _complexity: Option<&str>,
-    ) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn set_branch(
-        &self,
-        _b: &str,
-        _n: u64,
-        _branch: &uwuwu_domain::BranchName,
-    ) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn set_pr(&self, _b: &str, _n: u64, _pr_url: &uwuwu_domain::PrUrl) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn clear_session(&self, _b: &str, _n: u64, _s: Slot) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn post_comment(
-        &self,
-        _n: u64,
-        _body: &str,
-    ) -> UsecaseResult<crate::ports::PostedComment> {
-        Ok(crate::ports::PostedComment {
-            node_id: "posted-1".into(),
-            ..Default::default()
-        })
-    }
-    async fn close_issue(&self, _n: u64) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn latest_comments(&self, _n: u64) -> UsecaseResult<Vec<CommentRef>> {
-        Ok(vec![])
-    }
-    async fn read_issue(&self, _b: &str, n: u64) -> UsecaseResult<IssueView> {
-        Ok(IssueView {
-            task: Task::new(n, String::new(), Status::Empty),
-            body: String::new(),
-            statement: String::new(),
-            result: String::new(),
-            comments: vec![],
-            comments_total: None,
-        })
-    }
-    async fn issue_fields(&self, _n: u64) -> UsecaseResult<uwuwu_domain::TaskFields> {
-        Ok(Default::default())
-    }
-    async fn create_issue(
-        &self,
-        _b: &str,
-        _p: &str,
-        _t: &str,
-        _body: &str,
-        _kind: Option<&str>,
-    ) -> UsecaseResult<u64> {
-        Ok(100)
-    }
-    async fn set_issue_type(&self, _n: u64, _kind: &str) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn rename_issue(&self, _n: u64, _t: &str) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn patch_cells(&self, _n: u64, _m: crate::ports::FmMutator) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn close_issue_ext(&self, _n: u64, _np: bool) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn archive_row(&self, _b: &str, _n: u64) -> UsecaseResult<()> {
-        Ok(())
-    }
-    async fn issues_with_title(&self, _title: &str) -> UsecaseResult<Vec<u64>> {
-        Ok(Vec::new())
-    }
-    async fn replace_body(&self, _n: u64, _b: &str) -> UsecaseResult<()> {
         Ok(())
     }
 }
@@ -385,43 +263,6 @@ fn assert_model(spec: Option<SessionSpec>, what: &str, raw: &str) {
         "{what}: модель спавна = карта сервера"
     );
     assert_eq!(spec.variant, want.variant, "{what}: вариант из карты");
-}
-
-#[tokio::test]
-async fn analyst_spawn_carries_model_from_server_map() {
-    // Arrange: волна — две строки Analys
-    let sessions = CaptureSessions::new(vec![]);
-    let u = AnalystUseCase {
-        board: Arc::new(RowsBoard {
-            rows: vec![
-                Task::new(7, "первая".into(), Status::Analys),
-                Task::new(8, "вторая".into(), Status::Analys),
-            ],
-        }),
-        boards: vec![AnalystBoard {
-            project: "uwuwu".into(),
-            board: "Задачи uwuwu".into(),
-            checkout: "/tmp".into(),
-        }],
-        sessions: Arc::new(SessionRouter::uniform(sessions.clone())),
-        state: Arc::new(NoopState),
-        clock: Arc::new(TestClock),
-        models: models(),
-        peak: PeakWindow {
-            enabled: false,
-            start_min: 0,
-            end_min: 0,
-        },
-        compact: None,
-    };
-
-    // Act
-    let spawned = u.tick().await.unwrap();
-
-    // Assert
-    assert!(spawned >= 1, "аналитик-спавн состоялся");
-    let aliases = aliases();
-    assert_model(sessions.spec_of(), "аналитик-спавн", &aliases["common"]);
 }
 
 #[tokio::test]

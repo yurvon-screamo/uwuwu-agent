@@ -331,38 +331,6 @@ async fn dreamer_respawns_when_linked_dreamer_session_dead() {
 }
 
 #[tokio::test]
-async fn analyst_wave_respawns_dead_master_session_1607() {
-    // Мёртвая мастер-сессия (#1607): волна спавнит новую сессию,
-    // привязка перезаписывается (старая не гасится — статус-кво).
-    let state = Arc::new(MemState(Mutex::default()));
-    state.set_master_binding("analyst", "p", "ses_dead", &flash_raw(), "/tmp/checkout");
-    let fake = FakeSessions::new();
-    fake.dead_sessions.lock().unwrap().push("ses_dead".into());
-    let sessions = Arc::new(fake);
-    let (u, _) = analyst_uc(
-        vec![titled(71, "заявка", Status::Analys)],
-        state.clone(),
-        sessions.clone(),
-    );
-    let spawned = u.tick().await.unwrap();
-    assert_eq!(spawned, 1, "мёртвая мастер-сессия — пересоздание");
-    let specs = sessions.specs.lock().unwrap();
-    assert_eq!(specs.len(), 1, "один спавн");
-    assert_eq!(
-        specs[0].model,
-        uwuwu_domain::SpawnModel::parse(&common_raw())
-            .unwrap()
-            .model,
-        "новая сессия — на модели карты"
-    );
-    let bound = state
-        .master_binding("analyst", "p")
-        .expect("привязка перезаписана");
-    assert_eq!(bound.0, "ses_1", "привязка указывает на новую сессию");
-    assert_eq!(bound.1.as_str(), &common_raw(), "модель рождения записана");
-}
-
-#[tokio::test]
 async fn dead_respawn_cancelled_when_serve_lists_session() {
     // проба лжёт (404 живому ходу, serve-шторм 13.11): сессия числится
     // в списке исполнителя — респавн отменён (#1072 → #1163)

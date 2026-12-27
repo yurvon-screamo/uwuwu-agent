@@ -3,8 +3,12 @@
 //! pub use из lib. Папки: pipeline/ (тик, действия, триаж, дример),
 //! tasks/ (запись, вьюхи), crons/, search/.
 
+mod analys_queue;
 mod attachment_guard;
 mod attachment_meta;
+pub use analys_queue::{
+    in_analys_queue, AnalysQueue, AnalysQueueBoard, AnalysQueueRow, AnalysQueueUseCase,
+};
 pub mod attachments;
 mod attachments_gc;
 mod attachments_link;
@@ -96,10 +100,9 @@ pub use naming::{
 };
 pub use pipeline::env_gc;
 pub use pipeline::{
-    executor::ExecutorLoudness, incident::IncidentLoudness, AnalystBoard, AnalystUseCase,
-    BoardPlan, DreamerBoard, DreamerUseCase, Mode, TaskDreamerDeps, TickOutcome, TickPlan,
-    TickUseCase, ANALYST_WAVE_MARKER, QUESTION_PROMPT_MARKER, STAGE_PROMPTS,
-    TASK_DREAM_RETENTION_MS,
+    executor::ExecutorLoudness, incident::IncidentLoudness, BoardPlan, DreamerBoard,
+    DreamerUseCase, Mode, TaskDreamerDeps, TickOutcome, TickPlan, TickUseCase,
+    QUESTION_PROMPT_MARKER, STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
     comment_factory_client, comment_oauth_author, scoped_comment_transport, AgentSessionGateway,

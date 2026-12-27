@@ -112,6 +112,7 @@ mod tests {
             ui: None,
             attachments: None,
             oauth: None,
+            analys_queue: None,
         });
         router(state.clone()).with_state(state)
     }
@@ -165,6 +166,7 @@ mod tests {
             ui: None,
             attachments: None,
             oauth: None,
+            analys_queue: None,
         });
         let full = crate::api::http_router(state);
         for (uri, want) in [("/", StatusCode::OK), ("/health", StatusCode::OK)] {
@@ -200,6 +202,7 @@ mod tests {
             ui: None,
             attachments: None,
             oauth: None,
+            analys_queue: None,
         });
         let full = crate::api::http_router(state);
         for cookie in [None, Some("oc_gate=xyz")] {

@@ -122,6 +122,7 @@ const READ_TOOLS: &[&str] = &[
     "docs_read",
     "docs_grep",
     "person_show",
+    "role_prompt",
     "goal_list",
     "projects",
     "cron_list",
@@ -327,6 +328,13 @@ pub fn tool_descriptors() -> Value {
             "Returns a string: owner persona markdown (language/style/grains) — \
              agents read it at the start of work",
             object(json!({}))
+        ),
+        tool(
+            "role_prompt",
+            "Returns a string: role definition markdown, verbatim — the system prompt a \
+             factory agent of that role is loaded with; unknown role is a refusal listing \
+             available roles",
+            object(json!({ "role": string("role name, e.g. analyst") }))
         ),
         tool(
             "goal_list",
@@ -996,6 +1004,7 @@ impl ToolHub {
             "docs_read" => self.docs_read(args).await,
             "docs_grep" => self.docs_grep(args).await,
             "person_show" => self.person_show().await,
+            "role_prompt" => self.role_prompt(args).await,
             "goal_list" => self.goal_list(&project).await,
             "docs_append" => self.docs_append(args).await,
             "docs_write" => self.docs_write(args).await,
@@ -1281,6 +1290,11 @@ impl ToolHub {
             .await
             .map_err(|e| e.to_string())?;
         ok_text(uwuwu_usecase::docs_grep::format_report(&report))
+    }
+
+    async fn role_prompt(&self, args: &Value) -> Result<Value, String> {
+        let role = args.get("role").and_then(Value::as_str).unwrap_or_default();
+        ok_text(crate::role_prompt::role_prompt(role)?.to_string())
     }
 
     async fn person_show(&self) -> Result<Value, String> {
@@ -3729,12 +3743,13 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 40, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 41, "контракт поверхности: {names:?}");
         // Кросс-пин синхронизации со стенд-тестом каталога (#2643):
         // mcp_2270_stand_e2e в e2e-matrix.txt — tier full, на PR
         // бегают только smoke, поэтому пина счётчика на проводе
         // PR-CI не видит: добавление secret_confirm (#2621) подняло
-        // каталог до 36 и красный всплыл только на master-push.
+        // каталог до 36 и красный всплыл только на master-push;
+        // cron-тулы (#3254) подняли до 40, role_prompt (#3250) — до 41.
         // Юнит-пин обязан держать значение стенда равным поверхности.
         // Берём последнее вхождение литерала: assert — последний
         // носитель, комментарии о пине обычно раньше него (Low #2643).
@@ -3861,7 +3876,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 40, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 41, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

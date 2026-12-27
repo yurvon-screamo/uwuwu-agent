@@ -708,29 +708,6 @@ async fn high_complexity_shifts_stage_spawn_model_by_one_level() {
 // роли несёт маркер таблицы Agent::emoji; если маппинг отломают — тест падает.
 
 #[tokio::test]
-async fn analyst_titles_carry_role_marker() {
-    // 🧠 в тайтле волновой сессии аналитика (этап ревью аналитики
-    // удалён #2968 — тайтла ревью-волны больше нет)
-    let state = Arc::new(MemState(Mutex::default()));
-    let sessions = Arc::new(FakeSessions::new());
-    let (u, _) = analyst_uc(
-        vec![titled(1, "заявка", Status::Analys)],
-        state.clone(),
-        sessions.clone(),
-    );
-    assert_eq!(u.tick().await.unwrap(), 1);
-    let specs = sessions.specs.lock().unwrap();
-    let a = specs
-        .iter()
-        .find(|s| matches!(s.agent, AgentSlot::Role(Agent::Analyst)))
-        .expect("волна");
-    assert_eq!(
-        a.title,
-        format!("{} аналитика волны", Agent::Analyst.emoji())
-    );
-}
-
-#[tokio::test]
 async fn dreamer_title_carries_marker() {
     // 🌙 в тайтле дример-сессии пост-обработки (кандидат: финал + токены + idle)
     use std::sync::atomic::{AtomicU64, Ordering};

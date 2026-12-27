@@ -186,13 +186,18 @@ fn default_oauth_client_ttl_days() -> u64 {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CompactCfg {
     /// Неактивность ≥ этого числа минут (ms-порог — 60_000×).
+    /// С uwuwu#3250 секцию читает только валидация: потребитель политики
+    /// (компакт-проход аналитика) снесён вместе с волной; ключи оставлены
+    /// ради совместимости живого конфига без правки прод-носителя.
     #[serde(default = "default_compact_idle_min")]
+    #[allow(dead_code)]
     pub idle_min: u64,
     /// Занятость окна контекста ≥ этого % лимита модели.
     #[serde(default = "default_compact_min_context_pct")]
     pub min_context_pct: f64,
     /// Не чаще раза в это число минут (адмиссия — метка state ДО POST).
     #[serde(default = "default_compact_cooldown_min")]
+    #[allow(dead_code)]
     pub cooldown_min: u64,
 }
 
@@ -229,6 +234,12 @@ pub struct ProjectCfg {
     /// старый конфиг стартует без watcher.
     #[serde(default)]
     pub master_ci_watch: bool,
+    /// Непрозрачный ID проекта для публичного эндпоинта очереди аналитики
+    /// `GET /queue/analys/{project_id}` (uwuwu#3250): имя проекта в
+    /// публичный API не отдаётся. Формат `[A-Za-z0-9_-]{16,64}`, уникален,
+    /// не равен `name`. Отсутствует — эндпоинт отвечает 404, старт обычный.
+    #[serde(default)]
+    pub public_id: Option<String>,
     // Привязка проекта к устройству-исполнителю живёт в реестре
     // устройств (`device_projects`, #2475), не в конфиге.
 }
@@ -959,11 +970,33 @@ impl Config {
                 ));
             }
         }
+        let mut seen_public_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for p in &self.project {
             if p.name.is_empty() {
                 return Err(ConfigError::Validation(
                     "проект без имени: {name,repo}".into(),
                 ));
+            }
+            if let Some(id) = &p.public_id {
+                let valid = (16..=64).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+                let reason = if !valid {
+                    Some("формат [A-Za-z0-9_-]{16,64}")
+                } else if id == &p.name {
+                    Some("равен имени проекта")
+                } else if !seen_public_ids.insert(id) {
+                    Some("повторяется в другом проекте")
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    return Err(ConfigError::Validation(format!(
+                        "проект «{}»: public_id {reason}",
+                        p.name
+                    )));
+                }
             }
             // #1892 NFT-5: запись-«владелец бакета» (repo/checkout/
             // env_root все пусты) легальна; смешанный набор — отказ старта:

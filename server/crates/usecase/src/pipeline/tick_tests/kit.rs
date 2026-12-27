@@ -526,19 +526,6 @@ impl FakeSessions {
             turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
         }
     }
-    pub(super) fn with_live(agent: &str) -> Self {
-        Self {
-            live: Mutex::new(vec![LiveSighting {
-                id: format!("ses_live_{agent}"),
-                agent: agent.into(),
-                directory: String::new(),
-                outcome: String::new(),
-                updated_ms: 0,
-                total_tokens: 0,
-            }]),
-            ..Self::new()
-        }
-    }
 
     /// Живая сессия в env-директории строки — сценарий сироты/клейма (#1163).
     pub(super) fn with_env_session(
@@ -1080,11 +1067,6 @@ pub(super) struct MemStateInner {
 
     /// (number, head, holds) — fail-состояние гейта тестера (#2526)
     pub(super) tester_fail: Vec<(u64, String, u32)>,
-
-    /// (number, ts) — кулдаун волны аналитика
-    /// (board, number, ts) — ключи борд-скоупные, как в реальном store
-    /// ({board}:{number}:analys); number-only маскировал мультиборд-оверселл
-    pub(super) analys_ms: Vec<(String, u64, u64)>,
     pub(super) resets: Vec<(u64, Status)>,
 
     /// сталл-детект: (number, статус раунда, ms пинга)
@@ -1328,19 +1310,6 @@ impl TickStateStore for MemState {
         if let Some(attempts) = value {
             g.dev_resume.push((n, attempts));
         }
-    }
-    fn last_analys_ms(&self, b: &str, n: u64) -> Option<u64> {
-        self.0
-            .lock()
-            .unwrap()
-            .analys_ms
-            .iter()
-            .rev()
-            .find(|(board, num, _)| board == b && *num == n)
-            .map(|(_, _, ts)| *ts)
-    }
-    fn mark_analys_spawn(&self, b: &str, n: u64, at: u64) {
-        self.0.lock().unwrap().analys_ms.push((b.into(), n, at));
     }
     fn stall_ping(&self, _b: &str, n: u64) -> Option<(Status, u64, u32)> {
         let g = self.0.lock().unwrap();

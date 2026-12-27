@@ -1330,14 +1330,11 @@ V=$(gc_sweep 990007); [ "$V" = "ENV-GC 990007 FAIL (status)" ] || fail "биты
 [ -d "$GC_FIX/envs/990007" ] || fail "env с битым индексом снесён (мутация без знания чистоты)"
 say "14c ок: реальный скрипт вернул все вердикты, батч-вызов полный, FAIL/abort строки изолированы, повтор ABSENT"
 
-say "фаза 16: мастер-сессии тестера/аналитика + компакт-проход (#1607)"
+say "фаза 16: мастер-сессия тестера (#1607); волна аналитика снесена (#3250)"
 # Свой стек: свежий мок (test:hold — тестер отрабатывает ход, но строку
 # не двигает: повторный вход управляется стендом детерминированно),
 # свежий state. Тестер: Testing → In Progress → Testing — один спавн,
-# вход доставляет re-entry wake в ту же сессию. Аналитик: волна пачкой —
-# одна сессия + привязка в state.json; вторая волна (свежая строка мимо
-# кулдауна) — reuse той же сессии; компакт-проход — адмиссия idle-сессии
-# (пороги стенда нулевые: idle 0 / pct 0).
+# вход доставляет re-entry wake в ту же сессию.
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
@@ -1353,22 +1350,19 @@ sleep 1
 UWUWU_SERVER_CONFIG=$CONFIG UWUWU_HUB_DRIVER=memory UWUWU_SERVER_STATE=$STATE PORT=$PORT_SRV \
   UWUWU_SERVER_MODE=live \
   UWUWU_OAUTH_LOGIN_PASSWORD=mockpass UWUWU_OPENCODE_PASSWORD=mockpass \
-  UWUWU_MOCK_SEED="2060:Testing;2061:Analys;2062:Analys" \
+  UWUWU_MOCK_SEED="2060:Testing" \
   RUST_LOG=info "$BIN_SRV" >"$LOG_SRV_1607" 2>&1 &
 SRV_PID=$!
 stand_fetch_oauth_token "$PORT_SRV" mockpass "$TOKEN_FILE"
-# ждём спавн тестера и волну аналитика (2 тика+)
+# ждём спавн тестера (2 тика+)
 SEEN=0
 while [ $SEEN -lt 24 ]; do
   SEEN=$((SEEN + 1))
   sleep 5
-  grep -q '"event":"spawn.done","number":2060,"slot":"Test"' "$LOG_SRV_1607" 2>/dev/null && \
-  grep -q '"event":"analys.spawned"' "$LOG_SRV_1607" 2>/dev/null && break
+  grep -q '"event":"spawn.done","number":2060,"slot":"Test"' "$LOG_SRV_1607" 2>/dev/null && break
 done
 grep -q '"event":"spawn.done","number":2060,"slot":"Test"' "$LOG_SRV_1607" \
   || fail "тестер 2060 не заспавнен (spawn.done Test нет)"
-grep -q '"event":"analys.spawned"' "$LOG_SRV_1607" \
-  || fail "волна аналитика не заспавнилась (analys.spawned нет)"
 # повторный вход тестера ведёт стенд: Testing → In Progress → Testing
 mcp task_edit '{"number":2060,"project":"uwuwu","status":"In Progress"}' | grep -q '"isError":false' \
   || fail "task_edit 2060 → In Progress не применился"
@@ -1392,58 +1386,11 @@ REENTRY_SESS=$(grep -o '"event":"wakeup.tester_reentry_delivered"[^}]*' "$LOG_SR
 grep '"event":"mock.session_compacted"' "$LOG_MOCK" 2>/dev/null | grep -q "\"id\":\"$TEST_SESS\"" \
   && fail "тестер $TEST_SESS попал под компакт (мастер-тестер компактит только нативный порог, не проход)"
 say "16a ок: тестер 2060 — один спавн, re-entry wake в ту же сессию ($TEST_SESS), без компакта"
-# вторая волна аналитика — свежая строка мимо кулдауна: reuse привязанной
-NEW_ROW=$(mcp task_create '{"title":"волна два 1607","project":"uwuwu"}' | python3 -c "
-import json,sys
-d = json.load(sys.stdin)
-t = d['result']['content'][0]['text']
-import re
-m = re.search(r'#(\d+)', t)
-print(m.group(1) if m else '')" 2>/dev/null)
-[ -n "$NEW_ROW" ] || fail "task_create второй волны не удался"
-SEEN=0
-while [ $SEEN -lt 24 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 5
-  grep -q '"event":"analys.reused"' "$LOG_SRV_1607" 2>/dev/null && break
-done
-grep -q '"event":"analys.reused"' "$LOG_SRV_1607" \
-  || fail "вторая волна не поехала в мастер-сессию (analys.reused нет)"
-ANALY_SPAWN_SESS=$(grep -o '"event":"analys.spawned"[^}]*' "$LOG_SRV_1607" | head -1 | grep -o '"session":"[^"]*"' | head -1 | sed 's/"session":"//;s/"//' || true)
-ANALY_REUSE_SESS=$(grep -o '"event":"analys.reused"[^}]*' "$LOG_SRV_1607" | head -1 | grep -o '"session":"[^"]*"' | head -1 | sed 's/"session":"//;s/"//' || true)
-[ -n "$ANALY_SPAWN_SESS" ] && [ "$ANALY_SPAWN_SESS" = "$ANALY_REUSE_SESS" ] \
-  || fail "вторая волна уехала не в ту сессию (spawn: $ANALY_SPAWN_SESS, reuse: $ANALY_REUSE_SESS)"
-python3 - "$STATE" "$ANALY_SPAWN_SESS" <<'PY' || fail "привязка мастер-сессии в state.json неверна"
-import json, sys
-st = json.load(open(sys.argv[1]))
-bound = (st.get("master") or {}).get("analyst:uwuwu")
-assert bound, f"привязки analyst:uwuwu нет: {list((st.get('master') or {}).keys())}"
-assert bound["session"] == sys.argv[2], f"привязка указывает не туда: {bound}"
-assert bound.get("model") == "test/common-model#high", f"модель рождения не память-фикстура common (#1628, #2475): {bound}"
-print(f"[e2e] привязка analyst:uwuwu → {bound['session']} на {bound.get('model')}")
-PY
-say "16b ок: вторая волна reuse в ту же сессию ($ANALY_REUSE_SESS), привязка в state.json"
-# компакт-проход: пороги стенда нулевые — idle-сессия ужимается
-SEEN=0
-while [ $SEEN -lt 36 ]; do
-  SEEN=$((SEEN + 1))
-  sleep 5
-  grep -q '"event":"analys.compacted"' "$LOG_SRV_1607" 2>/dev/null && break
-done
-grep -q '"event":"analys.compacted"' "$LOG_SRV_1607" \
-  || fail "компакт-проход не выстрелил по idle мастер-сессии (analys.compacted нет)"
-python3 - "$STATE" <<'PY' || fail "метка коулдауна компакт-прохода не выставлена"
-import json, sys
-st = json.load(open(sys.argv[1]))
-bound = (st.get("master") or {}).get("analyst:uwuwu")
-assert bound and (bound.get("compact_ms") or 0) > 0, f"метки нет: {bound}"
-print(f"[e2e] коулдаун выставлен: compact_ms={bound['compact_ms']}")
-PY
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
 sleep 1
-say "фаза 16 ок: мастер-тестер (1 спавн + re-entry wake) + мастер-аналитик (spawn/bind/reuse) + компакт-проход"
+say "фаза 16 ок: мастер-тестер (1 спавн + re-entry wake)"
 
 say "фаза 17: ответ владельца через агента снимает Needs attention (#1607/#1619)"
 # Свой стек: строка ушла в Needs attention из Design по вопросу агента,

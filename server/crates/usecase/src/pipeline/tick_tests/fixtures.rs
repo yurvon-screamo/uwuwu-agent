@@ -418,6 +418,3 @@ pub(super) fn common_raw() -> String {
 pub(super) fn peak_raw() -> String {
     format!("{PEAK_PROVIDER}/glm-test#high")
 }
-pub(super) fn variant_of(raw: &str) -> String {
-    raw.rsplit('#').next().unwrap_or("high").to_string()
-}

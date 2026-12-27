@@ -113,6 +113,7 @@ fn app() -> axum::Router {
         ui: None,
         attachments: None,
         oauth: None,
+        analys_queue: None,
     });
     router(state)
 }

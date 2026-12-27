@@ -115,8 +115,7 @@ impl TickUseCase {
         // Строки читаются до collect_candidates: тот дренирует снапшот.
         // Неполное зрение — prune не ходит: отказ чтения одной доски (#1503)
         // выкинул бы её строки из live, и гигиена снесла бы открытые вопросы,
-        // кап и индекс адресованных целой доски. Канон репо: analyst.rs и
-        // dreamer.rs («полное зрение — условие prune»).
+        // кап и индекс адресованных целой доски. Канон репо: dreamer.rs («полное зрение — условие prune»).
         if let Some(live) = question_live_rows(&boards, &out.boards_failed) {
             self.state.prune_questions(&live);
         }

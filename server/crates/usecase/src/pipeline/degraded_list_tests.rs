@@ -1,11 +1,8 @@
-//! Ролевые пины деградации списка сессий (#1609): отказ одного исполнителя
-//! не роняет волну analyst / analyst_review / dreamer — спавн идёт через
-//! живого, событие `<role>.list_degraded` пишется. Сверка с существующим
-//! покрытием (ревью #1609): слияние списков — router_tests::
-//! reachable_union_degrades_when_executor_down, поведение волны аналитика —
-//! tick_tests::degraded::analyst_wave_degrades_on_partial_outage. Поэтому analyst-тест
-//! здесь пинит только событие роли, не дублируя поведенческие ассерты.
-//! dreamer-тест дополнительно пинит отложенный prune при частичном зрении.
+//! Пины деградации списка сессий (#1609): отказ одного исполнителя не
+//! роняет дример — спавн идёт через живого, событие
+//! `<role>.list_degraded` пишется. Слияние списков — router_tests::
+//! reachable_union_degrades_when_executor_down. Dreamer-тест
+//! дополнительно пинит отложенный prune при частичном зрении.
 
 #[cfg(target_os = "linux")]
 use super::degraded_list_support::LAZY_INSTALL;
@@ -13,38 +10,14 @@ use super::degraded_list_support::{
     assert_degraded, dreamer_target, has_exact_field, is_exact_degraded, router, trap_events,
     RecordingGw,
 };
-use crate::pipeline::analyst::AnalystUseCase;
-use crate::pipeline::cup_pins_tests::{analyst_boards, DreamerClock};
+use crate::pipeline::cup_pins_tests::DreamerClock;
 use crate::pipeline::dreamer::DreamerUseCase;
-use crate::pipeline::tick_tests::{board_with_rows, empty_tick_state, FixedClock};
+use crate::pipeline::tick_tests::empty_tick_state;
 use crate::ports::{DreamerMark, TickStateStore};
 use crate::router::SessionRouter;
 use crate::spawn_models::models_fixture;
 use std::sync::Arc;
-use uwuwu_domain::{PeakWindow, Status, Task};
-
-fn analyst(sessions: Arc<SessionRouter>) -> AnalystUseCase {
-    AnalystUseCase {
-        board: board_with_rows(vec![Task::new(
-            3500,
-            "волна аналитики".into(),
-            Status::Analys,
-        )]),
-        boards: analyst_boards(),
-        sessions,
-        state: empty_tick_state(),
-        clock: Arc::new(FixedClock),
-        models: Arc::new(models_fixture()),
-        // Ревью #1609 раунд 2: контракт #1607 — peak/compact обязательны;
-        // безопасные дефолты (механика off) не влияют на деградацию list.
-        peak: PeakWindow {
-            enabled: false,
-            start_min: 0,
-            end_min: 0,
-        },
-        compact: None,
-    }
-}
+use uwuwu_domain::PeakWindow;
 
 fn dreamer(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>) -> DreamerUseCase {
     DreamerUseCase {
@@ -57,22 +30,6 @@ fn dreamer(sessions: Arc<SessionRouter>, state: Arc<dyn TickStateStore>) -> Drea
         peak: PeakWindow::default(),
         tasks: None,
     }
-}
-
-/// Поведение волны при частичном отказе уже пинится в
-/// tick_tests::degraded::analyst_wave_degrades_on_partial_outage; здесь — только событие роли.
-#[tokio::test]
-async fn analyst_wave_logs_degradation() {
-    let (guard, records) = trap_events();
-    analyst(router(
-        RecordingGw::new(false, Vec::new()),
-        RecordingGw::new(true, Vec::new()),
-    ))
-    .tick()
-    .await
-    .expect("отказ чужого исполнителя не роняет волну");
-    drop(guard);
-    assert_degraded(&records.lock().unwrap(), "analys.list_degraded");
 }
 
 #[tokio::test]

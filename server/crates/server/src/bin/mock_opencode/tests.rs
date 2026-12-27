@@ -34,12 +34,6 @@ fn stage_markers_map_to_canon_transitions() {
         let (_, status, _) = stage_action_of_prompt(marker).unwrap();
         assert_eq!(status, stage_status(*slot), "маркер «{marker}»");
     }
-    let wave = uwuwu_usecase::ANALYST_WAVE_MARKER.replace("{project}", "p");
-    let (_, status, _) = stage_action_of_prompt(&wave).unwrap();
-    assert_eq!(
-        status, "Todo",
-        "волна аналитика (этап ревью аналитики удалён, #2968)"
-    );
     // триаж выведен (#1135): старого маркера нет; русские легаси-маркеры
     // круга 1 больше не матчатся (мёртвый контракт не пинится)
     assert_ne!(

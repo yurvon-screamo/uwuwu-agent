@@ -34,6 +34,7 @@ fn app_with_limiter(
         ui: None,
         attachments: None,
         oauth: None,
+        analys_queue: None,
     });
     router(state.clone()).with_state(state)
 }

@@ -1689,9 +1689,6 @@ pub trait TickStateStore: Send + Sync {
     /// компакции; значение — счётчик отказов шагов (предел — как у границы).
     fn dev_resume(&self, board: &str, number: u64) -> Option<u32>;
     fn set_dev_resume(&self, board: &str, number: u64, value: Option<u32>);
-    /// Аналитика (#1135, замена триажа): кулдаун волны.
-    fn last_analys_ms(&self, board: &str, number: u64) -> Option<u64>;
-    fn mark_analys_spawn(&self, board: &str, number: u64, at_ms: u64);
     /// Attention-механика: счётчик повторных спавнов слота
     /// (статус на момент прошлого спавна, число повторов).
     fn spawn_loop(&self, board: &str, number: u64, slot: Slot) -> Option<(Status, u32)>;

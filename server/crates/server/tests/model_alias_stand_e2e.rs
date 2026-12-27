@@ -5,7 +5,8 @@
 //! #2475: карты моделей уехали в `spawn_settings` реестра (PG-режим);
 //! memory-режим стендов питается зашитой фикстурой сервера — ожидания
 //! ниже это те самые значения: flash-агенты (developer/tester) несут
-//! flash, bootstrap и analyst — common, ревьюеры — smart.
+//! flash, bootstrap — common, ревьюеры — smart. Волна аналитика снесена
+//! (#3250): спавна analyst на стенде нет, его алиас покрыт юнит-пинами.
 //!
 //! Тела POST /api/session ловит тестовый прокси из общего харнеса
 //! (`capture.jsonl`): сам mock_opencode модель в лог не пишет.
@@ -21,6 +22,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const SEEDS: &str = "901:Testing;902:Design;903:Analys;904:Result review;905:Plan review";
+// 903 в Analys — строка-сирота после сноса волны (#3250): висит, не спавнится.
 /// Raw-модели стендовой фикстуры memory-источника (#2475).
 const FLASH: &str = "test/flash-model/high";
 const COMMON: &str = "test/common-model/high";
@@ -90,15 +92,14 @@ async fn alias_layers_reach_live_spawns_from_memory_fixture() {
     let want_agents = [
         "default",
         "developer",
-        "analyst",
         "tester",
         "plan-reviewer",
         "code-quality-reviewer",
     ];
     let dir = stand_dir("alias-e2e-memory");
 
-    // Раскладка стендовой фикстуры доезжает до спавнов: bootstrap и
-    // analyst — common, developer и tester — flash, ревьюеры — smart.
+    // Раскладка стендовой фикстуры доезжает до спавнов: bootstrap —
+    // common, developer и tester — flash, ревьюеры — smart.
     let stand = spawn_stand(
         &dir,
         StandOptions {
@@ -120,11 +121,6 @@ async fn alias_layers_reach_live_spawns_from_memory_fixture() {
         seen.get("developer").map(String::as_str),
         Some(FLASH),
         "developer — flash"
-    );
-    assert_eq!(
-        seen.get("analyst").map(String::as_str),
-        Some(COMMON),
-        "analyst — common"
     );
     assert_eq!(
         seen.get("tester").map(String::as_str),

@@ -38,6 +38,7 @@ async fn stand(state_file: &std::path::Path) -> (Router, Arc<AppState>) {
         ui: None,
         attachments: None,
         oauth: Some(server),
+        analys_queue: None,
     });
     let app = crate::api::http::router(state.clone()).merge(oauth_routes);
     (app, state)
@@ -311,6 +312,7 @@ async fn admin_oauth_unavailable_is_404_behind_gate() {
         ui: None,
         attachments: None,
         oauth: None,
+        analys_queue: None,
     });
     let app = crate::api::http::router(state);
     for (m, u, b, cookie, want) in [
