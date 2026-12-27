@@ -4761,7 +4761,7 @@ async fn cron_list_renders_machine_accounting() {
     );
     let (tools, _memory) = tool_hub(wiki.clone(), blob_usecase(), Arc::new(seeded));
     let out = call(&tools, "cron_list", json!({})).await.unwrap();
-    assert!(out.contains("Тест [uwuwu]"), "{out}");
+    assert!(out.contains("Тест `тест` [uwuwu]"), "{out}");
     assert!(out.contains("`every 5 min`"), "{out}");
     assert!(out.contains("last fire 2026-11-15T02:29:00+09:00"), "{out}");
     assert!(out.contains("fails 2"), "{out}");
@@ -4786,6 +4786,83 @@ async fn cron_list_renders_machine_accounting() {
     assert!(out.contains("fails 0"), "{out}");
 }
 
+/// #3254: MCP-управление кронами сквозняком — create виден в list/get,
+/// edit-патч меняет расписание и сохраняет тело, delete сносит мастера;
+/// дубликат и невалидное расписание отказаны до записи.
+#[tokio::test]
+async fn cron_mcp_create_get_edit_delete_roundtrip_3254() {
+    let wiki = Arc::new(crate::mockhub::MemoryHub::from_env());
+    let (tools, _memory) = tool_hub(wiki, blob_usecase(), Arc::new(StubCronState::default()));
+
+    let receipt = call(
+        &tools,
+        "cron_create",
+        json!({"name": "ночной", "schedule": "0 2 * * *", "project": "uwuwu", "title": "Ночной", "body": "Тело рана"}),
+    )
+    .await
+    .unwrap();
+    assert!(receipt.contains("cron created: ночной"), "{receipt}");
+    assert!(receipt.contains("cron/ночной/README"), "{receipt}");
+
+    let dup = call(
+        &tools,
+        "cron_create",
+        json!({"name": "ночной", "schedule": "0 2 * * *", "project": "uwuwu"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(dup.contains("уже существует"), "{dup}");
+
+    let bad = call(
+        &tools,
+        "cron_create",
+        json!({"name": "битый", "schedule": "не расписание", "project": "uwuwu"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(bad.contains("невалидное расписание"), "{bad}");
+
+    let list = call(&tools, "cron_list", json!({})).await.unwrap();
+    assert!(list.contains("Ночной `ночной` [uwuwu]"), "{list}");
+
+    let got = call(&tools, "cron_get", json!({"name": "ночной"}))
+        .await
+        .unwrap();
+    assert!(got.contains("agent: developer"), "{got}");
+    assert!(got.contains("body:\nТело рана"), "{got}");
+
+    let receipt = call(
+        &tools,
+        "cron_edit",
+        json!({"name": "ночной", "schedule": "0 3 * * *"}),
+    )
+    .await
+    .unwrap();
+    assert!(receipt.contains("cron updated: ночной"), "{receipt}");
+    let got = call(&tools, "cron_get", json!({"name": "ночной"}))
+        .await
+        .unwrap();
+    assert!(
+        got.contains("`0 3 * * * (JST)`") || got.contains("0 3 * * *"),
+        "{got}"
+    );
+    assert!(
+        got.contains("body:\nТело рана"),
+        "тело сохранено патчем: {got}"
+    );
+
+    let receipt = call(&tools, "cron_delete", json!({"name": "ночной"}))
+        .await
+        .unwrap();
+    assert!(receipt.contains("cron deleted: ночной"), "{receipt}");
+    let gone = call(&tools, "cron_get", json!({"name": "ночной"}))
+        .await
+        .unwrap_err();
+    assert!(gone.contains("not found"), "{gone}");
+    let list = call(&tools, "cron_list", json!({})).await.unwrap();
+    assert!(list.contains("no crons found"), "{list}");
+}
+
 #[tokio::test]
 async fn cron_list_renders_canonical_range_expression_in_all_fields() {
     // #2289 (tester): диапазоны во всех полях проходят fm → парсер →
@@ -4801,7 +4878,7 @@ async fn cron_list_renders_canonical_range_expression_in_all_fields() {
     .unwrap();
     let (tools, _memory) = tool_hub(wiki, blob_usecase(), Arc::new(StubCronState::default()));
     let out = call(&tools, "cron_list", json!({})).await.unwrap();
-    assert!(out.contains("Диапазон [uwuwu]"), "{out}");
+    assert!(out.contains("Диапазон `диапазон` [uwuwu]"), "{out}");
     assert!(out.contains("`0,1,2,3,4,5 9 1 6 1,2,3,4,5 (JST)`"), "{out}");
     assert!(!out.contains("cron-expr (JST)"), "{out}");
 }
@@ -4821,7 +4898,7 @@ async fn cron_list_renders_canonical_step_expression() {
     .unwrap();
     let (tools, _memory) = tool_hub(wiki, blob_usecase(), Arc::new(StubCronState::default()));
     let out = call(&tools, "cron_list", json!({})).await.unwrap();
-    assert!(out.contains("Шаг [uwuwu]"), "{out}");
+    assert!(out.contains("Шаг `шаг` [uwuwu]"), "{out}");
     assert!(
         out.contains("`0,5,10,15,20,25,30,35,40,45,50,55 0,5,10,15,20 * * * (JST)`"),
         "{out}"

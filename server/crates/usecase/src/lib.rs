@@ -14,6 +14,7 @@ pub mod branch_probe;
 pub mod compact;
 pub mod cron_journal;
 mod crons;
+mod crons_write;
 pub mod docs_delete;
 pub mod docs_grep;
 pub mod docs_ids;
@@ -66,6 +67,7 @@ pub use compact::{compact_verdict, CompactFacts, CompactPolicy, CompactVerdict};
 pub use crons::{
     cron_name, jst_stamp, parse_master, parse_schedule_text, CronUseCase, FireOutcome,
 };
+pub use crons_write::{CronMasterPatch, CronMasterWrite, CronWriteError};
 pub use docs_delete::{
     DeleteGuard, DeleteReceipt, DeleteRefusal, DeleteRequest, DocsDeleteUseCase,
 };

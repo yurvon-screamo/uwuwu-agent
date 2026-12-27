@@ -79,19 +79,18 @@ pub(crate) struct CronBody {
     body: Option<String>,
 }
 
-fn fm_field_ok(v: &str) -> bool {
-    !v.contains('\n') && !v.contains('\r')
-}
-
-fn cron_doc(b: &CronBody, name: &str) -> String {
-    format!(
-        "---\ntitle: {}\nschedule: {}\nproject: {}\nagent: {}\n---\n\n{}",
-        b.title.as_deref().unwrap_or(name),
-        b.schedule,
-        b.project,
-        b.agent.as_deref().unwrap_or("developer"),
-        b.body.as_deref().unwrap_or(""),
-    )
+/// Маппинг ошибок записи мастера (#3254): один путь с MCP-тулами
+/// (`CronUseCase::create_master` и др.), статусы — как у прежних хендлеров.
+fn cron_write_response(e: uwuwu_usecase::CronWriteError) -> axum::response::Response {
+    use uwuwu_usecase::CronWriteError as E;
+    let status = match &e {
+        E::InvalidSchedule | E::InvalidName | E::InvalidField | E::AlreadyExists(_) => {
+            StatusCode::BAD_REQUEST
+        }
+        E::NotFound(_) => StatusCode::NOT_FOUND,
+        E::RoundtripFailed(_) | E::Wiki(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    err(status, &e.to_string())
 }
 
 pub(crate) async fn create_cron(
@@ -105,52 +104,16 @@ pub(crate) async fn create_cron(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    if uwuwu_usecase::parse_schedule_text(&b.schedule).is_none() {
-        return err(StatusCode::BAD_REQUEST, "невалидное расписание");
-    }
-    if !fm_field_ok(&b.name) || b.name.trim_matches('/').contains('/') {
-        return err(StatusCode::BAD_REQUEST, "имя крона невалидно");
-    }
-    if !fm_field_ok(&b.schedule) || !fm_field_ok(&b.project) {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "поля не должны содержать переводов строк",
-        );
-    }
-    let slug = format!("cron/{}/README", b.name.trim_matches('/'));
-    match ui.wiki.read_doc(&slug).await {
-        Ok(Some(_)) => {
-            return err(
-                StatusCode::BAD_REQUEST,
-                &format!("крон «{}» уже существует", b.name),
-            )
-        }
-        Ok(None) => {}
-        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
-    }
-    let doc = cron_doc(&b, &b.name);
-    match ui.wiki.write_doc(&slug, &doc, "cron create from UI").await {
-        Ok(()) => match verify_cron_roundtrip(&ui, &slug, &b).await {
-            Ok(()) => ok(json!({ "name": b.name, "slug": slug })),
-            Err(resp) => {
-                // Откат: битый мастер не должен остаться в вики.
-                if let Ok(Some(snap)) = ui.wiki.read_doc_with_sha(&slug).await {
-                    if let Err(e) = ui
-                        .wiki
-                        .delete_doc(&slug, &snap.blob_sha, "cron create rollback")
-                        .await
-                    {
-                        tracing::error!(event = "cron.rollback_failed", slug = %slug, error = %e, "Откат записи крона не выполнен — битый мастер остался в вики");
-                        return err(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            &format!("roundtrip не пройден; откат не выполнен: {e}"),
-                        );
-                    }
-                }
-                *resp
-            }
-        },
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    let w = uwuwu_usecase::CronMasterWrite {
+        title: b.title.clone(),
+        schedule: b.schedule.clone(),
+        project: b.project.clone(),
+        agent: b.agent.clone(),
+        body: b.body.clone(),
+    };
+    match ui.crons.create_master(&b.name, &w).await {
+        Ok(slug) => ok(json!({ "name": b.name, "slug": slug })),
+        Err(e) => cron_write_response(e),
     }
 }
 
@@ -166,102 +129,24 @@ pub(crate) async fn edit_cron(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    if uwuwu_usecase::parse_schedule_text(&b.schedule).is_none() {
-        return err(StatusCode::BAD_REQUEST, "невалидное расписание");
-    }
-    if !fm_field_ok(&b.schedule) || !fm_field_ok(&b.project) {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "поля не должны содержать переводов строк",
-        );
-    }
-    let slug = format!("cron/{name}/README");
-    let old_doc = match ui.wiki.read_doc(&slug).await {
-        Ok(v) => v,
-        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    // REST шлёт полную форму — патч целиком задан; отсутствующий агент
+    // UI-модалки означает «developer» прежнего рендера, поэтому None здесь
+    // не «сохранить», а дефолт хендлера.
+    let patch = uwuwu_usecase::CronMasterPatch {
+        title: b.title.clone(),
+        schedule: Some(b.schedule.clone()),
+        project: Some(b.project.clone()),
+        agent: Some(
+            b.agent
+                .clone()
+                .filter(|a| !a.is_empty())
+                .unwrap_or_else(|| "developer".to_string()),
+        ),
+        body: b.body.clone(),
     };
-    let doc = cron_doc(&b, &name);
-    match ui.wiki.write_doc(&slug, &doc, "cron edit from UI").await {
-        Ok(()) => match verify_cron_roundtrip(&ui, &slug, &b).await {
-            Ok(()) => ok(json!({ "name": name, "slug": slug })),
-            Err(resp) => {
-                // Откат: вернуть прежнее содержимое (или удалить новое).
-                match &old_doc {
-                    Some(old) => {
-                        if let Err(e) = ui.wiki.write_doc(&slug, old, "cron edit rollback").await {
-                            tracing::error!(event = "cron.rollback_failed", slug = %slug, error = %e, "Откат правки крона не выполнен");
-                            return err(
-                                StatusCode::INTERNAL_SERVER_ERROR,
-                                &format!("roundtrip не пройден; откат не выполнен: {e}"),
-                            );
-                        }
-                    }
-                    None => {
-                        if let Ok(Some(snap)) = ui.wiki.read_doc_with_sha(&slug).await {
-                            if let Err(e) = ui
-                                .wiki
-                                .delete_doc(&slug, &snap.blob_sha, "cron edit rollback")
-                                .await
-                            {
-                                tracing::error!(event = "cron.rollback_failed", slug = %slug, error = %e, "Откат правки крона не выполнен");
-                                return err(
-                                    StatusCode::INTERNAL_SERVER_ERROR,
-                                    &format!("roundtrip не пройден; откат не выполнен: {e}"),
-                                );
-                            }
-                        }
-                    }
-                }
-                *resp
-            }
-        },
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
-    }
-}
-
-/// Round-trip проверка записи мастера тем же парсером, что читает демон.
-async fn verify_cron_roundtrip(
-    ui: &super::ui::UiState,
-    slug: &str,
-    b: &CronBody,
-) -> Result<(), Box<axum::response::Response>> {
-    let md = match ui.wiki.read_doc(slug).await {
-        Ok(Some(md)) => md,
-        Ok(None) => {
-            return Err(Box::new(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "cron roundtrip: мастер не читается после записи",
-            )))
-        }
-        Err(e) => {
-            return Err(Box::new(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &e.to_string(),
-            )))
-        }
-    };
-    let parsed = uwuwu_usecase::parse_master(slug, &md);
-    let expected = uwuwu_usecase::parse_schedule_text(&b.schedule);
-    let want_title = b.title.as_deref().unwrap_or("");
-    let want_agent = b.agent.as_deref().unwrap_or("developer");
-    let got_agent = parsed.as_ref().map(|m| match &m.agent {
-        uwuwu_domain::AgentSlot::Default => "default".to_string(),
-        uwuwu_domain::AgentSlot::Role(a) => uwuwu_usecase::agent_name(*a).to_string(),
-    });
-    match (parsed, expected) {
-        (Some(m), Some(exp))
-            if m.schedule == exp
-                && m.project == b.project
-                && (want_title.is_empty() || m.title == want_title)
-                && got_agent.as_deref() == Some(want_agent)
-                && m.body.trim() == b.body.as_deref().unwrap_or("").trim() =>
-        {
-            Ok(())
-        }
-        _ => Err(Box::new(err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "cron roundtrip: записанный мастер не парсится обратно с теми же полями",
-        ))),
+    match ui.crons.edit_master(&name, &patch).await {
+        Ok(slug) => ok(json!({ "name": name, "slug": slug })),
+        Err(e) => cron_write_response(e),
     }
 }
 
@@ -276,17 +161,8 @@ pub(crate) async fn delete_cron(
     let Some(ui) = ui(&state) else {
         return err(StatusCode::NOT_FOUND, "ui unavailable in memory mode");
     };
-    let slug = format!("cron/{name}/README");
-    match ui.wiki.read_doc_with_sha(&slug).await {
-        Ok(Some(snap)) => match ui
-            .wiki
-            .delete_doc(&slug, &snap.blob_sha, "cron delete from UI")
-            .await
-        {
-            Ok(_) => ok(json!({ "name": name, "deleted": true })),
-            Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
-        },
-        Ok(None) => err(StatusCode::NOT_FOUND, &format!("cron «{name}»")),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    match ui.crons.delete_master(&name).await {
+        Ok(_slug) => ok(json!({ "name": name, "deleted": true })),
+        Err(e) => cron_write_response(e),
     }
 }

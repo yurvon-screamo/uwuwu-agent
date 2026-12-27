@@ -1289,6 +1289,32 @@ mod tests {
             self.0.lock().unwrap().insert(slug.into(), content.into());
             Ok(())
         }
+        async fn read_doc_with_sha(
+            &self,
+            slug: &str,
+        ) -> UsecaseResult<Option<crate::ports::DocSnapshot>> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .get(slug)
+                .map(|c| crate::ports::DocSnapshot {
+                    content: c.clone(),
+                    blob_sha: "mem-sha".into(),
+                }))
+        }
+        async fn delete_doc(
+            &self,
+            slug: &str,
+            _old_blob_sha: &str,
+            _message: &str,
+        ) -> UsecaseResult<crate::ports::DocDeleteCommit> {
+            self.0.lock().unwrap().remove(slug);
+            Ok(crate::ports::DocDeleteCommit {
+                commit_sha: "mem-commit".into(),
+                post_check: crate::ports::PostCheck::ConfirmedAbsent,
+            })
+        }
         async fn append_doc(
             &self,
             slug: &str,
@@ -2842,5 +2868,120 @@ mod tests {
         sessions.fail_prompt.store(false, Ordering::SeqCst);
         clock.set(epoch_ms(20780, 1, 10, 0));
         assert_eq!(u.tick().await.unwrap().len(), 1, "ран файрится заново");
+    }
+
+    /// #3254: create мастера — roundtrip тем же парсером, что читает демон;
+    /// мастер виден в инвентаре `masters`.
+    #[tokio::test]
+    async fn cron_write_create_roundtrips_and_lists() {
+        let wiki = Arc::new(MemWiki(Mutex::default()));
+        let sessions = Arc::new(MemSessions {
+            busy: 0.into(),
+            spawned: Mutex::default(),
+            fail_create: false.into(),
+        });
+        let (u, _state) = cron_uc(wiki.clone(), sessions, 7);
+        let slug = u
+            .create_master(
+                "ночной",
+                &crate::CronMasterWrite {
+                    title: Some("Ночной".into()),
+                    schedule: "0 2 * * *".into(),
+                    project: "uwuwu".into(),
+                    agent: None,
+                    body: Some("Тело рана".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(slug, "cron/ночной/README");
+        let m = u.master_by_name("ночной").await.unwrap().expect("мастер");
+        assert_eq!(m.title, "Ночной");
+        assert_eq!(m.project, "uwuwu");
+        assert_eq!(m.body.trim(), "Тело рана");
+        let names: Vec<String> = u
+            .masters(Some("uwuwu"))
+            .await
+            .unwrap()
+            .iter()
+            .map(|m| crate::crons::cron_name(&m.slug).to_string())
+            .collect();
+        assert_eq!(names, vec!["ночной".to_string()]);
+    }
+
+    /// #3254: дубликат и невалидное расписание — отказ до записи, носитель чист.
+    #[tokio::test]
+    async fn cron_write_create_refusals_leave_carrier_untouched() {
+        let wiki = master_wiki();
+        let sessions = Arc::new(MemSessions {
+            busy: 0.into(),
+            spawned: Mutex::default(),
+            fail_create: false.into(),
+        });
+        let (u, _state) = cron_uc(wiki.clone(), sessions, 7);
+        let w = crate::CronMasterWrite {
+            title: None,
+            schedule: "5m".into(),
+            project: "uwuwu".into(),
+            agent: None,
+            body: None,
+        };
+        let err = u.create_master("тест", &w).await.unwrap_err();
+        assert!(err.to_string().contains("уже существует"), "{err}");
+        let bad = crate::CronMasterWrite {
+            schedule: "не расписание".into(),
+            ..w.clone()
+        };
+        let err = u.create_master("новый-крон", &bad).await.unwrap_err();
+        assert!(err.to_string().contains("невалидное расписание"), "{err}");
+        assert!(
+            wiki.0
+                .lock()
+                .unwrap()
+                .get("cron/новый-крон/README")
+                .is_none(),
+            "отказ до записи: мастера на носителе нет"
+        );
+    }
+
+    /// #3254: edit-патч меняет только заданное; delete сносит мастера,
+    /// повторные delete/edit несуществующего — громкий отказ.
+    #[tokio::test]
+    async fn cron_write_edit_patch_and_delete() {
+        let wiki = master_wiki();
+        let sessions = Arc::new(MemSessions {
+            busy: 0.into(),
+            spawned: Mutex::default(),
+            fail_create: false.into(),
+        });
+        let (u, _state) = cron_uc(wiki.clone(), sessions, 7);
+        u.edit_master(
+            "тест",
+            &crate::CronMasterPatch {
+                schedule: Some("10m".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let m = u.master_by_name("тест").await.unwrap().expect("мастер");
+        assert_eq!(
+            m.schedule,
+            crate::crons::parse_schedule_text("10m").unwrap()
+        );
+        assert_eq!(m.title, "Тест", "тайтл сохранён патчем без поля");
+        assert_eq!(m.body.trim(), "Тело", "тело сохранено патчем без поля");
+        assert_eq!(m.agent, AgentSlot::Default, "агент без fm-строки прежний");
+
+        let err = u
+            .edit_master("нет-такого", &crate::CronMasterPatch::default())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("не найден"), "{err}");
+
+        u.delete_master("тест").await.unwrap();
+        assert!(wiki.0.lock().unwrap().get("cron/тест/README").is_none());
+        let err = u.delete_master("тест").await.unwrap_err();
+        assert!(err.to_string().contains("не найден"), "{err}");
     }
 }

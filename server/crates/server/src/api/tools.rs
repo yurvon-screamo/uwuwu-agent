@@ -78,6 +78,9 @@ const MUTATION_TOOLS: &[&str] = &[
     "docs_edit",
     "docs_insert_row",
     "docs_delete",
+    "cron_create",
+    "cron_edit",
+    "cron_delete",
 ];
 
 /// Ключи диспетчера: легальны на любом мутационном туле. Семантика
@@ -122,6 +125,7 @@ const READ_TOOLS: &[&str] = &[
     "goal_list",
     "projects",
     "cron_list",
+    "cron_get",
     "search",
     "session_export",
     "blob_get",
@@ -613,6 +617,46 @@ pub fn tool_descriptors() -> Value {
             }))
         ),
         tool(
+            "cron_create",
+            "Returns a string: receipt with the created cron master slug.              Creates a factory cron master (cron/<name>/README: schedule + project + agent + body prompt)              with the same validation and roundtrip as the UI (#3254).              Refused before any write: invalid schedule/name, fm newline, name already taken",
+            object(json!({
+                "name": string("cron name: one slug segment, no slash (e.g. night-audit-origa)"),
+                "schedule": string("schedule text: cron expr `m h dom mon dow`, interval `5m|2h|1d`, daily `HH:MM` or once `HH:MM DD.MM` (JST)"),
+                "project": string("fm project: [[project]] name the run routes to (executor + checkout)"),
+                "title": string("optional title; omitted = the name"),
+                "agent": string("optional run agent: pipeline role name or `default`; omitted = developer"),
+                "body": string("run prompt body (the master instruction); exactly one of body/body_blob"),
+                "body_blob": string("blob key holding the body (blob_put) instead of inline body")
+            }))
+        ),
+        tool(
+            "cron_edit",
+            "Returns a string: receipt with the updated cron master slug.              Patch semantics (#3254): omitted fields keep the current master values              (including absent agent/title fm lines); the merged master is roundtrip-verified,              a failed verify rolls the old master back. Refused: unknown cron, invalid schedule, fm newline",
+            object(json!({
+                "name": string("cron name to edit"),
+                "schedule": string("optional new schedule text (same grammar as cron_create)"),
+                "project": string("optional new fm project"),
+                "title": string("optional new title"),
+                "agent": string("optional new run agent (pipeline role name or `default`)"),
+                "body": string("optional new run prompt body; exactly one of body/body_blob; omitted = keep"),
+                "body_blob": string("blob key holding the new body instead of inline body")
+            }))
+        ),
+        tool(
+            "cron_delete",
+            "Returns a string: receipt with the deleted cron master slug.              Deletes the master doc cron/<name>/README (#3254); an unknown name is refused loud",
+            object(json!({
+                "name": string("cron name to delete")
+            }))
+        ),
+        tool(
+            "cron_get",
+            "Returns a string: one cron master in full — name, title, project, agent, schedule,              slug, machine accounting (last fire, fails, last fail/miss) and the run prompt body              verbatim (#3254). Unknown name is refused loud",
+            object(json!({
+                "name": string("cron name to read")
+            }))
+        ),
+        tool(
             "search",
             "Returns a string: sections [fulltext] and [semantic] joined by \
              newlines, not {items}. Hybrid wiki search: full-text + semantic (if \
@@ -959,6 +1003,10 @@ impl ToolHub {
             "docs_insert_row" => self.docs_insert_row(args).await,
             "docs_delete" => self.docs_delete(&project, args).await,
             "cron_list" => self.cron_list(args).await,
+            "cron_create" => self.cron_create(args).await,
+            "cron_edit" => self.cron_edit(args).await,
+            "cron_delete" => self.cron_delete(args).await,
+            "cron_get" => self.cron_get(args).await,
             "search" => self.search(args).await,
             "pr_status" => self.pr_status(&project, args).await,
             "session_export" => self.session_export(args).await,
@@ -1629,35 +1677,15 @@ impl ToolHub {
         let mut out = String::new();
         for m in &masters {
             let row = self.crons.state.cron_row(uwuwu_usecase::cron_name(&m.slug));
-            let fire = row
-                .last_fire_ms
-                .map(uwuwu_usecase::jst_stamp)
-                .unwrap_or_else(|| "never".into());
-            // Причина последнего отказа (#2828): счётчик без причины не
-            // отвечает, какой файр и почему потерян.
-            let last_fail = match (&row.last_fail_ms, &row.last_fail_reason) {
-                (Some(ms), Some(reason)) => {
-                    format!(" · last fail {} ({reason})", uwuwu_usecase::jst_stamp(*ms))
-                }
-                (Some(ms), None) => format!(" · last fail {}", uwuwu_usecase::jst_stamp(*ms)),
-                _ => String::new(),
-            };
-            // Потерянная плановая минута — отдельный слот (#2828, ревью):
-            // видна дольше периодических причин эпизода отложения.
-            let last_miss = match (&row.last_miss_ms, &row.last_miss_reason) {
-                (Some(ms), Some(reason)) => {
-                    format!(" · last miss {} ({reason})", uwuwu_usecase::jst_stamp(*ms))
-                }
-                (Some(ms), None) => format!(" · last miss {}", uwuwu_usecase::jst_stamp(*ms)),
-                _ => String::new(),
-            };
+            // Имя крона в строке (#3254): без него мастер не адреовать
+            // (тайтл — не ключ; раньше печатался только он).
             out.push_str(&format!(
-                "{} [{}] — `{}` · last fire {} · fails {}{last_fail}{last_miss}\n",
+                "{} `{}` [{}] — `{}` · {}\n",
                 m.title,
+                uwuwu_usecase::cron_name(&m.slug),
                 m.project,
                 uwuwu_usecase::schedule_label(&m.schedule),
-                fire,
-                row.fails
+                cron_accounting(&row)
             ));
         }
         ok_text(if out.is_empty() {
@@ -1668,6 +1696,119 @@ impl ToolHub {
         } else {
             out
         })
+    }
+
+    /// Создать мастера крона (#3254): запись — usecase-путём с roundtrip;
+    /// здесь только разбор аргументов и квитанция.
+    async fn cron_create(&self, args: &Value) -> Result<Value, String> {
+        let name = arg_str(args, "name");
+        let schedule = arg_str(args, "schedule");
+        let project = arg_str(args, "project");
+        for (key, v) in [
+            ("name", &name),
+            ("schedule", &schedule),
+            ("project", &project),
+        ] {
+            if v.trim().is_empty() {
+                return Err(format!(
+                    "{key} is required — the write is refused, the carrier is untouched"
+                ));
+            }
+        }
+        let body = resolve_text(&self.blobs, args, "body", "body_blob").await?;
+        let w = uwuwu_usecase::CronMasterWrite {
+            title: args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            schedule: schedule.clone(),
+            project: project.clone(),
+            agent: args
+                .get("agent")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            body,
+        };
+        let slug = self
+            .crons
+            .create_master(&name, &w)
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(format!(
+            "cron created: {name} (slug {slug}, project {project}, schedule {schedule})"
+        ))
+    }
+
+    /// Патч мастера крона (#3254): отсутствующие поля не трогаются.
+    async fn cron_edit(&self, args: &Value) -> Result<Value, String> {
+        let name = arg_str(args, "name");
+        if name.trim().is_empty() {
+            return Err("name is required — the write is refused, the carrier is untouched".into());
+        }
+        let get = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        let body = resolve_text(&self.blobs, args, "body", "body_blob").await?;
+        let patch = uwuwu_usecase::CronMasterPatch {
+            title: get("title"),
+            schedule: get("schedule"),
+            project: get("project"),
+            agent: get("agent"),
+            body,
+        };
+        if patch == uwuwu_usecase::CronMasterPatch::default() {
+            return Err(
+                "cron_edit: no fields to change (title/schedule/project/agent/body) — nothing passed; refused"
+                    .into(),
+            );
+        }
+        let slug = self
+            .crons
+            .edit_master(&name, &patch)
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(format!("cron updated: {name} (slug {slug})"))
+    }
+
+    /// Удалить мастера крона (#3254).
+    async fn cron_delete(&self, args: &Value) -> Result<Value, String> {
+        let name = arg_str(args, "name");
+        if name.trim().is_empty() {
+            return Err("name is required — the write is refused, the carrier is untouched".into());
+        }
+        let slug = self
+            .crons
+            .delete_master(&name)
+            .await
+            .map_err(|e| e.to_string())?;
+        ok_text(format!("cron deleted: {name} (slug {slug})"))
+    }
+
+    /// Полный мастер крона с телом и учётом (#3254): `cron_list` — инвентарь
+    /// с одной строкой, тело мастера отдаёт только этот тул.
+    async fn cron_get(&self, args: &Value) -> Result<Value, String> {
+        let name = arg_str(args, "name");
+        if name.trim().is_empty() {
+            return Err("name is required — nothing read".into());
+        }
+        let m = self
+            .crons
+            .master_by_name(&name)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("cron «{name}» not found — nothing read"))?;
+        let agent = match &m.agent {
+            uwuwu_domain::AgentSlot::Default => "default".to_string(),
+            uwuwu_domain::AgentSlot::Role(a) => uwuwu_usecase::agent_name(*a).to_string(),
+        };
+        let row = self.crons.state.cron_row(uwuwu_usecase::cron_name(&m.slug));
+        ok_text(format!(
+            "{title} `{name}` [{project}]\nagent: {agent}\nschedule: {schedule}\nslug: {slug}\n{accounting}\nbody:\n{body}",
+            title = m.title,
+            project = m.project,
+            schedule = uwuwu_usecase::schedule_label(&m.schedule),
+            slug = m.slug,
+            accounting = cron_accounting(&row),
+            body = m.body,
+        ))
     }
 
     async fn search(&self, args: &Value) -> Result<Value, String> {
@@ -2723,6 +2864,34 @@ fn parse_class_flag_arg(args: &Value, key: &str) -> Result<Option<bool>, String>
 }
 
 /// Значение строкового аргумента: отсутствующий или не-строковый — пустая строка.
+/// Учёт ранов одной строкой для `cron_list`/`cron_get` (#2828, #3254):
+/// last fire + fails; причина последнего отказа и потерянная плановая
+/// минута — отдельными слотами, видны дольше периодических причин.
+fn cron_accounting(row: &uwuwu_usecase::CronRow) -> String {
+    let fire = row
+        .last_fire_ms
+        .map(uwuwu_usecase::jst_stamp)
+        .unwrap_or_else(|| "never".into());
+    let last_fail = match (&row.last_fail_ms, &row.last_fail_reason) {
+        (Some(ms), Some(reason)) => {
+            format!(" · last fail {} ({reason})", uwuwu_usecase::jst_stamp(*ms))
+        }
+        (Some(ms), None) => format!(" · last fail {}", uwuwu_usecase::jst_stamp(*ms)),
+        _ => String::new(),
+    };
+    let last_miss = match (&row.last_miss_ms, &row.last_miss_reason) {
+        (Some(ms), Some(reason)) => {
+            format!(" · last miss {} ({reason})", uwuwu_usecase::jst_stamp(*ms))
+        }
+        (Some(ms), None) => format!(" · last miss {}", uwuwu_usecase::jst_stamp(*ms)),
+        _ => String::new(),
+    };
+    format!(
+        "last fire {fire} · fails {}{last_fail}{last_miss}",
+        row.fails
+    )
+}
+
 fn arg_str(args: &Value, key: &str) -> String {
     args.get(key)
         .and_then(|v| v.as_str())
@@ -3560,7 +3729,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 36, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 40, "контракт поверхности: {names:?}");
         // Кросс-пин синхронизации со стенд-тестом каталога (#2643):
         // mcp_2270_stand_e2e в e2e-matrix.txt — tier full, на PR
         // бегают только smoke, поэтому пина счётчика на проводе
@@ -3692,7 +3861,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 36, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 40, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);
