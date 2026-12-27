@@ -103,8 +103,8 @@ pub use pipeline::env_gc;
 pub use pipeline::{
     executor::ExecutorLoudness, incident::IncidentLoudness, BoardPlan, DreamerBoard,
     DreamerUseCase, FastPairPolicy, Mode, TaskDreamerDeps, TickOutcome, TickPlan, TickUseCase,
-    FAST_PAIR_DEV_MARKER, FAST_PAIR_REVIEW_MARKER, QUESTION_PROMPT_MARKER, STAGE_PROMPTS,
-    TASK_DREAM_RETENTION_MS,
+    FAST_PAIR_DEV_MARKER, FAST_PAIR_REVIEW_MARKER, FAST_PAIR_ROLES, QUESTION_PROMPT_MARKER,
+    STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
     comment_factory_client, comment_oauth_author, scoped_comment_transport, AgentSessionGateway,

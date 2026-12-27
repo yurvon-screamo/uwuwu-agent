@@ -60,6 +60,15 @@ async fn needs_attention_row_leaves_work_and_merged_batch_closes() {
         "строка остаётся в батче"
     );
     status(&board, 12, Status::UserReview);
+    // носитель: ветка строки переписана на ветку батча при приёме
+    {
+        let mut rows = board.rows.lock().unwrap();
+        let mut moved = std::mem::replace(&mut rows[1], fast(0, Status::Todo));
+        carrier(&mut moved, 11, true);
+        moved.set_depth(Depth::Fast);
+        moved.set_status_from_carrier(Status::UserReview);
+        rows[1] = moved;
+    }
     u.run(&plan).await.unwrap();
     assert!(
         batch(&state).is_none(),

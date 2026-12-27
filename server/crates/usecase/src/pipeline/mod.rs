@@ -36,5 +36,7 @@ pub(crate) mod tick_tests;
 pub use actions::STAGE_PROMPTS;
 pub use dreamer::{DreamerBoard, DreamerUseCase, TaskDreamerDeps, TASK_DREAM_RETENTION_MS};
 pub use questions::QUESTION_PROMPT_MARKER;
-pub use tick::fast_pair::{FastPairPolicy, FAST_PAIR_DEV_MARKER, FAST_PAIR_REVIEW_MARKER};
+pub use tick::fast_pair::{
+    FastPairPolicy, FAST_PAIR_DEV_MARKER, FAST_PAIR_REVIEW_MARKER, FAST_PAIR_ROLES,
+};
 pub use tick::{BoardPlan, Mode, TickOutcome, TickPlan, TickUseCase};

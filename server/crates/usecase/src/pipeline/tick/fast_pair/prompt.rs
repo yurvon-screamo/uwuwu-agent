@@ -97,9 +97,20 @@ pub(super) fn review_prompt(ctx: &PairCtx<'_>, b: &FastBatch, review: &[u64]) ->
     if approved_list.is_empty() {
         approved_list = "- (none)\n".into();
     }
+    let branch = format!("work/task-{}", b.anchor);
+    let (own, _batch): (Vec<u64>, Vec<u64>) = review.iter().copied().partition(|n| {
+        ctx.rows
+            .iter()
+            .any(|t| t.number() == *n && t.branch().is_some_and(|x| x.as_str() != branch))
+    });
+    let mut own_list = list(ctx, &own);
+    if own_list.is_empty() {
+        own_list = "- (none)\n".into();
+    }
     format!(
         "{}\
          Rows to review now (the whole batch round):\n{review}\
+         Of these, rows on their own branch with their own PR (review each by its own PR; the batch PR does not carry them):\n{own_list}\
          Approved in an earlier round of this batch (context): check the push delta made after their \
          approve; if that delta breaks an approved row, return it to In Progress with request_changes:\n{approved}\
          Work per agents/code-quality-reviewer.md for every row of the batch round: one review of the \
@@ -114,6 +125,7 @@ pub(super) fn review_prompt(ctx: &PairCtx<'_>, b: &FastBatch, review: &[u64]) ->
         head(FAST_PAIR_REVIEW_MARKER, ctx, b, "code-quality-reviewer"),
         review = list(ctx, review),
         approved = approved_list,
+        own_list = own_list,
         project = ctx.bp.project,
     )
 }

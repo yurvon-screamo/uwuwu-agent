@@ -29,7 +29,7 @@ async fn probe_degradation_strip_reaches_threshold_signal() {
         rows: rows.into(),
         log: Mutex::default(),
         comments: Vec::default(),
-        fields_fails: false,
+        fields_fails: AtomicBool::new(false),
         set_session_fails: false,
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),

@@ -1,6 +1,7 @@
 //! Мастер-пара fast-строк (uwuwu#3258): приём в батч, одна доставка на
 //! пару, ревью после работы, гейт мержа. Фейки — общие для `turns`/`life`.
 
+mod gate;
 mod life;
 mod turns;
 
@@ -38,6 +39,33 @@ pub(super) fn setup(
     setup_pr(rows, PrState::Missing)
 }
 
+/// Сборка с фейком PR-шлюза: тесты гейта мержа читают `merges`/`probes`.
+#[allow(clippy::type_complexity)]
+pub(super) fn setup_raw(
+    rows: Vec<Task>,
+    pr: PrState,
+) -> (
+    (
+        TickUseCase,
+        Arc<FakeBoard>,
+        Arc<FakeSessions>,
+        Arc<MemState>,
+        TickPlan,
+    ),
+    Arc<FakePrs>,
+) {
+    let state = Arc::new(MemState(Mutex::default()));
+    let (mut u, board, sessions, prs) = usecase_with_state(rows, pr, state.clone());
+    u.fast_pair_policy = Some(FastPairPolicy {
+        dev_compact_tokens: 500_000,
+        compact_cooldown_ms: 0,
+    });
+    let mut p = plan(Mode::Live, 7);
+    p.boards[0].fast_pair = true;
+    idle(&sessions);
+    ((u, board, sessions, state, p), prs)
+}
+
 pub(super) fn setup_pr(
     rows: Vec<Task>,
     pr: PrState,
@@ -48,16 +76,7 @@ pub(super) fn setup_pr(
     Arc<MemState>,
     TickPlan,
 ) {
-    let state = Arc::new(MemState(Mutex::default()));
-    let (mut u, board, sessions, _prs) = usecase_with_state(rows, pr, state.clone());
-    u.fast_pair_policy = Some(FastPairPolicy {
-        dev_compact_tokens: 500_000,
-        compact_cooldown_ms: 0,
-    });
-    let mut p = plan(Mode::Live, 7);
-    p.boards[0].fast_pair = true;
-    idle(&sessions);
-    (u, board, sessions, state, p)
+    setup_raw(rows, pr).0
 }
 
 /// Все сессии фейка отвечают «ход завершён» (idle).

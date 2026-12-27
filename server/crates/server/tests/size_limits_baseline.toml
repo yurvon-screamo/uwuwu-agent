@@ -173,7 +173,7 @@
 "server/crates/usecase/src/tasks/questions.rs" = 795
 "server/crates/usecase/src/tasks/views.rs" = 511
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
-"server/crates/usecase/src/tasks/write.rs" = 318
+"server/crates/usecase/src/tasks/write.rs" = 320
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 398
 "server/crates/usecase/src/tasks/write/guards.rs" = 364

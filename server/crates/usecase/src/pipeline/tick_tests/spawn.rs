@@ -105,7 +105,7 @@ async fn dev_spawn_pins_the_developer_agent() {
         rows: std::sync::Mutex::new(vec![task(1, Status::InProgress)]),
         log: Mutex::default(),
         comments: Vec::default(),
-        fields_fails: false,
+        fields_fails: AtomicBool::new(false),
         set_session_fails: false,
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),

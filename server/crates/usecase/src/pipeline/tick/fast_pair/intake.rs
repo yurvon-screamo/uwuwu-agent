@@ -18,10 +18,13 @@ impl TickUseCase {
         batch: &mut Option<FastBatch>,
     ) -> UsecaseResult<()> {
         let mut numbers: Vec<u64> = batch.as_ref().map(|b| b.tasks.clone()).unwrap_or_default();
+        // строка с отказом enrichment не видна в снапшоте — остаётся в батче
         numbers.retain(|n| {
-            ctx.rows
-                .iter()
-                .any(|t| t.number() == *n && !t.status().is_terminal())
+            ctx.enrich_failed.contains(n)
+                || ctx
+                    .rows
+                    .iter()
+                    .any(|t| t.number() == *n && !t.status().is_terminal())
         });
         let mut opened: Option<u64> = None;
         let mut fresh: Vec<u64> = ctx
@@ -75,6 +78,10 @@ impl TickUseCase {
     /// Ячейка Branch всех строк батча — ветка батча (`work/task-<anchor>`):
     /// перезаписывается на приёме, в том числе для строки, вернувшейся из
     /// Needs attention уже после мержа (новый батч от смёржнутой базы).
+    /// Ячейка Branch строк батча — ветка батча `work/task-<anchor>`. Строка,
+    /// принятая в Result review со своей веткой (построчный девелопер успел
+    /// отработать до включения доски), ветку и PR не меняет: её код лежит
+    /// там, ревьювер получает её отдельной группой.
     async fn pair_set_branches(
         &self,
         ctx: &PairCtx<'_>,
@@ -86,17 +93,30 @@ impl TickUseCase {
                 UsecaseError::Board(format!("branch work/task-{anchor} fails BranchName::parse"))
             })?;
         for n in tasks {
-            let same = ctx
-                .rows
-                .iter()
-                .find(|t| t.number() == *n)
-                .and_then(|t| t.branch())
-                .is_some_and(|b| b.as_str() == branch.as_str());
-            if !same {
+            let Some(t) = ctx.rows.iter().find(|t| t.number() == *n) else {
+                continue;
+            };
+            let own = t.status() == Status::ReviewResult && t.branch().is_some();
+            let same = t.branch().is_some_and(|b| b.as_str() == branch.as_str());
+            if !own && !same {
                 self.board.set_branch(&ctx.bp.board, *n, &branch).await?;
             }
         }
         Ok(())
+    }
+
+    /// Строки батча на ветке батча (свои Branch/PR несут только они).
+    pub(super) fn batch_branch_rows(ctx: &PairCtx<'_>, b: &FastBatch) -> Vec<u64> {
+        let branch = format!("work/task-{}", b.anchor);
+        b.tasks
+            .iter()
+            .copied()
+            .filter(|n| {
+                ctx.rows
+                    .iter()
+                    .any(|t| t.number() == *n && t.branch().is_none_or(|x| x.as_str() == branch))
+            })
+            .collect()
     }
 
     /// Закрытие батча (правило 6): строк в работе нет, PR смёржен (или все
@@ -110,7 +130,15 @@ impl TickUseCase {
             return Ok(false);
         }
         // PR ещё нет (девелопер не открыл или ячейка не видна) — закрывать нечего.
-        let Some(pr) = ctx.rows.iter().find_map(|t| t.pr()) else {
+        // PR ветки батча: строки со своей веткой (чужой PR, в том числе уже
+        // смёрженный после возврата из Needs attention) в пробу не попадают.
+        let branch_rows = Self::batch_branch_rows(ctx, b);
+        let Some(pr) = ctx
+            .rows
+            .iter()
+            .filter(|t| branch_rows.contains(&t.number()))
+            .find_map(|t| t.pr())
+        else {
             return Ok(false);
         };
         match self.prs.probe(&ctx.bp.repo, Some(pr.as_str()), None).await {

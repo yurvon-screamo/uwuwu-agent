@@ -33,7 +33,7 @@ pub(super) struct FakeBoard {
     pub(super) comments: Vec<CommentRef>,
 
     /// Отказ enrichment (issue_fields) — skip-строка тика (#1163).
-    pub(super) fields_fails: bool,
+    pub(super) fields_fails: AtomicBool,
 
     /// Отказ set_session (записи ячейки) — сирота-зачистка (#1163).
     pub(super) set_session_fails: bool,
@@ -143,7 +143,7 @@ impl TaskBoardRepo for FakeBoard {
     }
     async fn issue_fields(&self, n: u64) -> UsecaseResult<uwuwu_domain::TaskFields> {
         // Отказ enrichment (#1163): строка тиком пропускается
-        if self.fields_fails {
+        if self.fields_fails.load(Ordering::Relaxed) {
             return Err(UsecaseError::Session("fields недоступны (мок)".into()));
         }
 

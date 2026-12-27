@@ -32,6 +32,9 @@ pub struct FastPairPolicy {
 
 /// Роли привязок пары — те же имена, что у агентов стадий: авторство
 /// комментариев сессии пары резолвится в канал dev (`channel_of_actor_kind`).
+/// Роли привязок пары — стоп-лист `task_claim` (строки пары живут без ячеек).
+pub const FAST_PAIR_ROLES: [&str; 2] = ["developer", "code-quality-reviewer"];
+
 pub(crate) const DEV_ROLE: &str = "developer";
 pub(crate) const REVIEW_ROLE: &str = "code-quality-reviewer";
 
@@ -44,6 +47,8 @@ pub(crate) struct PairCtx<'a> {
     pub(super) plan: &'a TickPlan,
     pub(super) bp: &'a BoardPlan,
     pub(super) rows: &'a [Task],
+    /// Строки с отказом enrichment: не видны в `rows`, из батча не снимаются.
+    pub(super) enrich_failed: &'a HashSet<u64>,
     pub(super) scan: &'a [SessionInfo],
     pub(super) policy: &'a FastPairPolicy,
     pub(super) now_ms: u64,
@@ -104,6 +109,7 @@ impl TickUseCase {
                 plan,
                 bp,
                 rows: &rows,
+                enrich_failed,
                 scan: &scan.scan,
                 policy,
                 now_ms,
