@@ -40,7 +40,7 @@
 "server/crates/server/src/board/repo_repair.rs" = 315
 "server/crates/server/src/board/repo_write.rs" = 227
 "server/crates/server/src/board/repo_write2.rs" = 273
-"server/crates/server/src/config.rs" = 2165
+"server/crates/server/src/config.rs" = 2198
 "server/crates/server/src/db/mod.rs" = 246
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 485

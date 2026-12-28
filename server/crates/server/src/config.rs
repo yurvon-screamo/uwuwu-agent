@@ -1673,6 +1673,39 @@ env_root = "/tmp/env"
         );
     }
 
+    /// #3303: мастер-пара fast-строк (#3258) включена в прод-конфиге на
+    /// всех действующих досках по слову владельца 28.12.2026. До этого
+    /// секции [fast_pair] в носителе не было — пара нигде не работала и
+    /// fast-строки (#3257) уходили построчным контуром. Откат — правкой
+    /// этого пина тем же PR.
+    #[test]
+    fn committed_config_carries_fast_pair_on_all_boards_3303() {
+        let prod = parse_test_config(&committed_config()).expect("прод-конфиг валиден");
+        let cfg = prod
+            .fast_pair
+            .as_ref()
+            .expect("секция [fast_pair] в прод-конфиге (#3303)");
+        for name in ["uwuwu", "origa", "true-washing", "foilcap", "1xgames"] {
+            assert!(
+                cfg.projects.iter().any(|p| p.trim() == name),
+                "доска {name} подключена к мастер-паре в проде (#3303)"
+            );
+        }
+        let plan = prod.to_tick_plan().expect("план тика строится");
+        let mut paired: Vec<&str> = plan
+            .boards
+            .iter()
+            .filter(|b| b.fast_pair)
+            .map(|b| b.project.as_str())
+            .collect();
+        paired.sort_unstable();
+        assert_eq!(
+            paired,
+            vec!["1xgames", "foilcap", "origa", "true-washing", "uwuwu"],
+            "план тика ведёт мастер-парой ровно действующие доски (#3303)"
+        );
+    }
+
     /// Живой прод-конфиг (server/config.toml коммитится в репо) — контракт
     /// носителей #1333: у не-GitHub проектов `repo` остаётся GitHub-каркасом
     /// (единственный потребитель — PR-слой автомержа prs.probe/merge, код в
