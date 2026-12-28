@@ -84,7 +84,7 @@ impl Status {
     /// База + overlay direct/глубины: тест-контур короткой глубине
     /// закрыт; Design/ReviewPlan запрещены Direct/Fast; Todo→InProgress
     /// — только Fast/Direct; InProgress/ReviewResult→UserReview —
-    /// Direct или короткая глубина (#2608); Todo→UserReview — только Direct (#3267).
+    /// Direct или короткая глубина (#2608); Todo/Analys→UserReview — Direct (#3267).
     pub fn can_transition_with(from: Self, to: Self, direct: bool, depth: Depth) -> bool {
         use Status as S;
         if from == to {
@@ -104,7 +104,7 @@ impl Status {
         let overlay = match (from, to) {
             (S::Todo, S::InProgress) => direct || depth == Depth::Fast,
             // директ-строка из Todo финиширует в Review (uwuwu#3267)
-            (S::Todo, S::UserReview) => direct,
+            (S::Todo | S::Analys, S::UserReview) => direct,
             (S::InProgress, S::UserReview) | (S::ReviewResult, S::UserReview) => {
                 direct || depth.is_short()
             }

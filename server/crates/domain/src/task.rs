@@ -1142,7 +1142,9 @@ mod tests {
             true,
             Depth::Full
         ));
-        assert!(!S::can_transition_with(
+        // uwuwu#3267: директ-строка из Analys финиширует в Review напрямую
+        // (слово владельца 29.12.2026 «Открывай», инстанс origa#3252)
+        assert!(S::can_transition_with(
             S::Analys,
             S::UserReview,
             true,
