@@ -23,7 +23,7 @@ use search::pg_backend::PgSemanticBackend;
 use search::semantic::Embedder;
 use search::support::{pg_test, FakeWiki, FixedEmbedder, FlakyEmbedder};
 use uwuwu_usecase::{
-    IssueCommentDigest, IssueDigest, IssueIndexSource, SemanticBackend, TaskBoardRepo,
+    IssueCommentDigest, IssueDigest, IssueIndexSource, IssueStamp, SemanticBackend, TaskBoardRepo,
     UsecaseResult, WikiRepo,
 };
 
@@ -49,7 +49,24 @@ fn digest(comment_id: i64, body: &str) -> IssueCommentDigest {
 
 #[async_trait]
 impl IssueIndexSource for FakeComments {
-    async fn recent_issues(&self, _limit: usize) -> UsecaseResult<Vec<IssueDigest>> {
+    /// Метки фиктивного источника: updated_at — константа эпохи (тела
+    /// фейка не меняются, кэш дайджестов после первого чтения пропускает).
+    async fn recent_issue_stamps(&self, _limit: usize) -> UsecaseResult<Vec<IssueStamp>> {
+        Ok(self
+            .digests
+            .iter()
+            .map(|d| IssueStamp {
+                number: d.number,
+                updated_at_ms: 1_000,
+            })
+            .collect())
+    }
+
+    async fn recent_issues(
+        &self,
+        _limit: usize,
+        numbers: &[u64],
+    ) -> UsecaseResult<Vec<IssueDigest>> {
         let client = self.pool.get().await.expect("client");
         let rows = client
             .query("SELECT slug FROM search_meta", &[])
@@ -60,7 +77,9 @@ impl IssueIndexSource for FakeComments {
         Ok(self
             .digests
             .iter()
-            .filter(|d| !known.contains(&format!("task-{}", d.number)))
+            .filter(|d| {
+                numbers.contains(&d.number) && !known.contains(&format!("task-{}", d.number))
+            })
             .cloned()
             .collect())
     }
@@ -140,7 +159,7 @@ impl CommentsVisitor {
     fn set(&mut self, name: &str, value: i64) {
         match name {
             "docs" => self.docs = Some(value),
-            "chunks" => self.chunks = Some(value),
+            "chunks_est" => self.chunks = Some(value),
             "comments" => self.comments = Some(value),
             _ => {}
         }
@@ -169,7 +188,7 @@ impl Visit for CommentsVisitor {
         let s = format!("{value:?}");
         match field.name() {
             "event" if s.contains("semantic.index_state") => self.is_state = true,
-            "docs" | "chunks" | "comments" => {
+            "docs" | "chunks_est" | "comments" => {
                 if let Some(n) = some_number(&s) {
                     self.set(field.name(), n);
                 }
@@ -270,16 +289,15 @@ async fn comments_indexed_findable_and_idempotent() {
     // события роняют этот ассерт (пост-деплойная проба добора корпуса
     // не ослепнет молча; ошибка продового запроса глотается в None).
     let events = comments_capture().0.lock().expect("lock")[before..].to_vec();
-    assert_eq!(events.len(), 2, "по событию на тик, факт: {events:?}");
+    assert_eq!(
+        events.len(),
+        1,
+        "событие только на тике с изменениями, пустой тик не эмитит (uwuwu#3297), факт: {events:?}"
+    );
     assert_eq!(
         events[0].comments,
         Some(2),
         "comments настоящего события после индексации двух комментариев: {events:?}"
-    );
-    assert_eq!(
-        events[1].comments,
-        Some(2),
-        "счётчик неизменен на пустом тике"
     );
     assert_eq!(events[0].docs, Some(2), "docs того же события: {events:?}");
     pg.cleanup().await;

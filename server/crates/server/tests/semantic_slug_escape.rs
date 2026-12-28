@@ -37,6 +37,7 @@ async fn backend_with_quoted_doc() -> Option<(PgSemanticBackend, PgTest)> {
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, embeddings)
         .await
         .expect("open pg backend");
+    search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[QUOTED_SLUG]).await;
     Some((backend, pg))
 }
 

@@ -24,8 +24,8 @@ use search::semantic::{embed_model, OllamaEmbeddings};
 use search::support::pg_test;
 use serde_json::Value;
 use uwuwu_usecase::{
-    IssueDigest, IssueIndexSource, SearchUseCase, SemanticBackend, UsecaseError, UsecaseResult,
-    WikiRepo,
+    IssueDigest, IssueIndexSource, IssueStamp, SearchUseCase, SemanticBackend, UsecaseError,
+    UsecaseResult, WikiRepo,
 };
 
 const HUB: &str = "yurvon-screamo/uwuwu-hub";
@@ -232,7 +232,53 @@ struct LiveIssues {
 
 #[async_trait]
 impl IssueIndexSource for LiveIssues {
-    async fn recent_issues(&self, limit: usize) -> UsecaseResult<Vec<IssueDigest>> {
+    async fn recent_issue_stamps(&self, limit: usize) -> UsecaseResult<Vec<IssueStamp>> {
+        let items = self.issue_pages(limit).await?;
+        Ok(items
+            .iter()
+            .filter_map(|item| {
+                let updated = chrono::DateTime::parse_from_rfc3339(
+                    item["updated_at"].as_str().unwrap_or_default(),
+                )
+                .ok()?;
+                Some(IssueStamp {
+                    number: item["number"].as_u64()?,
+                    updated_at_ms: updated.timestamp_millis(),
+                })
+            })
+            .collect())
+    }
+
+    async fn recent_issues(
+        &self,
+        limit: usize,
+        numbers: &[u64],
+    ) -> UsecaseResult<Vec<IssueDigest>> {
+        let items = self.issue_pages(limit).await?;
+        Ok(items
+            .iter()
+            .filter(|item| item.get("pull_request").is_none())
+            .filter_map(|item| {
+                let number = item["number"].as_u64()?;
+                numbers.contains(&number).then(|| IssueDigest {
+                    number,
+                    title: item["title"].as_str().unwrap_or_default().to_string(),
+                    body: item["body"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(4000)
+                        .collect(),
+                })
+            })
+            .take(limit)
+            .collect())
+    }
+}
+
+impl LiveIssues {
+    /// Страницы issues хаба (без PR), до limit задач.
+    async fn issue_pages(&self, limit: usize) -> UsecaseResult<Vec<Value>> {
         let mut out = Vec::new();
         for page in 1..=4 {
             let resp = self
@@ -263,19 +309,7 @@ impl IssueIndexSource for LiveIssues {
                 if item.get("pull_request").is_some() {
                     continue;
                 }
-                let Some(number) = item["number"].as_u64() else {
-                    continue;
-                };
-                out.push(IssueDigest {
-                    number,
-                    title: item["title"].as_str().unwrap_or_default().to_string(),
-                    body: item["body"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .chars()
-                        .take(4000)
-                        .collect(),
-                });
+                out.push(item.clone());
                 if out.len() >= limit {
                     return Ok(out);
                 }

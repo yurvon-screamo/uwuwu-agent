@@ -3,6 +3,9 @@
 //! search_chunks, инкремент по doc_hash в search_meta.
 
 mod pg_backend;
+mod pg_issue_cache;
+mod pg_reindex;
+pub(crate) mod pg_state;
 mod semantic;
 
 pub use pg_backend::PgSemanticBackend;

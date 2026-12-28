@@ -88,3 +88,45 @@ async fn semantic_failure_renders_honest_section_line() {
         "отказ с retry-after виден в строке, факт: {semantic_line:?}"
     );
 }
+
+/// Таймаут базы назван причиной простым языком (uwuwu#3297): из строки
+/// видно, что выдача ветки не состоялась и дедуп по ней не делался; прочая
+/// ошибка базы остаётся в прежнем формате `unavailable` с сырым текстом.
+#[tokio::test]
+async fn statement_timeout_renders_plain_reason_per_branch() {
+    let timeout = || {
+        UsecaseError::State(
+            "pg: Error { kind: Db, cause: Some(SqlState(E57014), message: \"canceling statement due to statement timeout\" ) }".into(),
+        )
+    };
+    let uc = SearchUseCase {
+        semantic: Some(Arc::new(FakeBackend {
+            fulltext: Err(timeout()),
+            search: Err(timeout()),
+        })),
+    };
+    let hits = uc.search("лимиты крона", 5).await.expect("search ok");
+    for (section, branch) in [
+        ("fulltext", "полнотекстовая"),
+        ("semantic", "семантическая"),
+    ] {
+        let line = &hits
+            .iter()
+            .find(|hit| hit.section == section)
+            .unwrap_or_else(|| panic!("секция {section} присутствует: {hits:?}"))
+            .slug;
+        assert!(
+            *line == format!(
+                "— таймаут базы: запрос отменён через 5 с, {branch} выдача отсутствует, дедуп по этой ветке не состоялся"
+            ),
+            "факт: {line}"
+        );
+    }
+    let other = backend_with(Err(UsecaseError::State("pg: связь рвётся".into())));
+    let hits = other.search("лимиты крона", 5).await.expect("search ok");
+    assert!(
+        hits[0].slug == "— unavailable: state: pg: связь рвётся",
+        "прочая ошибка в прежнем формате: {:?}",
+        hits[0].slug
+    );
+}

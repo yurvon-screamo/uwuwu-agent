@@ -28,6 +28,20 @@ pub trait SemanticBackend: Send + Sync {
     async fn sync_index(&self, budget: usize) -> UsecaseResult<usize>;
 }
 
+/// Строка недоступной секции (uwuwu#3297): таймаут базы назван причиной
+/// простым языком — агент видит, что выдача этой ветки не состоялась и
+/// дедуп по ней не делался; прочие ошибки — прежний сырой формат.
+fn unavailable(branch: &str, error: &crate::error::UsecaseError) -> String {
+    if crate::error::statement_timeout_hit(error) {
+        let secs = crate::runtime_values::db_statement_timeout_ms() / 1000;
+        format!(
+            "— таймаут базы: запрос отменён через {secs} с, {branch} выдача отсутствует, дедуп по этой ветке не состоялся"
+        )
+    } else {
+        format!("— unavailable: {error}")
+    }
+}
+
 impl SearchUseCase {
     /// Гибридный поиск: полнотекст по контенту + семантика (если жива).
     pub async fn search(&self, query: &str, top: usize) -> UsecaseResult<Vec<SearchHit>> {
@@ -53,7 +67,7 @@ impl SearchUseCase {
                 }
                 Err(e) => out.push(SearchHit {
                     section: "fulltext",
-                    slug: format!("— unavailable: {e}"),
+                    slug: unavailable("полнотекстовая", &e),
                     score: String::new(),
                 }),
             }
@@ -78,7 +92,7 @@ impl SearchUseCase {
                     }
                     Err(e) => out.push(SearchHit {
                         section: "semantic",
-                        slug: format!("— unavailable: {e}"),
+                        slug: unavailable("семантическая", &e),
                         score: String::new(),
                     }),
                 },

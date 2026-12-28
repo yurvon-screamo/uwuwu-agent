@@ -11,6 +11,7 @@ pub mod fields_device_routes;
 pub mod fields_devices;
 pub mod fields_goals;
 pub mod fields_store;
+pub mod issue_index;
 pub mod repo;
 pub mod repo_read;
 pub mod repo_repair;

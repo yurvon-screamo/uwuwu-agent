@@ -111,7 +111,7 @@ run_cargo_test() {
   fi
 }
 if [ "$#" -eq 0 ]; then
-  run_cargo_test --test semantic_contract --test semantic_slug_escape --test semantic_fts_honesty --test wiki_pg_contract --test migrations_matrix --test migrations_filled_upgrade --test wiki_route_pg
+  run_cargo_test --test search_pg_scan --test search_pg_reindex --test semantic_contract --test semantic_comments --test semantic_slug_escape --test semantic_fts_honesty --test wiki_pg_contract --test migrations_matrix --test migrations_filled_upgrade --test wiki_route_pg
 else
   run_cargo_test "$@"
 fi

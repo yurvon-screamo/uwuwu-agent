@@ -33,8 +33,7 @@
 "server/crates/server/src/bin/mock_opencode/tail.rs" = 236
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 290
 "server/crates/server/src/board/attachments.rs" = 221
-"server/crates/server/src/board/fields_goals.rs" = 222
-"server/crates/server/src/board/mod.rs" = 357
+"server/crates/server/src/board/mod.rs" = 358
 "server/crates/server/src/board/repo.rs" = 266
 "server/crates/server/src/board/repo_read.rs" = 212
 "server/crates/server/src/board/repo_repair.rs" = 315
@@ -62,13 +61,13 @@
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700
-"server/crates/server/src/search/pg_backend.rs" = 748
+"server/crates/server/src/search/pg_backend.rs" = 557
 "server/crates/server/src/search/semantic.rs" = 425
 "server/crates/server/src/secrets.rs" = 658
 "server/crates/server/src/state.rs" = 3074
 "server/crates/server/src/state_pg.rs" = 236
 "server/crates/server/src/task_env_sh_tests.rs" = 1577
-"server/crates/server/src/wiki/postgres_wiki.rs" = 381
+"server/crates/server/src/wiki/postgres_wiki.rs" = 382
 "server/crates/server/tests/board_pg_close_guard.rs" = 252
 "server/crates/server/tests/board_pg_contract.rs" = 1220
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
@@ -90,9 +89,9 @@
 "server/crates/server/tests/quota_limit_pause_stand_e2e.rs" = 368
 "server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 495
 "server/crates/server/tests/search/support.rs" = 327
-"server/crates/server/tests/semantic_comments.rs" = 705
-"server/crates/server/tests/semantic_contract.rs" = 1209
-"server/crates/server/tests/semantic_live_probe.rs" = 379
+"server/crates/server/tests/semantic_comments.rs" = 723
+"server/crates/server/tests/semantic_contract.rs" = 1251
+"server/crates/server/tests/semantic_live_probe.rs" = 413
 "server/crates/server/tests/size_limits.rs" = 972
 "server/crates/server/tests/stand_harness_contract.rs" = 340
 "server/crates/server/tests/state_pg_contract.rs" = 417
@@ -112,7 +111,7 @@
 "server/crates/usecase/src/docs_grep.rs" = 612
 "server/crates/usecase/src/docs_write.rs" = 209
 "server/crates/usecase/src/docs_write_tests.rs" = 284
-"server/crates/usecase/src/error.rs" = 289
+"server/crates/usecase/src/error.rs" = 298
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 418
 "server/crates/usecase/src/naming.rs" = 655
@@ -158,7 +157,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1735
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1609
-"server/crates/usecase/src/ports.rs" = 1959
+"server/crates/usecase/src/ports.rs" = 1974
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 684
 "server/crates/usecase/src/router_tests.rs" = 949
