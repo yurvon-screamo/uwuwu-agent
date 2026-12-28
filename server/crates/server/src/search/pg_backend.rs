@@ -359,7 +359,7 @@ impl SemanticBackend for PgSemanticBackend {
             )
             .await
             .map_err(db::map_err)?;
-        // Транзакция держита только SET LOCAL (timeout, ef_search): записи нет,
+        // Транзакция держится только SET LOCAL (timeout, ef_search): записи нет,
         // ошибка коммита читающего tx не меняет результат.
         let _ = tx.commit().await;
         let vector_ms = started.elapsed().as_millis() as u64 - embed_ms;

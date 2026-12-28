@@ -26,10 +26,11 @@ async fn doc_edit_rewrites_changed_chunks_and_truncates_tail() {
     let p3 = "третий абзац про деплой. ".repeat(90);
     let p4 = "четвёртый абзац про ревизии. ".repeat(90);
     let v1 = docs_of(&[(slug, &format!("# Батч\n\n{p1}\n\n{p2}\n\n{p3}\n\n{p4}"))]);
-    let v2 = docs_of(&[(
-        slug,
-        &format!("# Батч\n\n{p1}\n\nправка второго абзаца. \n\nправка третьего абзаца. "),
-    )]);
+    // Каждая правка длинная (repeat), чтобы стать отдельным чанком, а не
+    // упаковкой двух коротких абзацев в один буфер chunk_text.
+    let p2_new = "правка второго абзаца про поиск. ".repeat(90);
+    let p3_new = "правка третьего абзаца про журналы. ".repeat(90);
+    let v2 = docs_of(&[(slug, &format!("# Батч\n\n{p1}\n\n{p2_new}\n\n{p3_new}"))]);
     let backend = open_backend(&pg, v1, None).await;
     assert_eq!(backend.sync_index(10).await.expect("v1"), 1);
     let client = pg.pool.get().await.expect("client");
@@ -53,11 +54,11 @@ async fn doc_edit_rewrites_changed_chunks_and_truncates_tail() {
     let after = rows(&client, slug).await;
     assert_eq!(
         after.len(),
-        3,
+        4,
         "хвост за концом нового набора удалён: {after:?}"
     );
     assert!(
-        after.iter().map(|(idx, _)| *idx).eq(0..3),
+        after.iter().map(|(idx, _)| *idx).eq(0..4),
         "позиции непрерывны: {after:?}"
     );
     assert_eq!(
@@ -71,6 +72,10 @@ async fn doc_edit_rewrites_changed_chunks_and_truncates_tail() {
     assert_ne!(
         after[2].1, before[2].1,
         "изменившийся чанк переписан: {after:?}"
+    );
+    assert_ne!(
+        after[3].1, before[3].1,
+        "второй изменившийся чанк переписан: {after:?}"
     );
     let text: String = client
         .query_one(
