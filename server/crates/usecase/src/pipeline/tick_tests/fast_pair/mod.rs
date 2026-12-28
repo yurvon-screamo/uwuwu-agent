@@ -4,6 +4,7 @@
 mod gate;
 mod late;
 mod life;
+mod switch;
 mod turns;
 
 use super::kit::*;

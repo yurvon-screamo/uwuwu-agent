@@ -44,6 +44,48 @@ async fn automerge_runs_only_when_batch_has_no_rows_in_work() {
 }
 
 #[tokio::test]
+async fn late_in_progress_row_holds_automerge_until_reviewed() {
+    let rows = vec![
+        fast_with_pr(11, Status::ReviewResult),
+        fast_with_pr(12, Status::ReviewResult),
+    ];
+    let ((u, board, _s, state, plan), prs) = setup_raw(rows, open_green());
+    *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/11".into());
+    u.run(&plan).await.unwrap();
+    status(&board, 11, Status::UserReview);
+    status(&board, 12, Status::UserReview);
+    u.run(&plan).await.unwrap();
+    assert!(
+        batch(&state).unwrap().merge_ready,
+        "все строки в Review — мерж открыт до прихода поздней строки",
+    );
+    let merged = prs.merges.lock().unwrap().len();
+    assert!(merged > 0, "демон пущен на PR батча");
+    // владелец накидывает строку во время открытого мержа
+    board
+        .rows
+        .lock()
+        .unwrap()
+        .push(fast(13, Status::InProgress));
+    u.run(&plan).await.unwrap();
+    assert!(
+        !batch(&state).unwrap().merge_ready,
+        "поздняя строка в In Progress закрывает мерж"
+    );
+    assert_eq!(
+        prs.merges.lock().unwrap().len(),
+        merged,
+        "поздняя строка в In Progress держит демона"
+    );
+    status(&board, 13, Status::UserReview);
+    u.run(&plan).await.unwrap();
+    assert!(
+        prs.merges.lock().unwrap().len() > merged,
+        "поздняя строка досмотрена — мерж батча снова открыт"
+    );
+}
+
+#[tokio::test]
 async fn result_review_row_with_own_branch_keeps_cells_and_is_named_in_review() {
     let mut own = fast(11, Status::ReviewResult);
     carrier(&mut own, 77, true);
