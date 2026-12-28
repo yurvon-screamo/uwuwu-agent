@@ -76,6 +76,31 @@ async fn export_fences_writes_bodies_byte_for_byte() {
 }
 
 #[tokio::test]
+async fn export_fences_midway_refusal_names_files_left_on_disk() {
+    let tools = hub();
+    let slug = "Projects/uwuwu/Fences fixture 3003";
+    call(&tools, "docs_write", json!({ "slug": slug, "content": C4_DOC }))
+        .await
+        .expect("seed");
+    let dir = scratch_dir("mid");
+    std::fs::create_dir_all(dir.join("model.c4")).expect("каталог на месте второго файла");
+    let err = call(
+        &tools,
+        "docs_export_fences",
+        json!({ "slug": slug, "lang": "c4", "dir": dir.to_str().unwrap() }),
+    )
+    .await
+    .expect_err("второй файл — каталог");
+    assert!(err.contains("target is a directory"), "{err}");
+    assert!(
+        err.contains("files already written and left on disk: specification.c4"),
+        "{err}"
+    );
+    assert!(dir.join("specification.c4").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn export_fences_zero_fences_and_refusals_write_nothing() {
     let tools = hub();
     let slug = "Projects/uwuwu/Fences empty 3003";

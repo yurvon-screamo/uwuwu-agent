@@ -310,8 +310,10 @@ pub fn tool_descriptors() -> Value {
              the wiki doc whose info string starts with `lang` into `dir` on disk, \
              byte for byte from the server's read — the model never retypes the \
              fence body (NFT-1). File name: the first identifier of the fence body \
-             (a line starting `specification {` gives specification.c4); on a repeat \
-             or when absent — fence-<n>.<lang>. An existing file is overwritten. \
+             (a line starting `specification {` gives specification.c4); on a repeat — \
+             <identifier>-<n>.<lang> (model, model-2), when absent — fence-<n>.<lang>. \
+             An existing file is overwritten; a refusal mid-way names the files \
+             already written and left on disk. \
              `dir` is an absolute path of two or more components, created when \
              missing. Zero fences is not an error: the receipt says so and writes nothing",
             object(json!({

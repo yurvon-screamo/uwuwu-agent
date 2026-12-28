@@ -12,14 +12,16 @@ pub struct Fence {
 
 /// Фенсы `md` с info-строкой, чей первый токен равен `lang` (без учёта
 /// регистра). Тело — строки между открывающей и закрывающей линиями,
-/// каждая с `\n`. Имя файла: первый идентификатор тела (лексема
-/// `[A-Za-z0-9_-]+` в начале строки, до 40 знаков, начинается с буквы) —
-/// `specification {` даёт `specification`; повтор или отсутствие —
+/// каждая с `\n`, `\r` сохраняется (байт-в-байт). Незакрытый фенс
+/// читается до конца дока как обычный. Имя файла: первый идентификатор
+/// тела (лексема `[A-Za-z0-9_-]+` в начале строки, до 40 знаков,
+/// начинается с буквы) — `specification {` даёт `specification`; при
+/// повторе — `<идентификатор>-<n>` с двойки, при отсутствии —
 /// `fence-<номер с единицы>`.
 pub fn extract_fences(md: &str, lang: &str) -> Vec<Fence> {
     let mut out: Vec<Fence> = Vec::new();
     let mut body: Option<Vec<&str>> = None;
-    for line in md.lines() {
+    for line in md.split('\n') {
         let t = line.trim_start();
         if let Some(info) = t.strip_prefix("```") {
             match body.take() {
@@ -46,8 +48,7 @@ pub fn extract_fences(md: &str, lang: &str) -> Vec<Fence> {
         }
     }
     if let Some(lines) = body {
-        // Незакрытый фенс: тело до конца дока, ошибка не тихая — имя
-        // получает суффикс, чтобы отличать от закрытого.
+        // Незакрытый фенс: тело до конца дока.
         out.push(Fence {
             name: String::new(),
             body: lines.join("\n") + "\n",
@@ -123,6 +124,13 @@ mod tests {
             .map(|f| f.name)
             .collect();
         assert_eq!(names, ["model", "model-2", "fence-3", "fence-4"]);
+    }
+
+    #[test]
+    fn crlf_body_is_kept_byte_for_byte() {
+        let md = "---\r\ntitle: t\r\n---\r\n\r\n```c4\r\nmodel {\r\n}\r\n```\r\n";
+        let f = extract_fences(md, "c4");
+        assert_eq!(f[0].body, "model {\r\n}\r\n");
     }
 
     #[test]

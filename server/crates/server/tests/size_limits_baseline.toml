@@ -22,7 +22,7 @@
 "server/crates/server/src/api/questions_tests.rs" = 520
 "server/crates/server/src/api/secrets_tests.rs" = 940
 "server/crates/server/src/api/test_support.rs" = 1153
-"server/crates/server/src/api/tools.rs" = 4237
+"server/crates/server/src/api/tools.rs" = 4239
 "server/crates/server/src/api/tools_pins_tests.rs" = 5182
 "server/crates/server/src/api/tools_tests.rs" = 7956
 "server/crates/server/src/api/ui.rs" = 406
@@ -176,7 +176,7 @@
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 398
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 4240
+"server/crates/usecase/src/tasks/write_tests.rs" = 4243
 "server/ui/src/api.rs" = 1205
 "server/ui/src/app.rs" = 1065
 "server/ui/src/app_board.rs" = 785
@@ -219,7 +219,7 @@ lines = 104
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 757
+lines = 759
 
 [[functions]]
 file = "server/crates/server/src/board/fields_store.rs"

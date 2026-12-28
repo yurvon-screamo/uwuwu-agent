@@ -55,9 +55,22 @@ pub(super) async fn export(args: &Value, docs: &DocsView) -> Result<String, Stri
     }
     let ext = lang.to_ascii_lowercase();
     let mut files = Vec::new();
+    let mut written = Vec::new();
     for f in &fences {
         let path = dir.join(format!("{}.{}", f.name, ext));
-        write_file(&path, f.body.as_bytes())?;
+        // Отказ в середине: уже записанные файлы остаются на диске —
+        // отказ обязан их назвать, молчаливый полу-экспорт хуже отката.
+        if let Err(e) = write_file(&path, f.body.as_bytes()) {
+            return Err(if written.is_empty() {
+                format!("{e}; no file of «{slug}» was written")
+            } else {
+                format!(
+                    "{e}; files already written and left on disk: {}",
+                    written.join(", ")
+                )
+            });
+        }
+        written.push(format!("{}.{}", f.name, ext));
         files.push(format!(
             "{}.{ext} {} {}",
             f.name,
