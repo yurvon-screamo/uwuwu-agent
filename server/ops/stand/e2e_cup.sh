@@ -280,7 +280,8 @@ wait_phase 25   # тик: спавн сессии Design-слота 3450 — м�
 DEV3450=$(grep -oE '"event":"spawn.done","number":3450[^}]*"session":"ses_mock[0-9a-f]+' "$LOG_SRV" | grep -oE 'ses_mock[0-9a-f]+' | tail -1 || true)
 [ -n "$DEV3450" ] || fail "V6: сессия Design-слота 3450 не спавнена — сценарий недействителен"
 # MCP-вызов на стенде: создание новичка через каноническую цепочку статусов
-# (гейты переходов сервера: Analys → Review Analys → Todo → Design)
+# (гейты переходов сервера: Analys → Todo → Design; этап Review Analys
+# снесён #2981)
 mcp_tool() { # $1 tool, $2 args-json
   curl -s --max-time 10 -X POST "http://127.0.0.1:$PORT_SRV/mcp" \
     -H "Authorization: Bearer $(cat "$TOKEN_FILE" 2>/dev/null)" -H 'Content-Type: application/json' \
@@ -293,7 +294,7 @@ FA=$(mk_busy "$PORT_A" 0); FB=$(mk_busy "$PORT_A" 0)
 R=$(mcp_tool task_create '{"title":"V6 новичок","project":"uwuwu","type":"bug","priority":"high"}')
 NEW6=$(echo "$R" | grep -oE '#[0-9]+' | head -1 | grep -oE '[0-9]+' || true)
 [ -n "$NEW6" ] || fail "V6: task_create не вернул номер ($R)"
-for st in "Review Analys" "Todo" "Design"; do
+for st in "Todo" "Design"; do
   R=$(mcp_tool task_edit "{\"number\":$NEW6,\"project\":\"uwuwu\",\"status\":\"$st\"}")
   echo "$R" | grep -q '"isError":true' && fail "V6: task_edit $st упал: $R"
 done
