@@ -982,6 +982,39 @@ impl TurnProbe {
                 .as_ref()
                 .is_some_and(|e| e.is_interrupted() || e.is_transient())
     }
+
+    /// Носитель в usage-лимите (#3025): окно лимита ещё живо — пинговать
+    /// сессию значит сжечь ход тем же отказом. Единственный носитель
+    /// предиката (uwuwu#3066): дример, wakeup-удержание, мастер-пара и
+    /// кроны судят через него.
+    pub fn usage_limited_fresh(&self, now_ms: u64) -> bool {
+        usage_limit_window_open(
+            self.error.as_ref(),
+            self.superseded,
+            self.death_created_ms.unwrap_or_default(),
+            now_ms,
+        )
+    }
+}
+
+/// Окно usage-лимита открыто: терминальная ошибка хода — usage-класса,
+/// не superseded (сессию не продолжили вручную, #3024), и моложе TTL
+/// фолбэка. С возрастом TTL и старше — false: пробная попытка идёт
+/// обычным путём, при новом отказе окно меряется от его created_ms.
+/// TTL — `RATE_LIMIT_FALLBACK_TTL_MS` (30 мин).
+pub(crate) fn usage_limit_window_open(
+    error: Option<&TurnError>,
+    superseded: bool,
+    death_created_ms: u64,
+    now_ms: u64,
+) -> bool {
+    match error {
+        Some(err) if err.is_usage_limited() && !superseded => {
+            now_ms.saturating_sub(death_created_ms)
+                < crate::pipeline::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS
+        }
+        _ => false,
+    }
 }
 
 /// Устройство-исполнитель из реестра (#2475): маршрут спавна живёт

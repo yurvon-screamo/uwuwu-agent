@@ -69,11 +69,7 @@ impl TickUseCase {
         }
         matches!(
             gateway.last_turn_probe(session).await,
-            Ok(Some(probe))
-                if probe.error.as_ref().is_some_and(|e| e.is_usage_limited())
-                    && !probe.superseded
-                    && ctx.now_ms.saturating_sub(probe.death_created_ms.unwrap_or_default())
-                        < crate::pipeline::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS
+            Ok(Some(probe)) if probe.usage_limited_fresh(ctx.now_ms)
         )
     }
 
