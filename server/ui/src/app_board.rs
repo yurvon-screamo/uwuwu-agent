@@ -84,7 +84,7 @@ fn work_toggle_at(columns_data: &[(String, Vec<TaskRow>)], ci: usize, detail: bo
 
 /// Колонки доски (#2368): обычный вид — шесть групп; детальный вид
 /// раскрывает «В работе» в подколонки по статусам (задачи не прячутся).
-fn board_columns_data(board: &[TaskRow], detail: bool) -> Vec<(String, Vec<TaskRow>)> {
+pub(crate) fn board_columns_data(board: &[TaskRow], detail: bool) -> Vec<(String, Vec<TaskRow>)> {
     let mut out = Vec::new();
     for (gi, (name, statuses)) in GROUPS.iter().enumerate() {
         if detail && *name == "В работе" {

@@ -67,11 +67,39 @@ mod tests {
         assert_eq!(numbers(&sorted(rows)), vec![7, 42, 1, 15, 3, 9]);
     }
 
-    /// Без приоритета — в конец колонки, после low.
+    /// Без приоритета — в конец колонки, после low; пустая строка
+    /// и незнакомое значение пинятся по отдельности.
     #[test]
     fn missing_priority_last() {
-        let rows = vec![row(5, ""), row(6, "low"), row(7, "unknown")];
-        assert_eq!(numbers(&sorted(rows)), vec![6, 5, 7]);
+        let rows = vec![row(5, ""), row(6, "low")];
+        assert_eq!(numbers(&sorted(rows)), vec![6, 5]);
+        let rows = vec![row(7, "unknown"), row(6, "low")];
+        assert_eq!(numbers(&sorted(rows)), vec![6, 7]);
+    }
+
+    /// Сборка колонок доски прогоняет строки через `sorted` в
+    /// обычной и детальной ветках: без вызова сортировки порядок
+    /// остался бы входным (по номеру с сервера).
+    #[test]
+    fn board_columns_apply_sorted() {
+        let rows = vec![row(10, "low"), row(30, "medium"), row(20, "high")];
+        let columns = crate::app_board::board_columns_data(&rows, false);
+        let column = columns
+            .iter()
+            .find(|(_, rows)| rows.iter().any(|t| t.number == 20))
+            .expect("колонка с задачей 20");
+        assert_eq!(numbers(&column.1), vec![20, 30, 10]);
+
+        let mut in_progress = vec![row(10, "low"), row(30, "medium"), row(20, "high")];
+        for t in &mut in_progress {
+            t.status = "In Progress".into();
+        }
+        let columns = crate::app_board::board_columns_data(&in_progress, true);
+        let column = columns
+            .iter()
+            .find(|(_, rows)| rows.iter().any(|t| t.number == 20))
+            .expect("подколонка с задачей 20");
+        assert_eq!(numbers(&column.1), vec![20, 30, 10]);
     }
 
     /// Приёмка #3257: смена приоритета двигает задачу в верхнюю
