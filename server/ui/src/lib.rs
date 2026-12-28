@@ -28,6 +28,7 @@ pub mod app_wiki_tree_rows;
 pub mod app_wiki_view;
 pub mod attach;
 pub mod backdrop;
+pub mod board_sort;
 pub mod button;
 pub mod card;
 pub mod card_action;

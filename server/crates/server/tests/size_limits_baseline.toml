@@ -180,7 +180,7 @@
 "server/crates/usecase/src/tasks/write_tests.rs" = 4240
 "server/ui/src/api.rs" = 1205
 "server/ui/src/app.rs" = 1065
-"server/ui/src/app_board.rs" = 787
+"server/ui/src/app_board.rs" = 785
 "server/ui/src/app_devices.rs" = 747
 "server/ui/src/app_public_view.rs" = 306
 "server/ui/src/app_screens.rs" = 1029
