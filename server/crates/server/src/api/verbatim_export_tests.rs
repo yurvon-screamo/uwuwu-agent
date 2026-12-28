@@ -79,9 +79,13 @@ async fn export_fences_writes_bodies_byte_for_byte() {
 async fn export_fences_midway_refusal_names_files_left_on_disk() {
     let tools = hub();
     let slug = "Projects/uwuwu/Fences fixture 3003";
-    call(&tools, "docs_write", json!({ "slug": slug, "content": C4_DOC }))
-        .await
-        .expect("seed");
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": C4_DOC }),
+    )
+    .await
+    .expect("seed");
     let dir = scratch_dir("mid");
     std::fs::create_dir_all(dir.join("model.c4")).expect("каталог на месте второго файла");
     let err = call(
