@@ -4277,6 +4277,7 @@ fn return_form_every_descriptor_declares_form() {
         ("task_get", "Returns a string:"),
         ("docs_ls", "Returns a string:"),
         ("docs_read", "Returns a string:"),
+        ("docs_export_fences", "Returns a string:"),
         (
             "docs_grep",
             "Returns a string: tab-separated lines with a summary header; not an object",

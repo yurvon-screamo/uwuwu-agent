@@ -1,6 +1,7 @@
 //! HTTP/MCP-presentation: health/статус, JSON-RPC streamable HTTP, инструменты.
 
 pub(crate) mod attachment_ids;
+mod docs_export;
 mod http;
 pub(crate) mod login;
 #[cfg(test)]
@@ -36,6 +37,7 @@ pub(crate) mod ui_wiki_save;
 pub(crate) mod ui_wiki_testwiki_tests;
 pub(crate) mod ui_wiki_write;
 pub(crate) mod ui_write;
+mod verbatim_gate;
 pub(crate) mod web_ui;
 
 #[cfg(test)]
@@ -88,6 +90,12 @@ mod owner_answer_relay_tests;
 
 #[cfg(test)]
 mod docs_blob_pins_tests;
+
+#[cfg(test)]
+mod verbatim_gate_tests;
+
+#[cfg(test)]
+mod verbatim_export_tests;
 
 #[cfg(test)]
 mod first_edit_pins_tests;

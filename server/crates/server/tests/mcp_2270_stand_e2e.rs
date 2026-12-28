@@ -208,7 +208,7 @@ async fn mcp_2270_paths_over_the_wire() {
     let server_log = stand.dir.join("server.log");
     let dump = |ctx: &str| format!("{ctx}\n{}", log_tail(&server_log));
 
-    // --- Каталог на проводе: 41 тул (пин поверхности в tools.rs; синхронизацию держит кросс-пин descriptors_are_the_real_surface, #2643), docs_edit есть, формы объявлены.
+    // --- Каталог на проводе: 42 тула (пин поверхности в tools.rs; синхронизацию держит кросс-пин descriptors_are_the_real_surface, #2643), docs_edit есть, формы объявлены.
     let listed = raw(&http, stand.port, &stand.token, "tools/list", json!({})).await;
     let tools = listed["result"]["tools"]
         .as_array()
@@ -221,7 +221,7 @@ async fn mcp_2270_paths_over_the_wire() {
             .unwrap_or_else(|| panic!("тул {name} в каталоге"))
             .clone()
     };
-    assert_eq!(tools.len(), 41, "контракт поверхности каталога: {listed}");
+    assert_eq!(tools.len(), 42, "контракт поверхности каталога: {listed}");
     let create_desc = by_name("task_create");
     assert!(
         create_desc["description"]
