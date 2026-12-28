@@ -22,6 +22,8 @@ pub mod pg_state;
 #[path = "../../src/search/semantic.rs"]
 pub mod semantic;
 
+#[path = "issue_fake.rs"]
+pub mod issue_fake;
 #[path = "support.rs"]
 #[allow(dead_code)]
 pub mod support;

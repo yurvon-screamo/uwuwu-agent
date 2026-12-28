@@ -6,11 +6,14 @@ use super::pg_backend::PgSemanticBackend;
 use crate::db;
 use uwuwu_usecase::{UsecaseError, UsecaseResult};
 
-/// Непокрытые вики-доки одним запросом (uwuwu#3297): anti-join wiki_docs к
-/// search_meta, без передачи слугов в процесс и без сортировки корпуса.
+/// Непокрытые вики-доки одним запросом (uwuwu#3297): `wiki_docs` против
+/// `search_meta` без передачи слугов в процесс и без сортировки корпуса.
+/// NOT IN читает heap обеих маленьких таблиц (338 буферов на боевом замере);
+/// NOT EXISTS уходил в merge join с index-only scan всего PK search_meta
+/// (1381 буфер), прежний unnest — в 5326 буферов. slug — PK, NULL не несёт.
 /// Seq scan по wiki_docs допустим: узкие строки heap, content в TOAST.
-pub const UNCOVERED_SQL: &str = "SELECT count(*) FROM wiki_docs w \
-     WHERE NOT EXISTS (SELECT 1 FROM search_meta m WHERE m.slug = w.slug)";
+pub const UNCOVERED_SQL: &str =
+    "SELECT count(*) FROM wiki_docs w WHERE w.slug NOT IN (SELECT slug FROM search_meta)";
 
 /// Оценка планировщика числа чанков: чтение каталога вместо `count(*)`,
 /// который без visibility map читал весь heap search_chunks на каждом тике.

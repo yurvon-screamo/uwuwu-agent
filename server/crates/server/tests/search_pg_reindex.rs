@@ -10,100 +10,88 @@ mod search;
 #[path = "../src/db/mod.rs"]
 mod db;
 
-use search::pg_backend::PgSemanticBackend;
-use search::support::{pg_test, FakeWiki, FixedEmbedder, PgTest};
-use search::wiki_mirror::mirror_wiki;
-use std::collections::HashMap;
+use search::issue_fake::{task, CountingIssues};
+use search::support::{docs_of, open_backend, pg_test};
 use std::sync::{Arc, Mutex};
-use uwuwu_usecase::{
-    IssueDigest, IssueIndexSource, IssueStamp, SemanticBackend, UsecaseResult, WikiRepo,
-};
+use uwuwu_usecase::SemanticBackend;
 
-pub struct CountingIssues {
-    pub stamps: Mutex<Vec<IssueStamp>>,
-    pub bodies: Mutex<HashMap<u64, IssueDigest>>,
-    pub body_calls: Mutex<Vec<Vec<u64>>>,
-}
-
-#[async_trait::async_trait]
-impl IssueIndexSource for CountingIssues {
-    async fn recent_issue_stamps(&self, _limit: usize) -> UsecaseResult<Vec<IssueStamp>> {
-        Ok(self.stamps.lock().expect("stamps").clone())
-    }
-
-    async fn recent_issues(
-        &self,
-        _limit: usize,
-        numbers: &[u64],
-    ) -> UsecaseResult<Vec<IssueDigest>> {
-        self.body_calls
-            .lock()
-            .expect("calls")
-            .push(numbers.to_vec());
-        let bodies = self.bodies.lock().expect("bodies");
-        Ok(numbers
+#[tokio::test]
+async fn doc_edit_rewrites_changed_chunks_and_truncates_tail() {
+    let Some(pg) = pg_test("batch-reindex").await else {
+        return;
+    };
+    let slug = "Projects/x/Батч";
+    let p1 = "первый абзац про хранение. ".repeat(90);
+    let p2 = "второй абзац про поиск. ".repeat(90);
+    let p3 = "третий абзац про деплой. ".repeat(90);
+    let p4 = "четвёртый абзац про ревизии. ".repeat(90);
+    let v1 = docs_of(&[(slug, &format!("# Батч\n\n{p1}\n\n{p2}\n\n{p3}\n\n{p4}"))]);
+    let v2 = docs_of(&[(
+        slug,
+        &format!("# Батч\n\n{p1}\n\nправка второго абзаца. \n\nправка третьего абзаца. "),
+    )]);
+    let backend = open_backend(&pg, v1, None).await;
+    assert_eq!(backend.sync_index(10).await.expect("v1"), 1);
+    let client = pg.pool.get().await.expect("client");
+    async fn rows(client: &deadpool_postgres::Client, slug: &str) -> Vec<(i32, String)> {
+        client
+            .query(
+                "SELECT idx, ctid::text FROM search_chunks WHERE slug = $1 ORDER BY idx",
+                &[&slug],
+            )
+            .await
+            .expect("chunks")
             .iter()
-            .filter_map(|n| bodies.get(n).cloned())
-            .collect())
+            .map(|r| (r.get::<_, i32>(0), r.get::<_, String>(1)))
+            .collect()
     }
-}
+    let before = rows(&client, slug).await;
+    assert_eq!(before.len(), 5, "заголовок + четыре абзаца: {before:?}");
 
-impl CountingIssues {
-    pub fn set_stamp(&self, number: u64, updated_at_ms: i64) {
-        let mut stamps = self.stamps.lock().expect("stamps");
-        let entry = IssueStamp {
-            number,
-            updated_at_ms,
-        };
-        match stamps.iter_mut().find(|s| s.number == number) {
-            Some(s) => *s = entry,
-            None => stamps.push(entry),
-        }
-    }
-
-    pub fn set_body(&self, digest: IssueDigest) {
-        self.bodies
-            .lock()
-            .expect("bodies")
-            .insert(digest.number, digest);
-    }
-
-    pub fn calls(&self) -> Vec<Vec<u64>> {
-        self.body_calls.lock().expect("calls").clone()
-    }
-}
-pub fn task(number: u64, body: &str) -> IssueDigest {
-    IssueDigest {
-        number,
-        title: format!("Задача {number}"),
-        body: body.to_string(),
-    }
-}
-
-fn docs_of(items: &[(&str, &str)]) -> HashMap<String, (String, String)> {
-    items
-        .iter()
-        .map(|(slug, md)| (slug.to_string(), (md.to_string(), format!("sha-{slug}"))))
-        .collect()
-}
-
-/// Бэкенд над фейком вики; состав вики зеркалится в wiki_docs (гейт
-/// прогрева считает покрытие SQL anti-join, uwuwu#3297).
-async fn open(
-    pg: &PgTest,
-    docs: HashMap<String, (String, String)>,
-    issues: Option<Arc<dyn IssueIndexSource>>,
-) -> PgSemanticBackend {
-    mirror_wiki(&pg.pool, &docs).await;
-    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
-    PgSemanticBackend::open(pg.pool.clone(), wiki, issues, Arc::new(FixedEmbedder))
+    let backend = open_backend(&pg, v2, None).await;
+    assert_eq!(backend.sync_index(10).await.expect("v2"), 1);
+    let after = rows(&client, slug).await;
+    assert_eq!(
+        after.len(),
+        3,
+        "хвост за концом нового набора удалён: {after:?}"
+    );
+    assert!(
+        after.iter().map(|(idx, _)| *idx).eq(0..3),
+        "позиции непрерывны: {after:?}"
+    );
+    assert_eq!(
+        after[0].1, before[0].1,
+        "неизменный заголовок на месте: {after:?}"
+    );
+    assert_eq!(
+        after[1].1, before[1].1,
+        "неизменный первый абзац на месте: {after:?}"
+    );
+    assert_ne!(
+        after[2].1, before[2].1,
+        "изменившийся чанк переписан: {after:?}"
+    );
+    let text: String = client
+        .query_one(
+            "SELECT text FROM search_chunks WHERE slug = $1 AND idx = 2",
+            &[&slug],
+        )
         .await
-        .expect("open")
+        .expect("text")
+        .get(0);
+    assert!(
+        text.starts_with("правка второго"),
+        "новый текст второго абзаца на позиции 2: {text:?}"
+    );
+    let hits = backend
+        .fulltext(&["деплой".to_string()], 5)
+        .await
+        .expect("fulltext");
+    assert!(hits.is_empty(), "удалённые абзацы не находятся: {hits:?}");
+    pg.cleanup().await;
 }
 
-/// Кэш дайджестов задач (uwuwu#3297): после переиндексации тик без изменений
-/// не запрашивает тела; правка тела со сменой updated_at читает ровно эту
-/// задачу; неудача не запоминается и повторяется следующим тиком.
 #[tokio::test]
 async fn issue_digest_cache_reads_only_changed_bodies() {
     let Some(pg) = pg_test("issue-cache").await else {
@@ -111,14 +99,14 @@ async fn issue_digest_cache_reads_only_changed_bodies() {
     };
     let issues = Arc::new(CountingIssues {
         stamps: Mutex::new(Vec::new()),
-        bodies: Mutex::new(HashMap::new()),
+        bodies: Mutex::new(std::collections::HashMap::new()),
         body_calls: Mutex::new(Vec::new()),
     });
     issues.set_body(task(501, "текст первой задачи про зефиркрипт"));
     issues.set_body(task(502, "текст второй задачи про абрикосовыймаркер"));
     issues.set_stamp(501, 1_000);
     issues.set_stamp(502, 1_000);
-    let backend = open(&pg, HashMap::new(), Some(issues.clone())).await;
+    let backend = open_backend(&pg, std::collections::HashMap::new(), Some(issues.clone())).await;
 
     assert_eq!(
         backend.sync_index(10).await.expect("тик 1"),

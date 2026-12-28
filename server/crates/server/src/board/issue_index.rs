@@ -16,7 +16,7 @@ impl IssueIndexSource for PostgresBoard {
             .map_err(db::map_err)?;
         let rows = client
             .query(
-                "SELECT number, (extract(epoch FROM updated_at) * 1000)::bigint FROM tasks \
+                "SELECT number, (extract(epoch FROM updated_at) * 1000000)::bigint FROM tasks \
                  ORDER BY number DESC LIMIT $1",
                 &[&(limit as i64)],
             )
@@ -26,7 +26,7 @@ impl IssueIndexSource for PostgresBoard {
             .iter()
             .map(|r| IssueStamp {
                 number: r.get::<_, i64>(0) as u64,
-                updated_at_ms: r.get(1),
+                updated_at_us: r.get(1),
             })
             .collect())
     }

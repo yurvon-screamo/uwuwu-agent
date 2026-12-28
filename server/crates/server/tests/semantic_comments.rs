@@ -57,7 +57,7 @@ impl IssueIndexSource for FakeComments {
             .iter()
             .map(|d| IssueStamp {
                 number: d.number,
-                updated_at_ms: 1_000,
+                updated_at_us: 1_000,
             })
             .collect())
     }

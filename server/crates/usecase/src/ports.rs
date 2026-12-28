@@ -1538,11 +1538,12 @@ pub struct IssueCommentDigest {
 }
 
 /// Метка задачи для кэша дайджестов (uwuwu#3297): номер и `updated_at`
-/// прочитанной версии в unix-ms UTC. Тела нет.
+/// прочитанной версии в unix-микросекундах UTC (правка тела в той же
+/// миллисекунде, что и предыдущая, замечается). Тела нет.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueStamp {
     pub number: u64,
-    pub updated_at_ms: i64,
+    pub updated_at_us: i64,
 }
 
 /// Источник задач для индексации поиска (реализация — hub; memory-стенд — нет).

@@ -1,7 +1,6 @@
 //! Пины стоимости запросов PG-поиска (uwuwu#3297): прогрев без сортировки
-//! корпуса вики, пустой тик без прохода по search_chunks, батч-переписывание
-//! чанков документа, кэш дайджестов задач. Крейт бинарный, lib-таргета нет:
-//! модули search, wiki и db зеркалятся по #[path] (паттерн semantic_contract).
+//! корпуса вики и пустой тик без прохода по search_chunks. Крейт бинарный,
+//! lib-таргета нет: модули search, wiki и db зеркалятся по #[path].
 
 #![allow(dead_code)]
 
@@ -21,31 +20,9 @@ mod gherr;
 mod postgres_wiki;
 
 use search::pg_backend::PgSemanticBackend;
-use search::support::{pg_test, FakeWiki, FixedEmbedder, PgTest};
-use search::wiki_mirror::mirror_wiki;
-use std::collections::HashMap;
+use search::support::{docs_of, open_backend, pg_test, FakeWiki, FixedEmbedder};
 use std::sync::Arc;
-use uwuwu_usecase::{IssueIndexSource, SemanticBackend, WikiRepo};
-fn docs_of(items: &[(&str, &str)]) -> HashMap<String, (String, String)> {
-    items
-        .iter()
-        .map(|(slug, md)| (slug.to_string(), (md.to_string(), format!("sha-{slug}"))))
-        .collect()
-}
-
-/// Бэкенд над фейком вики; состав вики зеркалится в wiki_docs (гейт
-/// прогрева считает покрытие SQL anti-join, uwuwu#3297).
-async fn open(
-    pg: &PgTest,
-    docs: HashMap<String, (String, String)>,
-    issues: Option<Arc<dyn IssueIndexSource>>,
-) -> PgSemanticBackend {
-    mirror_wiki(&pg.pool, &docs).await;
-    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
-    PgSemanticBackend::open(pg.pool.clone(), wiki, issues, Arc::new(FixedEmbedder))
-        .await
-        .expect("open")
-}
+use uwuwu_usecase::{SemanticBackend, WikiRepo};
 
 /// Число узлов Sort в плане и буферы корня: метрика прогрева (uwuwu#3297).
 async fn plan_sorts(pool: &deadpool_postgres::Pool, sql: &str) -> (usize, i64, i64) {
@@ -96,7 +73,7 @@ async fn warmup_queries_do_not_sort_wiki_corpus() {
         "Projects/x/task-escape".to_string(),
         ("# C\n\nгамма".to_string(), "sha-c".to_string()),
     );
-    let backend = open(&pg, docs, None).await;
+    let backend = open_backend(&pg, docs, None).await;
     assert_eq!(backend.sync_index(10).await.expect("sync"), 3);
 
     let (uncovered_sorts, u_hit, u_read) =
@@ -130,7 +107,7 @@ async fn empty_tick_does_not_touch_search_chunks() {
     cfg.pool = Some(deadpool_postgres::PoolConfig::new(1));
     let pool = cfg.create_pool(None, tokio_postgres::NoTls).expect("pool");
     let docs = docs_of(&[("Projects/x/A", "# A\n\nальфа-слог")]);
-    mirror_wiki(&pool, &docs).await;
+    search::wiki_mirror::mirror_wiki(&pool, &docs).await;
     let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
     let backend = PgSemanticBackend::open(pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await

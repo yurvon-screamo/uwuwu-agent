@@ -359,7 +359,9 @@ impl SemanticBackend for PgSemanticBackend {
             )
             .await
             .map_err(db::map_err)?;
-        tx.commit().await.map_err(db::map_err).ok();
+        // Транзакция держита только SET LOCAL (timeout, ef_search): записи нет,
+        // ошибка коммита читающего tx не меняет результат.
+        let _ = tx.commit().await;
         let vector_ms = started.elapsed().as_millis() as u64 - embed_ms;
         tracing::info!(
             event = "search.timing",
@@ -400,7 +402,9 @@ impl SemanticBackend for PgSemanticBackend {
             )
             .await
             .map_err(db::map_err)?;
-        tx.commit().await.map_err(db::map_err).ok();
+        // Транзакция только ради SET LOCAL statement_timeout: записи нет,
+        // ошибка коммита читающего tx не меняет результат.
+        let _ = tx.commit().await;
         tracing::info!(
             event = "search.timing",
             fulltext_ms = started.elapsed().as_millis() as u64,

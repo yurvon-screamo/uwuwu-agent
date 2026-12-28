@@ -243,7 +243,7 @@ impl IssueIndexSource for LiveIssues {
                 .ok()?;
                 Some(IssueStamp {
                     number: item["number"].as_u64()?,
-                    updated_at_ms: updated.timestamp_millis(),
+                    updated_at_us: updated.timestamp_micros(),
                 })
             })
             .collect())

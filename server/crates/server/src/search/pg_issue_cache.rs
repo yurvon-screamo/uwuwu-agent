@@ -42,7 +42,7 @@ impl IssueCache {
             .iter()
             .filter(|stamp| {
                 seen.get(&stamp.number).is_none_or(|(at, known)| {
-                    *known < stamp.updated_at_ms || at.elapsed() >= self.ttl
+                    *known < stamp.updated_at_us || at.elapsed() >= self.ttl
                 })
             })
             .map(|stamp| stamp.number)
@@ -79,7 +79,7 @@ impl PgSemanticBackend {
             stamps
                 .iter()
                 .find(|stamp| stamp.number == number)
-                .map(|stamp| stamp.updated_at_ms)
+                .map(|stamp| stamp.updated_at_us)
                 .unwrap_or_default()
         };
         for digest in issues.recent_issues(cap, &numbers).await? {
@@ -136,10 +136,10 @@ mod tests {
     use super::*;
     use uwuwu_usecase::IssueStamp;
 
-    fn stamp(number: u64, updated_at_ms: i64) -> IssueStamp {
+    fn stamp(number: u64, updated_at_us: i64) -> IssueStamp {
         IssueStamp {
             number,
-            updated_at_ms,
+            updated_at_us,
         }
     }
 
