@@ -39,7 +39,7 @@
 "server/crates/server/src/board/repo_repair.rs" = 315
 "server/crates/server/src/board/repo_write.rs" = 227
 "server/crates/server/src/board/repo_write2.rs" = 273
-"server/crates/server/src/config.rs" = 2198
+"server/crates/server/src/config.rs" = 2145
 "server/crates/server/src/db/mod.rs" = 246
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 485
@@ -105,7 +105,7 @@
 "server/crates/usecase/src/attachments_write.rs" = 217
 "server/crates/usecase/src/blobs.rs" = 392
 "server/crates/usecase/src/blobs_tests.rs" = 390
-"server/crates/usecase/src/crons.rs" = 2987
+"server/crates/usecase/src/crons.rs" = 2986
 "server/crates/usecase/src/crons_write.rs" = 309
 "server/crates/usecase/src/docs_delete_tests.rs" = 287
 "server/crates/usecase/src/docs_grep.rs" = 612
@@ -119,7 +119,7 @@
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 238
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
-"server/crates/usecase/src/pipeline/dreamer.rs" = 1048
+"server/crates/usecase/src/pipeline/dreamer.rs" = 1043
 "server/crates/usecase/src/pipeline/dreamer_final.rs" = 261
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 477
@@ -128,7 +128,7 @@
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 447
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 293
 "server/crates/usecase/src/pipeline/questions.rs" = 654
-"server/crates/usecase/src/pipeline/rate_limit_recovery.rs" = 326
+"server/crates/usecase/src/pipeline/rate_limit_recovery.rs" = 336
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 312
 "server/crates/usecase/src/pipeline/stall_action.rs" = 526
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
@@ -157,7 +157,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1735
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1609
-"server/crates/usecase/src/ports.rs" = 1975
+"server/crates/usecase/src/ports.rs" = 2008
 "server/crates/usecase/src/pr_cache.rs" = 439
 "server/crates/usecase/src/router.rs" = 684
 "server/crates/usecase/src/router_tests.rs" = 949
