@@ -100,17 +100,15 @@ fn board_columns_data(board: &[TaskRow], detail: bool) -> Vec<(String, Vec<TaskR
                         .map(stage_label)
                         .unwrap_or_else(|| status_label(st))
                         .to_string(),
-                    board.iter().filter(|t| t.status == *st).cloned().collect(),
+                    crate::board_sort::sorted(board.iter().filter(|t| t.status == *st).cloned()),
                 ));
             }
         } else {
             out.push((
                 (*name).to_string(),
-                board
-                    .iter()
-                    .filter(|t| group_of(&t.status) == gi)
-                    .cloned()
-                    .collect(),
+                crate::board_sort::sorted(
+                    board.iter().filter(|t| group_of(&t.status) == gi).cloned(),
+                ),
             ));
         }
     }
