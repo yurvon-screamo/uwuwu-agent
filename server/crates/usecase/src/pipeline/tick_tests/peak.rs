@@ -445,6 +445,40 @@ async fn live_review_session_actualizes_to_main_off_peak_2741() {
     );
 }
 
+/// #3296 (инцидент 28.12, задача origa#3225): High-приоритет на не-ревью
+/// слоте (Dev) в пик-окне идёт bypass-доставкой, но модель актуализации
+/// обязана быть пик-фолбэком алиаса — прежде bypass обнулял peak_fb и
+/// живая сессия, даже вручную поставленная владельцем на фолбэк,
+/// возвращалась на основную пик-модель.
+#[tokio::test]
+async fn live_high_dev_session_switches_to_fallback_in_peak_3296() {
+    let state = Arc::new(MemState(Mutex::default()));
+    let mut task = plan_review_live_task();
+    task.set_priority(uwuwu_domain::Priority::High);
+    let (u, _, sessions, _) = fixture_usecase_with_models(
+        vec![task],
+        vec![fresh_comment()],
+        state,
+        Arc::new(PeakClock),
+        FakeSessions::new(),
+        peak_live_fallback_models(),
+    );
+    let out = u.run(&peak_plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.wakeups, 1, "High-bypass: доставка в окне состоялась");
+    assert_eq!(out.wakeups_deferred, 0, "defer в пик-окне не случилось");
+    let switched = sessions.switched_models.lock().unwrap();
+    assert!(
+        switched
+            .iter()
+            .any(|entry| entry.contains("ses_plan_live|test/common-model#high")),
+        "актуализация целит фолбэк-модель алиаса: {switched:?}"
+    );
+    assert!(
+        !switched.iter().any(|entry| entry.contains("glm-test")),
+        "основная пик-модель в окне не применяется: {switched:?}"
+    );
+}
+
 #[tokio::test]
 async fn medium_wakeup_deferred_in_peak() {
     // UC-05/#1200: пик держит будильник не-high строки — prompt не уходит,

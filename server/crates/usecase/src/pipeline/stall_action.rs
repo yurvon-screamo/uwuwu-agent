@@ -469,7 +469,13 @@ impl TickUseCase {
                 return Ok(StallAct::Deferred);
             }
             // Та же актуализация модели, что на wakeup (#1923): мягкий
-            // пинг тоже запускает ход в живой сессии стадии.
+            // пинг тоже запускает ход в живой сессии стадии. Цель —
+            // пик-резолв (#3296): High-bypass доставляет в окно, но на
+            // фолбэк-модели алиаса, когда она задана.
+            let in_peak = policy.peak.holds(self.clock.utc_minute());
+            let model = self
+                .models
+                .peak_model_for_stage(slot, task.complexity(), in_peak);
             self.actualize_session_model(board, task.number(), session, &model, task.direct())
                 .await?;
             let gw = self.sessions.project(&board.project);

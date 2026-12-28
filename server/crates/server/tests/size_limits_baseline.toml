@@ -116,7 +116,7 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 418
 "server/crates/usecase/src/naming.rs" = 655
-"server/crates/usecase/src/pipeline/actions.rs" = 2006
+"server/crates/usecase/src/pipeline/actions.rs" = 2009
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 238
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
@@ -128,10 +128,10 @@
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 671
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 447
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 293
-"server/crates/usecase/src/pipeline/questions.rs" = 648
+"server/crates/usecase/src/pipeline/questions.rs" = 654
 "server/crates/usecase/src/pipeline/rate_limit_recovery.rs" = 326
 "server/crates/usecase/src/pipeline/spawn_carrier_tests.rs" = 312
-"server/crates/usecase/src/pipeline/stall_action.rs" = 520
+"server/crates/usecase/src/pipeline/stall_action.rs" = 526
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
 "server/crates/usecase/src/pipeline/tick/delivery.rs" = 290
 "server/crates/usecase/src/pipeline/tick/master_ci.rs" = 291
@@ -147,7 +147,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/master_ci.rs" = 681
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer.rs" = 924
 "server/crates/usecase/src/pipeline/tick_tests/pass_dreamer_task.rs" = 923
-"server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1855
+"server/crates/usecase/src/pipeline/tick_tests/peak.rs" = 1889
 "server/crates/usecase/src/pipeline/tick_tests/questions.rs" = 983
 "server/crates/usecase/src/pipeline/tick_tests/rate_limit.rs" = 521
 "server/crates/usecase/src/pipeline/tick_tests/reentry.rs" = 1136
@@ -292,7 +292,7 @@ lines = 117
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "wakeup_if_fresh"
 ordinal = 1
-lines = 513
+lines = 516
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/dreamer.rs"
@@ -322,7 +322,7 @@ lines = 107
 file = "server/crates/usecase/src/pipeline/questions.rs"
 name = "question_leg"
 ordinal = 1
-lines = 143
+lines = 149
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/rate_limit_recovery.rs"
@@ -340,7 +340,7 @@ lines = 101
 file = "server/crates/usecase/src/pipeline/stall_action.rs"
 name = "stall_ping_round"
 ordinal = 1
-lines = 126
+lines = 132
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/stall_pass.rs"

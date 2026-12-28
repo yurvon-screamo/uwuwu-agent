@@ -257,12 +257,18 @@ impl TickUseCase {
         }
         let model = self.models.for_stage(role.slot(), complexity);
         let policy = peak_policy_for_model(ctx.plan.policy, &model, self.models.peak_provider());
-        if policy.peak.holds(self.clock.utc_minute())
+        let in_peak = policy.peak.holds(self.clock.utc_minute());
+        if in_peak
             && (priority != Priority::High || !crate::spawn_models::peak_high_bypass(role.slot()))
         {
             ctx.out.questions_deferred += 1;
             return Ok(());
         }
+        // Цель актуализации — пик-резолв (#3296): High-bypass доставляет
+        // в окно, но на фолбэк-модели алиаса, когда она задана.
+        let model = self
+            .models
+            .peak_model_for_stage(role.slot(), complexity, in_peak);
         if *ctx.active_now >= ctx.plan.policy.cup {
             ctx.out.questions_deferred += 1;
             tracing::info!(
