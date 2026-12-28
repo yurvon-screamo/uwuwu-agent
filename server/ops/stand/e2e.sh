@@ -1455,7 +1455,17 @@ PY
 for n in 2070 2071; do
   mcp task_get "{\"number\":$n,\"project\":\"uwuwu\"}" | grep -q "Review" \
     || fail "строка $n не в Review после раунда пары"
+  # ячейки строк батча: одна ветка anchor на обеих, один PR от девелопера
+  mcp task_get "{\"number\":$n,\"project\":\"uwuwu\"}" | grep -q "work/task-2070" \
+    || fail "ячейка Branch строки $n не на ветке батча work/task-2070"
+  mcp task_get "{\"number\":$n,\"project\":\"uwuwu\"}" | grep -q "pull/1" \
+    || fail "ячейка PR строки $n пуста или не PR батча"
 done
+# ревьювер: один компакт перед промптом, сессия осталась в мастер-чекауте
+[ "$(grep -c '"event":"mock.session_compacted"' "$LOG_MOCK" 2>/dev/null)" = "1" ] \
+  || fail "компакт ревьювера перед промптом не ровно один (mock.session_compacted)"
+grep '"event":"mock.session_moved"' "$LOG_MOCK" | grep -q 'agents-env/2070/repo' \
+  || fail "девелопер перенесён не в env батча (ожидался agents-env/2070/repo)"
 say "16f ок: батч 2070+2071 — одна пара, дев → Result review, ревью один раз, обе строки в Review"
 
 say "фаза 17: ответ владельца через агента снимает Needs attention (#1607/#1619)"
