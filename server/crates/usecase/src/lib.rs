@@ -15,7 +15,6 @@ mod attachments_link;
 mod attachments_write;
 pub mod blobs;
 pub mod branch_probe;
-pub mod compact;
 pub mod cron_journal;
 mod crons;
 mod crons_write;
@@ -68,7 +67,6 @@ pub use attachments::{
 pub use blobs::{
     BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobStream, BlobUseCase,
 };
-pub use compact::{compact_verdict, CompactFacts, CompactPolicy, CompactVerdict};
 pub use crons::{
     cron_name, jst_stamp, parse_master, parse_schedule_text, CronUseCase, FireOutcome,
 };
