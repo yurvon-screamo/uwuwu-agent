@@ -461,12 +461,15 @@ impl TickUseCase {
                 // фолбэком вне пикового провайдера wakeup не ждёт конца
                 // окна — сессия актуализируется на фолбэк-модель ниже и
                 // промпт уходит на ней; после окна актуализация вернёт
-                // основную. Bypass (High + не-ревью) идёт на основной,
-                // без фолбэка — прежний defer.
+                // основную. Bypass (High + не-ревью) отменяет только
+                // defer — цель актуализации остаётся пик-фолбэком
+                // (#3296: раньше bypass обнулял peak_fb, и живая сессия
+                // уезжала на основную пик-модель поверх ручного фолбэка);
+                // без фолбэка у алиаса — прежний defer для не-High.
                 let in_peak = slot_policy.peak.holds(now);
                 let bypass = task.priority() == Priority::High
                     && crate::spawn_models::peak_high_bypass(slot);
-                let peak_fb = if in_peak && !bypass {
+                let peak_fb = if in_peak {
                     self.models.peak_fallback_for_stage(slot, complexity, true)
                 } else {
                     None
