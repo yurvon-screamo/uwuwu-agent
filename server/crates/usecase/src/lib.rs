@@ -19,6 +19,7 @@ pub mod cron_journal;
 mod crons;
 mod crons_write;
 pub mod docs_delete;
+pub mod docs_fences;
 pub mod docs_grep;
 pub mod docs_ids;
 pub mod docs_insert;
@@ -59,6 +60,7 @@ mod slug_guard_tests;
 mod spawn_model_tests;
 pub mod spawn_models;
 mod tasks;
+pub mod verbatim_form;
 
 pub use attachments::{
     AttachmentGcReport, AttachmentMeta, AttachmentReceipt, AttachmentRepo,
