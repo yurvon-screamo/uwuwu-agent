@@ -66,7 +66,7 @@ LOG="$WORK/cargo.log"
   bash "$SCRIPT"
 ) >/dev/null 2>&1
 check "дефолтный PG-набор проброшен в cargo test" \
-  "args:test --test semantic_contract --test semantic_slug_escape --test semantic_fts_honesty --test wiki_pg_contract --test migrations_matrix --test migrations_filled_upgrade --test wiki_route_pg" \
+  "args:test --test search_pg_scan --test search_pg_reindex --test semantic_contract --test semantic_comments --test semantic_slug_escape --test semantic_fts_honesty --test wiki_pg_contract --test migrations_matrix --test migrations_filled_upgrade --test wiki_route_pg" \
   "$(head -n 1 "$LOG")"
 check "ulimit -v применён по умолчанию (8388608 KiB)" \
   "ulimit_v:8388608" "$(sed -n 2p "$LOG")"

@@ -5,6 +5,7 @@
 //! Гард размерности: аннотация колонки ≠ [search] embed_dims — громкий
 //! отказ открытия, не тихий снос индекса.
 
+use super::pg_issue_cache::IssueCache;
 use super::semantic::{chunk_text, search_dims, Embedder};
 use crate::db;
 use async_trait::async_trait;
@@ -15,17 +16,19 @@ use std::time::Instant;
 use uwuwu_usecase::{SemanticBackend, UsecaseResult, WikiRepo};
 
 pub struct PgSemanticBackend {
-    pool: Pool,
-    wiki: Arc<dyn WikiRepo>,
-    issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>>,
-    embeddings: Arc<dyn Embedder>,
+    pub(super) pool: Pool,
+    pub(super) wiki: Arc<dyn WikiRepo>,
+    pub(super) issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>>,
+    pub(super) embeddings: Arc<dyn Embedder>,
+    // Кэш дайджестов задач (uwuwu#3297): тела читаются только изменившихся.
+    pub(super) issue_cache: IssueCache,
     // Прибор NFT-2a: события search.timing эмитит каждый метод о своей
     // части (fulltext — fulltext_ms; search — embed_ms и vector_ms);
     // сумма частей по двум событиям одного запроса — правило замера,
     // записанное в Деплойменте. Общего состояния на бэкенде нет.
 }
 
-enum DocSyncOutcome {
+pub(super) enum DocSyncOutcome {
     Reindexed,
     Unchanged,
 }
@@ -37,7 +40,7 @@ const MAX_CONSECUTIVE_FAILURES: usize = 3;
 const MAX_TOTAL_FAILURES: usize = 8;
 
 #[derive(Default)]
-struct SyncGuard {
+pub(super) struct SyncGuard {
     consecutive_failed: usize,
     failed: usize,
 }
@@ -45,18 +48,22 @@ struct SyncGuard {
 impl SyncGuard {
     /// Потрачено попыток бюджета: changed (успехи, включая prune сверх
     /// бюджета как прежде) плюс неудавшиеся попытки этого прохода.
-    fn spent(&self, changed: usize) -> usize {
+    pub(super) fn spent(&self, changed: usize) -> usize {
         changed + self.failed
     }
 
-    fn on_reindexed(&mut self) {
+    pub(super) fn on_reindexed(&mut self) {
         self.consecutive_failed = 0;
     }
 
     /// Неудача одной единицы: warn `semantic.doc_failed` со слагом,
     /// счётчики, Err при срабатывании любого предохранителя. Текст Err
     /// называет последнюю ошибку и какой предохранитель сработал.
-    fn on_failed(&mut self, slug: &str, error: &uwuwu_usecase::UsecaseError) -> UsecaseResult<()> {
+    pub(super) fn on_failed(
+        &mut self,
+        slug: &str,
+        error: &uwuwu_usecase::UsecaseError,
+    ) -> UsecaseResult<()> {
         tracing::warn!(
             event = "semantic.doc_failed",
             slug,
@@ -98,6 +105,7 @@ impl PgSemanticBackend {
             wiki,
             issues,
             embeddings,
+            issue_cache: IssueCache::default(),
         };
         backend.ensure_dims().await?;
         Ok(backend)
@@ -149,96 +157,6 @@ impl PgSemanticBackend {
             .collect())
     }
 
-    /// Переиндексация одного слаги в одной транзакции: чанки, векторы, мета.
-    /// Дедуп (#2612): чанк с неизменным текстом не переписывается и не
-    /// переэмбеддивается — эмбеддинг платится только за новые/изменившиеся
-    /// тексты, кортежи неизменных остаются на месте (иначе каждый тик с
-    /// правкой одного абзаца переплачивал DELETE+INSERT всех чанков дока
-    /// и повторный эмбеддинг каждого через Ollama).
-    async fn reindex(&self, slug: &str, texts: Vec<String>, hash: &str) -> UsecaseResult<()> {
-        let mut client = crate::db::checkout(&self.pool, "search.pg_backend")
-            .await
-            .map_err(db::map_err)?;
-        let existing_rows = client
-            .query(
-                "SELECT idx, text FROM search_chunks WHERE slug = $1",
-                &[&slug],
-            )
-            .await
-            .map_err(db::map_err)?;
-        let existing: HashMap<i32, String> = existing_rows
-            .iter()
-            .map(|r| (r.get::<_, i32>(0), r.get::<_, String>(1)))
-            .collect();
-        // Позиции, которые надо (пере)эмбеддить и переписать: индекса нет
-        // в хранилище либо текст на той же позиции другой.
-        let changed: Vec<usize> = texts
-            .iter()
-            .enumerate()
-            .filter(|(idx, text)| existing.get(&(*idx as i32)) != Some(*text))
-            .map(|(idx, _)| idx)
-            .collect();
-        let vectors: Vec<Vec<f32>> = if changed.is_empty() {
-            Vec::new()
-        } else {
-            let docs: Vec<(String, String)> = changed
-                .iter()
-                .map(|&idx| (slug.to_string(), texts[idx].clone()))
-                .collect();
-            self.embeddings.embed_docs(&docs).await?
-        };
-        let tx = client.transaction().await.map_err(db::map_err)?;
-        db::set_local_timeouts(&tx).await?;
-        // Устаревшие позиции: изменившиеся перезапишутся INSERT ниже
-        // (конфликт PK), хвостовые за концом нового набора сносятся.
-        let stale: Vec<i32> = existing
-            .keys()
-            .filter(|idx| **idx >= texts.len() as i32)
-            .copied()
-            .collect();
-        if !stale.is_empty() {
-            tx.execute(
-                "DELETE FROM search_chunks WHERE slug = $1 AND idx = ANY($2)",
-                &[&slug, &stale],
-            )
-            .await
-            .map_err(db::map_err)?;
-        }
-        for (pos, &idx) in changed.iter().enumerate() {
-            if existing.contains_key(&(idx as i32)) {
-                tx.execute(
-                    "DELETE FROM search_chunks WHERE slug = $1 AND idx = $2",
-                    &[&slug, &(idx as i32)],
-                )
-                .await
-                .map_err(db::map_err)?;
-            }
-            let literal = format!(
-                "[{}]",
-                vectors[pos]
-                    .iter()
-                    .map(|v| v.to_string())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            );
-            tx.execute(
-                "INSERT INTO search_chunks (slug, idx, text, embedding) VALUES ($1, $2, $3, $4::text::halfvec)",
-                &[&slug, &(idx as i32), &texts[idx].as_str(), &literal.as_str()],
-            )
-            .await
-            .map_err(db::map_err)?;
-        }
-        tx.execute(
-            "INSERT INTO search_meta (slug, doc_hash) VALUES ($1, $2) \
-             ON CONFLICT (slug) DO UPDATE SET doc_hash = EXCLUDED.doc_hash",
-            &[&slug, &hash],
-        )
-        .await
-        .map_err(db::map_err)?;
-        tx.commit().await.map_err(db::map_err)?;
-        Ok(())
-    }
-
     async fn sync_wiki_doc(
         &self,
         slug: &str,
@@ -256,40 +174,17 @@ impl PgSemanticBackend {
         Ok(DocSyncOutcome::Reindexed)
     }
 
-    async fn sync_issue_digest(
-        &self,
-        digest: &uwuwu_usecase::IssueDigest,
-        known: &HashMap<String, String>,
-    ) -> UsecaseResult<DocSyncOutcome> {
-        let slug = format!("task-{}", digest.number);
-        let text = format!(
-            "#{} {}\n\n{}",
-            digest.number,
-            digest.title,
-            digest
-                .body
-                .chars()
-                .take(uwuwu_usecase::runtime_values::digest_chars())
-                .collect::<String>()
-        );
-        let hash = db::doc_hash(&text);
-        if known.get(&slug).map(String::as_str) == Some(hash.as_str()) {
-            return Ok(DocSyncOutcome::Unchanged);
-        }
-        let texts = chunk_text(&text);
-        self.reindex(&slug, texts, &hash).await?;
-        Ok(DocSyncOutcome::Reindexed)
-    }
-
     /// Вычистка удалённых доков: слаги search_meta, которых больше нет
     /// в вики, удаляются из индекса (чанки и мета). Дайджесты задач
     /// (task-<номер>) и комментарии (task-<номер>-c<id>, uwuwu#2367)
     /// щадятся: их слагов в вики нет по построению.
+    /// `known` — карта search_meta, уже прочитанная тиком (второй раз
+    /// не читается, uwuwu#3297).
     async fn prune_deleted(
         &self,
         wiki_slugs: &std::collections::HashSet<String>,
+        known: &HashMap<String, String>,
     ) -> UsecaseResult<usize> {
-        let known = self.known_hashes().await?;
         let stale: Vec<String> = known
             .keys()
             .filter(|slug| !wiki_slugs.contains(*slug) && !is_task_index_slug(slug))
@@ -369,102 +264,6 @@ impl PgSemanticBackend {
             }
         }
         Ok(changed)
-    }
-
-    async fn sync_issues(
-        &self,
-        budget: usize,
-        changed: usize,
-        known: &HashMap<String, String>,
-        guard: &mut SyncGuard,
-    ) -> UsecaseResult<usize> {
-        let Some(issues) = &self.issues else {
-            return Ok(changed);
-        };
-        let mut changed = changed;
-        for digest in issues
-            .recent_issues(uwuwu_usecase::runtime_values::recent_issues_cap())
-            .await?
-        {
-            if guard.spent(changed) >= budget {
-                break;
-            }
-            let slug = format!("task-{}", digest.number);
-            match self.sync_issue_digest(&digest, known).await {
-                Ok(DocSyncOutcome::Reindexed) => {
-                    changed += 1;
-                    guard.on_reindexed();
-                }
-                Ok(DocSyncOutcome::Unchanged) => {}
-                Err(e) => guard.on_failed(&slug, &e)?,
-            }
-        }
-        Ok(changed)
-    }
-
-    /// Числа индекса из SQL для события semantic.index_state;
-    /// comments — прогресс бэкфилла комментариев (uwuwu#2367).
-    async fn index_state(&self) -> (Option<i64>, Option<i64>, Option<i64>) {
-        let client = match crate::db::checkout(&self.pool, "search.pg_backend").await {
-            Ok(c) => c,
-            Err(_) => return (None, None, None),
-        };
-        let docs = client
-            .query_one("SELECT count(*) FROM search_meta", &[])
-            .await
-            .ok()
-            .map(|r| r.get::<_, i64>(0));
-        let chunks = client
-            .query_one("SELECT count(*) FROM search_chunks", &[])
-            .await
-            .ok()
-            .map(|r| r.get::<_, i64>(0));
-        let comments = client
-            .query_one(
-                "SELECT count(*) FROM search_meta WHERE slug ~ '^task-[0-9]+-c[0-9]+$'",
-                &[],
-            )
-            .await
-            .ok()
-            .map(|r| r.get::<_, i64>(0));
-        (docs, chunks, comments)
-    }
-}
-
-impl PgSemanticBackend {
-    /// Покрытие индекса: всякий слаг вики присутствует в search_meta.
-    /// Синк идёт посменно (транзакция на док, бюджет тика), поэтому
-    /// «не пуст» — ещё не «прогрет»: частичная выдача как полная —
-    /// ложь холодного окна (план §11 п. 7). Состав берётся из WikiRepo
-    /// бэкенда (в проде — PostgresWiki на том же пуле).
-    async fn uncovered_docs(&self) -> UsecaseResult<i64> {
-        let shas = self.wiki.doc_shas().await?;
-        if shas.is_empty() {
-            return Ok(0);
-        }
-        let slugs: Vec<String> = shas.into_iter().map(|(slug, _)| slug).collect();
-        let client = crate::db::checkout(&self.pool, "search.pg_backend")
-            .await
-            .map_err(db::map_err)?;
-        let row = client
-            .query_one(
-                "SELECT count(*) FROM unnest($1::text[]) AS s(slug) \
-                 WHERE NOT EXISTS (SELECT 1 FROM search_meta m WHERE m.slug = s.slug)",
-                &[&slugs],
-            )
-            .await
-            .map_err(db::map_err)?;
-        Ok(row.get(0))
-    }
-
-    async fn ensure_warm(&self) -> UsecaseResult<()> {
-        let uncovered = self.uncovered_docs().await?;
-        if uncovered > 0 {
-            return Err(uwuwu_usecase::UsecaseError::State(format!(
-                "index is not built: search index warmup in progress ({uncovered} wiki docs not yet indexed)"
-            )));
-        }
-        Ok(())
     }
 }
 
@@ -560,7 +359,9 @@ impl SemanticBackend for PgSemanticBackend {
             )
             .await
             .map_err(db::map_err)?;
-        tx.commit().await.map_err(db::map_err).ok();
+        // Транзакция держится только SET LOCAL (timeout, ef_search): записи нет,
+        // ошибка коммита читающего tx не меняет результат.
+        let _ = tx.commit().await;
         let vector_ms = started.elapsed().as_millis() as u64 - embed_ms;
         tracing::info!(
             event = "search.timing",
@@ -581,20 +382,29 @@ impl SemanticBackend for PgSemanticBackend {
             return Ok(Vec::new());
         }
         let needle = tokens.join(" ");
-        let client = crate::db::checkout(&self.pool, "search.pg_backend")
+        let mut client = crate::db::checkout(&self.pool, "search.pg_backend")
             .await
             .map_err(db::map_err)?;
-        let rows = client
+        // Таймаут как у векторной ветки (uwuwu#3297): запрос шёл без
+        // statement_timeout и держал соединение дольше 5 с. Запрос
+        // вычисляется в CTE один раз — фильтр и ранжирование читают его.
+        let tx = client.transaction().await.map_err(db::map_err)?;
+        db::set_local_timeouts(&tx).await?;
+        let rows = tx
             .query(
-                "SELECT slug FROM search_chunks \
-                 WHERE tsv @@ plainto_tsquery('simple', $1) \
+                "WITH q AS (SELECT plainto_tsquery('simple', $1) AS tsq) \
+                 SELECT slug FROM search_chunks, q \
+                 WHERE tsv @@ q.tsq \
                  GROUP BY slug \
-                 ORDER BY max(ts_rank_cd(tsv, plainto_tsquery('simple', $1))) DESC \
+                 ORDER BY max(ts_rank_cd(tsv, q.tsq)) DESC \
                  LIMIT $2",
                 &[&needle.as_str(), &(top as i64)],
             )
             .await
             .map_err(db::map_err)?;
+        // Транзакция только ради SET LOCAL statement_timeout: записи нет,
+        // ошибка коммита читающего tx не меняет результат.
+        let _ = tx.commit().await;
         tracing::info!(
             event = "search.timing",
             fulltext_ms = started.elapsed().as_millis() as u64,
@@ -629,7 +439,7 @@ impl SemanticBackend for PgSemanticBackend {
         }
         let wiki_slugs: std::collections::HashSet<String> =
             shas.iter().map(|(slug, _)| slug.clone()).collect();
-        let pruned = self.prune_deleted(&wiki_slugs).await?;
+        let pruned = self.prune_deleted(&wiki_slugs, &known).await?;
         let changed = changed + pruned;
         let changed = self
             .sync_issues(budget, changed, &known, &mut guard)
@@ -637,17 +447,20 @@ impl SemanticBackend for PgSemanticBackend {
         let changed = self
             .sync_comments(budget, changed, &known, &mut guard)
             .await?;
-        let (docs, chunks, comments) = self.index_state().await;
-        tracing::info!(
-            event = "semantic.index_state",
-            docs,
-            chunks,
-            comments,
-            failed = guard.failed,
-            dim = search_dims(),
-            "PG index state"
-        );
+        // Событие состояния — только на тике с изменениями или неудачами
+        // (то же условие, что semantic.sync): пустой тик не ходит в базу
+        // за числами (uwuwu#3297).
         if changed > 0 || guard.failed > 0 {
+            let state = self.index_state().await;
+            tracing::info!(
+                event = "semantic.index_state",
+                docs = state.docs,
+                chunks_est = state.chunks_est,
+                comments = state.comments,
+                failed = guard.failed,
+                dim = search_dims(),
+                "PG index state"
+            );
             tracing::info!(
                 event = "semantic.sync",
                 docs = changed,

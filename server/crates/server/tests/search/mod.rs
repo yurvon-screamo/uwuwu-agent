@@ -10,9 +10,22 @@
 #[path = "../../src/search/pg_backend.rs"]
 pub mod pg_backend;
 #[allow(dead_code)]
+#[path = "../../src/search/pg_issue_cache.rs"]
+pub mod pg_issue_cache;
+#[allow(dead_code)]
+#[path = "../../src/search/pg_reindex.rs"]
+pub mod pg_reindex;
+#[allow(dead_code)]
+#[path = "../../src/search/pg_state.rs"]
+pub mod pg_state;
+#[allow(dead_code)]
 #[path = "../../src/search/semantic.rs"]
 pub mod semantic;
 
+#[path = "issue_fake.rs"]
+pub mod issue_fake;
 #[path = "support.rs"]
 #[allow(dead_code)]
 pub mod support;
+#[path = "wiki_mirror.rs"]
+pub mod wiki_mirror;

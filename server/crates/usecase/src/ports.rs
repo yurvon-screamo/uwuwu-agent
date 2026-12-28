@@ -1537,11 +1537,27 @@ pub struct IssueCommentDigest {
     pub body: String,
 }
 
+/// Метка задачи для кэша дайджестов (uwuwu#3297): номер и `updated_at`
+/// прочитанной версии в unix-микросекундах UTC (правка тела в той же
+/// миллисекунде, что и предыдущая, замечается). Тела нет.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueStamp {
+    pub number: u64,
+    pub updated_at_us: i64,
+}
+
 /// Источник задач для индексации поиска (реализация — hub; memory-стенд — нет).
 #[async_trait]
 pub trait IssueIndexSource: Send + Sync {
-    /// Последние задачи репо-хаба (новейшие первыми), до limit.
-    async fn recent_issues(&self, limit: usize) -> UsecaseResult<Vec<IssueDigest>>;
+    /// Последние задачи репо-хаба (новейшие первыми), до limit: только
+    /// номер и `updated_at`, без тел (uwuwu#3297).
+    async fn recent_issue_stamps(&self, limit: usize) -> UsecaseResult<Vec<IssueStamp>>;
+
+    /// Дайджесты задач по номерам (`recent_issue_stamps` даёт кандидатов):
+    /// тела читаются только тех задач, что изменились с прошлого тика
+    /// (uwuwu#3297). Новейшие первыми, до limit.
+    async fn recent_issues(&self, limit: usize, numbers: &[u64])
+        -> UsecaseResult<Vec<IssueDigest>>;
 
     /// Непроиндексированные комментарии (слага ещё нет в индексе),
     /// новейшие первыми, до limit. Дефолт — пусто: старые консьюмеры

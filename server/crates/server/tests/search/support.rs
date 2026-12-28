@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use deadpool_postgres::Pool;
 use uwuwu_usecase::{UsecaseResult, WikiRepo};
 
+use super::pg_backend::PgSemanticBackend;
 use super::semantic::{search_dims, Embedder};
 use crate::db;
 
@@ -324,4 +325,26 @@ fn replace_dbname(url: &str, dbname: &str) -> String {
         Some(i) => format!("{}/{dbname}{query}", &base[..i]),
         None => url.to_string(),
     }
+}
+
+/// Карта доков для FakeWiki из пар (слуг, markdown); хеш — производный от слуга.
+pub fn docs_of(items: &[(&str, &str)]) -> HashMap<String, (String, String)> {
+    items
+        .iter()
+        .map(|(slug, md)| (slug.to_string(), (md.to_string(), format!("sha-{slug}"))))
+        .collect()
+}
+
+/// Бэкенд над фейком вики; состав вики зеркалится в wiki_docs (гейт
+/// прогрева считает покрытие SQL по wiki_docs, uwuwu#3297).
+pub async fn open_backend(
+    pg: &PgTest,
+    docs: HashMap<String, (String, String)>,
+    issues: Option<Arc<dyn uwuwu_usecase::IssueIndexSource>>,
+) -> PgSemanticBackend {
+    super::wiki_mirror::mirror_wiki(&pg.pool, &docs).await;
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
+    PgSemanticBackend::open(pg.pool.clone(), wiki, issues, Arc::new(FixedEmbedder))
+        .await
+        .expect("open")
 }

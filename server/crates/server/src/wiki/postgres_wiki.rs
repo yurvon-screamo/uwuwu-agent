@@ -20,6 +20,13 @@ pub struct PostgresWiki {
     pool: Pool,
 }
 
+/// Слуги и хеши корпуса без сортировки (uwuwu#3297): `ORDER BY slug
+/// COLLATE "C"` шёл мимо PK-индекса (другая колляция) и сортировал весь
+/// корпус на каждом прогреве поиска и каждом тике синка. Порядок —
+/// какой отдал планировщик; consumer, которому нужен порядок, сортирует
+/// сам.
+pub const DOC_SHAS_SQL: &str = "SELECT slug, doc_hash FROM wiki_docs";
+
 impl PostgresWiki {
     pub fn new(pool: Pool) -> Self {
         Self { pool }
@@ -204,13 +211,7 @@ impl WikiRepo for PostgresWiki {
 
     async fn doc_shas(&self) -> UsecaseResult<Vec<(String, String)>> {
         let client = self.client().await?;
-        let rows = client
-            .query(
-                "SELECT slug, doc_hash FROM wiki_docs ORDER BY slug COLLATE \"C\"",
-                &[],
-            )
-            .await
-            .map_err(db::map_err)?;
+        let rows = client.query(DOC_SHAS_SQL, &[]).await.map_err(db::map_err)?;
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 

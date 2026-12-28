@@ -35,6 +35,7 @@ async fn seeded_backend() -> Option<(PgSemanticBackend, PgTest)> {
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
         .expect("open pg backend");
+    search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[SLUG]).await;
     backend.sync_index(10).await.expect("seed sync ok");
     Some((backend, pg))
 }
@@ -137,6 +138,7 @@ async fn fulltext_covers_prefilled_corpus_and_post_reopen_delta() {
         )
         .await
         .expect("open #1");
+        search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[SLUG_A, SLUG_B]).await;
         backend.sync_index(10).await.expect("corpus sync");
     }
     let backend = PgSemanticBackend::open(
@@ -151,6 +153,7 @@ async fn fulltext_covers_prefilled_corpus_and_post_reopen_delta() {
     )
     .await
     .expect("open #2 — поверх проиндексированного корпуса");
+    search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[SLUG_A, SLUG_B, SLUG_C]).await;
     let changed = backend.sync_index(10).await.expect("delta sync");
     assert_eq!(changed, 1, "дельта — только новый док");
 

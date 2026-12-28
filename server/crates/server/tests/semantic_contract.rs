@@ -266,6 +266,7 @@ async fn dead_ollama_renders_unavailable_while_fulltext_lives() {
             PgSemanticBackend::open(pg.pool.clone(), wiki.clone(), None, Arc::new(FixedEmbedder))
                 .await
                 .expect("seed open");
+        search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[SLUG]).await;
         seed.sync_index(10).await.expect("seed sync");
     }
     let dead = Arc::new(OllamaEmbeddings::new(
@@ -318,10 +319,11 @@ async fn sync_capacity_guard_limits_tick_to_19_docs() {
             )
         })
         .collect();
-    let wiki = Arc::new(FakeWiki { docs });
+    let wiki = Arc::new(FakeWiki { docs: docs.clone() });
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
         .expect("open");
+    search::wiki_mirror::mirror_wiki(&pg.pool, &docs).await;
 
     assert_eq!(backend.sync_index(19).await.expect("тик 1"), 19);
     assert_eq!(backend.sync_index(19).await.expect("тик 2"), 2);
@@ -382,6 +384,7 @@ async fn reindex_reuses_unchanged_chunks() {
     )
     .await
     .expect("open v1");
+    search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[slug]).await;
     assert_eq!(backend.sync_index(10).await.expect("тик v1"), 1);
     let before = ctids(&pg.pool).await;
     assert_eq!(before.len(), 3, "три чанка (заголовок + два абзаца)");
@@ -487,7 +490,7 @@ impl Visit for StateVisitor {
     fn record_u64(&mut self, field: &Field, value: u64) {
         match field.name() {
             "docs" => self.docs = Some(value),
-            "chunks" => self.chunks = Some(value),
+            "chunks_est" => self.chunks = Some(value),
             "failed" => self.failed = Some(value),
             _ => {}
         }
@@ -495,7 +498,7 @@ impl Visit for StateVisitor {
     fn record_i64(&mut self, field: &Field, value: i64) {
         match field.name() {
             "docs" => self.docs = Some(value as u64),
-            "chunks" => self.chunks = Some(value as u64),
+            "chunks_est" => self.chunks = Some(value as u64),
             "failed" => self.failed = Some(value as u64),
             _ => {}
         }
@@ -506,7 +509,7 @@ impl Visit for StateVisitor {
             "event" if s.contains("semantic.index_state") => self.is_state = true,
             "event" if s.contains("semantic.sync") => self.is_sync = true,
             "docs" => self.docs = number(&s),
-            "chunks" => self.chunks = number(&s),
+            "chunks_est" => self.chunks = number(&s),
             "failed" => self.failed = number(&s),
             _ => {}
         }
@@ -555,7 +558,7 @@ where
 }
 
 #[tokio::test]
-async fn index_state_is_logged_on_tick_with_changes_and_on_empty_tick() {
+async fn index_state_is_logged_on_tick_with_changes_and_absent_on_empty_tick() {
     init_subscriber();
     let before = capture().0.lock().expect("lock").len();
 
@@ -581,20 +584,41 @@ async fn index_state_is_logged_on_tick_with_changes_and_on_empty_tick() {
             )
         })
         .collect();
-    let wiki = Arc::new(FakeWiki { docs });
+    let wiki = Arc::new(FakeWiki { docs: docs.clone() });
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
         .expect("open");
+    search::wiki_mirror::mirror_wiki(&pg.pool, &docs).await;
 
     let span = tracing::info_span!("semantic-contract-index-state");
     let _entered = span.enter();
     assert_eq!(backend.sync_index(10).await.expect("тик с изменениями"), 3);
     assert_eq!(backend.sync_index(10).await.expect("тик без изменений"), 0);
+    drop(_entered);
 
     let events = capture().0.lock().expect("lock")[before..].to_vec();
-    assert_eq!(events.len(), 2, "по событию на тик, факт: {events:?}");
-    assert_eq!(events[0], (3, 9), "docs=doc_meta, chunks=chunks");
-    assert_eq!(events[1], events[0], "счётчики неизменны на changed=0");
+    assert_eq!(
+        events.len(),
+        1,
+        "событие только на тике с изменениями; пустой тик не ходит в базу за числами (uwuwu#3297), факт: {events:?}"
+    );
+    assert_eq!(events[0].0, 3, "docs=doc_meta");
+    // chunks — оценка планировщика (reltuples), не точное число: после
+    // вставок без ANALYZE она равна -1 и событие несёт None.
+    let client = pg.pool.get().await.expect("client");
+    let reltuples: i64 = client
+        .query_one(
+            "SELECT reltuples::bigint FROM pg_class WHERE oid = 'search_chunks'::regclass",
+            &[],
+        )
+        .await
+        .expect("reltuples")
+        .get(0);
+    let expected = reltuples.max(0) as u64;
+    assert_eq!(
+        events[0].1, expected,
+        "chunks_est повторяет оценку планировщика: {events:?}"
+    );
     pg.cleanup().await;
 }
 
@@ -627,6 +651,14 @@ async fn cold_and_partial_index_answer_honestly_unavailable() {
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
         .expect("open");
+    search::wiki_mirror::mirror_wiki_slugs(
+        &pg.pool,
+        &[
+            "Experience/platform/Холодное окно A",
+            "Experience/platform/Холодное окно B",
+        ],
+    )
+    .await;
 
     // Пустой индекс: обе секции — честная недоступность, не пустой список.
     let ft = backend.fulltext(&["railway".to_string()], 5).await;
@@ -690,6 +722,7 @@ async fn deleted_doc_is_pruned_from_index_but_task_digest_survives() {
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, Arc::new(FixedEmbedder))
         .await
         .expect("open");
+    search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[slug]).await;
     assert_eq!(backend.sync_index(10).await.expect("seed sync"), 1);
     let hits = backend
         .fulltext(&["деплой".to_string()], 5)
@@ -728,6 +761,7 @@ async fn deleted_doc_is_pruned_from_index_but_task_digest_survives() {
         PgSemanticBackend::open(pg.pool.clone(), empty_wiki, None, Arc::new(FixedEmbedder))
             .await
             .expect("open2");
+    search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[]).await;
     let changed = backend2.sync_index(10).await.expect("prune sync");
     assert!(changed >= 1, "вычистка — активность тика, факт: {changed}");
 
@@ -778,6 +812,7 @@ async fn renamed_doc_old_slug_pruned_new_slug_indexed() {
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki_old, None, Arc::new(FixedEmbedder))
         .await
         .expect("open");
+    search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[old_slug]).await;
     assert_eq!(backend.sync_index(10).await.expect("seed sync"), 1);
     let hits = backend
         .fulltext(&["деплой".to_string()], 5)
@@ -799,6 +834,7 @@ async fn renamed_doc_old_slug_pruned_new_slug_indexed() {
         PgSemanticBackend::open(pg.pool.clone(), wiki_new, None, Arc::new(FixedEmbedder))
             .await
             .expect("open2");
+    search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[new_slug]).await;
     let changed = backend2.sync_index(10).await.expect("rename sync");
     assert!(
         changed >= 1,
@@ -863,11 +899,12 @@ async fn failing_doc_does_not_block_others_and_recovers() {
     .into_iter()
     .map(|(slug, md)| (slug.to_string(), (md.to_string(), format!("sha-{slug}"))))
     .collect();
-    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs: docs.clone() });
     let embedder = Arc::new(FlakyEmbedder::fail_slug(bad));
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, embedder.clone())
         .await
         .expect("open");
+    search::wiki_mirror::mirror_wiki(&pg.pool, &docs).await;
 
     assert_eq!(
         backend
@@ -953,11 +990,12 @@ async fn all_failing_embedder_trips_breaker_after_three() {
             )
         })
         .collect();
-    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs: docs.clone() });
     let embedder = Arc::new(FlakyEmbedder::new(FlakyMode::AlwaysFail));
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, embedder.clone())
         .await
         .expect("open");
+    search::wiki_mirror::mirror_wiki(&pg.pool, &docs).await;
     let err = backend
         .sync_index(100)
         .await
@@ -994,11 +1032,12 @@ async fn alternating_failures_trip_total_cap_after_eight() {
             )
         })
         .collect();
-    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs });
+    let wiki: Arc<dyn WikiRepo> = Arc::new(FakeWiki { docs: docs.clone() });
     let embedder = Arc::new(FlakyEmbedder::new(FlakyMode::EveryOtherFail));
     let backend = PgSemanticBackend::open(pg.pool.clone(), wiki, None, embedder.clone())
         .await
         .expect("open");
+    search::wiki_mirror::mirror_wiki(&pg.pool, &docs).await;
     let err = backend
         .sync_index(100)
         .await
@@ -1056,6 +1095,7 @@ async fn unchanged_unit_does_not_reset_consecutive_failures() {
     )
     .await
     .expect("seed open");
+    search::wiki_mirror::mirror_wiki_slugs(&pg.pool, &[a, b, c, d]).await;
     assert_eq!(seed.sync_index(10).await.expect("seed sync"), 4);
 
     // A, C, D изменены (эмбеддер вызывается и падает), B тот же текст —
@@ -1121,12 +1161,13 @@ async fn failed_attempts_consume_tick_budget() {
     let embedder = Arc::new(FlakyEmbedder::fail_slugs(&[a, b]));
     let backend = PgSemanticBackend::open(
         pg.pool.clone(),
-        Arc::new(FakeWiki { docs }),
+        Arc::new(FakeWiki { docs: docs.clone() }),
         None,
         embedder.clone(),
     )
     .await
     .expect("open");
+    search::wiki_mirror::mirror_wiki(&pg.pool, &docs).await;
     assert_eq!(
         backend
             .sync_index(2)
@@ -1170,12 +1211,13 @@ async fn failed_units_are_logged_in_index_state_and_sync() {
     let embedder = Arc::new(FlakyEmbedder::new(FlakyMode::AlwaysFail));
     let backend = PgSemanticBackend::open(
         pg.pool.clone(),
-        Arc::new(FakeWiki { docs }),
+        Arc::new(FakeWiki { docs: docs.clone() }),
         None,
         embedder.clone(),
     )
     .await
     .expect("open");
+    search::wiki_mirror::mirror_wiki(&pg.pool, &docs).await;
     let span = tracing::info_span!("semantic-contract-index-state-failed");
     let _entered = span.enter();
     assert_eq!(

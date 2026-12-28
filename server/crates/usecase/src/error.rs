@@ -247,6 +247,15 @@ impl std::fmt::Display for ViewError {
     }
 }
 
+/// Отмена запроса по statement timeout (SQLSTATE 57014, uwuwu#3297):
+/// текст ошибки db-слоя несёт `SqlState(E57014)` либо сообщение сервера.
+pub fn statement_timeout_hit(error: &UsecaseError) -> bool {
+    matches!(error, UsecaseError::State(_)) && {
+        let text = error.to_string();
+        text.contains("SqlState(E57014)") || text.contains("due to statement timeout")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
