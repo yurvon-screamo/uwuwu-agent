@@ -24,6 +24,9 @@ pub struct BoardPlan {
     /// пер-проектный флаг конфига. Доска без него пропускается
     /// проходом до любой пробы — вендор по строке репо не угадывается.
     pub master_ci_applies: bool,
+    /// Мастер-пара fast-задач (uwuwu#3258): проект поименован в `[fast_pair]`
+    /// projects. Default off — fast-строки идут построчным контуром.
+    pub fast_pair: bool,
 }
 
 impl BoardPlan {

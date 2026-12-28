@@ -32,7 +32,7 @@ pub(super) fn gate_post_reject() -> Response {
     (StatusCode::METHOD_NOT_ALLOWED, [("allow", "GET, HEAD")]).into_response()
 }
 
-use super::routes_drive::{routes_command_shell, routes_prompt, routes_special};
+use super::routes_drive::{move_session, routes_command_shell, routes_prompt, routes_special};
 use super::routes_mcp::routes_mcp;
 use super::routes_session::{routes_message, routes_switch};
 
@@ -138,6 +138,14 @@ fn routes_session_lifecycle(ctx: &RouteCtx) -> Router {
             post({
                 let store = store.clone();
                 move |Path(id): Path<String>| compact_session(store, id)
+            }),
+        )
+        .route(
+            // Перенос сессии (uwuwu#3258): девелопер пары переезжает в env батча.
+            "/api/session/{id}/move",
+            post({
+                let store = store.clone();
+                move |Path(id): Path<String>, Json(body): Json<Value>| move_session(store, id, body)
             }),
         )
 }

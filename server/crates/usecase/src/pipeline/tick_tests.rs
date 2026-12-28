@@ -28,6 +28,7 @@ mod dev_boundary;
 mod echo_role_mixed_tests;
 mod echo_role_slots_tests;
 mod echo_role_tests;
+mod fast_pair;
 mod fixtures;
 mod harness;
 mod kit;

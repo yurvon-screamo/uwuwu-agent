@@ -173,6 +173,16 @@ impl AgentSessionGateway for BudgetedSessions {
         self.inner.compact_session(session).await
     }
 
+    /// Мастер-пара (uwuwu#3258): проба токенов и перенос сессии — чтение
+    /// и перемещение, не спавн; тарификации бюджета не касаются.
+    async fn context_tokens(&self, session: &str) -> UsecaseResult<Option<u64>> {
+        self.inner.context_tokens(session).await
+    }
+
+    async fn move_session(&self, session: &str, directory: &str) -> UsecaseResult<()> {
+        self.inner.move_session(session, directory).await
+    }
+
     /// Проба маркера компакции (#1857): чтение журнала — не спавн,
     /// тарификации бюджета не касается (прецедент context_usage_pct).
     async fn compaction_running_ms(&self, session: &str) -> UsecaseResult<Option<u64>> {

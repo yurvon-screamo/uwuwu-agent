@@ -10,6 +10,7 @@ mod clock;
 #[cfg(test)]
 mod committed_configs_tests;
 mod config;
+mod config_fast_pair;
 #[cfg(test)]
 mod config_public_id_tests;
 mod db;
@@ -1061,6 +1062,7 @@ async fn run(
         quota,
         master_ci: Some(Arc::new(gh_gateway) as Arc<dyn uwuwu_usecase::MasterCiProbe>),
         writer: Some(task_writer.clone() as Arc<dyn uwuwu_usecase::TaskWriter>),
+        fast_pair_policy: config_fast_pair::policy(&cfg),
         rate_limit_streaks: Default::default(),
         rate_limit_fallbacks: Default::default(),
         turn_returns: Default::default(),

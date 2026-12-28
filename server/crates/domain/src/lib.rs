@@ -11,6 +11,7 @@ mod blob;
 mod budget;
 mod channel;
 mod cron;
+mod fast_pair;
 mod guard;
 mod pipeline;
 mod project;
@@ -30,6 +31,7 @@ pub use cron::{
     civil_from_days, jst_fields, CronField, CronMaster, CronSchedule, CronValues, IntervalMinutes,
     JstDate, JstTime, Schedule,
 };
+pub use fast_pair::{has_stage_session, is_fast_row};
 pub use guard::{sighting_is_live, sighting_known, spawn_guard, SessionSighting, SpawnGuard};
 pub use project::{Goal, Persona, Project, ProjectName};
 pub use question::{AnswerBy, QuestionRole, QuestionState, TransitionError, UnansweredReason};

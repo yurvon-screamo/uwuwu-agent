@@ -468,7 +468,7 @@ async fn enrichment_failure_skips_row() {
         rows: std::sync::Mutex::new(vec![task(57, Status::InProgress)]),
         log: Mutex::default(),
         comments: Vec::default(),
-        fields_fails: true,
+        fields_fails: AtomicBool::new(true),
         set_session_fails: false,
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
@@ -513,7 +513,7 @@ async fn executor_failure_lands_in_outcome_by_name() {
         rows: std::sync::Mutex::new(vec![]),
         log: Mutex::default(),
         comments: Vec::default(),
-        fields_fails: false,
+        fields_fails: AtomicBool::new(false),
         set_session_fails: false,
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
@@ -663,6 +663,7 @@ async fn several_boards_read_failure_tick_survives_with_full_composition() {
         checkout: "/tmp/c3".into(),
         env_root: "/tmp/env".into(),
         master_ci_applies: false,
+        fast_pair: false,
     });
     let u = multi_board_usecase(board);
     let out = u

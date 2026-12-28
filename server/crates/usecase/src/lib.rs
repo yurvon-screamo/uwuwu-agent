@@ -36,6 +36,7 @@ mod model_aliases;
 mod naming;
 mod pipeline;
 mod ports;
+mod ports_fast_pair;
 mod pr_cache;
 mod router;
 #[cfg(test)]
@@ -101,8 +102,9 @@ pub use naming::{
 pub use pipeline::env_gc;
 pub use pipeline::{
     executor::ExecutorLoudness, incident::IncidentLoudness, BoardPlan, DreamerBoard,
-    DreamerUseCase, Mode, TaskDreamerDeps, TickOutcome, TickPlan, TickUseCase,
-    QUESTION_PROMPT_MARKER, STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
+    DreamerUseCase, FastPairPolicy, Mode, TaskDreamerDeps, TickOutcome, TickPlan, TickUseCase,
+    FAST_PAIR_DEV_MARKER, FAST_PAIR_REVIEW_MARKER, FAST_PAIR_ROLES, QUESTION_PROMPT_MARKER,
+    STAGE_PROMPTS, TASK_DREAM_RETENTION_MS,
 };
 pub use ports::{
     comment_factory_client, comment_oauth_author, scoped_comment_transport, AgentSessionGateway,
@@ -116,6 +118,7 @@ pub use ports::{
     SessionOwner, SessionSpec, StatusDelivery, TaskBoardRepo, TaskDream, TaskDreamerStore,
     TickStateStore, TurnError, TurnProbe, WikiRepo, OWNER_ANSWER_RELAY_REF,
 };
+pub use ports_fast_pair::FastBatch;
 pub use pr_cache::{CachedPrGateway, PR_CACHE_TTL, PR_PENDING_TTL};
 pub use router::{Gateway, GatewayFactory, SessionRouter};
 pub use search::{SearchHit, SearchUseCase, SemanticBackend};

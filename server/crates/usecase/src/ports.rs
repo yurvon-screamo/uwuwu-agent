@@ -1118,6 +1118,20 @@ pub trait AgentSessionGateway: Send + Sync {
     async fn compact_session(&self, _session: &str) -> UsecaseResult<()> {
         Ok(())
     }
+    /// Абсолютные токены контекста (свежайший assistant-поворот), uwuwu#3258:
+    /// порог автокомпакта девелопера пары задан в токенах, не в процентах.
+    /// Ok(None) — не измерить; дефолт — не поддерживается.
+    async fn context_tokens(&self, _session: &str) -> UsecaseResult<Option<u64>> {
+        Ok(None)
+    }
+    /// Перенос сессии в другой каталог (`POST /session/:id/move`): девелопер
+    /// пары переезжает в env батча, не пересоздаваясь. Дефолт — не
+    /// поддерживается, проход уходит в fallback (промпт называет каталог).
+    async fn move_session(&self, _session: &str, _directory: &str) -> UsecaseResult<()> {
+        Err(UsecaseError::Session(
+            "move_session не поддерживается гейтвеем".into(),
+        ))
+    }
     /// Живые фоновые джобы сессии (#1823): Ok(None) — running-джобов
     /// нет; Ok(Some(age_ms)) — есть, возраст старейшего running-джоба
     /// (now − Job.Time.started исполнителя). Дефолт Err — ручки нет
@@ -1871,6 +1885,19 @@ pub trait TickStateStore: Send + Sync {
     /// переживает рестарт; 0 - не было).
     fn master_compact_ms(&self, role: &str, project: &str) -> u64;
     fn set_master_compact_ms(&self, role: &str, project: &str, ms: u64);
+    /// Снять мастер-привязку роли проекта (uwuwu#3258: сессия пары умерла).
+    /// Дефолт — no-op (двойки без пар).
+    fn clear_master_binding(&self, _role: &str, _project: &str) {}
+    /// Открытый батч мастер-пары проекта (uwuwu#3258). Дефолт — нет.
+    fn fast_pair_batch(&self, _project: &str) -> Option<crate::ports_fast_pair::FastBatch> {
+        None
+    }
+    fn set_fast_pair_batch(
+        &self,
+        _project: &str,
+        _batch: Option<crate::ports_fast_pair::FastBatch>,
+    ) {
+    }
     /// Гигиена привязок (Low-1 ревью #1634): снести записи роли, чьи
     /// проекты ушли из конфига. Возвращает true, если что-то снесено.
     fn prune_master_role(

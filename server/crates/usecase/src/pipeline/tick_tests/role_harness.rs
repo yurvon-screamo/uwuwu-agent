@@ -464,7 +464,7 @@ pub(super) fn tick_with_clock(
         rows: rows.into(),
         log: Mutex::default(),
         comments: Vec::default(),
-        fields_fails: false,
+        fields_fails: AtomicBool::new(false),
         set_session_fails: false,
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),
@@ -635,6 +635,7 @@ pub(super) fn two_board_plan(mode: Mode) -> TickPlan {
                 checkout: "/tmp/c1".into(),
                 env_root: "/tmp/env".into(),
                 master_ci_applies: false,
+                fast_pair: false,
             },
             BoardPlan {
                 project: "p2".into(),
@@ -643,6 +644,7 @@ pub(super) fn two_board_plan(mode: Mode) -> TickPlan {
                 checkout: "/tmp/c2".into(),
                 env_root: "/tmp/env".into(),
                 master_ci_applies: false,
+                fast_pair: false,
             },
         ],
     }
@@ -675,7 +677,7 @@ pub(super) fn lost_usecase(
         rows: std::sync::Mutex::new(vec![dev_task(16, "ses_dev_16")]),
         log: Mutex::default(),
         comments,
-        fields_fails: false,
+        fields_fails: AtomicBool::new(false),
         set_session_fails: false,
         set_pr_fails: AtomicBool::new(false),
         clear_session_fails: AtomicBool::new(false),

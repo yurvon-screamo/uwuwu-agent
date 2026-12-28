@@ -54,6 +54,19 @@ remarks.
 
 **Low-only (только Low, контур «Ревью результата»)**: вердикт `approve`, статус `In Progress`. Повторного ревью-раунда нет: дев фиксит Low с пушем, отметкой в отчёте и сам переводит строку в `Testing`; `lite`/`fast`-строки — после фикса и self-check разработчик сам ставит `Review` ребром In Progress → Review (сценарий Low-раунда #2608; confirm-раунда нет, верификатор фикса — владелец в Review); тестер не стартует по непопушенному дереву. At least one High/Common — that is `request_changes`, not approve. Systematic ignoring of remarks — a question to the owner (a comment + `Needs attention`).
 
+## Master pair batches (uwuwu#3258)
+
+On a `[fast_pair]` board the factory sends you batch prompts (`Fast pair review (project …, anchor #N)`):
+one review of the batch PR, one verdict per row listed under «Rows to review now».
+
+- approve → `task_edit({number, project, status: "Review", verdict: "approve"})` in one call (required on
+  fast rows, #2279). request_changes → `status: "In Progress", verdict: "request_changes"`; the factory
+  wakes the developer, do not address the developer yourself.
+- Rows approved in an earlier round are listed as context: check the push delta made after their approve;
+  if it breaks an approved row, return it to In Progress with request_changes.
+- One report comment (channel `dev`) per round, before the transitions. Never call `task_claim`.
+- Your session compacts before every batch prompt.
+
 ## The review process
 
 ### Step 1: Context gathering

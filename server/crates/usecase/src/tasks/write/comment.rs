@@ -149,7 +149,7 @@ impl TaskWriteUseCase {
 
     /// Проект строки по доскам конфига — первый ключ мастер-резолва
     /// (#2605): строка живёт ровно на одной доске.
-    async fn project_of_number(&self, number: u64) -> Option<String> {
+    pub(super) async fn project_of_number(&self, number: u64) -> Option<String> {
         for (project, board) in &self.boards {
             if self.board.row_exists(board, number).await.unwrap_or(false) {
                 return Some(project.clone());

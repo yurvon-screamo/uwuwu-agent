@@ -177,6 +177,9 @@ pub(crate) struct StateFile {
     /// Мастер-привязки волн (#1634, форма роль:проект общая с #1607).
     #[serde(default)]
     master: BTreeMap<String, MasterRow>,
+    /// Открытые батчи мастер-пары fast-строк (uwuwu#3258): проект → батч.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    fast_pair: BTreeMap<String, uwuwu_usecase::FastBatch>,
     /// Вопросы агентов роли задачи (#2007): «board:number» → записи строки.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     questions: BTreeMap<String, Vec<QuestionRecord>>,
@@ -1658,6 +1661,36 @@ impl TickStateStore for StateStore {
             guard.master.remove(&k);
         }
         pruned
+    }
+
+    // Мастер-пара (uwuwu#3258): снятие мёртвой привязки и батч пары.
+    fn clear_master_binding(&self, role: &str, project: &str) {
+        self.state
+            .lock()
+            .expect("state lock")
+            .master
+            .remove(&format!("{role}:{project}"));
+    }
+
+    fn fast_pair_batch(&self, project: &str) -> Option<uwuwu_usecase::FastBatch> {
+        self.state
+            .lock()
+            .expect("state lock")
+            .fast_pair
+            .get(project)
+            .cloned()
+    }
+
+    fn set_fast_pair_batch(&self, project: &str, batch: Option<uwuwu_usecase::FastBatch>) {
+        let mut guard = self.state.lock().expect("state lock");
+        match batch {
+            Some(b) => {
+                guard.fast_pair.insert(project.to_string(), b);
+            }
+            None => {
+                guard.fast_pair.remove(project);
+            }
+        }
     }
 
     fn save(&self) -> UsecaseResult<()> {

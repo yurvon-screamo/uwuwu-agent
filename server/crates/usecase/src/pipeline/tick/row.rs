@@ -69,6 +69,14 @@ impl TickUseCase {
             RowPreparation::Cleared(cleared) => cleared,
         };
         let action = decide(task);
+        // Мастер-пара (uwuwu#3258): fast-строка без сессии слота на
+        // включённой доске ведётся проходом пары — построчный проход оставляет
+        // только плечо automerge за гейтом «батч без строк в работе».
+        if self.in_pair_scope(view.board, task)
+            && (!matches!(action, Action::Automerge) || !self.pair_merge_allowed(view.board))
+        {
+            return Ok(());
+        }
         match action {
             Action::Spawn { slot } => self.spawn_branch(view, effects, task, &action, slot).await,
             Action::Automerge => self.automerge_branch(view, effects, task).await?,

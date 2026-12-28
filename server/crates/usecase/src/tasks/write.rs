@@ -23,6 +23,7 @@ mod create;
 mod delivery_guard;
 mod edit;
 mod expectations;
+mod fast_pair;
 mod guards;
 mod header;
 mod section;
@@ -257,6 +258,7 @@ impl TaskWriter for TaskWriteUseCase {
 
     async fn claim(&self, number: u64, session: &str, slot: Option<Slot>) -> UsecaseResult<()> {
         let resolved = slot.unwrap_or(uwuwu_domain::Slot::Dev);
+        self.pair_claim_guard(number, session).await?;
         self.board.set_session("", number, resolved, session).await
     }
 

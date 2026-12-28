@@ -19,6 +19,7 @@ fn board() -> BoardPlan {
         checkout: "/tmp/checkout".into(),
         env_root: "/tmp/env".into(),
         master_ci_applies: false,
+        fast_pair: false,
     }
 }
 

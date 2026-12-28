@@ -33,7 +33,7 @@ pub(super) struct FakeBoard {
     pub(super) comments: Vec<CommentRef>,
 
     /// Отказ enrichment (issue_fields) — skip-строка тика (#1163).
-    pub(super) fields_fails: bool,
+    pub(super) fields_fails: AtomicBool,
 
     /// Отказ set_session (записи ячейки) — сирота-зачистка (#1163).
     pub(super) set_session_fails: bool,
@@ -143,7 +143,7 @@ impl TaskBoardRepo for FakeBoard {
     }
     async fn issue_fields(&self, n: u64) -> UsecaseResult<uwuwu_domain::TaskFields> {
         // Отказ enrichment (#1163): строка тиком пропускается
-        if self.fields_fails {
+        if self.fields_fails.load(Ordering::Relaxed) {
             return Err(UsecaseError::Session("fields недоступны (мок)".into()));
         }
 
@@ -459,6 +459,11 @@ pub(super) struct FakeSessions {
     /// на эскалации» — до исчерпания пингов вызовов быть не должно
     /// (прецедент compaction_calls #1857).
     pub(super) turn_probe_calls: std::sync::atomic::AtomicUsize,
+
+    /// Мастер-пара (uwuwu#3258): лог переносов «сессия|каталог» и токены
+    /// контекста по сессии (нет записи — «не измерить»).
+    pub(super) moved: Mutex<Vec<String>>,
+    pub(super) tokens_by_session: Mutex<std::collections::HashMap<String, u64>>,
 }
 
 /// Слепок живой сессии в фейке: (id, agent, directory, outcome, updated).
@@ -524,6 +529,8 @@ impl FakeSessions {
             turn_probe: Mutex::default(),
             turn_probe_fails: AtomicBool::new(false),
             turn_probe_calls: std::sync::atomic::AtomicUsize::new(0),
+            moved: Mutex::default(),
+            tokens_by_session: Mutex::default(),
         }
     }
 
@@ -624,6 +631,13 @@ impl AgentSessionGateway for FakeSessions {
         self.compacted.lock().unwrap().push(session.to_string());
         self.compacted_activity_ms.fetch_max(5000, Ordering::SeqCst);
         Ok(())
+    }
+    async fn move_session(&self, s: &str, directory: &str) -> UsecaseResult<()> {
+        self.moved.lock().unwrap().push(format!("{s}|{directory}"));
+        Ok(())
+    }
+    async fn context_tokens(&self, s: &str) -> UsecaseResult<Option<u64>> {
+        Ok(self.tokens_by_session.lock().unwrap().get(s).copied())
     }
     async fn background_busy(&self, s: &str) -> UsecaseResult<Option<u64>> {
         self.jobs_calls.fetch_add(1, Ordering::SeqCst);
@@ -1051,6 +1065,9 @@ pub(super) struct MemStateInner {
     pub(super) dreamer_sessions_seeded: bool,
     /// Счётчик save() стора — пин durability меток дримера (#2320).
     pub(super) saves: u64,
+
+    /// Открытые батчи мастер-пары (uwuwu#3258): проект → батч.
+    pub(super) fast_pair: Vec<(String, Option<crate::ports_fast_pair::FastBatch>)>,
 
     /// Задачный дример (#1956): seed-миграция и метки Done-циклов строк.
     pub(super) dreamer_task_seeded: bool,
@@ -1754,6 +1771,28 @@ impl TickStateStore for MemState {
         g.master_compact
             .retain(|(r, p, _)| r != role || live_projects.contains(p));
         g.master.len() != before
+    }
+    fn clear_master_binding(&self, role: &str, project: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .master
+            .retain(|(r, p, _, _, _)| !(r == role && p == project));
+    }
+    fn fast_pair_batch(&self, project: &str) -> Option<crate::ports_fast_pair::FastBatch> {
+        self.0
+            .lock()
+            .unwrap()
+            .fast_pair
+            .iter()
+            .rev()
+            .find(|(p, _)| p == project)
+            .and_then(|(_, b)| b.clone())
+    }
+    fn set_fast_pair_batch(&self, project: &str, batch: Option<crate::ports_fast_pair::FastBatch>) {
+        let mut g = self.0.lock().unwrap();
+        g.fast_pair.retain(|(p, _)| p != project);
+        g.fast_pair.push((project.into(), batch));
     }
     fn save(&self) -> UsecaseResult<()> {
         self.0.lock().unwrap().saves += 1;
