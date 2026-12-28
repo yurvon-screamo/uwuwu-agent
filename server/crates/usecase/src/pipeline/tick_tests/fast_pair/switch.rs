@@ -20,8 +20,7 @@ async fn disabling_board_with_open_batch_returns_rows_to_per_row_contour() {
     );
     let l = log(&_board);
     assert!(
-        l.contains(&"session#11=ses_".to_string())
-            || l.iter().any(|x| x.starts_with("session#11=")),
+        l.iter().any(|x| x.starts_with("session#11=")),
         "строка 11 получила построчную сессию: {l:?}"
     );
     let saved = batch(&state).expect("состояние пары сохранено");
@@ -104,6 +103,6 @@ async fn row_returned_after_merge_opens_new_batch_with_fresh_branch() {
     assert_eq!(b.anchor, 11, "anchor нового батча — вернувшаяся строка");
     assert!(
         log(&board)[l_before..].contains(&"branch#11=work/task-11".to_string()),
-        "ячейка Branch перезаписана на ветку нового батча"
+        "строка получила ветку нового батча"
     );
 }

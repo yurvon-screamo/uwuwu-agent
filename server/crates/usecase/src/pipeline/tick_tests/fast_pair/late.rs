@@ -5,8 +5,14 @@
 use super::*;
 
 /// Батч 11+12 дошёл до ревью: промпт ревью доставлен один раз.
-async fn batch_under_review() -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>, TickPlan) {
-    let (u, board, sessions, _state, plan) = setup(vec![
+async fn batch_under_review() -> (
+    TickUseCase,
+    Arc<FakeBoard>,
+    Arc<FakeSessions>,
+    Arc<MemState>,
+    TickPlan,
+) {
+    let (u, board, sessions, state, plan) = setup(vec![
         fast(11, Status::InProgress),
         fast(12, Status::InProgress),
     ]);
@@ -19,7 +25,7 @@ async fn batch_under_review() -> (TickUseCase, Arc<FakeBoard>, Arc<FakeSessions>
         1,
         "ревью батча 11+12 доставлено один раз"
     );
-    (u, board, sessions, plan)
+    (u, board, sessions, state, plan)
 }
 
 #[tokio::test]
@@ -50,7 +56,7 @@ async fn late_row_joins_open_batch_and_gets_batch_branch() {
 
 #[tokio::test]
 async fn next_review_round_covers_late_row_with_rest() {
-    let (u, board, sessions, plan) = batch_under_review().await;
+    let (u, board, sessions, _state, plan) = batch_under_review().await;
     board
         .rows
         .lock()
@@ -80,15 +86,46 @@ async fn next_review_round_covers_late_row_with_rest() {
 
 #[tokio::test]
 async fn reviewer_reprompt_without_verdict_grows_idle_rounds() {
-    let (u, board, sessions, plan) = batch_under_review().await;
+    let (u, board, sessions, state, plan) = batch_under_review().await;
     u.run(&plan).await.unwrap();
     assert_eq!(
         pair_prompts(&sessions, crate::FAST_PAIR_REVIEW_MARKER),
         2,
         "без вердикта ревьювер переспрашивается тем же множеством"
     );
+    assert_eq!(
+        batch(&state).unwrap().review_idle_rounds,
+        1,
+        "тихий раунд ревьювера считает один"
+    );
     assert!(
         !log(&board).iter().any(|l| l.contains("NeedsAttention")),
         "до порога строки не запаркованы"
+    );
+}
+
+#[tokio::test]
+async fn third_silent_review_round_parks_result_review_rows() {
+    let (u, board, sessions, state, plan) = batch_under_review().await;
+    for _ in 0..2 {
+        u.run(&plan).await.unwrap();
+    }
+    assert_eq!(
+        pair_prompts(&sessions, crate::FAST_PAIR_REVIEW_MARKER),
+        3,
+        "три доставленных промпта без вердикта"
+    );
+    assert_eq!(batch(&state).unwrap().review_idle_rounds, 2);
+    u.run(&plan).await.unwrap();
+    let l = log(&board);
+    assert!(
+        l.contains(&"status#11=NeedsAttention".to_string())
+            && l.contains(&"status#12=NeedsAttention".to_string()),
+        "третий тихий раунд подряд — строки ревью запаркованы"
+    );
+    assert_eq!(
+        batch(&state).unwrap().review_idle_rounds,
+        0,
+        "счётчик сброшен парковкой"
     );
 }
