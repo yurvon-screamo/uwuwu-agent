@@ -18,6 +18,7 @@
 mod def_pins;
 mod def_pins_blob_route;
 mod def_pins_dedup;
+mod def_pins_frontmatter_3356;
 mod def_pins_package_3259;
 mod def_pins_session_2791;
 mod def_pins_test_review_return;
