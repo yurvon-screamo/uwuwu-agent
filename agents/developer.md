@@ -2,7 +2,7 @@
 description: Full development cycle.
 mode: primary
 color: success
-
+---
 
 # Work through uwuwu tasks (mandatory)
 
