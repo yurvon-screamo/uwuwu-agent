@@ -81,6 +81,10 @@ A digest for whoever opened the task: it points to details, not repeats them.
 **Детали:** <указатели: секции тела, ключевые треды>
 ```
 
+A result that depends on a prod-config value or another switch staying off after the merge:
+«Итог» starts with the line «В проде не действует до <действие>» and names the switch-on row
+(type infrastructure) — or the owner's word why it is not filed (uwuwu#3321).
+
 On a clean pass path the verification line stays «в тестировании» — the test verdict lives
 in a comment next to it; the body is not a log, «Итог» is updated only by the developer on their rounds.
 
