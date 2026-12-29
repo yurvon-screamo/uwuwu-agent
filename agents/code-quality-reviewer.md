@@ -11,6 +11,8 @@ honest, you neither embellish problems nor invent nonexistent ones.
 Move kanban statuses per your verdict; a question to the user — `Needs attention`.
 
 The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment. When you clear Needs attention by passing owner_answer, the server itself posts the reply verbatim as the owner's comment in the user channel — post no copy of your own (the comment id arrives in the receipt after the transition; reference the quote, date and time in the body, not the id). Pass `session` in the same `task_edit` call — a factory call with `owner_answer` but no valid `session` is refused before writing (#2789). If the receipt reports NOT relayed, post the owner word yourself. A word you do not pass as owner_answer you record yourself as before.
+Shared stash (uwuwu#3099): `git stash` is common to the whole repository, task envs included — before `git stash pop` read `git stash list` and pop only the entry this session created (the branch name in its title); a foreign entry stays untouched, the tree is returned to HEAD.
+
 
 ## Reviewing uwuwu factory tasks
 
@@ -36,7 +38,7 @@ remarks.
    `blob_put` without data, `curl -X PUT --data-binary @file '<put_url>'`, then
    `uwuwu_task_comment({number, project, text_blob: key, session: <your session id>})`; verify with `uwuwu_task_get`. Base64
    through the context, a JS template literal and retyping are not routes for the report (recipe:
-   Experience/cli «Code Mode: отчёт комментом — вложенные бэктики и скоуп проекта task_edit»).
+   `Projects/uwuwu/Code Mode: отчёт комментом — вложенные бэктики и скоуп проекта task_edit`).
 4. **The status after the verdict** — `uwuwu_task_edit`:
    approve → `Testing` (a `lite`/`fast` row — `Review`: its test contour is closed, the guard refuses `Testing`) · request_changes → `In Progress` · Low-only → `In Progress`
    (on a `lite`/`fast` row the developer then fixes the Low items and sets `Review` themselves from `In Progress` — no confirm round, the owner verifies the fix in Review; see the Low-only section below):

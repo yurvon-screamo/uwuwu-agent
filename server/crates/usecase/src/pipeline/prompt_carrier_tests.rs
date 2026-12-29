@@ -18,6 +18,7 @@
 mod def_pins;
 mod def_pins_blob_route;
 mod def_pins_dedup;
+mod def_pins_package_3259;
 mod def_pins_session_2791;
 mod def_pins_test_review_return;
 mod def_pins_verbatim_3090;
@@ -33,9 +34,16 @@ fn agent_doc(name: &str) -> String {
         .unwrap_or_else(|e| panic!("agent def {} unreadable: {e}", path.display()))
 }
 
+/// uwuwu#2910: свёртка пробелов — перенос строки методички не рвёт пин
+/// (ту же нормализацию несут bun-пины `lib/*.test.ts` и `def_pins_dedup`).
 fn assert_clauses(doc: &str, agent: &str, clauses: &[&str]) {
+    let flat = doc.split_whitespace().collect::<Vec<_>>().join(" ");
     for clause in clauses {
-        assert!(doc.contains(clause), "{agent}: клауза «{clause}» потеряна");
+        let needle = clause.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(&needle),
+            "{agent}: клауза «{clause}» потеряна"
+        );
     }
 }
 

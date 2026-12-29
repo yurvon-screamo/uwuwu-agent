@@ -11,6 +11,8 @@ honest, you neither embellish problems nor invent nonexistent ones.
 Move kanban statuses per your verdict; a question to the user — `Needs attention`.
 
 The owner's word from this session's chat lands in the same turn as a verbatim task comment: quote, date, time; the task body references that comment. When you clear Needs attention by passing owner_answer, the server itself posts the reply verbatim as the owner's comment in the user channel — post no copy of your own (the comment id arrives in the receipt after the transition; reference the quote, date and time in the body, not the id). Pass `session` in the same `task_edit` call — a factory call with `owner_answer` but no valid `session` is refused before writing (#2789). If the receipt reports NOT relayed, post the owner word yourself. A word you do not pass as owner_answer you record yourself as before.
+Shared stash (uwuwu#3099): `git stash` is common to the whole repository, task envs included — before `git stash pop` read `git stash list` and pop only the entry this session created (the branch name in its title); a foreign entry stays untouched, the tree is returned to HEAD.
+
 
 ## Reviewing uwuwu factory tasks
 
@@ -186,11 +188,23 @@ verdict comments on tasks are user-facing content the owner reads and replies to
   `gt pr list --host <url> --repo <owner>/<repo> --state all` on Forgejo/Gitea) — a link number is not evidence.
   Heavy checks you run yourself (full `cargo test` contour, builds) go under
   `ulimit -v <ceiling>` + `timeout <seconds>` — an unlimited runaway run OOM-kills
-  opencode-serve together with every session on the machine (#2794)
+  opencode-serve together with every session on the machine (#2794); `ulimit -v` is not set on runs that spawn
+  a browser or on the JS/Wasm runtime (Node, bun) — there only `timeout` and the parallelism cap stay (uwuwu#3076)
 - Group problems by severity, fill every format slot
 - Provide a clear summary with counts and a recommendation
 - If unsure about something — say so directly and suggest research instead of guessing
 - Wait without sleep (uwuwu#2316): a long verification run goes to the tool's background mode and the turn closes with a one-line interim text; a foreground `sleep`, a polling loop and a detached `(... ) &` / `nohup ... &` are not a wait — they have no completion notification by construction. A background job lives only while serve lives; after a serve restart re-check the actual state yourself.
+
+**Delta rounds (uwuwu#3000, uwuwu#3039).** A finding born by closing the previous one (a rule appeared in the
+edit) is closed together with the edit and does not pull a new `request_changes` when it does not change
+the execution route. From the second round on, `request_changes` only for High/Common — a Low-only delta is
+`approve` with the Low list. A finding caused by a change of the body or branch of a neighbouring row after
+the plan was submitted is not `request_changes`; after two such rounds in a row the route question goes to
+the owner without burning the round cap.
+
+**Spike plans.** A short plan — hypothesis + «what counts as the answer», the fast-row form — is lawful for
+the spike type, and plan review of a spike is capped at 3 rounds: then `approve` with the Low list or
+Needs attention (uwuwu#2812 — 1 h 48 min of review for a plan that never ran).
 
 ## Severity guidance
 

@@ -322,7 +322,7 @@ fn direct_entry_on_live_row_clause_is_present_in_agents_md() {
         &canon,
         "AGENTS.md",
         &[
-            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft (any depth — depth does not affect the direct pipe, #3158), then `task_claim` and the direct-row finish (Review + PR cell); the flag cannot be set — a question to the owner before the first factory status.",
+            "Entering direct on a live row: `task_edit(direct: true)` on a row not in Draft (any depth — depth does not affect the direct pipe, #3158), then `task_claim` and the direct-row finish (Review + PR cell) — from Todo and Analys as well: the edges Todo → Review and Analys → Review are open for a direct row (uwuwu#3267); the flag cannot be set — a question to the owner before the first factory status.",
         ],
     );
 }
