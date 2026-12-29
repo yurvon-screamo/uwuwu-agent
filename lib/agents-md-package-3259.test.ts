@@ -20,12 +20,13 @@ describe("AGENTS.md — пакет инструкций uwuwu#3259", () => {
   })
 
   test("ulimit -v не ставится на браузер и JS/Wasm (uwuwu#3076)", () => {
-    expect(agents).toContain("`ulimit -v` is not set on runs that spawn a browser or on the JS/Wasm runtime")
+    expect(agents).toContain("`ulimit -v` is not set on runs that spawn a browser (Playwright, chromedriver, CDP smokes)")
   })
 
   test("скан при недоступном чекауте (uwuwu#3045), task-env в ручной сессии (uwuwu#3068)", () => {
     expect(agents).toContain("the text is written without the scan and the report names it")
     expect(agents).toContain("`bash ~/uwuwu-agent/server/ops/task-env.sh <N>`")
+    expect(agents).toContain("Done (close) for registration rows")
   })
 
   test("аналитик вне фабрики (uwuwu#3269), ретайтл при расщеплении (uwuwu#2956), «в проде не действует» (uwuwu#3321)", () => {

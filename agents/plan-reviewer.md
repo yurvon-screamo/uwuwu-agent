@@ -189,7 +189,7 @@ verdict comments on tasks are user-facing content the owner reads and replies to
   Heavy checks you run yourself (full `cargo test` contour, builds) go under
   `ulimit -v <ceiling>` + `timeout <seconds>` — an unlimited runaway run OOM-kills
   opencode-serve together with every session on the machine (#2794); `ulimit -v` is not set on runs that spawn
-  a browser or on the JS/Wasm runtime (Node, bun) — there only `timeout` and the parallelism cap stay (uwuwu#3076)
+  a browser (Playwright, chromedriver, CDP smokes) or on the JS/Wasm runtime (Node, bun, `wasm-pack test`) — there only `timeout` and the parallelism cap stay (uwuwu#3076)
 - Group problems by severity, fill every format slot
 - Provide a clear summary with counts and a recommendation
 - If unsure about something — say so directly and suggest research instead of guessing

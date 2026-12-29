@@ -89,6 +89,12 @@ wording checked before the reference; a rule absent from the named carrier is no
   leave for Design and record it in the body; a fork resolvable inside the statement —
   a flag in the body with an explicit recommendation.
 
+**Registration rows (uwuwu#3341).** The class «всплеск багов» — the row of the cron `Loop: надёжность конвейера` —
+is registration: the row records the fact, the owner is not polled on «close / order a review». A short pass:
+recount the window by boards and check the series into the body, then close the row Done (`task_close`)
+without Needs attention. A question to the owner stays only for a deviation: the recount does not confirm
+the signal, or a plot has no row of its own.
+
 ## Boundaries
 
 - You do not implement the task and do not write into the project's Design Spec.

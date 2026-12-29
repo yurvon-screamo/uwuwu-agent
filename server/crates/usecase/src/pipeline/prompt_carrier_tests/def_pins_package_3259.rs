@@ -15,7 +15,7 @@ fn developer_def_pins_package_3259() {
             "A passenger fix is an item of the host row's plan, not a separate pipeline row",
             "the developer on Design renames its own row in the same move that files the carrier",
             "The «Итог» section is written by a full `task_body` after a fresh read",
-            "`ulimit -v` is not set on runs that spawn a browser or on the JS/Wasm runtime",
+            "`ulimit -v` is not set on runs that spawn a browser (Playwright, chromedriver, CDP smokes)",
             "the resolution is pushed at once, the proof round goes as the next commit",
             "Removing a rule (a guard, a status, a config key, a restriction) is planned as a list of layers, not of files",
             "Waiting for an owner action (install a package, give sudo, press a button) in the chat is not a waiting point of the turn",
@@ -33,6 +33,13 @@ fn reviewer_and_tester_defs_pins_package_3259() {
     ] {
         let doc = agent_doc(name);
         assert_clauses(&doc, name, &["Shared stash (uwuwu#3099)"]);
+        for name in ["code-quality-reviewer", "tester"] {
+            assert_clauses(
+                &agent_doc(name),
+                name,
+                &["or on the JS/Wasm runtime (Node, bun, `wasm-pack test`)"],
+            );
+        }
     }
     let plan = agent_doc("plan-reviewer");
     assert_clauses(
@@ -84,6 +91,8 @@ fn dreamer_and_analyst_defs_pins_package_3259() {
         &analyst,
         "analyst",
         &[
+            "**Registration rows (uwuwu#3341).**",
+            "close the row Done (`task_close`) without Needs attention",
             "by `public_id`",
             "Take the project name from `projects()`",
             "`include_closed: true` per board and `search` over tasks and the wiki",
@@ -103,6 +112,7 @@ fn dreamer_and_analyst_defs_pins_package_3259() {
             "`content_blob` / `line_blob` / `new_blob`",
             "A negative conclusion by one tool is «not confirmed», not «no»",
             "the text is written without the scan and the report names it",
+            "Done (close) for registration rows",
             "`bash ~/uwuwu-agent/server/ops/task-env.sh <N>`",
             "«В проде не действует до <действие>»",
             "the factory spawns no analyst after create",
@@ -111,6 +121,10 @@ fn dreamer_and_analyst_defs_pins_package_3259() {
     assert_clauses(
         &repo_file("TASK-TEMPLATE.md"),
         "TASK-TEMPLATE.md",
-        &["uwuwu#3321"],
+        &[
+            "«В проде не действует до <действие>»",
+            "names the switch-on row",
+            "uwuwu#3321",
+        ],
     );
 }
