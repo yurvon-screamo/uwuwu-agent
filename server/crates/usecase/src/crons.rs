@@ -460,15 +460,14 @@ impl CronUseCase {
         // Провал хода: usage-лимит — не терминальный отказ рана (#3132).
         let gateway = self.sessions.project(&master.project);
         match gateway.last_turn_probe(&track.session).await {
+            Ok(Some(probe)) if probe.usage_limited_fresh(now) => {
+                return false; // окно лимита ещё живо — ран ждёт, без note_fail
+            }
             Ok(Some(probe))
                 if probe.error.as_ref().is_some_and(|e| e.is_usage_limited())
                     && !probe.superseded =>
             {
-                let failed_at = probe.death_created_ms.unwrap_or(track.fired_ms);
-                let age_ms = now.saturating_sub(failed_at);
-                if age_ms < crate::pipeline::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS {
-                    return false; // окно лимита ещё живо — ран ждёт, без note_fail
-                }
+                let age_ms = now.saturating_sub(probe.death_created_ms.unwrap_or(track.fired_ms));
                 if busy >= self.cup {
                     return false; // кап полон — повтор следующим тиком
                 }

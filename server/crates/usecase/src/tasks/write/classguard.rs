@@ -3,9 +3,10 @@ use super::*;
 impl TaskWriteUseCase {
     /// Классы строки с носителя (#1357, #2163, #2608): direct гвардит
     /// ребро In Progress → Review и вход в Design/ReviewPlan, глубина —
-    /// ReviewResult → UserReview, запрет тест-контура, Todo → In Progress
-    /// и вход в дизайн-стадии. На этих рёбрах (и только на них) классы
-    /// читаются свежим fields.load, на остальных — (false, Full).
+    /// ReviewResult → UserReview, запрет тест-контура, Todo → In Progress,
+    /// финиш директ-строки в Review из Todo и Analys (uwuwu#3267) и вход
+    /// в дизайн-стадии. На этих рёбрах (и только на них) классы читаются
+    /// свежим fields.load, на остальных — (false, Full).
     /// Отдельный метод: edit не несёт редкой читающей ветки
     /// (smell-гигиена дельты).
     pub(super) async fn carrier_classes(
@@ -31,6 +32,8 @@ impl TaskWriteUseCase {
                     | (S::ReviewResult, S::UserReview)
                     | (S::InProgress, S::Testing)
                     | (S::ReviewResult, S::Testing)
+                    | (S::Todo, S::UserReview)
+                    | (S::Analys, S::UserReview)
             );
         if !relevant {
             return (false, Depth::Full, None);

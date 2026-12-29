@@ -149,7 +149,10 @@ impl TickUseCase {
     /// TTL — wakeup откладывается без пинга в известном лимите (прецедент
     /// foilcap#3023: wakeup-промпт ревьюверу на smart умер тем же 1308).
     /// Старше TTL — false: пробная попытка идёт обычным путём, при новом
-    /// отказе окно меряется от его created_ms.
+    /// отказе окно меряется от его created_ms. Предикат общий с дримером
+    /// и мастер-парой (`usage_limit_window_open`, uwuwu#3066); superseded
+    /// здесь не смотрится намеренно: вызов идёт из ветки `terminal`
+    /// (`reply.is_latest` уже доказано, #3024), расхождения с пробой нет.
     fn usage_hold_deferred(
         &self,
         task: &Task,
@@ -157,14 +160,18 @@ impl TickUseCase {
         err: &TurnError,
         failed_created_ms: u64,
     ) -> bool {
-        let age_ms = self.clock.now_ms().saturating_sub(failed_created_ms);
-        if age_ms >= RATE_LIMIT_FALLBACK_TTL_MS {
+        if !crate::ports::usage_limit_window_open(
+            Some(err),
+            false,
+            failed_created_ms,
+            self.clock.now_ms(),
+        ) {
             return false;
         }
         tracing::info!(event = "wakeup.rate_limit_held",
             number = task.number(), slot = naming::slot_key(slot),
             error_type = %err.kind, error_status = err.status,
-            failed_age_ms = age_ms,
+            failed_age_ms = self.clock.now_ms().saturating_sub(failed_created_ms),
             "429 хода usage-класса без фолбэка: wakeup отложен, лимитная сессия не пингуется (#3025)");
         true
     }
@@ -175,7 +182,10 @@ impl TickUseCase {
     /// хвоста. Ставим/продлеваем hold: актуализация целит фолбэк, ход не
     /// перебивается обратно на мёртвую основную. Continuation не шлём —
     /// сессия уже продолжена; на основной после superseded не держим
-    /// (успешный ретрай там = лимит окна прошёл).
+    /// (успешный ретрай там = лимит окна прошёл). Возраст ошибки здесь
+    /// не проверяется намеренно (uwuwu#3066): hold продлевается, пока
+    /// superseded-запись видна в хвосте, — пин
+    /// `superseded_usage_error_holds_fallback_without_clobber_3024`.
     async fn hold_if_superseded_usage(
         &self,
         board: &BoardPlan,

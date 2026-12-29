@@ -33,7 +33,6 @@ pub(crate) async fn resolve_text(
     Ok(inline.map(str::to_string))
 }
 
-/// Отказ при отсутствии обоих форм текста: имена легальных ключей —
 /// #2982: ключ blob-канала передан непустой строкой (пробелы не в счёт).
 /// Нужен тулам, которые проверяют «обязательные ключи» до приёма текста.
 pub(crate) fn blob_key_given(args: &Value, key: &str) -> bool {
@@ -42,6 +41,7 @@ pub(crate) fn blob_key_given(args: &Value, key: &str) -> bool {
         .is_some_and(|v| !v.trim().is_empty())
 }
 
+/// Отказ при отсутствии обоих форм текста: имена легальных ключей —
 /// в тексте ошибки, чтобы опечатка не превращалась в пустую мутацию.
 pub(crate) fn text_source_error(inline_key: &str, blob_key: &str) -> String {
     format!(

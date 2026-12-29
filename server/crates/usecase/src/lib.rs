@@ -15,11 +15,11 @@ mod attachments_link;
 mod attachments_write;
 pub mod blobs;
 pub mod branch_probe;
-pub mod compact;
 pub mod cron_journal;
 mod crons;
 mod crons_write;
 pub mod docs_delete;
+pub mod docs_fences;
 pub mod docs_grep;
 pub mod docs_ids;
 pub mod docs_insert;
@@ -60,6 +60,7 @@ mod slug_guard_tests;
 mod spawn_model_tests;
 pub mod spawn_models;
 mod tasks;
+pub mod verbatim_form;
 
 pub use attachments::{
     AttachmentGcReport, AttachmentMeta, AttachmentReceipt, AttachmentRepo,
@@ -68,7 +69,6 @@ pub use attachments::{
 pub use blobs::{
     BlobLimits, BlobPlace, BlobPutReceipt, BlobReserveReceipt, BlobStore, BlobStream, BlobUseCase,
 };
-pub use compact::{compact_verdict, CompactFacts, CompactPolicy, CompactVerdict};
 pub use crons::{
     cron_name, jst_stamp, parse_master, parse_schedule_text, CronUseCase, FireOutcome,
 };

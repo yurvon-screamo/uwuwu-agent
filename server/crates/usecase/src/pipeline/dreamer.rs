@@ -84,10 +84,10 @@ impl DreamerUseCase {
         Ok(())
     }
 
-    /// Носитель в usage-лимите (#3025): терминальный usage-отказ без
-    /// superseded моложе TTL хвоста журнала. Пинговать такую сессию —
-    /// сжечь ход тем же 1308 (прецедент 23.12: спавны и повторы дримеров
-    /// в окне лимита GLM).
+    /// Носитель в usage-лимите (#3025): предикат —
+    /// `TurnProbe::usage_limited_fresh` (uwuwu#3066). Пинговать такую
+    /// сессию — сжечь ход тем же 1308 (прецедент 23.12: спавны и повторы
+    /// дримеров в окне лимита GLM).
     pub(super) async fn carrier_usage_limited(
         &self,
         gateway: &crate::router::Gateway,
@@ -95,12 +95,7 @@ impl DreamerUseCase {
     ) -> bool {
         matches!(
             gateway.last_turn_probe(session).await,
-            Ok(Some(probe))
-                if probe.error.as_ref().is_some_and(|e| e.is_usage_limited())
-                    && !probe.superseded
-                    && self.clock.now_ms().saturating_sub(
-                        probe.death_created_ms.unwrap_or_default()
-                    ) < super::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS
+            Ok(Some(probe)) if probe.usage_limited_fresh(self.clock.now_ms())
         )
     }
 

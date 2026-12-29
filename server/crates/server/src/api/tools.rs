@@ -1,7 +1,9 @@
 //! Реестр MCP-инструментов: дескрипторы + диспетчер. Тонкие обёртки
 //! юзкейсов (views) — никакой бизнес-логики в presentation.
 
+use super::docs_export;
 use super::text_input::{blob_key_given, resolve_text, text_source_error};
+use super::verbatim_gate;
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -121,6 +123,7 @@ const READ_TOOLS: &[&str] = &[
     "docs_ls",
     "docs_read",
     "docs_grep",
+    "docs_export_fences",
     "person_show",
     "role_prompt",
     "goal_list",
@@ -299,6 +302,25 @@ pub fn tool_descriptors() -> Value {
             "docs_read",
             "Returns a string: doc markdown by slug (without docs/ and .md)",
             object(json!({ "slug": string("slug: Projects/uwuwu/README, Experience/...") }))
+        ),
+        tool(
+            "docs_export_fences",
+            "Returns a string: receipt with the source doc_hash and one line per \
+             file (name, bytes, hash); not the doc. Writes every fenced block of \
+             the wiki doc whose info string starts with `lang` into `dir` on disk, \
+             byte for byte from the server's read — the model never retypes the \
+             fence body (NFT-1). File name: the first identifier of the fence body \
+             (a line starting `specification {` gives specification.c4); on a repeat — \
+             <identifier>-<n>.<lang> (model, model-2), when absent — fence-<n>.<lang>. \
+             An existing file is overwritten; a refusal mid-way names the files \
+             already written and left on disk. \
+             `dir` is an absolute path of two or more components, created when \
+             missing. Zero fences is not an error: the receipt says so and writes nothing",
+            object(json!({
+                "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
+                "lang": string("fence language: first token of the info string, case-insensitive (c4, toml, rust)"),
+                "dir": string("absolute target directory for the files (created when missing)")
+            }))
         ),
         tool(
             "docs_grep",
@@ -514,7 +536,12 @@ pub fn tool_descriptors() -> Value {
              readable; without fm the header is not invented, and an unreadable \
              fm block is reported without blocking the block. Never creates a \
              file: a missing doc is refused append-nonexistent with suffix \
-             candidates and possibly-migrated candidates, plus the docs_write hint",
+             candidates and possibly-migrated candidates, plus the docs_write hint. \
+             Verbatim-form gate (NFT-1, uwuwu#3145): the block is refused \
+             verbatim-form when «дословно» stands next to a comment source \
+             («комментарий», «коммент», «по записи») outside code — a record from a \
+             task body or comment carries «по записи» with its address; text about \
+             the rule itself passes with confirm_verbatim: true and the receipt names it",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "line": string("the block to append (markdown; may be multiline — \
@@ -523,6 +550,7 @@ pub fn tool_descriptors() -> Value {
                                      blob_put; the server reads it — no manual escaping). \
                                      Exactly one of line/line_blob; an empty or \
                                      whitespace-only blob object is refused before the write"),
+                "confirm_verbatim": confirm_verbatim_prop(),
                 "message": string("revision message; default append")
             }))
         ),
@@ -537,7 +565,12 @@ pub fn tool_descriptors() -> Value {
              folder (parent-collision), or colliding with a live doc by path suffix \
              (suffix-collision) — each refusal names the branch and candidates. When \
              the tree read fails, collision checks are skipped; the receipt names the \
-             degradation and the server logs a warning",
+             degradation and the server logs a warning. \
+             Verbatim-form gate (NFT-1, uwuwu#3145): the content is refused \
+             verbatim-form when «дословно» stands next to a comment source \
+             («комментарий», «коммент», «по записи») outside code — a record from a \
+             task body or comment carries «по записи» with its address; text about \
+             the rule itself passes with confirm_verbatim: true and the receipt names it",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "content": string("full markdown"),
@@ -545,6 +578,7 @@ pub fn tool_descriptors() -> Value {
                                        via blob_put; the server reads it — no manual escaping). \
                                        Exactly one of content/content_blob; an empty or \
                                        whitespace-only blob object is refused before the write"),
+                "confirm_verbatim": confirm_verbatim_prop(),
                 "message": string("revision message; default write")
             }))
         ),
@@ -560,7 +594,12 @@ pub fn tool_descriptors() -> Value {
              deletes the fragment deliberately. The fm `lastmod` is refreshed at \
              edit when the header is readable; without fm the header is not \
              invented, and an unreadable fm block is reported without blocking \
-             the edit. Slug is sanitized like docs_read; \
+             the edit. Verbatim-form gate (NFT-1, uwuwu#3145): the written text is \
+             refused verbatim-form when «дословно» stands next to a comment source \
+             («комментарий», «коммент», «по записи») outside code — a record from a \
+             task body or comment carries «по записи» with its address; text about \
+             the rule itself passes with confirm_verbatim: true and the receipt names it. \
+             Slug is sanitized like docs_read; \
              a missing doc is refused with suffix and possibly-migrated candidates",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
@@ -570,6 +609,7 @@ pub fn tool_descriptors() -> Value {
                                    (uploaded via blob_put; the server reads it — no manual \
                                    escaping). Exactly one of new/new_blob; an empty or \
                                    whitespace-only blob object is refused before the write"),
+                "confirm_verbatim": confirm_verbatim_prop(),
                 "replace_all": json!({"type":"boolean","description":"true — replace every occurrence; default false (a multiple anchor without it is refused with line numbers)"}),
                 "message": string("revision message; default edit")
             }))
@@ -1003,6 +1043,9 @@ impl ToolHub {
             "docs_ls" => self.docs_ls(args).await,
             "docs_read" => self.docs_read(args).await,
             "docs_grep" => self.docs_grep(args).await,
+            "docs_export_fences" => docs_export::export(args, &self.docs)
+                .await
+                .and_then(ok_text),
             "person_show" => self.person_show().await,
             "role_prompt" => self.role_prompt(args).await,
             "goal_list" => self.goal_list(&project).await,
@@ -1341,6 +1384,7 @@ impl ToolHub {
                     .to_string(),
             );
         }
+        let verbatim_confirmed = verbatim_gate::check(args, &line)?;
         // #1576: create-on-missing (#1353) не должен воскрешать снесённый
         // журнал крона — отказ до записи, без мутации носителя. Нормализация
         // слага обязана предшествовать проверке (#1613, пин тестера).
@@ -1369,6 +1413,9 @@ impl ToolHub {
                         fact.push_str("; lastmod not refreshed — fm block unreadable")
                     }
                 }
+                if verbatim_confirmed {
+                    fact.push_str("; verbatim-form hits confirmed");
+                }
                 ok_text(fact)
             }
             Err(UsecaseError::AppendMissing(_)) => {
@@ -1392,6 +1439,7 @@ impl ToolHub {
             .await?
             .unwrap_or_default();
         let bytes = content.len();
+        let verbatim_confirmed = verbatim_gate::check(args, &content)?;
         // Общий проверяемый путь (#2414): санитизация, журнальный и
         // слаг-гарды, fm-гвард и проверяемая запись живут в
         // `DocsWriteUseCase`; здесь — только форматирование квитанции
@@ -1441,6 +1489,9 @@ impl ToolHub {
         };
         fact.push_str(&degraded_clause(outcome.degraded));
         fact.push_str(&format!("; {bytes} bytes written"));
+        if verbatim_confirmed {
+            fact.push_str("; verbatim-form hits confirmed");
+        }
         ok_text(fact)
     }
 
@@ -1450,6 +1501,7 @@ impl ToolHub {
     /// без записи (NFT-1: неприменившаяся замена не отчитывается успехом).
     async fn docs_edit(&self, args: &Value) -> Result<Value, String> {
         let (slug, old, new, replace_all, snapshot, message) = self.prepare_docs_edit(args).await?;
+        let verbatim_confirmed = verbatim_gate::check(args, &new)?;
         let content = &snapshot.content;
         let hits: Vec<usize> = content.match_indices(&old).map(|(at, _)| at).collect();
         let hash_before = crate::db::doc_hash(content);
@@ -1510,6 +1562,9 @@ impl ToolHub {
             fm_guard::AppendFm::Unreadable => {
                 fact.push_str("; lastmod not refreshed — fm block unreadable")
             }
+        }
+        if verbatim_confirmed {
+            fact.push_str("; verbatim-form hits confirmed");
         }
         ok_text(fact)
     }
@@ -3629,6 +3684,15 @@ fn iso_utc_stamp(ms: u64) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
+/// Ключ подтверждения гейта формы записи (uwuwu#3145): текст о самом
+/// правиле NFT-1 вне кода проходит только с ним.
+fn confirm_verbatim_prop() -> Value {
+    string(
+        "true — the text is about the verbatim rule itself: verbatim-form hits are \
+            confirmed and the receipt names it; default false (a hit is refused)",
+    )
+}
+
 fn tool(name: &str, description: &str, input_schema: Value) -> Value {
     json!({ "name": name, "description": description, "inputSchema": input_schema })
 }
@@ -3731,6 +3795,7 @@ mod tests {
             "docs_ls",
             "docs_read",
             "docs_grep",
+            "docs_export_fences",
             "docs_write",
             "docs_append",
             "docs_delete",
@@ -3743,7 +3808,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "нет инструмента {expected}");
         }
-        assert_eq!(names.len(), 41, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 42, "контракт поверхности: {names:?}");
         // Кросс-пин синхронизации со стенд-тестом каталога (#2643):
         // mcp_2270_stand_e2e в e2e-matrix.txt — tier full, на PR
         // бегают только smoke, поэтому пина счётчика на проводе
@@ -3876,7 +3941,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 41, "контракт поверхности: {names:?}");
+        assert_eq!(names.len(), 42, "контракт поверхности: {names:?}");
         for name in &names {
             let is_mutation = MUTATION_TOOLS.contains(name);
             let is_read = READ_TOOLS.contains(name);

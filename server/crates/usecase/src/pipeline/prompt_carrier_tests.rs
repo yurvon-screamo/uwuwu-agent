@@ -20,6 +20,7 @@ mod def_pins_blob_route;
 mod def_pins_dedup;
 mod def_pins_session_2791;
 mod def_pins_test_review_return;
+mod def_pins_verbatim_3090;
 mod gate_pins;
 mod stage_carriers;
 mod status_labels_2749;

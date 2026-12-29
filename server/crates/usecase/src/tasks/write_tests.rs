@@ -987,6 +987,9 @@ async fn phantom_edit_depth_is_loud() {
     );
 }
 
+#[path = "write/direct_review_tests.rs"]
+mod direct_review;
+
 /// #3158: смена глубины на direct-строке проходит (глубина трубу не
 /// маршрутизирует) — правка пишется на носитель.
 #[tokio::test]

@@ -27,13 +27,6 @@ port = 8090
 cup = 7
 peak = { enabled = false, start_min = 0, end_min = 0 }
 
-# автокомпакт вечных сессий ботов (#1221): пороги стенда — нулевые idle/pct
-# (компакт стреляет при первой возможности), коулдаун 1 мин
-[compact]
-idle_min = 0
-min_context_pct = 0.0
-cooldown_min = 1
-
 [[project]]
 name = "uwuwu"
 repo = "yurvon-screamo/uwuwu-agent"

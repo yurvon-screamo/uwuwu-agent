@@ -178,41 +178,6 @@ fn default_oauth_client_ttl_days() -> u64 {
     30
 }
 
-/// Автокомпакт вечных сессий ботов (#1221, ADR-082): нативный compact
-/// по idle-политике в тике супервизора. Секция отсутствует — механика
-/// off (safe default, откат = снять секцию); провенанс дефолтов:
-/// idle 4ч и 40% — числа владельца (постановка 05.11 в ADR-082),
-/// коулдаун 1ч — реализация ADR-082 (ревью L3 #1221).
-#[derive(Debug, Clone, Deserialize)]
-pub struct CompactCfg {
-    /// Неактивность ≥ этого числа минут (ms-порог — 60_000×).
-    /// С uwuwu#3250 секцию читает только валидация: потребитель политики
-    /// (компакт-проход аналитика) снесён вместе с волной; ключи оставлены
-    /// ради совместимости живого конфига без правки прод-носителя.
-    #[serde(default = "default_compact_idle_min")]
-    #[allow(dead_code)]
-    pub idle_min: u64,
-    /// Занятость окна контекста ≥ этого % лимита модели.
-    #[serde(default = "default_compact_min_context_pct")]
-    pub min_context_pct: f64,
-    /// Не чаще раза в это число минут (адмиссия — метка state ДО POST).
-    #[serde(default = "default_compact_cooldown_min")]
-    #[allow(dead_code)]
-    pub cooldown_min: u64,
-}
-
-fn default_compact_idle_min() -> u64 {
-    240
-}
-
-fn default_compact_min_context_pct() -> f64 {
-    40.0
-}
-
-fn default_compact_cooldown_min() -> u64 {
-    60
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectCfg {
@@ -273,9 +238,6 @@ pub struct Config {
     port: u16,
     pub policy: PolicyCfg,
     pub project: Vec<ProjectCfg>,
-    /// Автокомпакт вечных сессий ботов (#1221); нет секции — off.
-    #[serde(default)]
-    pub compact: Option<CompactCfg>,
     /// Мастер-пара девелопер+ревьювер для fast-строк (uwuwu#3258); нет
     /// секции — off, fast-строки идут построчным контуром.
     #[serde(default)]
@@ -955,16 +917,6 @@ impl Config {
             }
         }
         self.validate_oauth()?;
-        // [compact] (#1221, ревью L4): нулевые пороги легальны (стенды),
-        // но nan/минус — конфиг-опечатка, меняющая семантику на «стрелять
-        // при каждом проходе» — громкий старт вместо тихой миссемантики.
-        if let Some(c) = &self.compact {
-            if !c.min_context_pct.is_finite() || c.min_context_pct < 0.0 {
-                return Err(ConfigError::Validation(
-                    "compact.min_context_pct обязан быть конечным и ≥ 0".into(),
-                ));
-            }
-        }
         // [secrets] (#1892): включённая секция с нулевым кэшем — опечатка
         // конфига; громкий старт вместо тихого «кэш 0» у redb.
         if let Some(s) = &self.secrets {
@@ -1425,25 +1377,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn compact_nan_and_negative_context_pct_fail_loudly() {
-        // ревью L4 #1221: nan/минус — конфиг-опечатка, меняющая семантику
-        // на «стрелять при каждом проходе»; нулевые пороги легальны
-        for pct in ["nan", "-5.0"] {
-            let raw = format!(
-                "{}\n[compact]\nidle_min = 0\nmin_context_pct = {pct}\ncooldown_min = 1\n",
-                base_two_projects()
-            );
-            let cfg = parse_test_config(&raw).expect("toml парсится");
-            let err = cfg.validate().expect_err("битый [compact] должен падать");
-            assert!(err.to_string().contains("min_context_pct"), "{err}");
-        }
-        // легальная секция проходит
+    fn compact_section_is_rejected_by_unknown_field() {
+        // uwuwu#3266: секция [compact] снесена вместе с модулем
+        // usecase::compact (хвост uwuwu#3250) — deny_unknown_fields
+        // называет забытый ключ в конфиге вместо молчаливого игнора
         let raw = format!(
-            "{}\n[compact]\nidle_min = 0\nmin_context_pct = 0.0\ncooldown_min = 1\n",
+            "{}\n[compact]\nidle_min = 0\nmin_context_pct = 40.0\ncooldown_min = 0\n",
             base_two_projects()
         );
-        let cfg = parse_test_config(&raw).expect("toml парсится");
-        cfg.validate().expect("нулевые пороги легальны");
+        let err = parse_test_config(&raw).expect_err("снесённая [compact] должна валить старт");
+        let text = err.to_string();
+        assert!(
+            text.contains("compact") && text.contains("unknown field"),
+            "отказ называет секцию и ключ: {text}"
+        );
     }
 
     fn minimal() -> String {
