@@ -5,7 +5,10 @@
 //! сессий сам доводит сервер до connected (первая проба — пустой data,
 //! повторная ~1 с — connected) — ветка A: проба до создания сессии.
 
+mod context;
+
 use super::*;
+use context::{mcp_http_context, with_mcp_directory};
 
 /// Бюджет опроса transient-статусов пробы (суммарно).
 const MCP_PREFLIGHT_BUDGET_MS: u64 = 10_000;
@@ -42,15 +45,18 @@ pub(crate) fn mcp_uwuwu_probe(resp: &Value) -> McpProbe {
 }
 
 /// Классификация HTTP-исхода пробы (#2519, таблица решения 2):
-/// не-2xx — громкий `Session` через `check()` (отстающее устройство без
-/// ручки /mcp светится в actions_failed, а не молчит вечным холдом);
-/// 2xx разбирает `mcp_uwuwu_probe`.
+/// не-2xx — громкий `Session` через `check()` с причиной из тела ответа
+/// и каталогом пробы (uwuwu#3396: 404 может быть `LocationNotFound`,
+/// а не отсутствием ручки); 2xx разбирает `mcp_uwuwu_probe`.
 pub(crate) fn classify_mcp_http(
     status: reqwest::StatusCode,
     resp: &Value,
 ) -> UsecaseResult<McpProbe> {
-    OpencodeClient::check(status, "mcp_preflight")?;
-    Ok(mcp_uwuwu_probe(resp))
+    let checked = OpencodeClient::check(status, "mcp_preflight");
+    match checked {
+        Ok(()) => Ok(mcp_uwuwu_probe(resp)),
+        Err(err) => Err(mcp_http_context(err, resp)),
+    }
 }
 
 /// Процентная кодировка query-компонента: unreserved (`A-Za-z0-9-._~`)
@@ -91,7 +97,8 @@ impl OpencodeClient {
         loop {
             let url = format!("/mcp?location%5Bdirectory%5D={}", query_encode(directory));
             let (status, resp) = self.call(None, &url, reqwest::Method::GET, None).await?;
-            let probe = classify_mcp_http(status, &resp)?;
+            let probe =
+                classify_mcp_http(status, &resp).map_err(|e| with_mcp_directory(e, directory))?;
             let describe = |what: &str| {
                 UsecaseError::McpPreflight(format!(
                     "uwuwu MCP {what} (server {}, directory {directory})",
