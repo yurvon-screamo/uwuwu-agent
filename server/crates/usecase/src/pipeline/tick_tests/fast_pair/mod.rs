@@ -183,4 +183,10 @@ async fn intake_opens_batch_sets_branch_and_prompts_dev() {
         text.contains("- #11 «t11»") && text.contains("- #12 «t12»"),
         "рабочий список в промпте"
     );
+    // uwuwu#3425: сессия стоит в мастер-чекауте — промпт запрещает менять его
+    // и называет scratch в env абсолютным путём.
+    assert!(
+        text.contains("Never modify the session home") && text.contains("/tmp/env/11/repo/scratch"),
+        "запрет мастер-чекаута и scratch в промпте: {text}"
+    );
 }

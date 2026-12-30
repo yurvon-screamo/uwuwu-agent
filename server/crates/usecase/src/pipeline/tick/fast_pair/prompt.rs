@@ -46,7 +46,9 @@ fn head(marker: &str, ctx: &PairCtx<'_>, b: &FastBatch, agent: &str) -> String {
          Methodology: agents/{agent}.md (loaded by opencode as your agent definition), section «Мастер-пара».\n\
          Batch env: {env} — branch work/task-{anchor}; the Branch cell is already set on every row of the batch.\n\
          Session home: {home} — the working directory of this session is fixed for the project and never \
-         moves; address the batch env by absolute path ({env}).\n\
+         moves; address the batch env by absolute path ({env}). Never modify the session home \
+         (the project master checkout): no edits, no qlty, no formatters there — the checkout for \
+         work and drafts is the batch env, scratch files go to {env}/scratch.\n\
          Never call task_claim: rows of the pair live without a slot cell, the pair session is their carrier.\n\
          Comment channels (#2399): your stage pair channel is «dev» — verdicts and pair discussion go via \
          task_comment with channel: \"dev\" passed explicitly; questions/reports to the owner go to channel: \"user\". \
