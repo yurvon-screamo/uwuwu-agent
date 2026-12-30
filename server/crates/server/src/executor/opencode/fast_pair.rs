@@ -25,7 +25,8 @@ impl OpencodeClient {
 
     /// POST /session/:id/move (uwuwu#3258): перенос сессии в другой каталог
     /// — живая проба среза 0 на 2.6.7 (204, сессия в листинге нового
-    /// directory). Отказ — Err, проход пары уходит в fallback.
+    /// directory). У пары — возврат девелопера в стабильный каталог проекта
+    /// (uwuwu#3425). Отказ — Err, повтор следующим тиком.
     pub(super) async fn move_session_op(
         &self,
         session: &str,
