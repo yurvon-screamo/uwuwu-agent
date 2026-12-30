@@ -1,5 +1,5 @@
-//! Env батча мастер-пары: `task-env <anchor>` один раз на открытие и
-//! размещение девелопера в env (перенос сессии, fallback в мастер-чекаут).
+//! Env батча мастер-пары: `task-env <anchor>` один раз на открытие. Сессия
+//! девелопера живёт в стабильном каталоге проекта и в env не переезжает (uwuwu#3425).
 
 use super::{PairCtx, DEV_ROLE};
 use crate::error::UsecaseResult;
@@ -60,64 +60,44 @@ impl TickUseCase {
         }
     }
 
-    /// Размещение девелопера в env батча: живая проба `move_session`; при
-    /// отказе или отказе MCP-префлайта в env — fallback (сессия остаётся в
-    /// мастер-чекауте, промпт называет каталог env).
-    pub(super) async fn pair_place_dev(
-        &self,
-        ctx: &PairCtx<'_>,
-        gateway: &Gateway,
-        session: &str,
-        anchor: u64,
-    ) {
-        let env = ctx.bp.env_repo_dir(anchor);
-        let project = &ctx.bp.project;
-        let Some((_, model, checkout)) = self.state.master_binding(DEV_ROLE, project) else {
+    /// Девелопер зафиксирован в стабильном каталоге проекта (uwuwu#3425):
+    /// сессия не переезжает в env батча, промпт называет каталог env
+    /// абсолютным путём. Сессия, оставшаяся в env прошлого батча (до фикса
+    /// пара переносила её), один раз возвращается в стабильный каталог;
+    /// отказ переноса — повтор следующим тиком, работа не блокируется.
+    pub(super) async fn pair_pin_dev(&self, ctx: &PairCtx<'_>, gateway: &Gateway, session: &str) {
+        let Some((bound, model, dir)) = self.state.master_binding(DEV_ROLE, &ctx.bp.project) else {
             return;
         };
-        if checkout == env {
+        if bound != session || dir == ctx.bp.checkout {
             return;
         }
-        let placed = match gateway.move_session(session, &env).await {
-            Ok(()) => match gateway.mcp_preflight(&env).await {
-                Ok(()) => true,
-                Err(e) => {
-                    tracing::warn!(
-                        event = "fast_pair.move_preflight_failed",
-                        project,
-                        session,
-                        error = %e,
-                        "MCP-префлайт в env батча отказал — сессия возвращена в чекаут"
-                    );
-                    let _ = gateway.move_session(session, &ctx.bp.checkout).await;
-                    false
-                }
-            },
-            Err(e) => {
-                tracing::info!(
-                    event = "fast_pair.move_unsupported",
-                    project,
+        match gateway.move_session(session, &ctx.bp.checkout).await {
+            Ok(()) => {
+                self.state.set_master_binding(
+                    DEV_ROLE,
+                    &ctx.bp.project,
                     session,
-                    error = %e,
-                    "Перенос сессии недоступен — fallback: промпт называет каталог env"
+                    &model,
+                    &ctx.bp.checkout,
                 );
-                false
+                if let Err(e) = self.state.save() {
+                    tracing::warn!(
+                        event = "fast_pair.state_save_failed",
+                        project = %ctx.bp.project,
+                        error = %e,
+                        "Каталог привязки девелопера не персистится"
+                    );
+                }
             }
-        };
-        let dir = if placed {
-            env.as_str()
-        } else {
-            ctx.bp.checkout.as_str()
-        };
-        self.state
-            .set_master_binding(DEV_ROLE, project, session, &model, dir);
-        if let Err(e) = self.state.save() {
-            tracing::warn!(
-                event = "fast_pair.state_save_failed",
-                project,
+            Err(e) => tracing::info!(
+                event = "fast_pair.move_unsupported",
+                project = %ctx.bp.project,
+                session,
+                from = %dir,
                 error = %e,
-                "Каталог привязки девелопера не персистится"
-            );
+                "Возврат сессии в стабильный каталог не удался — повтор следующим тиком"
+            ),
         }
     }
 }

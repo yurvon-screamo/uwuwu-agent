@@ -3,6 +3,7 @@
 
 mod finish_rows;
 mod gate;
+mod home;
 mod late;
 mod life;
 mod switch;
@@ -165,13 +166,17 @@ async fn intake_opens_batch_sets_branch_and_prompts_dev() {
         Some("ses_1")
     );
     assert!(
-        sessions
-            .moved
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|m| m == "ses_1|/tmp/env/11/repo"),
-        "девелопер перенесён в env батча"
+        sessions.moved.lock().unwrap().is_empty(),
+        "сессия девелопера не переезжает в env батча (uwuwu#3425): {}",
+        sessions.moved.lock().unwrap().join("; ")
+    );
+    assert_eq!(
+        state
+            .master_binding("developer", "p")
+            .map(|b| b.2)
+            .as_deref(),
+        Some(plan.boards[0].checkout.as_str()),
+        "привязка девелопера — стабильный каталог проекта"
     );
     let text = sessions.prompts.lock().unwrap().last().unwrap().clone();
     assert!(

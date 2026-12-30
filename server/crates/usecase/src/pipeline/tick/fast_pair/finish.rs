@@ -34,7 +34,7 @@ impl TickUseCase {
         if !self.pair_env_ready(ctx, gateway, b).await? {
             return Ok(());
         }
-        self.pair_place_dev(ctx, gateway, &session, b.anchor).await;
+        self.pair_pin_dev(ctx, gateway, &session).await;
         if self.pair_turn_blocked(ctx, gateway, &session, fresh).await {
             return Ok(());
         }

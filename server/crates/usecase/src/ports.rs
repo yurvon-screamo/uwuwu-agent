@@ -1157,9 +1157,9 @@ pub trait AgentSessionGateway: Send + Sync {
     async fn context_tokens(&self, _session: &str) -> UsecaseResult<Option<u64>> {
         Ok(None)
     }
-    /// Перенос сессии в другой каталог (`POST /session/:id/move`): девелопер
-    /// пары переезжает в env батча, не пересоздаваясь. Дефолт — не
-    /// поддерживается, проход уходит в fallback (промпт называет каталог).
+    /// Перенос сессии в другой каталог (`POST /session/:id/move`): у пары —
+    /// только возврат девелопера из env прошлого батча в стабильный каталог
+    /// (uwuwu#3425). Дефолт — не поддерживается, повтор следующим тиком.
     async fn move_session(&self, _session: &str, _directory: &str) -> UsecaseResult<()> {
         Err(UsecaseError::Session(
             "move_session не поддерживается гейтвеем".into(),
