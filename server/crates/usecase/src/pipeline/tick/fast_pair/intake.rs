@@ -11,7 +11,9 @@ use uwuwu_domain::Status;
 
 impl TickUseCase {
     /// Приём: батч пересобирается по живым строкам — терминальные и ушедшие
-    /// с доски номера снимаются, новые In Progress без claim добавляются.
+    /// с доски номера снимаются, новые In Progress и Result review без claim
+    /// добавляются; строка в Review без батча (батч закрылся до выката или
+    /// по парковке финиша) входит в батч и получает финиш-промпт.
     pub(super) async fn pair_intake(
         &self,
         ctx: &PairCtx<'_>,
@@ -31,8 +33,10 @@ impl TickUseCase {
             .rows
             .iter()
             .filter(|t| {
-                matches!(t.status(), Status::InProgress | Status::ReviewResult)
-                    && !numbers.contains(&t.number())
+                matches!(
+                    t.status(),
+                    Status::InProgress | Status::ReviewResult | Status::UserReview
+                ) && !numbers.contains(&t.number())
             })
             .map(|t| t.number())
             .collect();
@@ -53,6 +57,8 @@ impl TickUseCase {
             Some(b) => {
                 let added = b.tasks != numbers;
                 b.tasks = numbers;
+                // «В работе» — In Progress и Result review; Review здесь не
+                // входит: это ожидание финиша девелопером (мерж + Done).
                 b.merge_ready = !ctx.rows.iter().any(|t| {
                     b.tasks.contains(&t.number())
                         && matches!(t.status(), Status::InProgress | Status::ReviewResult)
@@ -94,6 +100,11 @@ impl TickUseCase {
             let Some(t) = ctx.rows.iter().find(|t| t.number() == *n) else {
                 continue;
             };
+            // Строка в Review ветку не получает: за ней стоит approve, её
+            // дело — финиш (мерж + Done), а не новая работа на ветке батча.
+            if t.status() == Status::UserReview {
+                continue;
+            }
             let own = t.status() == Status::ReviewResult && t.branch().is_some();
             let same = t.branch().is_some_and(|b| b.as_str() == branch.as_str());
             if !own && !same {
@@ -117,14 +128,26 @@ impl TickUseCase {
             .collect()
     }
 
-    /// Закрытие батча (правило 6): строк в работе нет, PR смёржен (или все
-    /// строки ушли терминально). Проба идёт через кэш PR по URL.
+    /// Строки батча в Review — ждут финиша девелопера (мерж + Done), в том
+    /// числе строки со своей веткой (uwuwu#3398).
+    pub(super) fn approved_rows(ctx: &PairCtx<'_>, b: &FastBatch) -> Vec<u64> {
+        super::life::rows_in(ctx.rows, &b.tasks, Status::UserReview)
+    }
+
+    /// Закрытие батча (правило 6): строк в работе нет, PR смёржен, строк,
+    /// ждущих Done от девелопера пары, нет (uwuwu#3398). Проба идёт через
+    /// кэш PR по URL.
     pub(super) async fn pair_batch_closed(
         &self,
         ctx: &PairCtx<'_>,
         b: &FastBatch,
     ) -> UsecaseResult<bool> {
         if !b.merge_ready {
+            return Ok(false);
+        }
+        // Approved строки в Review ждут, пока девелопер пары смержит PR и
+        // поставит Done: батч не закрывается, иначе финиш-промпт некому везти.
+        if !Self::approved_rows(ctx, b).is_empty() {
             return Ok(false);
         }
         // PR ещё нет (девелопер не открыл или ячейка не видна) — закрывать нечего.

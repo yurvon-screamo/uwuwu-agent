@@ -14,9 +14,17 @@ pub(crate) fn stage_action_of_prompt(
         .map(|(slot, _)| *slot);
     // Мастер-пара fast-строк (uwuwu#3258): маркеры промптов пары — дев
     // ведёт рабочий список батча в Result review (и ставит PR-ячейку),
-    // ревьювер — свой список в Review с вердиктом approve.
+    // ревьювер — свой список в Review с вердиктом approve; финиш
+    // (uwuwu#3398) — одобренный список в Done (мерж PR моком не ходит).
     if prompt.contains(uwuwu_usecase::FAST_PAIR_DEV_MARKER) {
         return Some(("fast-dev", "Result review", "батч сделан (мок)"));
+    }
+    if prompt.contains(uwuwu_usecase::FAST_PAIR_FINISH_MARKER) {
+        return Some((
+            "fast-finish",
+            "Done",
+            "PR батча смержен, строки в Done (мок)",
+        ));
     }
     if prompt.contains(uwuwu_usecase::FAST_PAIR_REVIEW_MARKER) {
         return Some(("fast-review", "Review", "ревью батча: approve (мок)"));
@@ -90,26 +98,6 @@ pub(crate) fn wave_numbers(prompt: &str) -> Vec<u64> {
         .filter_map(|l| {
             let l = l.trim().strip_prefix("- #")?;
             l.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
-        })
-        .collect()
-}
-
-/// Рабочий список промпта пары (uwuwu#3258): строки «- #N» первого
-/// блока списка после заголовка секции — контекстные списки промпт
-/// (одобренные, запаркованные) идут позже и не парсятся.
-pub(crate) fn fast_pair_rows(prompt: &str, header: &str) -> Vec<u64> {
-    let rest = prompt.split_once(header).map(|(_, r)| r).unwrap_or("");
-    let after_header = rest.split_once('\n').map(|(_, r)| r).unwrap_or("");
-    after_header
-        .lines()
-        .take_while(|l| l.starts_with("- #"))
-        .filter_map(|l| {
-            l.trim()
-                .strip_prefix("- #")?
-                .split(|c: char| !c.is_ascii_digit())
-                .next()?
-                .parse()
-                .ok()
         })
         .collect()
 }

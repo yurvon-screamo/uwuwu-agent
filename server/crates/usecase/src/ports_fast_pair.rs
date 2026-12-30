@@ -25,8 +25,10 @@ pub struct FastBatch {
     pub review_rounds: u32,
     /// ms открытия батча.
     pub opened_ms: u64,
-    /// Мерж плеча automerge строк батча разрешён: в батче нет строк в
-    /// In Progress и Result review. Пересчитывается проходом каждый тик.
+    /// В батче нет строк в работе (In Progress, Result review). Смысл —
+    /// условие закрытия батча; плечо automerge строк пары не мержит никогда
+    /// (uwuwu#3398: PR батча мержит девелопер пары). Пересчитывается
+    /// проходом каждый тик.
     pub merge_ready: bool,
     /// Env батча подготовлен (`task-env <anchor>`).
     pub env_ready: bool,

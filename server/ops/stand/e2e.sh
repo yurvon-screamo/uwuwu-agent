@@ -1397,7 +1397,9 @@ say "фаза 16f: мастер-пара fast-строк — батч одним
 # Свой стек: конфиг с секцией [fast_pair], две fast-строки в In Progress без
 # claim. Ожидание: батч открыт (anchor — меньший номер), одна сессия
 # девелопера (перенесена в env батча), дев ведёт обе в Result review и
-# ставит PR; ревьювер просыпается один раз на батч, обе строки в Review.
+# ставит PR; ревьювер просыпается один раз на батч, обе строки в Review;
+# финиш возвращается девелоперу: он ставит строкам Done (uwuwu#3398), демон
+# automerge строки пары не мержит.
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
@@ -1431,31 +1433,34 @@ grep -q '"event":"fast_pair.dev_prompt_delivered"' "$LOG_SRV_FP" \
   || fail "промпт батча девелоперу не доставлен (fast_pair.dev_prompt_delivered нет)"
 grep -q '"event":"fast_pair.review_prompt_delivered"' "$LOG_SRV_FP" \
   || fail "промпт ревью батча не доставлен (fast_pair.review_prompt_delivered нет)"
-# раунд ревью отработан (вердикт approve на обе строки) → мерж открыт
+# раунд ревью отработан (вердикт approve на обе строки) → финиш-промпт
+# девелоперу, он закрывает строки: батч закрыт
 SEEN=0
 while [ $SEEN -lt 12 ]; do
   SEEN=$((SEEN + 1))
   sleep 5
-  grep -q '"merge_ready": true' "$STATE" 2>/dev/null && break
+  grep -q '"event":"fast_pair.finish_prompt_delivered"' "$LOG_SRV_FP" 2>/dev/null \
+    && python3 -c "import json,sys; st=json.load(open(sys.argv[1])); sys.exit(0 if not (st.get('fast_pair') or {}).get('uwuwu') else 1)" "$STATE" 2>/dev/null \
+    && break
 done
+grep -q '"event":"fast_pair.finish_prompt_delivered"' "$LOG_SRV_FP" \
+  || fail "финиш-промпт девелоперу не доставлен (fast_pair.finish_prompt_delivered нет)"
 [ "$(grep -c '"event":"fast_pair.session_created"' "$LOG_SRV_FP")" = "2" ] \
   || fail "сессий пары не две (девелопер + ревьювер)"
 grep -q '"event":"spawn.done"' "$LOG_SRV_FP" \
   && fail "построчный спавн по fast-строкам пошёл мимо пары (spawn.done есть)"
 [ "$(grep -c '"event":"mock.session_moved"' "$LOG_MOCK" 2>/dev/null)" = "1" ] \
   || fail "девелопер пары не перенесён в env батча (mock.session_moved)"
-python3 - "$STATE" <<'PY' || fail "батч мастер-пары в state.json неверен"
+python3 - "$STATE" <<'PY' || fail "батч мастер-пары не закрыт после финиша девелопера"
 import json, sys
 st = json.load(open(sys.argv[1]))
 b = (st.get("fast_pair") or {}).get("uwuwu")
-assert b, f"батча uwuwu нет: {list((st.get('fast_pair') or {}).keys())}"
-assert b["anchor"] == 2070 and sorted(b["tasks"]) == [2070, 2071], f"состав батча: {b}"
-assert b["merge_ready"] is True, f"мерж должен быть открыт: {b}"
-print(f"[e2e] батч пары: anchor {b['anchor']}, строки {b['tasks']}, merge_ready")
+assert not b, f"батч uwuwu не закрыт: {b}"
+print("[e2e] батч пары закрыт: строки в Done от девелопера")
 PY
 for n in 2070 2071; do
-  mcp task_get "{\"number\":$n,\"project\":\"uwuwu\"}" | grep -q "Review" \
-    || fail "строка $n не в Review после раунда пары"
+  mcp task_get "{\"number\":$n,\"project\":\"uwuwu\"}" | grep -q "Done" \
+    || fail "строка $n не в Done после финиша пары"
   # ячейки строк батча: одна ветка anchor на обеих, один PR от девелопера
   mcp task_get "{\"number\":$n,\"project\":\"uwuwu\"}" | grep -q "work/task-2070" \
     || fail "ячейка Branch строки $n не на ветке батча work/task-2070"
@@ -1467,7 +1472,7 @@ grep -q '"event":"mock.session_compacted"' "$LOG_MOCK" 2>/dev/null \
   || fail "компакт ревьювера перед промптом не выполнен (mock.session_compacted)"
 grep '"event":"mock.session_moved"' "$LOG_MOCK" | grep -q 'agents-env/2070/repo' \
   || fail "девелопер перенесён не в env батча (ожидался agents-env/2070/repo)"
-say "16f ок: батч 2070+2071 — одна пара, дев → Result review, ревью один раз, обе строки в Review"
+say "16f ок: батч 2070+2071 — дев → Result review, ревью один раз, финиш девелопером, обе строки в Done"
 
 say "фаза 17: ответ владельца через агента снимает Needs attention (#1607/#1619)"
 # Свой стек: строка ушла в Needs attention из Design по вопросу агента,

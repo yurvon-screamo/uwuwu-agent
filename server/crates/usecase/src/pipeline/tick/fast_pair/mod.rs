@@ -1,8 +1,10 @@
 //! Мастер-пара fast-задач (uwuwu#3258): по одной долгоживущей паре
 //! «девелопер + ревьювер» на проект; fast-строки включённой доски идут в
-//! один батч — одна ветка, один PR, мерж демоном. Нестрочный проход тика
-//! (рядом с `master_ci_pass` и `question_pass`): приём → жизнь привязок →
-//! одна доставка на пару за тик. Состояние батча — `FastBatch` в state.json,
+//! один батч — одна ветка, один PR. Финиш батча (uwuwu#3398): после
+//! approve ревьювера строки возвращаются девелоперу — он мержит PR батча
+//! сам и ставит строкам Done; демон automerge строки пары не мержит.
+//! Нестрочный проход тика (рядом с `master_ci_pass` и `question_pass`):
+//! приём → жизнь привязок → одна доставка на пару за тик. Состояние батча — `FastBatch` в state.json,
 //! привязки сессий — общая карта мастер-привязок «роль:проект».
 
 mod deliver;
@@ -13,7 +15,8 @@ mod life;
 mod park;
 mod prompt;
 
-pub use prompt::{FAST_PAIR_DEV_MARKER, FAST_PAIR_REVIEW_MARKER};
+mod finish;
+pub use prompt::{FAST_PAIR_DEV_MARKER, FAST_PAIR_FINISH_MARKER, FAST_PAIR_REVIEW_MARKER};
 
 use super::run::RunScan;
 use super::{BoardPlan, Mode, Task, TickOutcome, TickPlan, TickUseCase};
@@ -62,14 +65,6 @@ impl TickUseCase {
     /// построчным контуром целиком.
     pub(crate) fn in_pair_scope(&self, bp: &BoardPlan, task: &Task) -> bool {
         bp.fast_pair && uwuwu_domain::is_fast_row(task) && !uwuwu_domain::has_stage_session(task)
-    }
-
-    /// Плечо automerge строк батча открывается, когда в батче нет строк в
-    /// работе (In Progress, Result review); Needs attention мерж не держит.
-    pub(crate) fn pair_merge_allowed(&self, bp: &BoardPlan) -> bool {
-        self.state
-            .fast_pair_batch(&bp.project)
-            .is_none_or(|b| b.merge_ready)
     }
 
     /// Нестрочный проход: только Live, по одному проекту за итерацию

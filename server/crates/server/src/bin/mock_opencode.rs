@@ -74,6 +74,8 @@ mod control;
 mod listings;
 #[path = "mock_opencode/logic.rs"]
 mod logic;
+#[path = "mock_opencode/pair_rows.rs"]
+mod pair_rows;
 #[path = "mock_opencode/prompt.rs"]
 mod prompt;
 #[path = "mock_opencode/routes.rs"]
