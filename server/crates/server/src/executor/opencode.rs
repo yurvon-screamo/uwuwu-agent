@@ -37,6 +37,7 @@ mod fast_pair;
 mod gateway;
 mod liveness;
 mod mcp;
+mod mcp_context;
 mod mcp_surface;
 mod parse;
 mod prompt;
