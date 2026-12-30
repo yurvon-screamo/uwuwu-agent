@@ -79,30 +79,29 @@ async fn peak_window_hold_does_not_move_reviewer_idle_counter() {
 #[tokio::test]
 async fn row_returned_after_merge_opens_new_batch_with_fresh_branch() {
     let rows = vec![
-        fast(11, Status::InProgress),
+        fast_with_pr(11, Status::InProgress),
         fast_with_pr(12, Status::InProgress),
     ];
     let (u, board, _s, state, plan) = setup_pr(rows, PrState::Merged);
     u.run(&plan).await.unwrap();
     status(&board, 11, Status::NeedsAttention);
-    status(&board, 12, Status::UserReview);
+    status(&board, 12, Status::Done);
     {
         let mut rows = board.rows.lock().unwrap();
         let mut moved = std::mem::replace(&mut rows[1], fast(0, Status::Todo));
         carrier(&mut moved, 11, true);
         moved.set_depth(Depth::Fast);
-        moved.set_status_from_carrier(Status::UserReview);
+        moved.set_status_from_carrier(Status::Done);
         rows[1] = moved;
     }
     u.run(&plan).await.unwrap();
-    assert!(batch(&state).is_none(), "батч закрыт мержем");
+    assert!(
+        batch(&state).is_none(),
+        "батч закрыт: PR смёржен, Done поставлен"
+    );
     status(&board, 11, Status::InProgress);
-    let l_before = log(&board).len();
     u.run(&plan).await.unwrap();
     let b = batch(&state).expect("возврат после мержа открывает новый батч");
     assert_eq!(b.anchor, 11, "anchor нового батча — вернувшаяся строка");
-    assert!(
-        log(&board)[l_before..].contains(&"branch#11=work/task-11".to_string()),
-        "строка получила ветку нового батча"
-    );
+    assert_eq!(b.tasks, vec![11], "новый батч — одна вернувшаяся строка");
 }

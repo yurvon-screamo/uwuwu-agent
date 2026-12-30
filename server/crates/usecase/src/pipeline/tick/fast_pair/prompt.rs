@@ -11,6 +11,9 @@ use uwuwu_domain::Status;
 pub const FAST_PAIR_DEV_MARKER: &str = "Fast pair batch (project";
 /// Маркер промпта ревьювера пары.
 pub const FAST_PAIR_REVIEW_MARKER: &str = "Fast pair review (project";
+/// Маркер промпта финиша батча (uwuwu#3398): мерж PR и Done руками
+/// девелопера пары.
+pub const FAST_PAIR_FINISH_MARKER: &str = "Fast pair finish (project";
 
 fn list(ctx: &PairCtx<'_>, numbers: &[u64]) -> String {
     numbers
@@ -82,7 +85,8 @@ pub(super) fn dev_prompt(ctx: &PairCtx<'_>, b: &FastBatch, work: &[u64]) -> Stri
          set the row back to «Result review».\n\
          - A row on its own branch (own PR) that the reviewer returned to In Progress: fix it on the \
          batch branch, close its old PR, set the batch PR on the row.\n\
-         - Do not merge: the automerge daemon merges the batch PR when no row is in work.\n\
+         - Do not merge here and do not set Done: after the reviewer's approve the factory sends you \
+         a finish prompt (Fast pair finish) — you merge the batch PR there and set the rows Done (uwuwu#3398).\n\
          ⚠ Turn contract: your session SLEEPS after the reply. Close the transaction for every row you \
          touched: status transition, or a question + Needs attention, or a background command still \
          running (end the turn with a one-line interim text naming the command).\n",
@@ -129,5 +133,54 @@ pub(super) fn review_prompt(ctx: &PairCtx<'_>, b: &FastBatch, review: &[u64]) ->
         approved = approved_list,
         own_list = own_list,
         project = ctx.bp.project,
+    )
+}
+
+/// Промпт финиша батча (uwuwu#3398): одобренные строки возвращаются
+/// девелоперу — он мержит PR и ставит Done.
+pub(super) fn finish_prompt(ctx: &PairCtx<'_>, b: &FastBatch, approved: &[u64]) -> String {
+    let branch = format!("work/task-{}", b.anchor);
+    let pr = ctx
+        .rows
+        .iter()
+        .find(|t| {
+            approved.contains(&t.number())
+                && t.branch().is_none_or(|x| x.as_str() == branch)
+                && t.pr().is_some()
+        })
+        .and_then(|t| t.pr().map(|p| p.as_str().to_string()))
+        .unwrap_or_else(|| "(PR cell empty — open the batch PR now)".into());
+    let own: Vec<u64> = approved
+        .iter()
+        .copied()
+        .filter(|n| {
+            ctx.rows
+                .iter()
+                .any(|t| t.number() == *n && t.branch().is_some_and(|x| x.as_str() != branch))
+        })
+        .collect();
+    let mut own_list = list(ctx, &own);
+    if own_list.is_empty() {
+        own_list = "- (none)\n".into();
+    }
+    format!(
+        "{}\
+         Rows approved by the reviewer — finish them now (uwuwu#3398: the batch is yours to merge):\n{approved}\
+         Batch PR: {pr}\n\
+         Of these, rows on their own branch with their own PR (merge each by its own PR):\n{own_list}\
+         Work per agents/developer.md, section «Мастер-пара»:\n\
+         - Merge the batch PR yourself ({pr}) after the CI verdict is green on the final head (pr_status) \
+         and the delta probe passes; a merge already done is not repeated. The automerge daemon does \
+         not merge the rows of a pair.\n\
+         - After the merge close every listed row: tools.uwuwu.task_close({{number: N}}) — Done is set by you, \
+         not by the reviewer and not by the daemon.\n\
+         - A row that cannot be merged (red CI, conflict, a delta problem) — fix it on the batch branch, push, \
+         and set the row back to «Result review»; a question to the owner — comment (channel \"user\") \
+         and «Needs attention» for that row alone.\n\
+         ⚠ Turn contract: your session SLEEPS after the reply; every listed row is Done, back in \
+         «Result review», or in «Needs attention» before you end the turn.\n",
+        head(FAST_PAIR_FINISH_MARKER, ctx, b, "developer"),
+        approved = list(ctx, approved),
+        own_list = own_list,
     )
 }

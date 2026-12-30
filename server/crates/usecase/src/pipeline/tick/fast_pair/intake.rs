@@ -53,6 +53,8 @@ impl TickUseCase {
             Some(b) => {
                 let added = b.tasks != numbers;
                 b.tasks = numbers;
+                // «В работе» — In Progress и Result review; Review здесь не
+                // входит: это ожидание финиша девелопером (мерж + Done).
                 b.merge_ready = !ctx.rows.iter().any(|t| {
                     b.tasks.contains(&t.number())
                         && matches!(t.status(), Status::InProgress | Status::ReviewResult)
@@ -117,14 +119,39 @@ impl TickUseCase {
             .collect()
     }
 
-    /// Закрытие батча (правило 6): строк в работе нет, PR смёржен (или все
-    /// строки ушли терминально). Проба идёт через кэш PR по URL.
+    /// Строки доски в статусе на ветке батча.
+    pub(super) fn batch_rows_in(ctx: &PairCtx<'_>, b: &FastBatch, status: Status) -> Vec<u64> {
+        let branch = format!("work/task-{}", b.anchor);
+        b.tasks
+            .iter()
+            .copied()
+            .filter(|n| {
+                ctx.rows.iter().any(|t| {
+                    t.number() == *n
+                        && t.status() == status
+                        && t.branch().is_none_or(|x| x.as_str() == branch)
+                })
+            })
+            .collect()
+    }
+
+    /// Закрытие батча (правило 6): строк в работе нет, PR смёржен, строк,
+    /// ждущих Done от девелопера пары, нет (uwuwu#3398). Проба идёт через
+    /// кэш PR по URL.
     pub(super) async fn pair_batch_closed(
         &self,
         ctx: &PairCtx<'_>,
         b: &FastBatch,
     ) -> UsecaseResult<bool> {
         if !b.merge_ready {
+            return Ok(false);
+        }
+        // Approved строки в Review ждут, пока девелопер пары смержит PR и
+        // поставит Done: батч не закрывается, иначе финиш-промпт некому везти.
+        if Self::batch_rows_in(ctx, b, Status::UserReview)
+            .into_iter()
+            .any(|n| b.tasks.contains(&n))
+        {
             return Ok(false);
         }
         // PR ещё нет (девелопер не открыл или ячейка не видна) — закрывать нечего.

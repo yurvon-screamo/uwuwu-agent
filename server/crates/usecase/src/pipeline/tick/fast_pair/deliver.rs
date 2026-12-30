@@ -1,8 +1,11 @@
 //! Одна доставка на пару за тик (правила 3, 4 и 7 плана): работа девелопера
-//! раньше ревью; промпт идёт в idle-сессию за гейтами; затихание — три
-//! «пустых» хода подряд после доставленного промпта — паркует рабочие строки.
+//! раньше ревью, ревью раньше финиша (uwuwu#3398); промпт идёт в idle-сессию
+//! за гейтами; затихание — три «пустых» хода подряд после доставленного
+//! промпта — паркует рабочие строки.
 
 use super::life::{rows_in, snapshot};
+
+use super::finish::DevSend;
 use super::{prompt, PairCtx, DEV_ROLE, IDLE_ROUNDS_CAP, REVIEW_ROLE};
 use crate::error::UsecaseResult;
 use crate::pipeline::tick::TickUseCase;
@@ -24,6 +27,10 @@ impl TickUseCase {
         let review = rows_in(ctx.rows, &b.tasks, Status::ReviewResult);
         if !review.is_empty() {
             return self.pair_review_turn(ctx, gateway, b, &review).await;
+        }
+        let approved = Self::batch_rows_in(ctx, b, Status::UserReview);
+        if !approved.is_empty() {
+            return self.pair_finish_turn(ctx, gateway, b, &approved).await;
         }
         Ok(())
     }
@@ -50,54 +57,19 @@ impl TickUseCase {
                 return Ok(());
             }
         }
-        let snap = snapshot(ctx.rows, &b.tasks);
-        if snap == b.dev_snapshot && b.dev_idle_rounds + 1 >= IDLE_ROUNDS_CAP {
-            self.pair_park(
-                ctx,
-                b,
-                work,
-                "девелопер три тика подряд отвечал без смены статусов строк батча",
-            )
-            .await;
-            b.dev_snapshot = snapshot(ctx.rows, &b.tasks);
-            b.dev_idle_rounds = 0;
-            return Ok(());
-        }
-        if self.pair_dev_compact(ctx, gateway, &session).await {
-            return Ok(());
-        }
-        let prompt = prompt::dev_prompt(ctx, b, work);
-        match gateway.prompt(&session, &prompt).await {
-            Ok(()) => {
-                *ctx.active_now += 1;
-                b.dev_idle_rounds = if snap == b.dev_snapshot {
-                    b.dev_idle_rounds + 1
-                } else {
-                    0
-                };
-                b.dev_snapshot = snap;
-                tracing::info!(
-                    event = "fast_pair.dev_prompt_delivered",
-                    project = %ctx.bp.project,
-                    anchor = b.anchor,
-                    rows = work.len(),
-                    session = %session,
-                    idle_rounds = b.dev_idle_rounds,
-                    "Промпт батча доставлен девелоперу пары"
-                );
-            }
-            Err(e) => {
-                ctx.out.actions_failed += 1;
-                tracing::warn!(
-                    event = "fast_pair.dev_prompt_failed",
-                    project = %ctx.bp.project,
-                    session = %session,
-                    error = %e,
-                    "Промпт девелоперу пары не доставлен — ретрай следующим тиком"
-                );
-            }
-        }
-        Ok(())
+        self.pair_dev_send(
+            ctx,
+            gateway,
+            b,
+            &session,
+            DevSend {
+                rows: work,
+                idle_reason: "девелопер три тика подряд отвечал без смены статусов строк батча",
+                event: "fast_pair.dev_prompt_delivered",
+                prompt: prompt::dev_prompt(ctx, b, work),
+            },
+        )
+        .await
     }
 
     /// Правило 4: есть строки в Result review, ревьювер idle → компакт, затем

@@ -63,7 +63,9 @@ one review of the batch PR, one verdict per row listed under «Rows to review no
 
 - approve → `task_edit({number, project, status: "Review", verdict: "approve"})` in one call (required on
   fast rows, #2279). request_changes → `status: "In Progress", verdict: "request_changes"`; the factory
-  wakes the developer, do not address the developer yourself.
+  wakes the developer, do not address the developer yourself. After your approve the factory returns the
+  row to the developer: they merge the batch PR and set Done themselves (uwuwu#3398), you never merge and
+  never close rows of a pair.
 - Rows approved in an earlier round are listed as context: check the push delta made after their approve;
   if it breaks an approved row, return it to In Progress with request_changes.
 - One report comment (channel `dev`) per round, before the transitions. Never call `task_claim`.

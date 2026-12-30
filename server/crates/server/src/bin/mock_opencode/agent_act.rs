@@ -1,7 +1,5 @@
 use super::agent::{agent_question, agent_stage, agent_succeed, AgentVerdict};
-use super::logic::{
-    fast_pair_rows, mcp_call, mcp_with_session, task_number_of, wave_numbers, McpCtx,
-};
+use super::logic::{mcp_call, mcp_with_session, task_number_of, wave_numbers, McpCtx};
 use super::*;
 
 pub(super) async fn agent_actions(
@@ -103,13 +101,17 @@ pub(super) async fn pair_actions(
         "do them now"
     } else if prompt_text.contains(uwuwu_usecase::FAST_PAIR_REVIEW_MARKER) {
         "Rows to review now"
+    } else if prompt_text.contains(uwuwu_usecase::FAST_PAIR_FINISH_MARKER) {
+        "finish them now"
     } else {
         return false;
     };
     let is_dev = header == "do them now";
+    // финиш батча (uwuwu#3398): PR моком не мержится, строки закрываются
+    let is_finish = header == "finish them now";
     let status = verdict_of_stage.status;
     let verdict = verdict_of_stage.verdict;
-    let nums = fast_pair_rows(prompt_text, header);
+    let nums = super::pair_rows::fast_pair_rows(prompt_text, header);
     tracing::info!(event = "mock.agent_work", id = %session.id,
         agent = %session.agent, rows = nums.len(), status = %status, "батч мастер-пары");
     for n in nums {
@@ -124,6 +126,16 @@ pub(super) async fn pair_actions(
         )
         .await;
         if status.is_empty() {
+            continue;
+        }
+        if is_finish {
+            mcp_call(
+                &mcp.base,
+                &mcp.token,
+                "task_close",
+                mcp.project_of(json!({ "number": n })),
+            )
+            .await;
             continue;
         }
         let mut edit = json!({ "number": n, "status": status });

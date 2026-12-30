@@ -179,8 +179,23 @@ Rules for a batch prompt:
 - Waiting for an owner action (install a package, give sudo, press a button) in the chat is not a waiting point of the turn: when the turn really stops waiting for the owner, the question is duplicated as a comment in the task and the row goes to «Needs attention»; the work continues by `owner_answer`. When the work can go on without the owner, the turn is not closed by waiting (uwuwu#3310).
 - A `request_changes` verdict returns a row to In Progress: fix in the same branch, push, set the row
   back to «Result review».
-- Do not merge: the automerge daemon merges the batch PR when no row is in work.
+- Do not merge on a batch prompt and do not set Done: after the reviewer's approve the factory sends a finish
+  prompt (uwuwu#3398).
 - Your session compacts automatically at 500k context tokens (`[fast_pair] dev_compact_tokens`).
+
+Rules for a finish prompt (`Fast pair finish (project …, anchor #N)`): the reviewer approved the rows listed in
+it, the batch is yours to merge, the automerge daemon does not merge the rows of a pair.
+
+- Merge the batch PR yourself: the CI verdict is green on the final head (`pr_status`, head equal to the local
+  `HEAD`), the mergeability probe passes, the delta probe before `gh pr merge` is non-zero. Already merged is
+  not repeated. A row on its own branch is merged by its own PR.
+- After the merge close every listed row yourself: `task_close({number})`. Done is set by you, not by the
+  reviewer and not by the daemon.
+- A row that cannot be merged (red CI, conflict, a delta problem): fix it on the batch branch, push, set the
+  row back to «Result review». A question to the owner: comment (channel `user`) and «Needs attention» for
+  that row alone.
+- Turn contract: before you end the turn every listed row is Done, back in «Result review», or in
+  «Needs attention». Three turns in a row without a status change park the listed rows in «Needs attention».
 
 ## Result review rounds
 

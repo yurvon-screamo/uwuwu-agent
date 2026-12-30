@@ -1,5 +1,6 @@
-//! Гейт мержа батча через боевое плечо automerge (uwuwu#3258, приёмка 7)
-//! и приём строк в Result review со своей веткой.
+//! Финиш батча (uwuwu#3398): одобренные строки возвращаются девелоперу
+//! (финиш-промпт), плечо automerge демона строки пары не мержит; приём
+//! строк в Result review со своей веткой.
 
 use super::*;
 use crate::ports::PrState;
@@ -14,54 +15,90 @@ fn open_green() -> PrState {
     }
 }
 
-fn review_row(n: u64) -> Task {
-    let mut t = fast_with_pr(n, Status::ReviewResult);
-    t.set_status_from_carrier(Status::UserReview);
+/// Строка, принятая в батч в In Progress (ветка батча на приёме), затем
+/// ушедшая в статус `to`.
+fn batch_row(n: u64, to: Status) -> Task {
+    let mut t = fast_with_pr(n, Status::InProgress);
+    t.set_status_from_carrier(to);
     t
 }
 
 #[tokio::test]
-async fn automerge_runs_only_when_batch_has_no_rows_in_work() {
-    let rows = vec![review_row(11), fast(12, Status::ReviewResult)];
-    let ((u, board, _s, _state, plan), prs) = setup_raw(rows, open_green());
-    *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/11".into());
+async fn daemon_never_merges_pair_rows_finish_goes_to_dev() {
+    // uwuwu#3398: approve ревьювера возвращает строки девелоперу — финиш-
+    // промпт (мерж PR + Done), плечо automerge демона не работает.
+    // на приёме ветка строки 12 переписана на ветку батча work/task-11
+    let mut moved = fast_with_pr(12, Status::InProgress);
+    carrier(&mut moved, 11, true);
+    moved.set_depth(Depth::Fast);
+    let rows = vec![batch_row(11, Status::InProgress), moved];
+    let ((u, board, sessions, state, plan), prs) = setup_raw(rows, open_green());
     u.run(&plan).await.unwrap();
-    assert!(
-        prs.merges.lock().unwrap().is_empty(),
-        "строка в Result review держит демона"
+    assert_eq!(
+        pair_prompts(&sessions, crate::FAST_PAIR_FINISH_MARKER),
+        0,
+        "есть In Progress — финиш не едет"
     );
-    assert!(
-        prs.probes.lock().unwrap().is_empty(),
-        "и пробу PR не делает"
+    status(&board, 11, Status::UserReview);
+    status(&board, 12, Status::ReviewResult);
+    u.run(&plan).await.unwrap();
+    assert_eq!(
+        pair_prompts(&sessions, crate::FAST_PAIR_FINISH_MARKER),
+        0,
+        "строка в Result review — финиш не едет"
     );
     status(&board, 12, Status::UserReview);
     u.run(&plan).await.unwrap();
     assert_eq!(
-        prs.merges.lock().unwrap().len(),
+        pair_prompts(&sessions, crate::FAST_PAIR_FINISH_MARKER),
         1,
-        "все строки в Review — демон пущен на PR батча ровно раз"
+        "все строки в Review — финиш-промпт девелоперу"
+    );
+    assert!(
+        prs.merges.lock().unwrap().is_empty(),
+        "демон PR батча пары не мержит"
+    );
+    assert!(
+        !sessions.prompts.lock().unwrap().is_empty() && batch(&state).is_some(),
+        "батч открыт, пока девелопер не поставил Done"
+    );
+    let text = sessions.prompts.lock().unwrap().last().unwrap().clone();
+    assert!(
+        text.contains("- #11 «t11»") && text.contains("- #12 «t12»"),
+        "одобренные строки в промпте финиша"
+    );
+    assert!(
+        text.contains("Batch PR: https://github.com/a/c/pull/11") && text.contains("task_close"),
+        "PR батча и рецепт Done в промпте финиша"
+    );
+    assert!(
+        !log(&board).iter().any(|l| l.starts_with("status#")),
+        "сервер сам Done не ставит — это ход девелопера"
     );
 }
 
 #[tokio::test]
-async fn late_in_progress_row_holds_automerge_until_reviewed() {
+async fn late_in_progress_row_holds_finish_until_reviewed() {
     let rows = vec![
-        fast_with_pr(11, Status::ReviewResult),
-        fast_with_pr(12, Status::ReviewResult),
+        batch_row(11, Status::ReviewResult),
+        batch_row(12, Status::ReviewResult),
     ];
-    let ((u, board, _s, state, plan), prs) = setup_raw(rows, open_green());
-    *prs.url.lock().unwrap() = Some("https://github.com/a/c/pull/11".into());
+    let ((u, board, sessions, state, plan), prs) = setup_raw(rows, open_green());
     u.run(&plan).await.unwrap();
     status(&board, 11, Status::UserReview);
     status(&board, 12, Status::UserReview);
     u.run(&plan).await.unwrap();
     assert!(
         batch(&state).unwrap().merge_ready,
-        "все строки в Review — мерж открыт до прихода поздней строки",
+        "все строки в Review — строк в работе нет",
     );
-    let merged = prs.merges.lock().unwrap().len();
-    assert!(merged > 0, "демон пущен на PR батча");
-    // владелец накидывает строку во время открытого мержа
+    let finish = pair_prompts(&sessions, crate::FAST_PAIR_FINISH_MARKER);
+    assert_eq!(finish, 1, "финиш-промпт девелоперу доставлен");
+    assert!(
+        prs.merges.lock().unwrap().is_empty(),
+        "демон не мержит даже при открытом батче без работы"
+    );
+    // владелец накидывает строку во время финиша
     board
         .rows
         .lock()
@@ -70,18 +107,19 @@ async fn late_in_progress_row_holds_automerge_until_reviewed() {
     u.run(&plan).await.unwrap();
     assert!(
         !batch(&state).unwrap().merge_ready,
-        "поздняя строка в In Progress закрывает мерж"
+        "поздняя строка в In Progress — батч снова в работе"
     );
     assert_eq!(
-        prs.merges.lock().unwrap().len(),
-        merged,
-        "поздняя строка в In Progress держит демона"
+        pair_prompts(&sessions, crate::FAST_PAIR_FINISH_MARKER),
+        finish,
+        "поздняя строка держит финиш: работа раньше"
     );
     status(&board, 13, Status::UserReview);
     u.run(&plan).await.unwrap();
-    assert!(
-        prs.merges.lock().unwrap().len() > merged,
-        "поздняя строка досмотрена — мерж батча снова открыт"
+    assert_eq!(
+        pair_prompts(&sessions, crate::FAST_PAIR_FINISH_MARKER),
+        finish + 1,
+        "поздняя строка досмотрена — финиш снова едет"
     );
 }
 
