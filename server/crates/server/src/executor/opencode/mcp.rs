@@ -5,8 +5,10 @@
 //! сессий сам доводит сервер до connected (первая проба — пустой data,
 //! повторная ~1 с — connected) — ветка A: проба до создания сессии.
 
-use super::mcp_context::{mcp_http_context, with_mcp_directory};
+mod context;
+
 use super::*;
+use context::{mcp_http_context, with_mcp_directory};
 
 /// Бюджет опроса transient-статусов пробы (суммарно).
 const MCP_PREFLIGHT_BUDGET_MS: u64 = 10_000;
