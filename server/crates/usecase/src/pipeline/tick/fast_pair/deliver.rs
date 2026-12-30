@@ -28,7 +28,9 @@ impl TickUseCase {
         if !review.is_empty() {
             return self.pair_review_turn(ctx, gateway, b, &review).await;
         }
-        let approved = Self::batch_rows_in(ctx, b, Status::UserReview);
+        // Все строки батча в Review, включая строки со своей веткой: их PR
+        // тоже мержит девелопер (uwuwu#3398, Common 1 ревью).
+        let approved = rows_in(ctx.rows, &b.tasks, Status::UserReview);
         if !approved.is_empty() {
             return self.pair_finish_turn(ctx, gateway, b, &approved).await;
         }
@@ -66,6 +68,7 @@ impl TickUseCase {
                 rows: work,
                 idle_reason: "девелопер три тика подряд отвечал без смены статусов строк батча",
                 event: "fast_pair.dev_prompt_delivered",
+                fail_event: "fast_pair.dev_prompt_failed",
                 prompt: prompt::dev_prompt(ctx, b, work),
             },
         )

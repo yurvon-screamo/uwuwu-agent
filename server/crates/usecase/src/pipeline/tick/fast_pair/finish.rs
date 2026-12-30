@@ -9,6 +9,7 @@ pub(super) struct DevSend<'a> {
     pub(super) rows: &'a [u64],
     pub(super) idle_reason: &'a str,
     pub(super) event: &'static str,
+    pub(super) fail_event: &'static str,
     pub(super) prompt: String,
 }
 
@@ -51,6 +52,7 @@ impl TickUseCase {
                 rows: approved,
                 idle_reason: "девелопер три тика подряд отвечал без смены статусов одобренных строк: PR батча не смержен или Done не поставлен",
                 event: "fast_pair.finish_prompt_delivered",
+                fail_event: "fast_pair.finish_prompt_failed",
                 prompt: prompt::finish_prompt(ctx, b, approved),
             },
         )
@@ -72,6 +74,7 @@ impl TickUseCase {
             rows,
             idle_reason,
             event,
+            fail_event,
             prompt,
         } = send;
         let snap = snapshot(ctx.rows, &b.tasks);
@@ -106,7 +109,7 @@ impl TickUseCase {
             Err(e) => {
                 ctx.out.actions_failed += 1;
                 tracing::warn!(
-                    event = "fast_pair.dev_prompt_failed",
+                    event = fail_event,
                     project = %ctx.bp.project,
                     session,
                     error = %e,
