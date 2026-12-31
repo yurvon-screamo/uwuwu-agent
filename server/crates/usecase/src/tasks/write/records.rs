@@ -41,7 +41,10 @@ pub(crate) fn record_ids(body: &str) -> BTreeSet<String> {
         if digits > 0 && boundary && !word_before {
             ids.insert(body[start..after + digits].to_string());
         }
-        let step = body[after + digits..].chars().next().map_or(1, char::len_utf8);
+        let step = body[after + digits..]
+            .chars()
+            .next()
+            .map_or(1, char::len_utf8);
         i = after + digits + step;
     }
     ids
@@ -95,11 +98,16 @@ mod tests {
     #[test]
     fn guard_refuses_on_lost_ids_and_passes_with_confirm() {
         let was = "| US-1 | x |\n| UC-2 | y |\n| NFT-1 | z |\n";
-        assert!(records_lost_guard(1, was, "| US-1 | x |\n| UC-2 | b |\n| NFT-1 | z |", false).is_ok());
+        assert!(
+            records_lost_guard(1, was, "| US-1 | x |\n| UC-2 | b |\n| NFT-1 | z |", false).is_ok()
+        );
         assert!(records_lost_guard(1, was, &format!("{was}\n| US-3 | added |"), false).is_ok());
         let err = records_lost_guard(1, was, "## План\nрастущее тело", false).unwrap_err();
         let text = err.to_string();
-        assert!(text.contains("#3112") && text.contains("NFT-1, UC-2, US-1"), "{text}");
+        assert!(
+            text.contains("#3112") && text.contains("NFT-1, UC-2, US-1"),
+            "{text}"
+        );
         assert!(records_lost_guard(1, was, "## План", true).is_ok());
         assert!(records_lost_guard(1, "без записей", "короче", false).is_ok());
     }

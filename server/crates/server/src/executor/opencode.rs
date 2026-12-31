@@ -146,7 +146,24 @@ impl OpencodeClient {
         let value = if text.trim().is_empty() {
             Value::Null
         } else {
-            serde_json::from_str(&text).unwrap_or(Value::Null)
+            match serde_json::from_str(&text) {
+                Ok(v) => v,
+                // Непустое не-JSON тело с успех-статусом (#3019): Null молчом
+                // читался бы как «пустая страница» — след в логе с формой тела.
+                Err(_) => {
+                    let excerpt: String = text.chars().take(80).collect();
+                    tracing::warn!(
+                        event = "executor.non_json_body",
+                        path,
+                        status = status.as_u16(),
+                        bytes = text.len(),
+                        content_type = content_type.as_deref().unwrap_or(""),
+                        excerpt = %excerpt,
+                        "Исполнитель ответил успех-статусом не-JSON телом — прочитано как Null"
+                    );
+                    Value::Null
+                }
+            }
         };
         Ok((status, value))
     }

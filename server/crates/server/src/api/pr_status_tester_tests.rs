@@ -203,9 +203,13 @@ async fn pr_status_wait_after_push_answers_about_new_head_3128() {
         Duration::from_millis(50),
     ));
     let (tools, number) = hub_with_prs(cached).await;
-    let snapshot = call(&tools, "pr_status", json!({ "number": number, "project": "uwuwu" }))
-        .await
-        .expect("snapshot отвечает");
+    let snapshot = call(
+        &tools,
+        "pr_status",
+        json!({ "number": number, "project": "uwuwu" }),
+    )
+    .await
+    .expect("snapshot отвечает");
     assert!(snapshot.contains("\"head_sha\":\"aaaa\""), "{snapshot}");
     let text = call(
         &tools,
@@ -222,4 +226,3 @@ async fn pr_status_wait_after_push_answers_about_new_head_3128() {
     assert!(text.contains("\"cached\":false"), "{text}");
     assert_eq!(calls.load(Ordering::Relaxed), 3, "первая проба мимо кэша");
 }
-

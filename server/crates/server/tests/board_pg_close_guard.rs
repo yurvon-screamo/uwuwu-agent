@@ -92,7 +92,13 @@ async fn close_guard_covers_override_done() {
         Some(Status::Done)
     );
     let n = board
-        .create_issue("Задачи uwuwu", "uwuwu", "Гард молчаливого Done: сид Todo", "Тело.", None)
+        .create_issue(
+            "Задачи uwuwu",
+            "uwuwu",
+            "Гард молчаливого Done: сид Todo",
+            "Тело.",
+            None,
+        )
         .await
         .expect("create");
     // Закрываемый статус (Todo) с пустой тройкой: молчаливое Done

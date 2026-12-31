@@ -732,7 +732,11 @@ pub fn tool_descriptors() -> Value {
              claimed_at, cleared_at, snapshot: null, executors_404} (#2496) \
              — the session is gone, no dump snapshot exists; cleared_at is \
              the slot-clear fact, NOT the deletion time. An id unknown to \
-             every task keeps the loud not-found refusal",
+             every task keeps the loud not-found refusal. Any other error \
+             text (executor transport, empty listing page, prefix scan \
+             incomplete) means the session may be alive and a transport, a \
+             listing page or an executor failed (#3019): it is NOT \
+             session_gone — retry the call, do not probe executors by hand",
             object(json!({
                 "session": string("session id (ses_…) or unique prefix (ses_ + at least 8 chars after ses_): an ambiguous prefix is refused with the candidate id list"),
                 "compact": json!({"type":"boolean","description":"true — compact projection (#2270): reasoning parts dropped, tool outputs (state.output and state.content[] text) and long tool-argument strings truncated at 2000 chars with a [truncated: showing 2000 of <N> chars] marker; file and inline-image bodies (data: URLs) replaced by an [omitted in compact: <mime> <name>, <bytes> bytes] marker; info, roles, user/assistant texts and tool names preserved. Default false — the full dump verbatim"})
