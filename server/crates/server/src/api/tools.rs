@@ -990,10 +990,12 @@ pub fn tool_descriptors() -> Value {
              with no ci_green. wait_secs \
              (integer 0..=300, default 0 = snapshot): re-probe within \
              the budget; deferred with reset beyond the budget returns \
-             immediately without wait_exhausted. Probes sit behind a \
-             per-state server cache (pending 5s, terminal 60s) and the \
-             shared quota defer gate, so re-asking is cheap and \
-             quota-aware",
+             immediately without wait_exhausted. The first probe of a \
+             call with wait_secs > 0 skips the cache (#3128: a push \
+             seconds ago must not get the previous head's verdict); \
+             later probes sit behind a per-state server cache (pending \
+             5s, terminal 60s) and the shared quota defer gate, so \
+             re-asking is cheap and quota-aware",
             object(json!({
                 "number": integer("task number (row-id)"),
                 "project": string("project; default uwuwu"),
@@ -1146,8 +1148,16 @@ impl ToolHub {
         let has_branch = branch.is_some();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
         let mut wait_exhausted = false;
+        // Первая проба с бюджетом — мимо кэша (#3128): после пуша новая
+        // голова не должна получать свежий вердикт прежней.
+        let mut first = wait_secs > 0;
         let (probe, cached, probed_at) = loop {
-            let (result, was_cached, at) = prs.probe_meta(&repo, pr_url, branch).await;
+            let (result, was_cached, at) = if first {
+                first = false;
+                prs.probe_fresh_meta(&repo, pr_url, branch).await
+            } else {
+                prs.probe_meta(&repo, pr_url, branch).await
+            };
             let probe = result.map_err(|e| {
                 if e.is_pr_transient() {
                     format!("pr_status: probe unavailable (transient): {e}")
