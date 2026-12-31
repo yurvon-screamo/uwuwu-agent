@@ -148,7 +148,11 @@ pub(super) async fn export(store: Arc<Store>, id: String) -> Resp {
                         "parts": [{ "type": "text", "text": format!(
                             "# экспорт {}\n\nagent: {}\ntitle: {}\noutcome: {}\n",
                             s.id, s.agent, s.title, s.outcome
-                        ) }],
+                        ), "files": [
+                            // uwuwu#2977: тело файла — data URL, в компакте метка.
+                            { "mime": "image/png", "name": "pasted.png",
+                              "data": "data:image/png;base64,c2NyZWVu" }
+                        ]}],
                     },
                     {
                         "info": { "role": "assistant" },
@@ -160,6 +164,8 @@ pub(super) async fn export(store: Arc<Store>, id: String) -> Resp {
                               "state": {
                                   "input": { "command": "y".repeat(3000) },
                                   "output": "x".repeat(2500),
+                                  // Форма opencode v2 (uwuwu#2977).
+                                  "content": [{ "type": "text", "text": "v".repeat(2600) }],
                               } },
                         ],
                     },
