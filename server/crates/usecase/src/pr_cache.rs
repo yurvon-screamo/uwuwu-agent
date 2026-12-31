@@ -110,11 +110,7 @@ impl CachedPrGateway {
         pr_url: Option<&str>,
         branch: Option<&str>,
     ) -> (UsecaseResult<PrProbe>, bool, i64) {
-        let key = ProbeKey {
-            repo: project_repo.to_string(),
-            url: pr_url.filter(|u| !u.is_empty()).map(str::to_string),
-            branch: branch.filter(|b| !b.is_empty()).map(str::to_string),
-        };
+        let key = self.key(project_repo, pr_url, branch);
         if let Some((probe, epoch)) = self.fresh(&key) {
             return (Ok(probe), true, epoch);
         }
@@ -122,6 +118,41 @@ impl CachedPrGateway {
         if let Some((probe, epoch)) = self.fresh(&key) {
             return (Ok(probe), true, epoch);
         }
+        self.store(key, project_repo, pr_url, branch).await
+    }
+
+    /// Первая проба пути ожидания `wait_secs` (#3128): мимо чтения кэша
+    /// к шлюзу — ключ кэша не знает о смене головы, и после пуша
+    /// свежая терминальная запись прежней головы уходила бы без ожидания.
+    /// Одиночный вылет и запись в кэш те же, параллельные вызывающие
+    /// сливаются; гейт квоты (`Deferred`) внутри шлюза — сохраняется.
+    pub async fn probe_fresh_meta(
+        &self,
+        project_repo: &str,
+        pr_url: Option<&str>,
+        branch: Option<&str>,
+    ) -> (UsecaseResult<PrProbe>, bool, i64) {
+        let key = self.key(project_repo, pr_url, branch);
+        let _guard = self.flight.lock().await;
+        self.store(key, project_repo, pr_url, branch).await
+    }
+
+    fn key(&self, project_repo: &str, pr_url: Option<&str>, branch: Option<&str>) -> ProbeKey {
+        ProbeKey {
+            repo: project_repo.to_string(),
+            url: pr_url.filter(|u| !u.is_empty()).map(str::to_string),
+            branch: branch.filter(|b| !b.is_empty()).map(str::to_string),
+        }
+    }
+
+    /// Вылет к шлюзу под взятым flight с записью результата в кэш.
+    async fn store(
+        &self,
+        key: ProbeKey,
+        project_repo: &str,
+        pr_url: Option<&str>,
+        branch: Option<&str>,
+    ) -> (UsecaseResult<PrProbe>, bool, i64) {
         let result = self.inner.probe(project_repo, pr_url, branch).await;
         let epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

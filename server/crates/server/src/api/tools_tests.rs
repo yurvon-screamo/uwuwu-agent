@@ -7954,3 +7954,146 @@ async fn pr_status_snapshot_pending_default_returns_without_wait_exhaustion() {
     );
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
+
+#[tokio::test]
+async fn task_create_duplicate_title_names_row_and_analys_reject_closes_3089() {
+    let (tools, _memory) = hub();
+    let first = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "t: dup title 3089", "body": "Тело." }),
+    )
+    .await
+    .expect("первая строка создана в Analys");
+    let n = class_receipt_number(&first);
+    // ADR-009: одноимённый create отказан явно, с номером существующей строки.
+    let err = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "t: dup title 3089", "body": "Тело." }),
+    )
+    .await
+    .expect_err("одноимённый create отказан");
+    assert!(err.contains("ADR-009"), "{err}");
+    assert!(
+        err.contains(&format!("#{n}")),
+        "отказ называет номер строки: {err}"
+    );
+    assert!(err.contains("do not retry"), "{err}");
+    let list = call(&tools, "task_list", json!({ "project": "uwuwu" }))
+        .await
+        .expect("list");
+    assert_eq!(
+        list.matches("t: dup title 3089").count(),
+        1,
+        "дубля нет: {list}"
+    );
+    // Слово владельца 27.12.2026: дубль из Analys закрывается not_planned
+    // одним действием; молчаливое закрытие из Analys по-прежнему отказано.
+    let err = call(
+        &tools,
+        "task_close",
+        json!({ "number": n, "not_planned": false }),
+    )
+    .await
+    .expect_err("молчаливый Done из Analys отказан");
+    assert!(err.contains("#2608") && err.contains("#3089"), "{err}");
+    call(
+        &tools,
+        "task_close",
+        json!({ "number": n, "not_planned": true }),
+    )
+    .await
+    .expect("not_planned закрывает из Analys");
+}
+
+#[tokio::test]
+async fn task_body_losing_requirement_records_refuses_without_confirm_3112() {
+    let (tools, _memory) = hub();
+    let with_records =
+        "## Постановка\n\n| ID | Рамка |\n| --- | --- |\n| US-1 | a |\n| UC-2 | b |\n\nТекст.";
+    let n = class_receipt_number(
+        &call(
+            &tools,
+            "task_create",
+            json!({ "project": "uwuwu", "title": "t: records lost 3112", "body": with_records, "direct": true }),
+        )
+        .await
+        .expect("create"),
+    );
+    let grown = format!(
+        "## План\n\n{}\n\n## Итог\n\nМного текста.",
+        "строка\n".repeat(200)
+    );
+    // Тело растёт: shrink-гард молчит, записи теряются — отказ по ID.
+    let err = call(&tools, "task_body", json!({ "number": n, "body": grown }))
+        .await
+        .expect_err("потеря записей отказана");
+    assert!(err.contains("#3112"), "{err}");
+    assert!(
+        err.contains("UC-2, US-1"),
+        "потерянные ID перечислены: {err}"
+    );
+    let kept = call(
+        &tools,
+        "task_get",
+        json!({ "number": n, "project": "uwuwu" }),
+    )
+    .await
+    .expect("get");
+    assert!(kept.contains("| UC-2 |"), "старое тело на месте: {kept}");
+    // Записи перенесены в новое тело — правка проходит без confirm.
+    call(
+        &tools,
+        "task_body",
+        json!({ "number": n, "body": format!("{grown}\n\n{with_records}") }),
+    )
+    .await
+    .expect("записи на месте — правка прошла");
+
+    // Явная очистка полного тела (ревью раунд 2): записи в «Постановке» —
+    // пустое тело отказано тем же гардом; с confirm — очищает.
+    let err = call(&tools, "task_body", json!({ "number": n, "body": "" }))
+        .await
+        .expect_err("очистка тела с записями отказана");
+    assert!(err.contains("#3112") && err.contains("UC-2, US-1"), "{err}");
+    // Осознанное снятие — confirm: true.
+    call(
+        &tools,
+        "task_body",
+        json!({ "number": n, "body": grown, "confirm": true }),
+    )
+    .await
+    .expect("confirm снимает гард");
+
+    // Секционный путь: очистка «Постановки» с записями отказывает тем же гардом.
+    let with_records = format!("## Постановка\n\n{with_records}\n\n## Итог\n\nOk.");
+    call(
+        &tools,
+        "task_body",
+        json!({ "number": n, "body": with_records, "confirm": true }),
+    )
+    .await
+    .expect("тело с записями в «Постановке»");
+    let card = call(
+        &tools,
+        "task_get",
+        json!({ "number": n, "project": "uwuwu" }),
+    )
+    .await
+    .expect("get");
+    let hash = card
+        .lines()
+        .find_map(|l| l.strip_prefix("body_hash: "))
+        .expect("fm несёт body_hash")
+        .trim()
+        .to_string();
+    let err = call(
+        &tools,
+        "task_body_section",
+        json!({ "number": n, "project": "uwuwu", "section": "## Постановка", "content": "", "base_hash": hash }),
+    )
+    .await
+    .expect_err("очистка секции с записями отказана");
+    assert!(err.contains("#3112") && err.contains("UC-2, US-1"), "{err}");
+}

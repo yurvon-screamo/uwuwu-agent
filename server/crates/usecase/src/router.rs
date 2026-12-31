@@ -90,6 +90,13 @@ async fn export_fan(
     (None, failures, all_not_found)
 }
 
+/// Отказ скана префикса рядом с агрегатом точного веера (#3019): обе
+/// причины в одном тексте. Класс всегда `Session`, не typed not-found:
+/// скан не подтверждён, вердикт session_gone по нему не выводится.
+pub(crate) fn with_scan_failure(exact: UsecaseError, scan: UsecaseError) -> UsecaseError {
+    UsecaseError::Session(format!("{exact}; prefix scan: {scan}"))
+}
+
 /// Один исполнитель веера (#2562): транспортный отказ повторяется к
 /// нему же, пока счётчик `budget` не исчерпан; финальная ошибка —
 /// в `final_err` для агрегата повторного веера.
@@ -435,7 +442,9 @@ impl SessionRouter {
         let full_id = match self.resolve_unique_prefix(session).await {
             Ok(Some(full_id)) => full_id,
             Ok(None) => return (Err(exact_err), names),
-            Err(e) => return (Err(e), names),
+            // Скан не подменяет причину точного веера (#3019): повтор
+            // инстанса читался «prefix scan incomplete» без причин исполнителей.
+            Err(e) => return (Err(with_scan_failure(exact_err, e)), names),
         };
         let (found, failures, all_not_found) =
             export_fan(&all, &full_id, &mut budget, &mut finals).await;
