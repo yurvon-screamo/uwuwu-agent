@@ -378,7 +378,12 @@ pub fn tool_descriptors() -> Value {
             "Returns a JSON object: {number, status, project, url, kind, text} \
              — number is the row id field, no regex over text; text carries \
              the human receipt «task #N created …» and task_get verifies the row. \
-             Create a task on the project board (Analys by default; draft — a Draft \
+             In Code Mode the result is an object: a bare `return r` prints \
+             `[object Object]` — that is NOT a failed call and the row IS created; \
+             never retry task_create after it (the retry birthed duplicates, #3089). \
+             Read it as `return JSON.stringify(r)` or `r.number` (the MCP JSON \
+             envelope). An existing title is refused with the number of the row \
+             that holds it (ADR-009). Create a task on the project board (Analys by default; draft — a Draft \
              row outside the pipeline until the owner promotes it; title unique; \
              direct — straight to In Progress; an owner order «here and now»/«сделай \
              сейчас» is a direct task — set direct, unsure → ask before create: a \

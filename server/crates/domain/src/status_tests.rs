@@ -363,6 +363,15 @@ fn repair_predicates() {
     ] {
         assert_eq!(S::can_close(from), yes, "{from:?}");
     }
+    // can_close_rejected (#3089): список кнопки + Analys для not_planned
+    for (from, yes) in [
+        (S::Analys, true),
+        (S::InProgress, false),
+        (S::Testing, false),
+        (S::Todo, true),
+    ] {
+        assert_eq!(S::can_close_rejected(from), yes, "{from:?}");
+    }
     // can_reopen: только Done с причиной (Deleted — свой Restore)
     assert!(S::can_reopen(S::Done, true));
     assert!(!S::can_reopen(S::Done, false));

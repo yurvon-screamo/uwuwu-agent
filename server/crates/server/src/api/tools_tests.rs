@@ -7954,3 +7954,40 @@ async fn pr_status_snapshot_pending_default_returns_without_wait_exhaustion() {
     );
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
+
+#[tokio::test]
+async fn task_create_duplicate_title_names_row_and_analys_reject_closes_3089() {
+    let (tools, _memory) = hub();
+    let first = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "t: dup title 3089", "body": "Тело." }),
+    )
+    .await
+    .expect("первая строка создана в Analys");
+    let n = class_receipt_number(&first);
+    // ADR-009: одноимённый create отказан явно, с номером существующей строки.
+    let err = call(
+        &tools,
+        "task_create",
+        json!({ "project": "uwuwu", "title": "t: dup title 3089", "body": "Тело." }),
+    )
+    .await
+    .expect_err("одноимённый create отказан");
+    assert!(err.contains("ADR-009"), "{err}");
+    assert!(err.contains(&format!("#{n}")), "отказ называет номер строки: {err}");
+    assert!(err.contains("do not retry"), "{err}");
+    let list = call(&tools, "task_list", json!({ "project": "uwuwu" }))
+        .await
+        .expect("list");
+    assert_eq!(list.matches("t: dup title 3089").count(), 1, "дубля нет: {list}");
+    // Слово владельца 27.12.2026: дубль из Analys закрывается not_planned
+    // одним действием; молчаливое закрытие из Analys по-прежнему отказано.
+    let err = call(&tools, "task_close", json!({ "number": n, "not_planned": false }))
+        .await
+        .expect_err("молчаливый Done из Analys отказан");
+    assert!(err.contains("#2608") && err.contains("#3089"), "{err}");
+    call(&tools, "task_close", json!({ "number": n, "not_planned": true }))
+        .await
+        .expect("not_planned закрывает из Analys");
+}

@@ -82,6 +82,19 @@ async fn close_guard_covers_override_done() {
         Some(Status::Analys),
         "отказ до UPDATE — статус не сменён"
     );
+    // #3089 (слово владельца 27.12.2026): явное отклонение дубля из
+    // Analys закрывает строку одним действием — без объезда через Todo.
+    w.close(n, true)
+        .await
+        .expect("not_planned закрывает строку из Analys");
+    assert_eq!(
+        board.row_status("Задачи uwuwu", n).await.expect("status"),
+        Some(Status::Done)
+    );
+    let n = board
+        .create_issue("Задачи uwuwu", "uwuwu", "Гард молчаливого Done: сид Todo", "Тело.", None)
+        .await
+        .expect("create");
     // Закрываемый статус (Todo) с пустой тройкой: молчаливое Done
     // отказывается гардом #2497 с маркером, статус цел.
     client

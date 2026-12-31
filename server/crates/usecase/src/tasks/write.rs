@@ -174,10 +174,16 @@ impl TaskWriteUseCase {
                 // у Empty нет). Идемпотентное Done не судится; None
                 // (нечитаемый носитель) — прежняя ветка гарда.
                 if let Some(current) = self.board.row_status(board, number).await? {
-                    if current != Status::Done && !Status::can_close(current) {
+                    let allowed = if not_planned {
+                        Status::can_close_rejected(current)
+                    } else {
+                        Status::can_close(current)
+                    };
+                    if current != Status::Done && !allowed {
                         return Err(UsecaseError::Board(format!(
                             "close #{number} refused (#2608): status {} is not closable — \
                              «Закрыть» opens only from Todo/Wait/Needs attention/Review; \
+                             not_planned: true also closes from Analys (#3089); \
                              move the row to a closable status first, or delete it \
                              with a reason (task_edit status Deleted + owner_answer)",
                             naming::status_name(current)
