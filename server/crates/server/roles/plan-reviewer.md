@@ -243,6 +243,7 @@ When no problems are found, state clearly:
 **Implementation readiness**
 
 - [контракты зафиксированы, стратегия верификации независима и выполнима]
+- [записи требований из постановки (US-n/UC-n/NFT-n) на месте в теле после переписи — иначе dreamer переносить в Design Spec не сможет (uwuwu#3112)]
 
 **Summary:** План готов к реализации.
 ```
