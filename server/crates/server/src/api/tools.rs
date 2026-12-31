@@ -2,6 +2,7 @@
 //! юзкейсов (views) — никакой бизнес-логики в presentation.
 
 use super::docs_export;
+use super::session_compact::compact_export;
 use super::text_input::{blob_key_given, resolve_text, text_source_error};
 use super::verbatim_gate;
 use base64::Engine as _;
@@ -729,7 +730,7 @@ pub fn tool_descriptors() -> Value {
              every task keeps the loud not-found refusal",
             object(json!({
                 "session": string("session id (ses_…) or unique prefix (ses_ + at least 8 chars after ses_): an ambiguous prefix is refused with the candidate id list"),
-                "compact": json!({"type":"boolean","description":"true — compact projection (#2270): reasoning parts dropped, tool outputs and long tool-argument strings truncated at 2000 chars with a [truncated: showing 2000 of <N> chars] marker; info, roles, user/assistant texts and tool names preserved. Default false — the full dump verbatim"})
+                "compact": json!({"type":"boolean","description":"true — compact projection (#2270): reasoning parts dropped, tool outputs (state.output and state.content[] text) and long tool-argument strings truncated at 2000 chars with a [truncated: showing 2000 of <N> chars] marker; file and inline-image bodies (data: URLs) replaced by an [omitted in compact: <mime> <name>, <bytes> bytes] marker; info, roles, user/assistant texts and tool names preserved. Default false — the full dump verbatim"})
             }))
         ),
         tool(
@@ -3564,81 +3565,6 @@ fn parse_comments_args(
         ));
     }
     Ok((offset, limit, channel))
-}
-
-/// Компакт-проекция экспорта (#2270, п. 3): reasoning выбрасывается,
-/// выводы инструментов и длинные строковые аргументы урезаются с
-/// пометкой; info, роли, тексты пользователя/ассистента и имена
-/// инструментов сохраняются. Не-JSON экспорт отдаётся как есть —
-/// проекции нечего разбирать, молчаливой потери нет.
-const COMPACT_LIMIT_CHARS: usize = 2000;
-
-fn compact_export(export: &str) -> String {
-    let Ok(mut value) = serde_json::from_str::<Value>(export) else {
-        return export.to_string();
-    };
-    if value.get("messages").is_some() {
-        if let Some(messages) = value.get_mut("messages") {
-            *messages = compact_value(messages, false);
-        }
-    }
-    value.to_string()
-}
-
-/// Рекурсивная проекция одного значения. `in_args` — внутри аргументов
-/// инструмента: длинные строки урезаются там и в выводах (`output`).
-fn compact_value(value: &Value, in_args: bool) -> Value {
-    match value {
-        Value::Object(map) => {
-            if map.get("type").and_then(|t| t.as_str()) == Some("reasoning") {
-                return Value::Null;
-            }
-            let mut out = serde_json::Map::with_capacity(map.len());
-            for (key, val) in map {
-                if key == "reasoningEncryptedContent" {
-                    continue;
-                }
-                let next_in_args =
-                    in_args || matches!(key.as_str(), "input" | "args" | "arguments");
-                let projected = if key == "output" {
-                    compact_tool_output(val)
-                } else {
-                    compact_value(val, next_in_args)
-                };
-                out.insert(key.clone(), projected);
-            }
-            Value::Object(out)
-        }
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .filter(|item| item.get("type").and_then(|t| t.as_str()) != Some("reasoning"))
-                .map(|item| compact_value(item, in_args))
-                .collect(),
-        ),
-        Value::String(s) if in_args => Value::String(truncate_chars(s, COMPACT_LIMIT_CHARS)),
-        other => other.clone(),
-    }
-}
-
-/// Вывод инструмента: строка длиннее лимита урезается с пометкой;
-/// прочее содержимое (объекты/массивы) проходит общую проекцию.
-fn compact_tool_output(value: &Value) -> Value {
-    match value {
-        Value::String(s) => Value::String(truncate_chars(s, COMPACT_LIMIT_CHARS)),
-        other => compact_value(other, false),
-    }
-}
-
-/// Первые `limit` знаков + хвостовая пометка с полным размером;
-/// короткая строка возвращается дословно.
-fn truncate_chars(s: &str, limit: usize) -> String {
-    let total = s.chars().count();
-    if total <= limit {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(limit).collect();
-    format!("{head}[truncated: showing {limit} of {total} chars]")
 }
 
 /// Маркер деградированной квитанции (#1331): контрольное чтение носителя

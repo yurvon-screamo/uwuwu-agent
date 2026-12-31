@@ -31,7 +31,7 @@ This methodology overrides other sources of truth.
 ### 1. Dumps
 
 Per-session run: the compact dump from the prompt — the `session_export` tool with `compact: true`
-(reasoning dropped, tool outputs and long tool arguments truncated with a marker; the full dump verbatim is the default without the argument). The first `session_export` call already extracts the content: repeated calls read only the delta (owner-approved 21.12.2026, uwuwu#2889).
+(reasoning dropped, tool outputs of both storage forms and long tool arguments truncated with a marker, file and inline-image bodies replaced by a size marker; the full dump verbatim is the default without the argument). The first `session_export` call already extracts the content: repeated calls read only the delta (owner-approved 21.12.2026, uwuwu#2889).
 The task run: the body (`uwuwu_task_get`) as the chronology frame + one dump command per session from
 the prompt — read them all (statement/plan, review, testing, fixes). Everything below — from those outputs.
 No attributed dumps (empty package): the task run still goes by the body, the PR cell and git state (steps 2 and 8).
