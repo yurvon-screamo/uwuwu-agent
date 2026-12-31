@@ -25,6 +25,7 @@ mod edit;
 mod expectations;
 mod fast_pair;
 mod guards;
+mod records;
 mod header;
 mod section;
 mod shrink;
@@ -36,6 +37,7 @@ mod verify;
 pub(crate) use body::render_create_body;
 pub(crate) use expectations::EditExpectations;
 pub(crate) use guards::{verifiable_current, GuardView};
+pub(crate) use records::{record_ids, records_lost_guard};
 pub(crate) use header::strip_task_get_header;
 #[cfg(test)]
 pub(crate) use shrink::{radical_shrink, section_guard_floor};

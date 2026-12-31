@@ -748,7 +748,10 @@ pub fn tool_descriptors() -> Value {
              bodies sectionally via task_body_section). Write, not read: without body \
              or body_blob — loud refusal; explicit empty string clears the body. \
              A radical shrink (new body under 70% of the current one) refuses — \
-             deliberate shrink repeats with confirm: true. For a large \
+             deliberate shrink repeats with confirm: true. A body that drops \
+             requirement record IDs present in the current one (US-n/UC-n/NFT-n) \
+             refuses listing them (#3112) — carry the records table over, or \
+             confirm: true once the records are in the Design Spec. For a large \
              body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
              it, so the agent never escapes a large literal (same channel as task_comment's \
              text_blob). Exactly one of body/body_blob: both are refused. An empty or \
@@ -779,7 +782,8 @@ pub fn tool_descriptors() -> Value {
              (large bodies — this path only; large section content via content_blob \
              — a blob_put key, same channel as task_body's body_blob); freshness — base_hash; radical shrink (a third \
              of the carrier or a big section cut) refuses — deliberate shrink repeats with \
-             confirm: true; a card copied into the content is refused — wrap \
+             confirm: true; dropping requirement record IDs (US-n/UC-n/NFT-n) present in the \
+             body refuses listing them (#3112) — carry them over or confirm: true; a card copied into the content is refused — wrap \
              quotes in a code fence",
             object(json!({
                 "number": integer("task number"),

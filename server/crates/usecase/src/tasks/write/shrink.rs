@@ -69,6 +69,7 @@ pub(crate) fn body_shrink_guard(
 }
 
 impl TaskWriteUseCase {
+    /// Плечо записей требований (#3112) судится тем же чтением.
     /// Мера «было» полного пути (#2624): одно чтение носителя; явная
     /// очистка меру не платит. Носитель не читается — гард слеп (warn,
     /// след в логе), судит доставка: её Blind-ветка отдаст
@@ -86,7 +87,11 @@ impl TaskWriteUseCase {
             return Ok(false);
         }
         match self.board.read_issue(board, number).await {
-            Ok(current) => body_shrink_guard(number, current.body.len(), clean.len(), confirm),
+            Ok(current) => {
+                // Тот же рид судит потерю записей требований (#3112).
+                records_lost_guard(number, &current.body, clean, confirm)?;
+                body_shrink_guard(number, current.body.len(), clean.len(), confirm)
+            }
             Err(e) => {
                 // слепота гарда — громкая, как слепота доставки: след обязан
                 // остаться, даже если доставка потом подтвердилась (Low ревью)
