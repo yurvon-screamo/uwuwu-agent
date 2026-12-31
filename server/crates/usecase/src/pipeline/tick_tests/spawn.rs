@@ -839,3 +839,92 @@ async fn mcp_preflight_hold_blocks_plain_spawn_without_charges() {
         "луп-гвард не заряжен отказом префлайта"
     );
 }
+
+/// #3400: исполнитель «не знает» свежесозданную bootstrap-сессию на
+/// run_command (create и команда ушли к разным opencode за одним
+/// туннелем). Первая bootstrap теряется `lost` раз, дальше отвечает.
+struct LostBootstrap(Arc<FakeSessions>, std::sync::atomic::AtomicUsize);
+
+#[async_trait::async_trait]
+impl crate::ports::AgentSessionGateway for LostBootstrap {
+    async fn create_session(&self, spec: &crate::ports::SessionSpec) -> crate::error::UsecaseResult<String> {
+        self.0.create_session(spec).await
+    }
+    async fn prompt(&self, session: &str, text: &str) -> crate::error::UsecaseResult<()> {
+        self.0.prompt(session, text).await
+    }
+    async fn run_command(
+        &self,
+        s: &str,
+        n: &str,
+        a: &str,
+        b: u64,
+    ) -> crate::error::UsecaseResult<()> {
+        if self
+            .1
+            .fetch_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |v| v.checked_sub(1),
+            )
+            .is_ok()
+        {
+            return Err(crate::error::UsecaseError::SessionNotFound(format!(
+                "shell {s}: HTTP 404 Not Found"
+            )));
+        }
+        self.0.run_command(s, n, a, b).await
+    }
+    async fn liveness(&self, s: &str) -> crate::ports::Liveness {
+        self.0.liveness(s).await
+    }
+    async fn delete_session(&self, s: &str) -> crate::error::UsecaseResult<()> {
+        self.0.delete_session(s).await
+    }
+    async fn last_activity_ms(&self, s: &str) -> crate::error::UsecaseResult<Option<u64>> {
+        self.0.last_activity_ms(s).await
+    }
+    async fn last_assistant_reply(
+        &self,
+        s: &str,
+    ) -> crate::error::UsecaseResult<Option<crate::ports::AssistantReply>> {
+        self.0.last_assistant_reply(s).await
+    }
+    async fn list_sessions(&self) -> crate::error::UsecaseResult<Vec<crate::ports::SessionInfo>> {
+        self.0.list_sessions().await
+    }
+    async fn export_session(&self, s: &str) -> crate::error::UsecaseResult<String> {
+        self.0.export_session(s).await
+    }
+}
+
+#[tokio::test]
+async fn spawn_retries_once_when_bootstrap_session_is_lost_3400() {
+    use std::sync::atomic::AtomicUsize;
+    for (lost, spawns, created) in [(1, 1, 3), (usize::MAX, 0, 2)] {
+        let inner = Arc::new(FakeSessions::new());
+        let (mut u, _, _, _) = usecase(vec![task(3400, Status::InProgress)], PrState::Missing);
+        u.sessions = Arc::new(SessionRouter::uniform(Arc::new(LostBootstrap(
+            inner.clone(),
+            AtomicUsize::new(lost),
+        ))));
+        let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+        assert_eq!(out.spawns_done, spawns, "lost={lost}");
+        assert_eq!(
+            inner
+                .specs
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|s| s.bootstrap)
+                .count(),
+            2,
+            "lost={lost}: вторая bootstrap-сессия после потери первой"
+        );
+        assert_eq!(
+            inner.specs.lock().unwrap().len(),
+            created,
+            "lost={lost}: рабочая сессия создана только при удавшемся повторе"
+        );
+    }
+}

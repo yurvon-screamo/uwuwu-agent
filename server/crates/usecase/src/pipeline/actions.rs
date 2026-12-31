@@ -123,16 +123,8 @@ impl TickUseCase {
         let sessions = self.sessions.project(&board.project);
         let title = session_title(task, slot);
         let boot_model = self.models.for_default();
-        let bootstrap = sessions
-            .create_session(&SessionSpec {
-                directory: board.checkout.clone(),
-                title: format!("bootstrap {title}"),
-                custom_agent: None,
-                agent: AgentSlot::Default,
-                model: boot_model.model,
-                variant: boot_model.variant,
-                bootstrap: true,
-            })
+        let bootstrap = self
+            .create_bootstrap(&sessions, board, &title, &boot_model)
             .await?;
         // любой сбой после создания bootstrap гасит его (нет утечки сессий)
         let complexity = task.complexity();
@@ -192,8 +184,79 @@ impl TickUseCase {
             }
             other => other,
         };
+        // Свежесозданная bootstrap-сессия не найдена исполнителем (#3400:
+        // «shell ses_…: HTTP 404» на redmi, каталог env не создан): create и
+        // команда дошли до разных opencode за одним туннелем (второй
+        // клиент релея или второй serve на устройстве). Один повтор всей
+        // цепочки с новой bootstrap-сессией; держится — отказ с диагнозом.
+        let result = match result {
+            Err(e) if matches!(e, UsecaseError::SessionNotFound(_)) => {
+                tracing::warn!(
+                    event = "spawn.bootstrap_session_lost",
+                    number = task.number(),
+                    slot = naming::slot_key(slot),
+                    session = %bootstrap,
+                    error = %e,
+                    "Bootstrap-сессия не найдена исполнителем сразу после создания — один повтор"
+                );
+                match self
+                    .create_bootstrap(&sessions, board, &title, &boot_model)
+                    .await
+                {
+                    Ok(second) => {
+                        let retry = self
+                            .spawn_stage_inner(
+                                &sessions,
+                                &second,
+                                board,
+                                task,
+                                slot,
+                                StageModel {
+                                    work: &chosen,
+                                    create_fallback: create_fallback.as_ref(),
+                                },
+                            )
+                            .await;
+                        let _ = sessions.delete_session(&second).await;
+                        retry
+                    }
+                    Err(_) => Err(e),
+                }
+            }
+            other => other,
+        };
+        let result = result.map_err(|e| match e {
+            UsecaseError::SessionNotFound(text) => UsecaseError::SessionNotFound(format!(
+                "{text}; the bootstrap session was created seconds ago and the executor \
+                 does not know it — create and command reached different opencode \
+                 instances behind one tunnel (a duplicate relay client or a second \
+                 serve process on the device?), check the device (#3400)"
+            )),
+            other => other,
+        });
         let _ = sessions.delete_session(&bootstrap).await;
         result
+    }
+
+    /// Bootstrap-сессия спавна стадии: мастер-чекаут, модель дефолта.
+    async fn create_bootstrap(
+        &self,
+        sessions: &Gateway,
+        board: &BoardPlan,
+        title: &str,
+        model: &uwuwu_domain::SpawnModel,
+    ) -> UsecaseResult<String> {
+        sessions
+            .create_session(&SessionSpec {
+                directory: board.checkout.clone(),
+                title: format!("bootstrap {title}"),
+                custom_agent: None,
+                agent: AgentSlot::Default,
+                model: model.model.clone(),
+                variant: model.variant.clone(),
+                bootstrap: true,
+            })
+            .await
     }
 
     async fn spawn_stage_inner(
