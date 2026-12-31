@@ -25,7 +25,7 @@
 "server/crates/server/src/api/test_support.rs" = 1153
 "server/crates/server/src/api/tools.rs" = 4188
 "server/crates/server/src/api/tools_pins_tests.rs" = 5182
-"server/crates/server/src/api/tools_tests.rs" = 8091
+"server/crates/server/src/api/tools_tests.rs" = 8099
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 368
 "server/crates/server/src/api/ui_repair.rs" = 353
@@ -44,7 +44,7 @@
 "server/crates/server/src/db/mod.rs" = 246
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 485
-"server/crates/server/src/executor/opencode.rs" = 224
+"server/crates/server/src/executor/opencode.rs" = 226
 "server/crates/server/src/executor/opencode/export.rs" = 320
 "server/crates/server/src/executor/opencode/mcp_surface_dead_tests.rs" = 540
 "server/crates/server/src/executor/opencode/mcp_surface_tests.rs" = 251
@@ -116,7 +116,7 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 418
 "server/crates/usecase/src/naming.rs" = 655
-"server/crates/usecase/src/pipeline/actions.rs" = 2084
+"server/crates/usecase/src/pipeline/actions.rs" = 2009
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 238
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
@@ -154,7 +154,7 @@
 "server/crates/usecase/src/pipeline/tick_tests/role_harness.rs" = 917
 "server/crates/usecase/src/pipeline/tick_tests/rounds.rs" = 1093
 "server/crates/usecase/src/pipeline/tick_tests/run.rs" = 706
-"server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 933
+"server/crates/usecase/src/pipeline/tick_tests/spawn.rs" = 841
 "server/crates/usecase/src/pipeline/tick_tests/stall.rs" = 1735
 "server/crates/usecase/src/pipeline/tick_tests/stall_jobs.rs" = 298
 "server/crates/usecase/src/pipeline/tick_tests/wake.rs" = 1609
@@ -293,12 +293,6 @@ file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "session_lost_pass"
 ordinal = 1
 lines = 117
-
-[[functions]]
-file = "server/crates/usecase/src/pipeline/actions.rs"
-name = "spawn_stage"
-ordinal = 1
-lines = 129
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/actions.rs"

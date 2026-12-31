@@ -83,10 +83,12 @@ impl TaskWriteUseCase {
         explicit_clear: bool,
         confirm: bool,
     ) -> UsecaseResult<bool> {
-        if explicit_clear {
-            return Ok(false);
-        }
         match self.board.read_issue(board, number).await {
+            // Явная очистка (#3112, ревью раунд 2): shrink не судит, потеря
+            // записей требований судится и для пустого тела.
+            Ok(current) if explicit_clear => {
+                records_lost_guard(number, &current.body, "", confirm).map(|_| false)
+            }
             Ok(current) => {
                 // Тот же рид судит потерю записей требований (#3112).
                 records_lost_guard(number, &current.body, clean, confirm)?;

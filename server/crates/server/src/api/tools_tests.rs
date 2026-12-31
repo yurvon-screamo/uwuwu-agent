@@ -8050,6 +8050,13 @@ async fn task_body_losing_requirement_records_refuses_without_confirm_3112() {
     )
     .await
     .expect("записи на месте — правка прошла");
+
+    // Явная очистка полного тела (ревью раунд 2): записи в «Постановке» —
+    // пустое тело отказано тем же гардом; с confirm — очищает.
+    let err = call(&tools, "task_body", json!({ "number": n, "body": "" }))
+        .await
+        .expect_err("очистка тела с записями отказана");
+    assert!(err.contains("#3112") && err.contains("UC-2, US-1"), "{err}");
     // Осознанное снятие — confirm: true.
     call(
         &tools,
@@ -8058,6 +8065,7 @@ async fn task_body_losing_requirement_records_refuses_without_confirm_3112() {
     )
     .await
     .expect("confirm снимает гард");
+
     // Секционный путь: очистка «Постановки» с записями отказывает тем же гардом.
     let with_records = format!("## Постановка\n\n{with_records}\n\n## Итог\n\nOk.");
     call(

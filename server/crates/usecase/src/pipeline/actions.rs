@@ -102,10 +102,6 @@ fn closed_is_own_head(head_ref: &Option<String>, branch: Option<&str>) -> bool {
     }
 }
 
-/// Маркер потери bootstrap-сессии на команде task-env (#3400): отличает
-/// её от 404 рабочей сессии (lost-контур), повторится только она.
-const BOOTSTRAP_LOST: &str = "bootstrap task-env (session lost): ";
-
 /// Модель спавна стадии и её фолбэк на создании (#2738): бандл
 /// параметров spawn_stage_inner (канон числа аргументов).
 struct StageModel<'a> {
@@ -127,8 +123,16 @@ impl TickUseCase {
         let sessions = self.sessions.project(&board.project);
         let title = session_title(task, slot);
         let boot_model = self.models.for_default();
-        let bootstrap = self
-            .create_bootstrap(&sessions, board, &title, &boot_model)
+        let bootstrap = sessions
+            .create_session(&SessionSpec {
+                directory: board.checkout.clone(),
+                title: format!("bootstrap {title}"),
+                custom_agent: None,
+                agent: AgentSlot::Default,
+                model: boot_model.model,
+                variant: boot_model.variant,
+                bootstrap: true,
+            })
             .await?;
         // любой сбой после создания bootstrap гасит его (нет утечки сессий)
         let complexity = task.complexity();
@@ -188,81 +192,8 @@ impl TickUseCase {
             }
             other => other,
         };
-        // Свежесозданная bootstrap-сессия не найдена исполнителем (#3400:
-        // «shell ses_…: HTTP 404» на redmi, каталог env не создан): create и
-        // команда дошли до разных opencode за одним туннелем (второй
-        // клиент релея или второй serve на устройстве). Один повтор всей
-        // цепочки с новой bootstrap-сессией; держится — отказ с диагнозом.
-        let result = match result {
-            Err(e) if matches!(&e, UsecaseError::SessionNotFound(t) if t.starts_with(BOOTSTRAP_LOST)) => {
-                tracing::warn!(
-                    event = "spawn.bootstrap_session_lost",
-                    number = task.number(),
-                    slot = naming::slot_key(slot),
-                    session = %bootstrap,
-                    error = %e,
-                    "Bootstrap-сессия не найдена исполнителем сразу после создания — один повтор"
-                );
-                match self
-                    .create_bootstrap(&sessions, board, &title, &boot_model)
-                    .await
-                {
-                    Ok(second) => {
-                        let retry = self
-                            .spawn_stage_inner(
-                                &sessions,
-                                &second,
-                                board,
-                                task,
-                                slot,
-                                StageModel {
-                                    work: &chosen,
-                                    create_fallback: create_fallback.as_ref(),
-                                },
-                            )
-                            .await;
-                        let _ = sessions.delete_session(&second).await;
-                        retry
-                    }
-                    Err(_) => Err(e),
-                }
-            }
-            other => other,
-        };
-        let result = result.map_err(|e| match e {
-            UsecaseError::SessionNotFound(text) if text.starts_with(BOOTSTRAP_LOST) => {
-                UsecaseError::SessionNotFound(format!(
-                "{text}; the bootstrap session was created seconds ago and the executor \
-                 does not know it — create and command reached different opencode \
-                 instances behind one tunnel (a duplicate relay client or a second \
-                 serve process on the device?), check the device (#3400)"
-            ))
-            }
-            other => other,
-        });
         let _ = sessions.delete_session(&bootstrap).await;
         result
-    }
-
-    /// Bootstrap-сессия спавна стадии: мастер-чекаут, модель дефолта.
-    async fn create_bootstrap(
-        &self,
-        sessions: &Gateway,
-        board: &BoardPlan,
-        title: &str,
-        model: &uwuwu_domain::SpawnModel,
-    ) -> UsecaseResult<String> {
-        sessions
-            .create_session(&SessionSpec {
-                directory: board.checkout.clone(),
-                title: format!("bootstrap {title}"),
-                custom_agent: None,
-                agent: AgentSlot::Default,
-                model: model.model.clone(),
-                variant: model.variant.clone(),
-                bootstrap: true,
-            })
-            .await
     }
 
     async fn spawn_stage_inner(
@@ -283,13 +214,7 @@ impl TickUseCase {
                 &task.number().to_string(),
                 crate::runtime_values::task_env_command_budget_ms(),
             )
-            .await
-            .map_err(|e| match e {
-                UsecaseError::SessionNotFound(text) => {
-                    UsecaseError::SessionNotFound(format!("{BOOTSTRAP_LOST}{text}"))
-                }
-                other => other,
-            })?;
+            .await?;
         // Фабрика пишет Branch-ячейку: env готов, ветка work/task-N
         // существует (ADR-041 «ячейки доски пишет фабрика»); без неё PR
         // финализации невидим на карточке (инцидент #1152). Сбой записи =

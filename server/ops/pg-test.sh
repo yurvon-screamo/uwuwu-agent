@@ -9,7 +9,9 @@
 # сумму параллельных rustc. PG_TEST_JOBS — одновременных задач сборки
 # (CARGO_BUILD_JOBS, дефолт 4), PG_TEST_TEST_THREADS — потоков теста
 # (дефолт 4). Явно заданный CARGO_BUILD_JOBS или свой --test-threads в
-# аргументах сильнее дефолта; PG_TEST_NO_LIMIT=1 снимает оба потолка.
+# аргументах сильнее дефолта (свой `--` в аргументах отключает и дефолтный
+# --test-threads: потолок прогона тогда задаёт только CARGO_BUILD_JOBS);
+# PG_TEST_NO_LIMIT=1 снимает оба потолка.
 set -euo pipefail
 
 NAME="uwuwu-pg-test-$$"
