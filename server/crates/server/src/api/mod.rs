@@ -68,6 +68,8 @@ mod secrets_file_mode_tests;
 mod secrets_file_mode_transient_tests;
 mod session_compact;
 #[cfg(test)]
+mod session_compact_live_tests;
+#[cfg(test)]
 mod session_compact_tests;
 
 #[cfg(test)]
