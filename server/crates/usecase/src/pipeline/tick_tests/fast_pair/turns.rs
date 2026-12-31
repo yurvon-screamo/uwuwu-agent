@@ -1,5 +1,5 @@
 //! Ходы пары (uwuwu#3258): затихание девелопера, Needs attention и
-//! закрытие батча после мержа и Done от девелопера (uwuwu#3398).
+//! закрытие батча после мержа; строки остаются в Review владельца (#3459).
 
 use super::*;
 
@@ -72,7 +72,7 @@ async fn needs_attention_row_leaves_work_and_merged_batch_closes() {
     u.run(&plan).await.unwrap();
     assert!(
         batch(&state).is_none(),
-        "PR смёржен (PrState::Merged), строк в работе и в Review нет — батч закрыт"
+        "PR смёржен (PrState::Merged), запаркованная строка не в работе — батч закрыт"
     );
 }
 
@@ -119,42 +119,77 @@ async fn reviewer_waits_for_work_and_merge_is_gated_by_batch() {
 }
 
 #[tokio::test]
-async fn merged_pr_waits_for_dev_done_and_done_closes_batch() {
-    // uwuwu#3398: PR смёржен, а строки ещё в Review — батч не закрывается,
-    // финиш-промпт девелоперу едет; Done по строкам закрывает батч.
+async fn merged_pr_closes_batch_and_row_stays_in_owner_review_3459() {
+    // #3459: PR смёржен — батч закрывается сразу, Done от девелопера не
+    // ждём: строка остаётся в Review владельца и в батч повторно не входит
     let rows = vec![fast_with_pr(11, Status::ReviewResult)];
     let (u, board, sessions, state, plan) = setup_pr(rows, PrState::Merged);
     u.run(&plan).await.unwrap();
     status(&board, 11, Status::UserReview);
     u.run(&plan).await.unwrap();
-    assert!(batch(&state).is_some(), "PR смёржен, строка ждёт Done");
+    assert!(
+        batch(&state).is_none(),
+        "PR смёржен — батч закрыт без Done от девелопера (#3459)"
+    );
     assert_eq!(
         pair_prompts(&sessions, crate::FAST_PAIR_FINISH_MARKER),
-        1,
-        "финиш-промпт доставлен"
+        0,
+        "финиш-промпт не нужен: мерж уже состоялся"
     );
-    status(&board, 11, Status::Done);
     u.run(&plan).await.unwrap();
-    assert!(batch(&state).is_none(), "Done поставлен — батч закрыт");
+    assert!(batch(&state).is_none(), "строка повторно в батч не принята");
+    let rows = board.rows.lock().unwrap();
+    let row = rows.iter().find(|t| t.number() == 11).unwrap();
+    assert_eq!(
+        row.status(),
+        Status::UserReview,
+        "строка осталась в Review владельца (#3459)"
+    );
 }
 
 #[tokio::test]
-async fn finish_idle_rounds_park_approved_rows() {
+async fn finish_turns_close_batch_leaving_row_in_review_3459() {
+    // #3459: девелопер смержил и оставил строку в Review (automerge off);
+    // второй пустой финишный ход закрывает батч — строка не паркуется
+    // и не закрывается, а висит в Review владельца
     let rows = vec![fast_with_pr(11, Status::ReviewResult)];
-    let (u, board, sessions, state, plan) = setup_pr(rows, PrState::Merged);
+    let (u, board, sessions, state, plan) = setup_raw(rows, super::gate::open_green()).0;
     u.run(&plan).await.unwrap();
     status(&board, 11, Status::UserReview);
-    for _ in 0..4 {
-        u.run(&plan).await.unwrap();
-    }
+    u.run(&plan).await.unwrap();
     assert_eq!(
         pair_prompts(&sessions, crate::FAST_PAIR_FINISH_MARKER),
-        3,
-        "три финиш-промпта без смены статусов"
+        1,
+        "первый финиш-промпт доставлен"
+    );
+    board
+        .rows
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|t| t.number() == 11)
+        .unwrap()
+        .set_automerge(false);
+    u.run(&plan).await.unwrap();
+    u.run(&plan).await.unwrap();
+    assert_eq!(
+        pair_prompts(&sessions, crate::FAST_PAIR_FINISH_MARKER),
+        2,
+        "финиш-промпт переехал один раз, пока ход не завершён"
     );
     assert!(
-        log(&board).contains(&"status#11=NeedsAttention".to_string()),
-        "третий пустой ход подряд — одобренная строка запаркована"
+        batch(&state).is_none(),
+        "финиш завершён — батч закрыт, строка у владельца (#3459)"
     );
-    assert_eq!(batch(&state).unwrap().dev_idle_rounds, 0);
+    assert!(
+        !log(&board).contains(&"status#11=NeedsAttention".to_string()),
+        "одобренная строка не запаркована"
+    );
+    let rows = board.rows.lock().unwrap();
+    let row = rows.iter().find(|t| t.number() == 11).unwrap();
+    assert_eq!(
+        row.status(),
+        Status::UserReview,
+        "строка осталась в Review владельца (#3459)"
+    );
 }

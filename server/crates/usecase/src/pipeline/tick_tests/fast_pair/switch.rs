@@ -95,10 +95,7 @@ async fn row_returned_after_merge_opens_new_batch_with_fresh_branch() {
         rows[1] = moved;
     }
     u.run(&plan).await.unwrap();
-    assert!(
-        batch(&state).is_none(),
-        "батч закрыт: PR смёржен, Done поставлен"
-    );
+    assert!(batch(&state).is_none(), "батч закрыт: PR смёржен");
     status(&board, 11, Status::InProgress);
     u.run(&plan).await.unwrap();
     let b = batch(&state).expect("возврат после мержа открывает новый батч");

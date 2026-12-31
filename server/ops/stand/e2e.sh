@@ -1398,8 +1398,9 @@ say "фаза 16f: мастер-пара fast-строк — батч одним
 # claim. Ожидание: батч открыт (anchor — меньший номер), одна сессия
 # девелопера (перенесена в env батча), дев ведёт обе в Result review и
 # ставит PR; ревьювер просыпается один раз на батч, обе строки в Review;
-# финиш возвращается девелоперу: он ставит строкам Done (uwuwu#3398), демон
-# automerge строки пары не мержит.
+# финиш возвращается девелоперу: он мержит PR (моком не ходит) и оставляет
+# строки в Review владельца (uwuwu#3398, #3459), демон automerge строки
+# пары не мержит.
 kill "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 wait "$SRV_PID" "$MOCK_PID" 2>/dev/null || true
 SRV_PID=""; MOCK_PID=""
@@ -1434,7 +1435,7 @@ grep -q '"event":"fast_pair.dev_prompt_delivered"' "$LOG_SRV_FP" \
 grep -q '"event":"fast_pair.review_prompt_delivered"' "$LOG_SRV_FP" \
   || fail "промпт ревью батча не доставлен (fast_pair.review_prompt_delivered нет)"
 # раунд ревью отработан (вердикт approve на обе строки) → финиш-промпт
-# девелоперу, он закрывает строки: батч закрыт
+# девелоперу, он помечает строки automerge off: батч закрыт, строки в Review
 SEEN=0
 while [ $SEEN -lt 12 ]; do
   SEEN=$((SEEN + 1))
@@ -1456,11 +1457,11 @@ import json, sys
 st = json.load(open(sys.argv[1]))
 b = (st.get("fast_pair") or {}).get("uwuwu")
 assert not b, f"батч uwuwu не закрыт: {b}"
-print("[e2e] батч пары закрыт: строки в Done от девелопера")
+print("[e2e] батч пары закрыт: строки в Review владельца (#3459)")
 PY
 for n in 2070 2071; do
-  mcp task_get "{\"number\":$n,\"project\":\"uwuwu\"}" | grep -q "Done" \
-    || fail "строка $n не в Done после финиша пары"
+  [ "$(task_status $n)" = "Review" ] \
+    || fail "строка $n не в Review после финиша пары (должна висеть у владельца, #3459)"
   # ячейки строк батча: одна ветка anchor на обеих, один PR от девелопера
   mcp task_get "{\"number\":$n,\"project\":\"uwuwu\"}" | grep -q "work/task-2070" \
     || fail "ячейка Branch строки $n не на ветке батча work/task-2070"
@@ -1472,7 +1473,7 @@ grep -q '"event":"mock.session_compacted"' "$LOG_MOCK" 2>/dev/null \
   || fail "компакт ревьювера перед промптом не выполнен (mock.session_compacted)"
 grep '"event":"mock.session_moved"' "$LOG_MOCK" | grep -q 'agents-env/2070/repo' \
   || fail "девелопер перенесён не в env батча (ожидался agents-env/2070/repo)"
-say "16f ок: батч 2070+2071 — дев → Result review, ревью один раз, финиш девелопером, обе строки в Done"
+say "16f ок: батч 2070+2071 — дев → Result review, ревью один раз, финиш девелопером, обе строки в Review владельца"
 
 say "фаза 17: ответ владельца через агента снимает Needs attention (#1607/#1619)"
 # Свой стек: строка ушла в Needs attention из Design по вопросу агента,

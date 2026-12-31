@@ -189,13 +189,15 @@ it, the batch is yours to merge, the automerge daemon does not merge the rows of
 - Merge the batch PR yourself: the CI verdict is green on the final head (`pr_status`, head equal to the local
   `HEAD`), the mergeability probe passes, the delta probe before `gh pr merge` is non-zero. Already merged is
   not repeated. A row on its own branch is merged by its own PR.
-- After the merge close every listed row yourself: `task_close({number})`. Done is set by you, not by the
-  reviewer and not by the daemon.
+- After the merge leave every listed row in «Review» for the owner (uwuwu#3459): do NOT call `task_close`
+  and do NOT set Done — Done is the owner's acceptance. Per row the finish transaction is
+  `task_edit({number, project, automerge: false})` plus a report comment (channel `user`): PR merged, row
+  left in Review for the owner.
 - A row that cannot be merged (red CI, conflict, a delta problem): fix it on the batch branch, push, set the
   row back to «Result review». A question to the owner: comment (channel `user`) and «Needs attention» for
   that row alone.
-- Turn contract: before you end the turn every listed row is Done, back in «Result review», or in
-  «Needs attention». Three turns in a row without a status change park the listed rows in «Needs attention».
+- Turn contract: before you end the turn every listed row is merged and left in «Review» (automerge off),
+  back in «Result review», or in «Needs attention».
 
 ## Result review rounds
 
