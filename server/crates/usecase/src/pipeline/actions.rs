@@ -102,6 +102,10 @@ fn closed_is_own_head(head_ref: &Option<String>, branch: Option<&str>) -> bool {
     }
 }
 
+/// Маркер потери bootstrap-сессии на команде task-env (#3400): отличает
+/// её от 404 рабочей сессии (lost-контур), повторится только она.
+const BOOTSTRAP_LOST: &str = "bootstrap task-env (session lost): ";
+
 /// Модель спавна стадии и её фолбэк на создании (#2738): бандл
 /// параметров spawn_stage_inner (канон числа аргументов).
 struct StageModel<'a> {
@@ -190,7 +194,7 @@ impl TickUseCase {
         // клиент релея или второй serve на устройстве). Один повтор всей
         // цепочки с новой bootstrap-сессией; держится — отказ с диагнозом.
         let result = match result {
-            Err(e) if matches!(e, UsecaseError::SessionNotFound(_)) => {
+            Err(e) if matches!(&e, UsecaseError::SessionNotFound(t) if t.starts_with(BOOTSTRAP_LOST)) => {
                 tracing::warn!(
                     event = "spawn.bootstrap_session_lost",
                     number = task.number(),
@@ -226,12 +230,14 @@ impl TickUseCase {
             other => other,
         };
         let result = result.map_err(|e| match e {
-            UsecaseError::SessionNotFound(text) => UsecaseError::SessionNotFound(format!(
+            UsecaseError::SessionNotFound(text) if text.starts_with(BOOTSTRAP_LOST) => {
+                UsecaseError::SessionNotFound(format!(
                 "{text}; the bootstrap session was created seconds ago and the executor \
                  does not know it — create and command reached different opencode \
                  instances behind one tunnel (a duplicate relay client or a second \
                  serve process on the device?), check the device (#3400)"
-            )),
+            ))
+            }
             other => other,
         });
         let _ = sessions.delete_session(&bootstrap).await;
@@ -277,7 +283,13 @@ impl TickUseCase {
                 &task.number().to_string(),
                 crate::runtime_values::task_env_command_budget_ms(),
             )
-            .await?;
+            .await
+            .map_err(|e| match e {
+                UsecaseError::SessionNotFound(text) => {
+                    UsecaseError::SessionNotFound(format!("{BOOTSTRAP_LOST}{text}"))
+                }
+                other => other,
+            })?;
         // Фабрика пишет Branch-ячейку: env готов, ветка work/task-N
         // существует (ADR-041 «ячейки доски пишет фабрика»); без неё PR
         // финализации невидим на карточке (инцидент #1152). Сбой записи =

@@ -45,7 +45,7 @@
 "server/crates/server/src/diag.rs" = 204
 "server/crates/server/src/executor/budget.rs" = 485
 "server/crates/server/src/executor/opencode.rs" = 224
-"server/crates/server/src/executor/opencode/export.rs" = 315
+"server/crates/server/src/executor/opencode/export.rs" = 320
 "server/crates/server/src/executor/opencode/mcp_surface_dead_tests.rs" = 540
 "server/crates/server/src/executor/opencode/mcp_surface_tests.rs" = 251
 "server/crates/server/src/executor/opencode/parse.rs" = 348
@@ -116,7 +116,7 @@
 "server/crates/usecase/src/fm_guard.rs" = 534
 "server/crates/usecase/src/model_alias_map_tests.rs" = 418
 "server/crates/usecase/src/naming.rs" = 655
-"server/crates/usecase/src/pipeline/actions.rs" = 2072
+"server/crates/usecase/src/pipeline/actions.rs" = 2084
 "server/crates/usecase/src/pipeline/degraded_list_support.rs" = 280
 "server/crates/usecase/src/pipeline/degraded_list_tests.rs" = 238
 "server/crates/usecase/src/pipeline/dev_boundary.rs" = 245
@@ -232,7 +232,7 @@ lines = 145
 file = "server/crates/server/src/executor/opencode/export.rs"
 name = "assemble_export"
 ordinal = 1
-lines = 104
+lines = 109
 
 [[functions]]
 file = "server/crates/server/src/gitea.rs"
@@ -298,7 +298,7 @@ lines = 117
 file = "server/crates/usecase/src/pipeline/actions.rs"
 name = "spawn_stage"
 ordinal = 1
-lines = 127
+lines = 129
 
 [[functions]]
 file = "server/crates/usecase/src/pipeline/actions.rs"

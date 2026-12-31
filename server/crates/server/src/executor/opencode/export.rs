@@ -98,35 +98,40 @@ impl OpencodeClient {
                 Some(c) => format!("&cursor={}", percent_encode_cursor(c)),
             };
             let path = format!("/session/{session}/message?limit={EXPORT_PAGE_LIMIT}{suffix}");
-            let (status, resp) = self.call(None, &path, reqwest::Method::GET, None).await?;
-            Self::check_page(status, &format!("export page {session}"))?;
-            let (items, next) = match export_page(&resp, &format!("export page {session}")) {
-                Ok(page) => page,
-                // Пустая (Null) страница при живом листинге (#3019, инстанс
-                // 23.12: три вызова одним текстом): один повтор той же
-                // страницы; держится — громкий отказ, который прямо
-                // говорит, что сессия жива и это не session_gone.
-                Err(e) if e.is_executor_transport() => {
-                    tracing::warn!(
-                        event = "executor.export_page_null",
-                        session,
-                        page = pages,
-                        with_cursor = cursor.is_some(),
-                        "Пустая страница листинга сборки экспорта — один повтор"
-                    );
-                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            // Один сайт вызова на страницу (канарейка маршрутов #1329): пустая
+            // (Null) страница при живом листинге (#3019, инстанс 23.12: три
+            // вызова одним текстом) — один повтор той же страницы; держится —
+            // громкий отказ, который прямо говорит, что сессия жива и это
+            // не session_gone.
+            let (items, next) = 'page: {
+                let mut attempt = 0;
+                loop {
+                    attempt += 1;
                     let (status, resp) = self.call(None, &path, reqwest::Method::GET, None).await?;
                     Self::check_page(status, &format!("export page {session}"))?;
-                    export_page(
-                        &resp,
-                        &format!(
-                            "export page {session} (page {pages}, repeated): empty listing page — \
-                             the session is alive (session info read), this is NOT session_gone; \
-                             transport or executor fault: retry the call"
+                    match export_page(&resp, &format!("export page {session}")) {
+                        Ok(page) => break 'page page,
+                        Err(e) if !e.is_executor_transport() => return Err(e),
+                        Err(_) if attempt > 1 => {
+                            break 'page export_page(
+                                &resp,
+                                &format!(
+                                    "export page {session} (page {pages}, repeated): empty listing page — \
+                                     the session is alive (session info read), this is NOT session_gone; \
+                                     transport or executor fault: retry the call"
+                                ),
+                            )?;
+                        }
+                        Err(_) => tracing::warn!(
+                            event = "executor.export_page_null",
+                            session,
+                            page = pages,
+                            with_cursor = cursor.is_some(),
+                            "Пустая страница листинга сборки экспорта — один повтор"
                         ),
-                    )?
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 }
-                Err(e) => return Err(e),
             };
             let count = items.len();
             push_export_items(
