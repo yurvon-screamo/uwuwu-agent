@@ -5,6 +5,11 @@
 # Лимиты прогона (#2794): PG_TEST_TIMEOUT (секунды, дефолт 1800),
 # PG_TEST_ULIMIT_V (KiB виртуальной памяти на процесс, дефолт 8388608),
 # PG_TEST_NO_LIMIT=1 — снять оба лимита осознанно.
+# Потолок параллельности (#2907): ulimit -v ограничивает один процесс, а не
+# сумму параллельных rustc. PG_TEST_JOBS — одновременных задач сборки
+# (CARGO_BUILD_JOBS, дефолт 4), PG_TEST_TEST_THREADS — потоков теста
+# (дефолт 4). Явно заданный CARGO_BUILD_JOBS или свой --test-threads в
+# аргументах сильнее дефолта; PG_TEST_NO_LIMIT=1 снимает оба потолка.
 set -euo pipefail
 
 NAME="uwuwu-pg-test-$$"
@@ -101,13 +106,19 @@ cd "$(dirname "$0")/.."
 # кладёт serve OOM-киллом со всеми сессиями машины. Дефолты env —
 # PG_TEST_TIMEOUT / PG_TEST_ULIMIT_V выше в шапке; 8 GiB замерен
 # 20.12.2026: сборка тест-таргетов usecase/server и прогон бинаря
-# проходят с запасом (бинарь укладывается в ≤2 GiB).
+# проходят с запасом (бинарь укладывается в ≤2 GiB). Потолок параллельности
+# (PG_TEST_JOBS / PG_TEST_TEST_THREADS, #2907): дефолт 4/4 замерен
+# 31.12.2026 на kisa (16 ядер, 30 ГБ, сборка PG-набора с CARGO_BUILD_JOBS=4,
+# сэмпл rustc каждые 2 с) — окно одновременных rustc и их RSS в отчёте #2907.
 run_cargo_test() {
   if [ "${PG_TEST_NO_LIMIT:-0}" = "1" ]; then
     cargo test "$@"
   else
     # shellcheck disable=SC2016 # одинарные кавычки намеренно: $1/$@ — аргументы bash -c, не внешние
-    timeout "${PG_TEST_TIMEOUT:-1800}" bash -c 'ulimit -v "$1"; shift; exec cargo test "$@"' _ "${PG_TEST_ULIMIT_V:-8388608}" "$@"
+    # shellcheck disable=SC2016 # одинарные кавычки намеренно: $@/$2/$3 — аргументы bash -c, не внешние
+    timeout "${PG_TEST_TIMEOUT:-1800}" bash -c 'ulimit -v "$1"; shift; export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$1}" PG_TEST_TEST_THREADS="$2"; shift 2
+      for a in "$@"; do [ "$a" = "--" ] && exec cargo test "$@"; done
+      exec cargo test "$@" -- --test-threads "$PG_TEST_TEST_THREADS"' _ "${PG_TEST_ULIMIT_V:-8388608}" "${PG_TEST_JOBS:-4}" "${PG_TEST_TEST_THREADS:-4}" "$@"
   fi
 }
 if [ "$#" -eq 0 ]; then
