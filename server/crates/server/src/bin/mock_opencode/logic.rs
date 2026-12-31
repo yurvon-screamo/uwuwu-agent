@@ -15,15 +15,16 @@ pub(crate) fn stage_action_of_prompt(
     // Мастер-пара fast-строк (uwuwu#3258): маркеры промптов пары — дев
     // ведёт рабочий список батча в Result review (и ставит PR-ячейку),
     // ревьювер — свой список в Review с вердиктом approve; финиш
-    // (uwuwu#3398) — одобренный список в Done (мерж PR моком не ходит).
+    // (uwuwu#3398, #3459) — одобренный список остаётся в Review владельца
+    // (мерж PR моком не ходит; финиш помечается automerge off).
     if prompt.contains(uwuwu_usecase::FAST_PAIR_DEV_MARKER) {
         return Some(("fast-dev", "Result review", "батч сделан (мок)"));
     }
     if prompt.contains(uwuwu_usecase::FAST_PAIR_FINISH_MARKER) {
         return Some((
             "fast-finish",
-            "Done",
-            "PR батча смержен, строки в Done (мок)",
+            "Review",
+            "PR батча смержен, строки в Review владельца (мок)",
         ));
     }
     if prompt.contains(uwuwu_usecase::FAST_PAIR_REVIEW_MARKER) {

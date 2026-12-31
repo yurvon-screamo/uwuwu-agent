@@ -1,6 +1,7 @@
 //! Финиш батча (uwuwu#3398): после approve ревьювера строки в Review
-//! возвращаются девелоперу пары — он мержит PR батча сам и ставит строкам
-//! Done; демон automerge строки пары не трогает. Здесь же общий хвост хода
+//! возвращаются девелоперу пары — он мержит PR батча сам и оставляет
+//! строки в Review владельца (automerge off — маркер финиша, #3459);
+//! демон automerge строки пары не трогает. Здесь же общий хвост хода
 //! девелопера (работа и финиш): затихание, автокомпакт, промпт.
 
 /// Параметры хода девелопера: строки промпта, причина парковки по
@@ -22,7 +23,7 @@ use crate::router::Gateway;
 
 impl TickUseCase {
     /// Правила батча после approve: строки в Review, работы и ревью нет,
-    /// девелопер idle → промпт финиша (мерж PR + Done).
+    /// девелопер idle → промпт финиша (мерж PR; строки — в Review владельцу).
     pub(super) async fn pair_finish_turn(
         &self,
         ctx: &mut PairCtx<'_>,
@@ -50,7 +51,7 @@ impl TickUseCase {
             &session,
             DevSend {
                 rows: approved,
-                idle_reason: "девелопер три тика подряд отвечал без смены статусов одобренных строк: PR батча не смержен или Done не поставлен",
+                idle_reason: "девелопер три тика подряд отвечал без смены статусов одобренных строк: PR батча не смержен или строки не оставлены в Review (automerge off)",
                 event: "fast_pair.finish_prompt_delivered",
                 fail_event: "fast_pair.finish_prompt_failed",
                 prompt: prompt::finish_prompt(ctx, b, approved),

@@ -134,6 +134,7 @@
 "server/crates/usecase/src/pipeline/stall_action.rs" = 526
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
 "server/crates/usecase/src/pipeline/tick/delivery.rs" = 290
+"server/crates/usecase/src/pipeline/tick/fast_pair/intake.rs" = 227
 "server/crates/usecase/src/pipeline/tick/master_ci.rs" = 291
 "server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1664
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 276
