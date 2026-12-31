@@ -85,6 +85,30 @@ fn anchor_and_due(master: &CronMaster, row: &mut CronRow, now: u64) -> Option<bo
 /// отказа — видимая запись state/`cron_list` (раньше причина жила только
 /// в логе сервера, который после ротации деплоя недоступен). Сигнал в лог
 /// (`signal`) — отдельно, как прежде.
+/// Предел доставленных повторов рана после usage-лимита (#3334): 12 по
+/// TTL 30 мин — около 6 ч; выше — ран закрывается с причиной.
+pub(crate) const USAGE_RETRY_CAP: u32 = 12;
+
+/// Причина закрытия рана по тишины (UC-02). Сессия невидима скану, а
+/// исполнитель отказал (#3334): причина называет недоступных — читается
+/// из state без обращения к opencode.db.
+fn silence_reason(
+    hours: u64,
+    run: &CronRunTrack,
+    list: &[crate::ports::SessionInfo],
+    failed: &[String],
+) -> String {
+    let degraded = if !failed.is_empty() && !list.iter().any(|s| s.id == run.session) {
+        format!(
+            "; сессия невидима: исполнители недоступны: {}",
+            failed.join(", ")
+        )
+    } else {
+        String::new()
+    };
+    format!("ран не завершился дольше {hours} ч (тишина рана){degraded}")
+}
+
 fn note_fail(row: &mut CronRow, now: u64, reason: &str) {
     row.fails += 1;
     row.last_fail_ms = Some(now);
@@ -209,8 +233,12 @@ impl CronUseCase {
             // 2. Тишина рана (UC-02): файр был, завершения нет > порога.
             if let Some(run) = row.run.take() {
                 if now.saturating_sub(run.fired_ms) > crate::runtime_values::cron_run_silence_ms() {
-                    let hours = crate::runtime_values::cron_run_silence_ms() / 3_600_000;
-                    let reason = format!("ран не завершился дольше {hours} ч (тишина рана)");
+                    let reason = silence_reason(
+                        crate::runtime_values::cron_run_silence_ms() / 3_600_000,
+                        &run,
+                        &list,
+                        &failed,
+                    );
                     note_fail(&mut row, now, &reason);
                     self.signal(&master.slug, &reason).await;
                 } else {
@@ -422,8 +450,10 @@ impl CronUseCase {
     /// (окно аудита не сдвигается), fired_ms обновляется на попытку.
     /// true — повторный промпт доставлен (слот капа занят, тик мастера
     /// закрыт). Трек без сессии (краш между записью и спавном) не
-    /// сеттлится — тишина-детект закроет его по порогу. Отказные
-    /// исполнители — слепой hold (#1263).
+    /// сеттлится — тишина-детект закроет его по порогу. Слепой hold
+    /// (#1263) — только для сессии, невидимой скану при отказном
+    /// исполнителе; видимая сессия судится независимо от соседей
+    /// (#3334). Петля повторов ограничена `USAGE_RETRY_CAP`.
     async fn settle_run(
         &self,
         master: &CronMaster,
@@ -439,10 +469,10 @@ impl CronUseCase {
         if track.session.is_empty() {
             return false;
         }
-        if !failed.is_empty() {
-            return false; // частичная деградация — суждение откладывается
-        }
         let Some(info) = list.iter().find(|s| s.id == track.session) else {
+            if !failed.is_empty() {
+                return false; // сессия за отказным исполнителем — слепой hold
+            }
             // Все исполнители живы, сессии нет — ран погиб (снесён/потерян).
             row.run = None;
             note_fail(row, now, "сессия рана исчезла у исполнителя");
@@ -468,29 +498,15 @@ impl CronUseCase {
                     && !probe.superseded =>
             {
                 let age_ms = now.saturating_sub(probe.death_created_ms.unwrap_or(track.fired_ms));
+                if self.usage_retry_capped(master, row, &track, now).await {
+                    return false;
+                }
                 if busy >= self.cup {
                     return false; // кап полон — повтор следующим тиком
                 }
-                let prompt = run_prompt(&master.project, master, track.prev_fire_ms);
-                return match gateway.prompt(&track.session, &prompt).await {
-                    Ok(()) => {
-                        let session = track.session.clone();
-                        row.run = Some(CronRunTrack {
-                            fired_ms: now,
-                            ..track
-                        });
-                        tracing::warn!(event = "cron.rate_limit_retry", cron = %master.slug,
-                            session = %session, failed_age_ms = age_ms,
-                            "Крон-ран повторён после окна usage-лимита в ту же сессию (#3132)");
-                        true
-                    }
-                    Err(e) => {
-                        tracing::warn!(event = "cron.rate_limit_retry_failed", cron = %master.slug,
-                            session = %track.session, error = %e,
-                            "Повтор крон-рана после лимита не доставлен — ран жив, ретрай следующим тиком");
-                        false
-                    }
-                };
+                return self
+                    .retry_usage_limited(master, row, track, now, age_ms)
+                    .await;
             }
             Ok(_) => {}
             Err(e) => {
@@ -507,6 +523,62 @@ impl CronUseCase {
         self.signal(&master.slug, "ран завершился ошибкой исполнителя")
             .await;
         false
+    }
+
+    /// Предел повторов после usage-лимита исчерпан (#3334): ран
+    /// закрывается с причиной вместо очередной попытки. true — закрыт.
+    async fn usage_retry_capped(
+        &self,
+        master: &CronMaster,
+        row: &mut CronRow,
+        track: &CronRunTrack,
+        now: u64,
+    ) -> bool {
+        if track.usage_retries < USAGE_RETRY_CAP {
+            return false;
+        }
+        row.run = None;
+        let reason = format!("usage-лимит держится дольше {USAGE_RETRY_CAP} повторов (около 6 ч)");
+        note_fail(row, now, &reason);
+        self.signal(&master.slug, &reason).await;
+        tracing::warn!(event = "cron.rate_limit_retry_capped", cron = %master.slug,
+        session = %track.session, retries = track.usage_retries,
+        "Крон-ран закрыт: usage-лимит держится дольше предела повторов (#3334)");
+        true
+    }
+
+    /// Повтор usage-упавшего рана в ту же сессию (#3132). true — промпт
+    /// доставлен (слот капа занят), счётчик повторов в треке вырос.
+    async fn retry_usage_limited(
+        &self,
+        master: &CronMaster,
+        row: &mut CronRow,
+        track: CronRunTrack,
+        now: u64,
+        age_ms: u64,
+    ) -> bool {
+        let gateway = self.sessions.project(&master.project);
+        let prompt = run_prompt(&master.project, master, track.prev_fire_ms);
+        match gateway.prompt(&track.session, &prompt).await {
+            Ok(()) => {
+                let session = track.session.clone();
+                row.run = Some(CronRunTrack {
+                    fired_ms: now,
+                    usage_retries: track.usage_retries + 1,
+                    ..track
+                });
+                tracing::warn!(event = "cron.rate_limit_retry", cron = %master.slug,
+                session = %session, failed_age_ms = age_ms,
+                "Крон-ран повторён после окна usage-лимита в ту же сессию (#3132)");
+                true
+            }
+            Err(e) => {
+                tracing::warn!(event = "cron.rate_limit_retry_failed", cron = %master.slug,
+                session = %track.session, error = %e,
+                "Повтор крон-рана после лимита не доставлен — ран жив, ретрай следующим тиком");
+                false
+            }
+        }
     }
 
     /// Крон-сбой: анти-повтор (раз за cooldown на все кроны), сигнал
@@ -604,6 +676,7 @@ impl CronUseCase {
             session: String::new(),
             fired_ms: now,
             prev_fire_ms: prev_fire,
+            usage_retries: 0,
         });
         self.state.set_cron_row(name, row.clone());
         self.state.save()?;
@@ -703,6 +776,7 @@ impl CronUseCase {
             session,
             fired_ms: now,
             prev_fire_ms: prev_fire,
+            usage_retries: 0,
         });
         self.state.set_cron_row(name, row.clone());
         self.state.save()?;
@@ -1810,6 +1884,7 @@ mod tests {
                 session: session.into(),
                 fired_ms,
                 prev_fire_ms: None,
+                usage_retries: 0,
             }),
             fails: 0,
             ..CronRow::default()
@@ -1965,6 +2040,155 @@ mod tests {
         let row = state2.row("тест");
         assert!(row.run.is_some(), "отказной исполнитель — hold, трек жив");
         assert_eq!(row.fails, 0, "ложной тревоги нет");
+    }
+
+    /// Роутер «node-a/node-b»: node-a отдаёт `listed` и пробу `probe`,
+    /// node-b отказывает скан (#3334: частичная деградация исполнителя).
+    fn degraded_uc(
+        listed: Vec<crate::ports::SessionInfo>,
+        probe: Option<crate::ports::TurnProbe>,
+        now: u64,
+    ) -> (CronUseCase, Arc<MemCronState>, Arc<ScanSessions>) {
+        let fake = Arc::new(ScanSessions {
+            list: Mutex::new(listed),
+            prompts: Mutex::default(),
+            probe: Mutex::new(probe),
+        });
+        let scan: crate::router::Gateway = fake.clone();
+        let failing: crate::router::Gateway = Arc::new(FailingSessions);
+        let (u, state) = cron_uc_router(
+            SessionRouter::new(
+                "node-a",
+                scan,
+                vec![("node-b".into(), failing)],
+                std::collections::HashMap::new(),
+            ),
+            now,
+            7,
+        );
+        (u, state, fake)
+    }
+
+    fn usage_probe(now: u64) -> crate::ports::TurnProbe {
+        crate::ports::TurnProbe {
+            error: Some(crate::ports::TurnError {
+                kind: "provider.quota".into(),
+                status: Some(429),
+                message: "Usage limit reached for 5 hour {\"code\":\"1308\"}".into(),
+            }),
+            idle_outcome: Some("failed".into()),
+            superseded: false,
+            death_created_ms: Some(
+                now - crate::pipeline::rate_limit_recovery::RATE_LIMIT_FALLBACK_TTL_MS - 60_000,
+            ),
+        }
+    }
+
+    /// UC-3334-1 (#3334): сессия рана видна в union-скане доступного
+    /// исполнителя — отказ соседнего исполнителя не мешает судить ран:
+    /// usage-провал после окна повторяется в ту же сессию.
+    #[tokio::test]
+    async fn usage_failed_run_retries_with_degraded_sibling_executor_3334() {
+        let now = 1_000_000_000_000u64;
+        let (u, state, fake) = degraded_uc(
+            vec![sess("ses_1", "failed", false)],
+            Some(usage_probe(now)),
+            now,
+        );
+        let fired = now - 3_600_000;
+        let mut row = run_track("ses_1", fired, fired);
+        row.last_fire_ms = Some(now - 60_000);
+        state.set_cron_row("тест", row);
+
+        u.tick().await.unwrap();
+        let prompts = fake.prompts.lock().unwrap().clone();
+        assert_eq!(prompts.len(), 1, "повтор при отказном соседе: {prompts:?}");
+        assert_eq!(prompts[0].0, "ses_1", "повтор — в ту же сессию");
+        assert!(prompts[0].1.contains("Cron-run-id"), "полный промпт рана");
+        let row = state.row("тест");
+        assert!(row.run.is_some(), "ран жив после повтора");
+        assert_eq!(row.run.as_ref().unwrap().fired_ms, now, "попытка в треке");
+        assert_eq!(row.fails, 0, "usage-провал — не отказ");
+    }
+
+    /// UC-3334-1, красный тест uwuwu#2973 (вариант А): завершённый
+    /// видимый ран на рубеже тишины при `failed=["node-b"]` — отказа нет.
+    #[tokio::test]
+    async fn visible_succeeded_run_settles_with_degraded_sibling_executor_2973() {
+        let now = 1_000_000_000_000u64;
+        let (u, state, _) = degraded_uc(vec![sess("ses_1", "succeeded", false)], None, now);
+        let fired = now - crate::runtime_values::cron_run_silence_ms() - 1;
+        state.set_cron_row("тест", run_track("ses_1", fired, now - 60_000));
+        u.tick().await.unwrap();
+        let row = state.row("тест");
+        assert!(row.run.is_none(), "успешный ран закрыт");
+        assert_eq!(row.fails, 0, "тишина не закрыла видимый успешный ран");
+        assert!(
+            !row.last_fail_reason
+                .as_deref()
+                .unwrap_or_default()
+                .contains("тишина"),
+            "причины тишины быть не должно: {:?}",
+            row.last_fail_reason
+        );
+    }
+
+    /// UC-3334-2: невидимая сессия при отказном исполнителе — слепой
+    /// hold, а закрытие по тишины называет недоступных исполнителей.
+    #[tokio::test]
+    async fn invisible_run_silence_names_degraded_executor_3334() {
+        let now = 1_000_000_000_000u64;
+        let (u, state, _) = degraded_uc(vec![sess("ses_other", "succeeded", false)], None, now);
+        let fired = now - crate::runtime_values::cron_run_silence_ms() - 1;
+        state.set_cron_row("тест", run_track("ses_1", fired, now - 60_000));
+        u.tick().await.unwrap();
+        let row = state.row("тест");
+        assert!(row.run.is_none(), "тишина закрывает эпизод");
+        assert_eq!(row.fails, 1);
+        let reason = row.last_fail_reason.as_deref().unwrap_or_default();
+        assert!(
+            reason.contains("исполнители недоступны: node-b"),
+            "причина называет недоступного исполнителя: {reason}"
+        );
+        assert!(reason.contains("тишина рана"), "{reason}");
+    }
+
+    /// Предел повторов (#3334, раунд 1 план-ревью): после 12 доставленных
+    /// повторов usage-провал закрывает ран с причиной, а не молча.
+    #[tokio::test]
+    async fn usage_retry_cap_closes_run_3334() {
+        let now = 1_000_000_000_000u64;
+        let (u, state, fake) = degraded_uc(
+            vec![sess("ses_1", "failed", false)],
+            Some(usage_probe(now)),
+            now,
+        );
+        let fired = now - 3_600_000;
+        let mut row = run_track("ses_1", fired, fired);
+        // last_fire в момент now: закрытие по пределу не рефайрит расписание
+        // в том же тике — проверяем именно закрытие.
+        row.last_fire_ms = Some(now);
+        row.run.as_mut().unwrap().usage_retries = USAGE_RETRY_CAP - 1;
+        state.set_cron_row("тест", row);
+
+        u.tick().await.unwrap();
+        let row = state.row("тест");
+        assert!(row.run.is_some(), "последний повтор доставлен");
+        assert_eq!(row.run.as_ref().unwrap().usage_retries, USAGE_RETRY_CAP);
+        assert_eq!(fake.prompts.lock().unwrap().len(), 1);
+
+        // Тот же usage-провал старше окна у рана с исчерпанным пределом.
+        u.tick().await.unwrap();
+        let row = state.row("тест");
+        assert!(row.run.is_none(), "выше предела ран закрыт");
+        assert_eq!(row.fails, 1);
+        let reason = row.last_fail_reason.as_deref().unwrap_or_default();
+        assert!(reason.contains("12 повторов"), "{reason}");
+        assert_eq!(
+            fake.prompts.lock().unwrap().len(),
+            1,
+            "повтора выше предела нет"
+        );
     }
 
     #[tokio::test]
