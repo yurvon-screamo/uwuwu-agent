@@ -38,7 +38,7 @@ pub(crate) use body::render_create_body;
 pub(crate) use expectations::EditExpectations;
 pub(crate) use guards::{verifiable_current, GuardView};
 pub(crate) use header::strip_task_get_header;
-pub(crate) use records::{record_ids, records_lost_guard};
+pub(crate) use records::records_lost_guard;
 #[cfg(test)]
 pub(crate) use shrink::{radical_shrink, section_guard_floor};
 pub(crate) use shrink::{shrink_guard, ShrinkMeasures};

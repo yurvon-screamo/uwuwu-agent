@@ -1,17 +1,17 @@
 use super::*;
 use std::collections::BTreeSet;
 
-/// Гард потерянных записей требований (#3112, NFT-1): таблица US/UC/NFT
-/// в теле — единственный носитель записей до переноса в Design Spec
-/// (AGENTS.md «Project documentation»). Полная замена тела на Design
-/// срезала US-1..3/UC-1..2 при росте тела в четыре раза — shrink-гард
-/// судит только размер. Здесь судится состав ID: были в прежнем теле,
-/// нет в новом — отказ с перечнем; осознанное снятие (записи перенесены
-/// в спеку) — confirm: true.
-///
-/// ID записи: префикс US/UC/NFT, дефис, цифры (латинские, большие);
-/// и число; локальные `UC-182` попадают. Регистр, кириллица и суффиксы
-/// после числа (`NFT-С1`, `STATUS-1`, `XUS-1`) — не ID.
+// Гард потерянных записей требований (#3112, NFT-1): таблица US/UC/NFT
+// в теле — единственный носитель записей до переноса в Design Spec
+// (AGENTS.md «Project documentation»). Полная замена тела на Design
+// срезала US-1..3/UC-1..2 при росте тела в четыре раза — shrink-гард
+// судит только размер. Здесь судится состав ID: были в прежнем теле,
+// нет в новом — отказ с перечнем; осознанное снятие (записи перенесены
+// в спеку) — confirm: true.
+//
+// ID записи: префикс US/UC/NFT, дефис, цифры (латинские, большие);
+// и число; локальные `UC-182` попадают. Регистр, кириллица и суффиксы
+// после числа (`NFT-С1`, `STATUS-1`, `XUS-1`) — не ID.
 
 /// ID записей тела, отсортированные.
 pub(crate) fn record_ids(body: &str) -> BTreeSet<String> {
@@ -37,7 +37,7 @@ pub(crate) fn record_ids(body: &str) -> BTreeSet<String> {
         let boundary = body[after + digits..]
             .chars()
             .next()
-            .map_or(true, |c| !c.is_alphanumeric());
+            .is_none_or(|c| !c.is_alphanumeric());
         if digits > 0 && boundary && !word_before {
             ids.insert(body[start..after + digits].to_string());
         }

@@ -847,7 +847,10 @@ struct LostBootstrap(Arc<FakeSessions>, std::sync::atomic::AtomicUsize);
 
 #[async_trait::async_trait]
 impl crate::ports::AgentSessionGateway for LostBootstrap {
-    async fn create_session(&self, spec: &crate::ports::SessionSpec) -> crate::error::UsecaseResult<String> {
+    async fn create_session(
+        &self,
+        spec: &crate::ports::SessionSpec,
+    ) -> crate::error::UsecaseResult<String> {
         self.0.create_session(spec).await
     }
     async fn prompt(&self, session: &str, text: &str) -> crate::error::UsecaseResult<()> {
@@ -862,7 +865,7 @@ impl crate::ports::AgentSessionGateway for LostBootstrap {
     ) -> crate::error::UsecaseResult<()> {
         if self
             .1
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::SeqCst,
                 std::sync::atomic::Ordering::SeqCst,
                 |v| v.checked_sub(1),
