@@ -105,7 +105,7 @@
 "server/crates/usecase/src/attachments_write.rs" = 217
 "server/crates/usecase/src/blobs.rs" = 392
 "server/crates/usecase/src/blobs_tests.rs" = 390
-"server/crates/usecase/src/crons.rs" = 3210
+"server/crates/usecase/src/crons.rs" = 3208
 "server/crates/usecase/src/crons_write.rs" = 309
 "server/crates/usecase/src/docs_delete_tests.rs" = 287
 "server/crates/usecase/src/docs_grep.rs" = 612
