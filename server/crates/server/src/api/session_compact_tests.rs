@@ -54,6 +54,56 @@ fn compact_replaces_data_url_inside_tool_content() {
     );
 }
 
+/// Регресс ревью: строковое значение под ключом `input`/`args`/`arguments`
+/// урезается, как на master.
+#[test]
+fn compact_truncates_string_tool_argument() {
+    let out = compact(json!([part_message(
+        "assistant",
+        json!([{ "type": "tool", "tool": "bash", "state": {
+            "input": "x".repeat(3000), "args": "a".repeat(2500), "arguments": "b".repeat(100)
+        }}])
+    ),]));
+    let state = &out["messages"][0]["parts"][0]["state"];
+    assert_eq!(
+        state["input"],
+        json!(format!(
+            "{}[truncated: showing 2000 of 3000 chars]",
+            "x".repeat(2000)
+        ))
+    );
+    assert_eq!(
+        state["args"],
+        json!(format!(
+            "{}[truncated: showing 2000 of 2500 chars]",
+            "a".repeat(2000)
+        ))
+    );
+    assert_eq!(state["arguments"], "b".repeat(100));
+}
+
+/// Пин дескриптора: контракт компакта назван на поверхности тула.
+#[test]
+fn descriptor_names_compact_contract() {
+    let list = crate::api::tools::tool_descriptors();
+    let desc = list
+        .as_array()
+        .expect("список дескрипторов")
+        .iter()
+        .find(|t| t["name"] == "session_export")
+        .expect("session_export")["inputSchema"]["properties"]["compact"]["description"]
+        .as_str()
+        .expect("описание compact");
+    for phrase in [
+        "state.output and state.content[] text",
+        "[truncated: showing 2000 of <N> chars] marker",
+        "[omitted in compact: <mime> <name>, <bytes> bytes] marker",
+        "the full dump verbatim",
+    ] {
+        assert!(desc.contains(phrase), "{phrase} нет в: {desc}");
+    }
+}
+
 #[test]
 fn compact_replaces_file_data_url_with_marker() {
     // 12 знаков base64 с одним «=» = 8 байт.

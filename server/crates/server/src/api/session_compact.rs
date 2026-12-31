@@ -43,24 +43,15 @@ fn compact_value(value: &Value, site: Site) -> Value {
                 if key == "reasoningEncryptedContent" {
                     continue;
                 }
+                let next = Site {
+                    in_args: site.in_args || matches!(key.as_str(), "input" | "args" | "arguments"),
+                    payload: site.payload || is_payload_key(map, key),
+                };
                 let projected = match (key.as_str(), val) {
                     ("output", _) => compact_tool_output(val),
-                    ("content", _) if type_is(map, "tool") => compact_value(
-                        val,
-                        Site {
-                            payload: true,
-                            ..site
-                        },
-                    ),
-                    (_, Value::String(s)) => compact_string(s, site, map),
-                    (_, _) => {
-                        let next = Site {
-                            in_args: site.in_args
-                                || matches!(key.as_str(), "input" | "args" | "arguments"),
-                            payload: site.payload || is_payload_key(map, key),
-                        };
-                        compact_value(val, next)
-                    }
+                    ("content", _) if type_is(map, "tool") => compact_value(val, next),
+                    (_, Value::String(s)) => compact_string(s, next, map),
+                    (_, _) => compact_value(val, next),
                 };
                 out.insert(key.clone(), projected);
             }
