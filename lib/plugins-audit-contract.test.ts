@@ -32,11 +32,15 @@ const FIXES: Fix[] = [
   // override в package.json/lockfile остался — пакет отсутствует легитимно,
   // свойство «нет уязвимой копии» для пустого множества истинно вакуумно.
   { name: "@opentelemetry/core", min: [2, 8, 0], advisory: "GHSA-8988-4f7v-96qf", override: true, allowZero: true },
-  { name: "glob", min: [14, 0, 2], advisory: "GHSA-3g3m-2fjr-6pw4", override: true },
-  { name: "minimatch", min: [11, 0, 10], advisory: "GHSA-3924-r96c-gp9w", override: true },
+  // glob: пол 14.0.9 закрывает GHSA-c2rc (<14.0.9) и GHSA-hp5p; остаток
+  // GHSA-ph72 (<=15.0.4) и GHSA-w4g8 (<15.0.14) чинится только glob 15.x —
+  // мажорный фикс, строка uwuwu#3065.
+  { name: "glob", min: [14, 0, 9], advisory: "GHSA-c2rc-mfgr-7g6v", override: true },
+  { name: "minimatch", min: [11, 0, 25], advisory: "GHSA-p9q2-3w37-w9wr", override: true },
   { name: "cross-spawn", min: [7, 1, 2], advisory: "GHSA-ghv9-86vm-4v8m", override: true },
-  { name: "tar", min: [8, 0, 2], advisory: "GHSA-7c32-79xj-j3jp", override: true },
-  { name: "ws", min: [8, 23, 0], advisory: "GHSA-37g9-w4hg-h9qr", override: false },
+  { name: "tar", min: [8, 2, 1], advisory: "GHSA-q375-c72j-q2hj", override: true },
+  { name: "ws", min: [8, 23, 4], advisory: "GHSA-8862-65x6-997w", override: true },
+  { name: "postcss-selector-parser", min: [7, 1, 8], advisory: "GHSA-67xj-gfww-g738", override: true },
 ]
 
 function atLeast(version: string, min: number[]): boolean {
