@@ -1703,13 +1703,6 @@ pub trait TickStateStore: Send + Sync {
     fn lost_session(&self, board: &str, number: u64) -> Option<(Status, u32)>;
     fn mark_lost_session(&self, board: &str, number: u64, status: Status);
     fn clear_lost_session(&self, board: &str, number: u64);
-    /// Объяснение классовой пары (#1933): владельцу уже отправлен
-    /// комментарий-причина пары `Direct`+`FactTrack` — на этом эпизоде
-    /// второй не пишется. Маркер снимается на любом тике, где строка вне
-    /// активной стадии (в том числе после парковки): возврат строки с той
-    /// же парой — новый эпизод и новое объяснение. Ключ — строка доски.
-    fn class_conflict_explained(&self, board: &str, number: u64) -> bool;
-    fn set_class_conflict_explained(&self, board: &str, number: u64, explained: bool);
     /// Маркер эпизода отказа автомерж-пробы (#2382): Some(ключ) — эпизод
     /// открыт и уже опубликован в задачу; Some("") — эпизод закрыт
     /// успешной пробой; None — маркера нет (легаси). Дефолт без носителя:

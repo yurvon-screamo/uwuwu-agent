@@ -52,13 +52,6 @@ struct RowState {
     /// промпта реализации без компакции; presence — открытая доставка.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dev_resume: Option<u32>,
-    /// Пара классов объяснена владельцу (#1933/#2163): комментарий-причина
-    /// `Direct` + укороченная глубина доставлен — на этом эпизоде второй
-    /// не пишется.
-    /// Снимается на любом тике, где строка вне активной стадии (в том
-    /// числе после парковки): возврат строки с той же парой — новый эпизод.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    class_conflict: bool,
     /// Маркер эпизода отказа автомерж-пробы (#2382): Some(ключ эпизода) —
     /// эпизод открыт и уже опубликован; Some("") — закрыт успешной пробой;
     /// None — маркера нет (легаси-строки до введения поля).
@@ -867,28 +860,6 @@ impl TickStateStore for StateStore {
         let mut guard = self.state.lock().expect("state lock");
         if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
             row.lost = None;
-        }
-    }
-
-    fn class_conflict_explained(&self, board: &str, number: u64) -> bool {
-        self.state
-            .lock()
-            .expect("state lock")
-            .rows
-            .get(&Self::key(board, number))
-            .is_some_and(|row| row.class_conflict)
-    }
-
-    fn set_class_conflict_explained(&self, board: &str, number: u64, explained: bool) {
-        let mut guard = self.state.lock().expect("state lock");
-        if explained {
-            guard
-                .rows
-                .entry(Self::key(board, number))
-                .or_default()
-                .class_conflict = true;
-        } else if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
-            row.class_conflict = false;
         }
     }
 
@@ -1912,44 +1883,6 @@ mod tests {
             "запись потери переживает рестарт (#2828)"
         );
         assert_eq!(s.cron_row("нет-такого").fails, 0, "нет записи — дефолт");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// #1933: маркер эпизода пары классов — факт носителя, не процесса:
-    /// переживает рестарт, иначе повтор тика объяснил бы пару второй раз.
-    /// Снятие — отдельный вызов (пара ушла или строка ушла из стадии).
-    #[test]
-    fn class_conflict_marker_persists_across_restart() {
-        let dir = std::env::temp_dir().join(format!("uwuwu-state-class-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("state.json");
-        {
-            let s = store(path.clone());
-            assert!(!TickStateStore::class_conflict_explained(
-                &s,
-                "Задачи uwuwu",
-                7
-            ));
-            TickStateStore::set_class_conflict_explained(&s, "Задачи uwuwu", 7, true);
-            TickStateStore::save(&s).unwrap();
-        }
-        let s = store(path.clone());
-        assert!(
-            TickStateStore::class_conflict_explained(&s, "Задачи uwuwu", 7),
-            "рестарт не теряет объяснение — второго комментария не будет"
-        );
-        TickStateStore::set_class_conflict_explained(&s, "Задачи uwuwu", 7, false);
-        assert!(!TickStateStore::class_conflict_explained(
-            &s,
-            "Задачи uwuwu",
-            7
-        ));
-        // другой номер и другая доска маркер не задевают
-        assert!(!TickStateStore::class_conflict_explained(
-            &s,
-            "Задачи demo-project",
-            7
-        ));
         std::fs::remove_dir_all(&dir).ok();
     }
 
