@@ -657,3 +657,46 @@ fn long_url_in_comment_wide_card_3228() {
         .try_snapshot_options("url3228wide", &options)
         .unwrap_or_else(|e| panic!("url3228wide snapshot failed: {e}"));
 }
+
+/// uwuwu#3208: тело реальной карточки прода (фикстура tests/fixtures3208 —
+/// кириллица, таблица в середине с многострочными ячейками, абзацы до,
+/// между и после таблиц) рендерится без паники на 720 и 2400; тексты всех
+/// трёх абзацев и геометрия обеих таблиц на месте. Пин снимка — только
+/// 2400 (вне инвентарного каталога, как fixtures3176).
+#[test]
+fn real_card_body_renders_at_720_and_2400_3208() {
+    let body = include_str!("fixtures3208/card-body.md").to_string();
+    for width in [720.0f32, 2400.0] {
+        let mut ui = UiTest::new(egui::vec2(width, 1800.0));
+        let st = body.clone();
+        ui.seed(move |app| {
+            let mut card = common::task_card(3208, "Реальное тело карточки");
+            card.statement = st;
+            card.result = "Итог.".into();
+            app.debug_seed_card(card);
+            app.debug_set_comment_filter("user");
+        });
+        ui.harness.run_steps(30);
+        ui.settle();
+        for marker in [
+            "ВЕРХНИЙ абзац маркер3208",
+            "СРЕДНИЙ абзац маркер3208",
+            "НИЖНИЙ абзац маркер3208",
+        ] {
+            assert!(
+                has_label_contains(&ui, marker),
+                "ширина {width}: текст «{marker}» потерян при рендере"
+            );
+        }
+        assert_table(&ui, "Механизм", "Значение", "Бюджет ядра урока", "22 карты");
+        assert_table(&ui, "Сервис", "Состояние", "etcd", "CrashLoop");
+        if width > 1000.0 {
+            let _serial = common::snapshot_serial_lock();
+            let options = egui_kittest::SnapshotOptions::new().output_path("tests/fixtures3208");
+            ui.harness
+                .try_snapshot_options("realcard3208wide", &options)
+                .unwrap_or_else(|e| panic!("realcard3208wide snapshot failed: {e}"));
+        }
+    }
+}
+

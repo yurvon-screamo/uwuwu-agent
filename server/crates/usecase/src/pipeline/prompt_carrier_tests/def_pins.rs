@@ -680,3 +680,18 @@ fn no_color_env_clause_3143() {
         assert_clauses(&doc, agent, &["NO_COLOR=1", "env -u NO_COLOR"]);
     }
 }
+
+/// uwuwu#3208: UI-фикс markdown/таблиц без зелёного пина на реальном теле
+/// карточки (не-ASCII) — замечание ревью в том же раунде.
+#[test]
+fn reviewer_def_pins_real_body_pin_clause_3208() {
+    let doc = agent_doc("code-quality-reviewer");
+    assert_clauses(
+        &doc,
+        "code-quality-reviewer",
+        &[
+            "real card body with non-ASCII (Cyrillic) text",
+            "uwuwu#3208",
+        ],
+    );
+}
