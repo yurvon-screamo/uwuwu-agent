@@ -136,6 +136,7 @@
 "server/crates/usecase/src/pipeline/stall_pass.rs" = 217
 "server/crates/usecase/src/pipeline/tick/delivery.rs" = 290
 "server/crates/usecase/src/pipeline/tick/fast_pair/intake.rs" = 227
+"server/crates/usecase/src/pipeline/tick/fast_pair/prompt.rs" = 212
 "server/crates/usecase/src/pipeline/tick/master_ci.rs" = 291
 "server/crates/usecase/src/pipeline/tick_tests/automerge.rs" = 1664
 "server/crates/usecase/src/pipeline/tick_tests/compaction.rs" = 276
@@ -175,12 +176,12 @@
 "server/crates/usecase/src/tasks/questions.rs" = 795
 "server/crates/usecase/src/tasks/views.rs" = 511
 "server/crates/usecase/src/tasks/views_tests.rs" = 363
-"server/crates/usecase/src/tasks/write.rs" = 335
+"server/crates/usecase/src/tasks/write.rs" = 329
 "server/crates/usecase/src/tasks/write/canon.rs" = 348
 "server/crates/usecase/src/tasks/write/comment.rs" = 398
 "server/crates/usecase/src/tasks/write/guards.rs" = 364
-"server/crates/usecase/src/tasks/write_tests.rs" = 4262
-"server/ui/src/api.rs" = 1205
+"server/crates/usecase/src/tasks/write_tests.rs" = 4282
+"server/ui/src/api.rs" = 1207
 "server/ui/src/app.rs" = 1065
 "server/ui/src/app_board.rs" = 785
 "server/ui/src/app_devices.rs" = 747
@@ -195,7 +196,7 @@
 "server/ui/src/app_wiki_edit.rs" = 485
 "server/ui/src/app_wiki_view.rs" = 257
 "server/ui/src/attach.rs" = 694
-"server/ui/src/card.rs" = 958
+"server/ui/src/card.rs" = 959
 "server/ui/src/comments.rs" = 486
 "server/ui/src/connections_view.rs" = 742
 "server/ui/src/icons.rs" = 792
@@ -223,6 +224,12 @@ file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
 lines = 774
+
+[[functions]]
+file = "server/crates/server/src/api/ui_card.rs"
+name = "task_card"
+ordinal = 1
+lines = 103
 
 [[functions]]
 file = "server/crates/server/src/board/fields_store.rs"

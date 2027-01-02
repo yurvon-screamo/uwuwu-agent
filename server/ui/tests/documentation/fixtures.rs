@@ -27,6 +27,7 @@ pub fn build(name: &str, ui: &mut UiTest) {
         "close-card" => ui.seed(|app| {
             let mut card = task_card(2371, "Тестовая экосистема веб-UI");
             card.status = "Todo".into();
+            card.close_needs_reason = true;
             app.debug_seed_card(card);
         }),
         "card-wait" => ui.seed(|app| {

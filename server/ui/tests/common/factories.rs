@@ -68,6 +68,7 @@ pub fn task_card(number: i64, title: &str) -> TaskCard {
         depth: "full".into(),
         automerge: true,
         direct: false,
+        close_needs_reason: false,
         branch: None,
         pr: None,
         prev_status: None,

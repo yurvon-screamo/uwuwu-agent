@@ -392,6 +392,8 @@ pub struct TaskCard {
     pub depth: String,
     pub automerge: bool,
     pub direct: bool,
+    #[serde(default)]
+    pub close_needs_reason: bool,
     pub branch: Option<String>,
     pub pr: Option<String>,
     pub prev_status: Option<String>,
