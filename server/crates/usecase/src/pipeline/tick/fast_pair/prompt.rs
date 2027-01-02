@@ -183,10 +183,13 @@ pub(super) fn finish_prompt(ctx: &PairCtx<'_>, b: &FastBatch, approved: &[u64]) 
          transaction is tools.uwuwu.task_edit({{number: N, project: \"{project}\", automerge: false}}) \
          plus a report comment (channel \"user\"): PR merged, row left in Review for the owner.\n\
          - A row that cannot be merged (red CI, conflict, a delta problem) — fix it on the batch branch, push, \
-         and set the row back to «Result review»; a question to the owner — comment (channel \"user\") \
-         and «Needs attention» for that row alone.\n\
+         and set the row back to «Result review» (do not merge until it is approved again).\n\
+         - A question to the owner about a row — comment (channel \"user\") and «Needs attention» for that \
+         row alone, and DO NOT merge the batch PR: an unreviewed row's changes ride the same branch \
+         (uwuwu#3468). The finish prompt returns after the owner's answer and the row's approval.\n\
          ⚠ Turn contract: your session SLEEPS after the reply; every listed row is merged and left in \
-         «Review» (automerge off), back in «Result review», or in «Needs attention» before you end the turn.\n",
+         «Review» (automerge off), or back in «Result review», or in «Needs attention» with the batch PR \
+         NOT merged, before you end the turn.\n",
         head(FAST_PAIR_FINISH_MARKER, ctx, b, "developer"),
         approved = list(ctx, approved),
         own_list = own_list,

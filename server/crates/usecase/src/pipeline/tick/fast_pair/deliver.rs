@@ -30,8 +30,13 @@ impl TickUseCase {
         }
         // Все строки батча в Review, включая строки со своей веткой: их PR
         // тоже мержит девелопер (uwuwu#3398, Common 1 ревью).
+        // uwuwu#3468: строка в Needs attention — строка батча (вопрос
+        // владельцу; ответ возвращает её в батч). Пока она там, финиш не
+        // едет: иначе девелопер мержит PR с её неревьюной правкой
+        // (origa#1288: #3440 ушла в master без ревью).
+        let parked = rows_in(ctx.rows, &b.tasks, Status::NeedsAttention);
         let approved = rows_in(ctx.rows, &b.tasks, Status::UserReview);
-        if !approved.is_empty() {
+        if !approved.is_empty() && parked.is_empty() {
             return self.pair_finish_turn(ctx, gateway, b, &approved).await;
         }
         Ok(())

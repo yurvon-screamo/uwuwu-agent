@@ -6,6 +6,7 @@ mod gate;
 mod home;
 mod late;
 mod life;
+mod parked;
 mod switch;
 mod turns;
 
