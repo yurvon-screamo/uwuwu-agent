@@ -12,16 +12,18 @@
     "@opentui/core": "0.8.4",
     "@opentui/solid": "0.8.4",
     "@types/bun": "1.4.4",
-    "solid-js": "^1.9.18",
+    "solid-js": "^1.9.21",
     "typescript": "^5.9.3"
   },
   "overrides": {
     "@babel/core": "^7.29.6",
     "zod": "^4.6.6",
     "@opentelemetry/core": "^2.8.0",
-    "glob": "^14.0.2",
-    "minimatch": "^11.0.10",
+    "glob": "^14.0.9",
+    "minimatch": "^11.0.25",
     "cross-spawn": "^7.1.2",
-    "tar": "^8.0.2"
+    "tar": "^8.2.1",
+    "ws": "^8.23.4",
+    "postcss-selector-parser": "^7.1.8"
   }
 }
