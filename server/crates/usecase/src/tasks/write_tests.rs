@@ -4241,3 +4241,22 @@ async fn claim_by_pair_session_is_refused_before_cell_write() {
         .await
         .expect("построчная сессия заявляет ячейку как раньше");
 }
+
+#[test]
+fn owner_closes_direct_row_from_review_silently_3572() {
+    use uwuwu_domain::{Status, Task};
+    // Слово владельца 02.01.2027: нажатие владельца в Review директ-строки —
+    // объяснение; вне Review и не-директ строка гард молчаливого Done судит.
+    let t = |status| {
+        let mut t = Task::new(3572, "t: direct close".to_string(), status);
+        t.set_direct(true);
+        t
+    };
+    assert!(TaskWriteUseCase::owner_closes_direct(&t(
+        Status::UserReview
+    )));
+    assert!(!TaskWriteUseCase::owner_closes_direct(&t(Status::Todo)));
+    let mut plain = t(Status::UserReview);
+    plain.set_direct(false);
+    assert!(!TaskWriteUseCase::owner_closes_direct(&plain));
+}

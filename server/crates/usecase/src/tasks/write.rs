@@ -203,6 +203,12 @@ impl TaskWriteUseCase {
         )))
     }
 
+    /// Владелец сам закрывает директ-строку из Review (uwuwu#3572): нажатие
+    /// владельца — его слово, гард молчаливого Done (защита от агента) не судит.
+    fn owner_closes_direct(task: &Task) -> bool {
+        task.direct() && task.status() == Status::UserReview
+    }
+
     /// Гард молчаливого закрытия (#2497 UC-1): предикат
     /// `silent_close_refused` по свежему чтению строки.
     async fn guard_silent_close(
@@ -231,7 +237,8 @@ impl TaskWriteUseCase {
             has_pr,
             has_branch,
             result_empty: view.result.trim().is_empty(),
-        }) {
+        }) && !Self::owner_closes_direct(&view.task)
+        {
             return Err(UsecaseError::Board(guards::close_refusal_text(number)));
         }
         // Гейт доставки ветки (#2610): дальше того же чтения строки —
