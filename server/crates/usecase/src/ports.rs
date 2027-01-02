@@ -1696,6 +1696,13 @@ pub trait TickStateStore: Send + Sync {
     /// счёт с единицы (инцидент 18.11 #1281: локального сброса мало,
     /// mark_stall_ping инкрементит stale-каунтер).
     fn clear_stall(&self, board: &str, number: u64);
+    /// Последняя подавляющая проба живого джоба строки (uwuwu#3009 срез 3):
+    /// (сессия записи, ms тика пробы). Дефолт None — носители без памяти
+    /// живут прежней механикой.
+    fn live_job_seen(&self, _board: &str, _number: u64) -> Option<(String, u64)> {
+        None
+    }
+    fn mark_live_job_seen(&self, _board: &str, _number: u64, _session: &str, _at_ms: u64) {}
     /// Потерянные доставки строки (#1288): (статус раунда, счётчик подряд).
     /// Смена статуса строки = новый раунд; успех доставки сбрасывает.
     fn lost_session(&self, board: &str, number: u64) -> Option<(Status, u32)>;

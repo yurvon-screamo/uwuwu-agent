@@ -39,6 +39,7 @@ impl TickUseCase {
             compaction_running = out.compaction_running,
             limit_paused = out.limit_paused,
             live_job_suppressed = out.live_job_suppressed,
+            live_job_recent = out.live_job_recent,
             review_flagged = out.review_flagged,
             tester_gate_flagged = out.tester_gate_flagged,
             session_lost_flagged = out.session_lost_flagged,
