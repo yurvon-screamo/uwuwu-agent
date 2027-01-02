@@ -36,6 +36,11 @@ struct RowState {
     /// обнуляется записью нового статуса (см. mark_stall_ping).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stall: Option<(String, u64, u32)>,
+    /// Последняя подавляющая проба живого джоба (uwuwu#3009 срез 3):
+    /// (сессия записи, ms тика). Смена статуса запись не обнуляет — эффект
+    /// ограничен окном порога от момента записи и монотонно затухает.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    live_job_seen: Option<(String, u64)>,
     /// Потерянные доставки (#1288): (статус раунда, счётчик подряд) —
     /// смена статуса = новый раунд; успех доставки сбрасывает.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -841,6 +846,23 @@ impl TickStateStore for StateStore {
         if let Some(row) = guard.rows.get_mut(&Self::key(board, number)) {
             row.stall = None;
         }
+    }
+
+    fn live_job_seen(&self, board: &str, number: u64) -> Option<(String, u64)> {
+        let guard = self.state.lock().expect("state lock");
+        guard
+            .rows
+            .get(&Self::key(board, number))
+            .and_then(|r| r.live_job_seen.clone())
+    }
+
+    fn mark_live_job_seen(&self, board: &str, number: u64, session: &str, at_ms: u64) {
+        let mut guard = self.state.lock().expect("state lock");
+        guard
+            .rows
+            .entry(Self::key(board, number))
+            .or_default()
+            .live_job_seen = Some((session.to_string(), at_ms));
     }
 
     fn lost_session(&self, board: &str, number: u64) -> Option<(Status, u32)> {

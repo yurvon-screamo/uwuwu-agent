@@ -429,7 +429,7 @@ pub(super) struct FakeSessions {
     /// каждый тик (прецедент FakeQuota.calls).
     pub(super) compaction_calls: std::sync::atomic::AtomicUsize,
 
-    /// Возраст старейшего running-джоба сессии, мс (#1823): None —
+    /// Возраст младшего running-джоба сессии, мс (#1823, #3009): None —
     /// джобов нет; Some(age) — живой фон. jobs_err_sessions — точечный
     /// Err пробы (деградация к прежней механике).
     pub(super) background_busy_age: Option<u64>,
@@ -1089,6 +1089,9 @@ pub(super) struct MemStateInner {
     /// сталл-детект: (number, статус раунда, ms пинга)
     pub(super) stalls: Vec<(u64, Status, u64)>,
 
+    /// последняя подавляющая проба джоба: (number, сессия, ms) (#3009)
+    pub(super) live_job_seen: Vec<(u64, String, u64)>,
+
     /// потерянные доставки: (number, статус раунда) — счёт по журналу (#1288)
     pub(super) lost: Vec<(u64, Status)>,
 
@@ -1343,6 +1346,23 @@ impl TickStateStore for MemState {
     }
     fn clear_stall(&self, _b: &str, n: u64) {
         self.0.lock().unwrap().stalls.retain(|(num, ..)| *num != n);
+    }
+    fn live_job_seen(&self, _b: &str, n: u64) -> Option<(String, u64)> {
+        self.0
+            .lock()
+            .unwrap()
+            .live_job_seen
+            .iter()
+            .rev()
+            .find(|(num, ..)| *num == n)
+            .map(|(_, s, ms)| (s.clone(), *ms))
+    }
+    fn mark_live_job_seen(&self, _b: &str, n: u64, session: &str, at_ms: u64) {
+        self.0
+            .lock()
+            .unwrap()
+            .live_job_seen
+            .push((n, session.into(), at_ms));
     }
     fn lost_session(&self, _b: &str, n: u64) -> Option<(Status, u32)> {
         let g = self.0.lock().unwrap();

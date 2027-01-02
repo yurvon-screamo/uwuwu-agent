@@ -268,7 +268,9 @@ impl OpencodeClient {
     /// `GET /experimental/job?sessionID={id}&status=running` — вид живой,
     /// не БД (завершённые исчезают из выдачи сразу, рестарт сервиса
     /// убивает джобы). Ok(None) — running-джобов нет; Ok(Some(age)) —
-    /// возраст старейшего (now − Job.Time.started). Вид не фильтруется:
+    /// возраст младшего (now − max Job.Time.started, uwuwu#3009): долгоживущий
+    /// джоб рядом с молодым не отключает подавление — горизонт меряет давность
+    /// последнего живого фона. Вид не фильтруется:
     /// любой running-джоб = жизнь (живой Job.Kind: shell | subagent |
     /// image | video | codemode — сверено по openapi 02.12). Неуспех /
     /// не-массив data / SessionNotFound — Err: гейт деградирует к
@@ -294,10 +296,10 @@ impl OpencodeClient {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         // Строгость намеренная (#1823, ревью Low): started — required
-        // по openapi; джоб без started молча дропался бы из min и мог
-        // оказаться старейшим (возраст занижен → лишнее подавление).
+        // по openapi; джоб без started молча дропался бы из max и мог
+        // оказаться младшим (возраст занижен → лишнее подавление).
         // Дрейф формы = Err (философия пробы), не угадывание возраста.
-        let mut oldest: Option<u64> = None;
+        let mut youngest: Option<u64> = None;
         for job in jobs {
             let Some(started) = job
                 .get("time")
@@ -308,9 +310,9 @@ impl OpencodeClient {
                     "job {session}: нет time.started в выдаче"
                 )));
             };
-            oldest = Some(oldest.map_or(started, |m: u64| m.min(started)));
+            youngest = Some(youngest.map_or(started, |m: u64| m.max(started)));
         }
-        let Some(started) = oldest else {
+        let Some(started) = youngest else {
             return Err(UsecaseError::Session(format!(
                 "job {session}: пустая выдача после парсинга"
             )));

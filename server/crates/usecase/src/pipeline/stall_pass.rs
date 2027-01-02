@@ -93,9 +93,30 @@ impl TickUseCase {
             }
         };
         // пустой журнал легитимной сессии — тишина 0, тихий пропуск
-        let silence = last_activity
+        let mut silence = last_activity
             .map(|ms| self.clock.now_ms().saturating_sub(ms))
             .unwrap_or(0);
+        // Ранняя проба живых джобов (uwuwu#3009 срез 3): в начале прохода,
+        // до мягкого порога и интервала раунда, один вызов за проход —
+        // результат кэшируется и переиспользуется гейтом ниже. Подавляющая
+        // проба пишет запись «последний живой джоб» молча: решение о
+        // подавлении остаётся после компакция- и лимитного гейтов.
+        // Err на ранней стадии молчит — warn остаётся в поздней ветке.
+        let jobs_probe = self
+            .sessions
+            .project(&board.project)
+            .background_busy(&session)
+            .await;
+        if let Ok(Some(age_ms)) = jobs_probe {
+            if age_ms < crate::runtime_values::stall_job_horizon_ms() {
+                self.state.mark_live_job_seen(
+                    &board.board,
+                    task.number(),
+                    &session,
+                    self.clock.now_ms(),
+                );
+            }
+        }
         if silence < crate::runtime_values::stall_soft_silence_ms() {
             return Ok(StallAct::None);
         }
@@ -123,6 +144,18 @@ impl TickUseCase {
             .map(|(st, ms, c)| (Some(st), ms, c))
             .unwrap_or((None, 0, 0));
         if prev_status != Some(task.status()) {
+            count = 0;
+        }
+        // Раунд = вход в статус, не его имя (uwuwu#3009): возврат владельца
+        // в тот же статус после парковки не меняет prev_status, но метка
+        // последнего пинга старше входа — счётчик с нуля, иначе строка
+        // паркуется сразу, без раунда пингов.
+        if count > 0
+            && self
+                .state
+                .status_entry_ms(&board.board, task.number())
+                .is_some_and(|entered| last_ping < entered)
+        {
             count = 0;
         }
         // Раунд сталла переживает рестарт (#1585, ветка А — санкция
@@ -156,12 +189,7 @@ impl TickUseCase {
         // прежней механикой (страховка потерянного хода ADR-044). Err пробы —
         // прежняя механика немедленно (проба — улучшение, не зависимость,
         // прецедент quota_gate #1477).
-        match self
-            .sessions
-            .project(&board.project)
-            .background_busy(&session)
-            .await
-        {
+        match jobs_probe {
             Ok(Some(age_ms)) if age_ms < crate::runtime_values::stall_job_horizon_ms() => {
                 tracing::info!(
                     event = "stall.live_job_suppressed",
@@ -172,7 +200,32 @@ impl TickUseCase {
                 out.live_job_suppressed += 1;
                 return Ok(StallAct::None);
             }
-            Ok(_) => {}
+            // Память среза 3 (uwuwu#3009): действует только когда текущая
+            // проба пуста. Тишина считается от конца последнего живого
+            // джоба той же сессии; короче порога — пропуск по памяти.
+            // Джоб старше горизонта и Err память не применяют.
+            Ok(None) => {
+                if let Some((record_session, seen_ms)) =
+                    self.state.live_job_seen(&board.board, task.number())
+                {
+                    if record_session == session {
+                        let base = last_activity.unwrap_or(0).max(seen_ms);
+                        let effective_silence = now.saturating_sub(base);
+                        if effective_silence < gate {
+                            tracing::info!(
+                                event = "stall.live_job_recent",
+                                number = task.number(),
+                                ended_min = now.saturating_sub(seen_ms) / 60_000,
+                                "Пауза после живого джоба короче порога: сталл-проход пропущен по памяти"
+                            );
+                            out.live_job_recent += 1;
+                            return Ok(StallAct::None);
+                        }
+                        silence = effective_silence;
+                    }
+                }
+            }
+            Ok(Some(_)) => {}
             Err(e) => {
                 tracing::warn!(
                     event = "stall.jobs_probe_err",

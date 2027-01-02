@@ -1505,6 +1505,10 @@ async fn status_change_resets_turn_return_bound() {
     );
     design.apply_fields(f);
     *board.rows.lock().unwrap() = vec![design];
+    // uwuwu#3009 срез 2: раунд Design заработан после входа в Design
+    // (45 мин назад); пинги -40/-35 моложе входа — счётчик не сбрасывается.
+    state.set_last_seen_status("B", 64, Status::Design);
+    state.mark_status_entry("B", 64, DEAD_TURN_NOW - 45 * 60_000);
     reseed_round(&state, 64, Status::Design);
     *sess.turn_probe.lock().unwrap() = Some(dead_probe(3000));
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
@@ -1625,7 +1629,9 @@ async fn status_reentry_resets_turn_return_bound() {
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
     assert_eq!(out.turn_returned, 1, "граница исчерпана в первом эпизоде");
 
-    state.mark_status_entry("B", 64, DEAD_TURN_NOW - 10 * 60_000);
+    // uwuwu#3009 срез 2: вход в статус раньше пересеянных пингов (-40/-35) —
+    // раунд заработан в новом эпизоде, сброс идёт по границе, не по счётчику.
+    state.mark_status_entry("B", 64, DEAD_TURN_NOW - 45 * 60_000);
     reseed_round(&state, 64, Status::InProgress);
     *sess.turn_probe.lock().unwrap() = Some(dead_probe(3000));
     let out = u.run(&plan(Mode::Live, 7)).await.unwrap();

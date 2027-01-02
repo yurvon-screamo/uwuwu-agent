@@ -11,7 +11,10 @@
 //!      tick.completed live_job_suppressed=1, пингов/эскалаций нет,
 //!      строка не паркуется;
 //!   3. файл джобов переписан в `{data: []}` (джоб завершился) —
-//!      следующий тик шлёт обычный мягкий пинг (detektor срабатывает).
+//!      пауза после джоба короче мягкого порога пропускается по памяти
+//!      (`stall.live_job_recent`, uwuwu#3009 срез 3), после окна памяти
+//!      детектор шлёт обычный мягкий пинг. Порог стенда уменьшен до
+//!      30 с (tweak конфига), иначе окно памяти — 15 минут прод-порога.
 //!
 //! Мок читает файл выдачи на каждый GET /api/experimental/job
 //! (MOCK_JOBS_FILE наследуется моком из env стенда) — флип
@@ -19,7 +22,9 @@
 
 mod common;
 
-use common::stand::{e2e_enabled, log_tail, mcp_call, spawn_stand, stand_dir, StandOptions};
+use common::stand::{
+    e2e_enabled, log_tail, mcp_call, spawn_stand_tweaked, stand_dir, StandOptions,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -30,6 +35,7 @@ const EV_TICK: &str = "tick.completed";
 const EV_SUPPRESSED: &str = "stall.live_job_suppressed";
 const EV_SOFT: &str = "stall.soft_pinged";
 const EV_ESC: &str = "stall.escalated";
+const EV_RECENT: &str = "stall.live_job_recent";
 const EV_PING: &str = "stall.ping";
 const TICK_FIELD: &str = "live_job_suppressed";
 const PROJECT_STAND: &str = "stand";
@@ -87,7 +93,7 @@ async fn background_job_suppresses_stall_then_releases_when_job_ends() {
     std::fs::write(&jobs_file, young_job_body(20)).expect("jobs file");
     std::env::set_var("MOCK_JOBS_FILE", &jobs_file);
 
-    let stand = spawn_stand(
+    let stand = spawn_stand_tweaked(
         &dir,
         StandOptions {
             mock_env: &[],
@@ -95,6 +101,19 @@ async fn background_job_suppresses_stall_then_releases_when_job_ends() {
             pre_state: None,
             server_env: &[("UWUWU_MOCK_SEED", "Задачи stand:903:In Progress")],
             capture_sessions: false,
+        },
+        &|cfg: &mut String| {
+            // Окно памяти среза 3 меряется мягким порогом: продовые 15 мин
+            // стенд не высиживает — порог этого стенда 30 с.
+            let tweaked = cfg.replace(
+                "stall_soft_silence_ms = 900000",
+                "stall_soft_silence_ms = 30000",
+            );
+            assert!(
+                tweaked != *cfg,
+                "ключ мягкого порога не найден в RUNTIME_CFG стенда"
+            );
+            *cfg = tweaked;
         },
     )
     .await;
@@ -176,7 +195,9 @@ async fn background_job_suppresses_stall_then_releases_when_job_ends() {
         "подавление не меняет статус строки: {row}"
     );
 
-    // 3. Джоб завершился: файл пуст — следующий тик шлёт мягкий пинг.
+    // 3. Джоб завершился: файл пуст — сначала пропуск по памяти
+    // (`stall.live_job_recent`), после окна мягкого порога (30 с стенда)
+    // детектор шлёт мягкий пинг.
     std::fs::write(&jobs_file, "{\"data\":[]}").expect("clear jobs file");
     let soft_before = count_event(&server_log, EV_SOFT);
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -191,6 +212,11 @@ async fn background_job_suppresses_stall_then_releases_when_job_ends() {
         );
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
+
+    assert!(
+        count_event(&server_log, EV_RECENT) >= 1,
+        "после конца джоба был пропуск по памяти (uwuwu#3009 срез 3)"
+    );
 
     // Чистота стенда: мок-файл снят из окружения.
     std::env::remove_var("MOCK_JOBS_FILE");
