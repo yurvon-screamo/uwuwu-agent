@@ -366,10 +366,6 @@ impl TickStateStore for VerdictRecordingState {
     }
     fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
     fn clear_lost_session(&self, _: &str, _: u64) {}
-    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
-        false
-    }
-    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
 
     fn clear_spawn_ms(&self, _: &str, _: u64, _: Slot) {}
     fn round_reentry_pending(&self, _: &str, _: u64) -> bool {

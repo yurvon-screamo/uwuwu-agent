@@ -366,3 +366,78 @@ async fn ui_upload_over_route_cap_is_413() {
         StatusCode::PAYLOAD_TOO_LARGE
     );
 }
+
+/// Хранилище, чей стрим отдаёт ошибку первой порцией (инстанс #3183:
+/// InvalidAccessKeyId внутри потока под статусом 200).
+struct FailingStreamStore(Arc<crate::s3::MemoryBlobStore>);
+
+#[async_trait::async_trait]
+impl uwuwu_usecase::BlobStore for FailingStreamStore {
+    async fn put(
+        &self,
+        key: &uwuwu_domain::BlobKey,
+        content_type: &str,
+        bytes: &[u8],
+    ) -> uwuwu_usecase::UsecaseResult<()> {
+        self.0.put(key, content_type, bytes).await
+    }
+    async fn get(&self, key: &uwuwu_domain::BlobKey) -> uwuwu_usecase::UsecaseResult<Vec<u8>> {
+        self.0.get(key).await
+    }
+    async fn open_stream(
+        &self,
+        _key: &uwuwu_domain::BlobKey,
+        _max: usize,
+    ) -> uwuwu_usecase::UsecaseResult<(Option<u64>, uwuwu_usecase::BlobStream)> {
+        let err =
+            uwuwu_usecase::UsecaseError::Blob("get blobs/x.png: InvalidAccessKeyId <xml/>".into());
+        Ok((None, Box::pin(futures::stream::iter([Err(err)]))))
+    }
+    async fn head(&self, key: &uwuwu_domain::BlobKey) -> uwuwu_usecase::UsecaseResult<Option<u64>> {
+        self.0.head(key).await
+    }
+    async fn delete(&self, key: &uwuwu_domain::BlobKey) -> uwuwu_usecase::UsecaseResult<()> {
+        self.0.delete(key).await
+    }
+    fn presign_get_url(&self, key: &uwuwu_domain::BlobKey) -> String {
+        self.0.presign_get_url(key)
+    }
+    fn presign_put_url(&self, key: &uwuwu_domain::BlobKey, content_type: &str) -> String {
+        self.0.presign_put_url(key, content_type)
+    }
+}
+
+#[tokio::test]
+async fn stream_error_first_chunk_answers_503_without_storage_xml_3183() {
+    let store: Arc<dyn uwuwu_usecase::BlobStore> = Arc::new(FailingStreamStore(Arc::new(
+        crate::s3::MemoryBlobStore::default(),
+    )));
+    let att = attachments_usecase(store);
+    let receipt = att
+        .place("shot.png", b"\x89PNG-3183", "uwuwu", None, "test")
+        .await
+        .expect("place");
+    let app = app_with(att);
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/attachments/{}", receipt.id.as_str()))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "ошибка хранилища в потоке — 503 сервера, не 200 с XML"
+    );
+    let text = res.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&text);
+    assert!(
+        !text.contains("InvalidAccessKeyId"),
+        "XML хранилища не уходит клиенту: {text}"
+    );
+    assert!(text.contains("attachment storage unavailable"), "{text}");
+}

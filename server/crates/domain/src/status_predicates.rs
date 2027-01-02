@@ -49,6 +49,28 @@ impl Status {
         !explained && probe.current != Status::Done && empty_row
     }
 
+    /// Нужна ли причина для кнопки «Закрыть» (#3594): единственный судья
+    /// пустой строки — сервер считает, UI читает готовый флаг. Пустая строка
+    /// (нет PR, нет ветки, пуст результат) требует причину, кроме директ-строки
+    /// в Review: её закрывает сам владелец, нажатие — его слово (#3572).
+    pub fn close_needs_reason(
+        current: Self,
+        has_pr: bool,
+        has_branch: bool,
+        result_empty: bool,
+        direct: bool,
+    ) -> bool {
+        !(direct && current == Self::UserReview)
+            && Self::silent_close_refused(SilentCloseProbe {
+                not_planned: false,
+                reason_present: false,
+                current,
+                has_pr,
+                has_branch,
+                result_empty,
+            })
+    }
+
     /// Предохранитель входа в Review (#2352/#2482): automerge без
     /// заполненной PR-ячейки в Review не пускает; идемпотентность —
     /// не судится.

@@ -655,6 +655,15 @@ pub(crate) async fn mcp_call(
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    // docs_write требует base_hash (#3149): проводные пины до правки получают
+    // пустой (ожидание отсутствующего дока), явный аргумент не затирается.
+    let mut args = args;
+    if name == "docs_write" {
+        if let Some(obj) = args.as_object_mut() {
+            obj.entry("base_hash".to_string())
+                .or_insert_with(|| serde_json::Value::String(String::new()));
+        }
+    }
     let payload = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -1004,10 +1013,6 @@ impl TickStateStore for StubState {
     }
     fn mark_lost_session(&self, _: &str, _: u64, _: Status) {}
     fn clear_lost_session(&self, _: &str, _: u64) {}
-    fn class_conflict_explained(&self, _: &str, _: u64) -> bool {
-        false
-    }
-    fn set_class_conflict_explained(&self, _: &str, _: u64, _: bool) {}
     fn spawn_loop(&self, _: &str, _: u64, _: Slot) -> Option<(Status, u32)> {
         None
     }

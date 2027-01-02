@@ -6,7 +6,7 @@
 use super::life::{rows_in, snapshot};
 
 use super::finish::DevSend;
-use super::{prompt, PairCtx, DEV_ROLE, IDLE_ROUNDS_CAP, REVIEW_ROLE};
+use super::{prompt, PairCtx, IDLE_ROUNDS_CAP, REVIEW_ROLE};
 use crate::error::UsecaseResult;
 use crate::pipeline::tick::TickUseCase;
 use crate::ports_fast_pair::FastBatch;
@@ -30,8 +30,13 @@ impl TickUseCase {
         }
         // Все строки батча в Review, включая строки со своей веткой: их PR
         // тоже мержит девелопер (uwuwu#3398, Common 1 ревью).
+        // uwuwu#3468: строка в Needs attention — строка батча (вопрос
+        // владельцу; ответ возвращает её в батч). Пока она там, финиш не
+        // едет: иначе девелопер мержит PR с её неревьюной правкой
+        // (origa#1288: #3440 ушла в master без ревью).
+        let parked = rows_in(ctx.rows, &b.tasks, Status::NeedsAttention);
         let approved = rows_in(ctx.rows, &b.tasks, Status::UserReview);
-        if !approved.is_empty() {
+        if !approved.is_empty() && parked.is_empty() {
             return self.pair_finish_turn(ctx, gateway, b, &approved).await;
         }
         Ok(())
@@ -46,19 +51,9 @@ impl TickUseCase {
         b: &mut FastBatch,
         work: &[u64],
     ) -> UsecaseResult<()> {
-        let (session, fresh) = self.pair_session(ctx, gateway, DEV_ROLE).await?;
-        if !self.pair_env_ready(ctx, gateway, b).await? {
+        let Some(session) = self.pair_dev_preamble(ctx, gateway, b, work[0]).await? else {
             return Ok(());
-        }
-        self.pair_pin_dev(ctx, gateway, &session).await;
-        if self.pair_turn_blocked(ctx, gateway, &session, fresh).await {
-            return Ok(());
-        }
-        if let Some(first) = ctx.rows.iter().find(|t| t.number() == work[0]) {
-            if self.pair_gate_held(ctx, first, DEV_ROLE) {
-                return Ok(());
-            }
-        }
+        };
         self.pair_dev_send(
             ctx,
             gateway,

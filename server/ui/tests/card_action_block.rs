@@ -117,6 +117,7 @@ fn busy_pending_does_not_duplicate_reason_submit() {
 fn close_empty_row_posts_reason_from_field() {
     let mut card = task_card(2587, "Пустая строка из Wait");
     card.status = "Wait".into();
+    card.close_needs_reason = true;
     let mut ui = seeded(card);
     ui.type_into("Новый комментарий", "передумал — не делаю");
     ui.click_label("Закрыть");
@@ -323,6 +324,7 @@ fn reopen_empty_field_no_request_and_hint() {
 fn close_empty_row_empty_field_no_request_and_hint() {
     let mut card = task_card(2587, "Пустая строка из Wait");
     card.status = "Wait".into();
+    card.close_needs_reason = true;
     let mut ui = seeded(card);
     ui.click_label("Закрыть");
     ui.settle();
@@ -359,6 +361,7 @@ fn direct_row_in_review_closes_without_reason_3572() {
     let mut plain = task_card(3573, "Фабричная строка на приёмке");
     plain.status = "Review".into();
     plain.direct = false;
+    plain.close_needs_reason = true;
     let mut ui = seeded(plain);
     ui.click_label("Закрыть");
     ui.settle();

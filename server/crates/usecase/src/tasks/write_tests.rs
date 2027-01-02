@@ -4243,20 +4243,40 @@ async fn claim_by_pair_session_is_refused_before_cell_write() {
 }
 
 #[test]
-fn owner_closes_direct_row_from_review_silently_3572() {
-    use uwuwu_domain::{Status, Task};
-    // Слово владельца 02.01.2027: нажатие владельца в Review директ-строки —
-    // объяснение; вне Review и не-директ строка гард молчаливого Done судит.
-    let t = |status| {
-        let mut t = Task::new(3572, "t: direct close".to_string(), status);
-        t.set_direct(true);
-        t
-    };
-    assert!(TaskWriteUseCase::owner_closes_direct(&t(
-        Status::UserReview
-    )));
-    assert!(!TaskWriteUseCase::owner_closes_direct(&t(Status::Todo)));
-    let mut plain = t(Status::UserReview);
-    plain.set_direct(false);
-    assert!(!TaskWriteUseCase::owner_closes_direct(&plain));
+fn close_needs_reason_direct_review_silently_3572_3594() {
+    use uwuwu_domain::Status;
+    // Слово владельца 02.01.2027: пустая директ-строка в Review молча — кнопка
+    // владельца не требует причины; вне Review и не-директ — гард судит.
+    let needs = |status, direct| Status::close_needs_reason(status, false, false, true, direct);
+    assert!(!needs(Status::UserReview, true));
+    assert!(needs(Status::Todo, true));
+    assert!(needs(Status::UserReview, false));
+    assert!(!Status::close_needs_reason(
+        Status::Todo,
+        true,
+        false,
+        true,
+        false
+    ));
+    assert!(!Status::close_needs_reason(
+        Status::Todo,
+        false,
+        true,
+        true,
+        false
+    ));
+    assert!(!Status::close_needs_reason(
+        Status::Todo,
+        false,
+        false,
+        false,
+        false
+    ));
+    assert!(!Status::close_needs_reason(
+        Status::Done,
+        false,
+        false,
+        true,
+        false
+    ));
 }

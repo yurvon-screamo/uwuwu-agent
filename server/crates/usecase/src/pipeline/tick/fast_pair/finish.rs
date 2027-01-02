@@ -31,19 +31,9 @@ impl TickUseCase {
         b: &mut FastBatch,
         approved: &[u64],
     ) -> UsecaseResult<()> {
-        let (session, fresh) = self.pair_session(ctx, gateway, DEV_ROLE).await?;
-        if !self.pair_env_ready(ctx, gateway, b).await? {
+        let Some(session) = self.pair_dev_preamble(ctx, gateway, b, approved[0]).await? else {
             return Ok(());
-        }
-        self.pair_pin_dev(ctx, gateway, &session).await;
-        if self.pair_turn_blocked(ctx, gateway, &session, fresh).await {
-            return Ok(());
-        }
-        if let Some(first) = ctx.rows.iter().find(|t| t.number() == approved[0]) {
-            if self.pair_gate_held(ctx, first, DEV_ROLE) {
-                return Ok(());
-            }
-        }
+        };
         self.pair_dev_send(
             ctx,
             gateway,
@@ -119,5 +109,34 @@ impl TickUseCase {
             }
         }
         Ok(())
+    }
+}
+
+impl TickUseCase {
+    /// Общая преамбула ходов девелопера — работа (`pair_dev_turn`) и финиш
+    /// (`pair_finish_turn`): сессия, env, пин каталога, удержания хода и
+    /// гейта. None — ход пропущен (правило удержания написано один раз,
+    /// uwuwu#3422).
+    pub(super) async fn pair_dev_preamble(
+        &self,
+        ctx: &PairCtx<'_>,
+        gateway: &Gateway,
+        b: &mut FastBatch,
+        first_number: u64,
+    ) -> UsecaseResult<Option<String>> {
+        let (session, fresh) = self.pair_session(ctx, gateway, DEV_ROLE).await?;
+        if !self.pair_env_ready(ctx, gateway, b).await? {
+            return Ok(None);
+        }
+        self.pair_pin_dev(ctx, gateway, &session).await;
+        if self.pair_turn_blocked(ctx, gateway, &session, fresh).await {
+            return Ok(None);
+        }
+        if let Some(first) = ctx.rows.iter().find(|t| t.number() == first_number) {
+            if self.pair_gate_held(ctx, first, DEV_ROLE) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(session))
     }
 }

@@ -146,11 +146,14 @@ pub(super) fn review_prompt(ctx: &PairCtx<'_>, b: &FastBatch, review: &[u64]) ->
 /// девелоперу — он мержит PR и оставляет строки в Review владельца (#3459).
 pub(super) fn finish_prompt(ctx: &PairCtx<'_>, b: &FastBatch, approved: &[u64]) -> String {
     let branch = format!("work/task-{}", b.anchor);
+    // PR батча ищется по всем строкам батча на ветке батча, не только по
+    // одобренным (uwuwu#3586): иначе «PR cell empty» при живом PR у соседней
+    // строки батча.
     let pr = ctx
         .rows
         .iter()
         .find(|t| {
-            approved.contains(&t.number())
+            b.tasks.contains(&t.number())
                 && t.branch().is_none_or(|x| x.as_str() == branch)
                 && t.pr().is_some()
         })
@@ -169,9 +172,17 @@ pub(super) fn finish_prompt(ctx: &PairCtx<'_>, b: &FastBatch, approved: &[u64]) 
     if own_list.is_empty() {
         own_list = "- (none)\n".into();
     }
+    // uwuwu#3586: припаркованные строки батча поименованы в промпте финиша —
+    // их код едет тем же PR; молчание здесь = мерж без записи в строках.
+    let parked = in_status(ctx, b, Status::NeedsAttention);
+    let mut parked_list = list(ctx, &parked);
+    if parked_list.is_empty() {
+        parked_list = "- (none)\n".into();
+    }
     format!(
         "{}\
          Rows approved by the reviewer — finish them now (uwuwu#3398: the batch is yours to merge):\n{approved}\
+         Parked by the owner's attention (context; do not touch):\n{parked_list}\
          Batch PR: {pr}\n\
          Of these, rows on their own branch with their own PR (merge each by its own PR):\n{own_list}\
          Work per agents/developer.md, section «Мастер-пара»:\n\
@@ -183,10 +194,16 @@ pub(super) fn finish_prompt(ctx: &PairCtx<'_>, b: &FastBatch, approved: &[u64]) 
          transaction is tools.uwuwu.task_edit({{number: N, project: \"{project}\", automerge: false}}) \
          plus a report comment (channel \"user\"): PR merged, row left in Review for the owner.\n\
          - A row that cannot be merged (red CI, conflict, a delta problem) — fix it on the batch branch, push, \
-         and set the row back to «Result review»; a question to the owner — comment (channel \"user\") \
-         and «Needs attention» for that row alone.\n\
+         and set the row back to «Result review» (do not merge until it is approved again).\n\
+         - A question to the owner about a row — comment (channel \"user\") and «Needs attention» for that \
+         row alone, and DO NOT merge the batch PR: an unreviewed row's changes ride the same branch \
+         (uwuwu#3468). The finish prompt returns after the owner's answer and the row's approval.\n\
+         - Before merging, re-read every batch row (task_get): if any row of the batch now stands in \
+         «Needs attention», «Result review» or «In Progress» (parked after this prompt was built), \
+         DO NOT merge — its changes ride the same PR unreviewed (uwuwu#3586, origa PR #1311).\n\
          ⚠ Turn contract: your session SLEEPS after the reply; every listed row is merged and left in \
-         «Review» (automerge off), back in «Result review», or in «Needs attention» before you end the turn.\n",
+         «Review» (automerge off), or back in «Result review», or in «Needs attention» with the batch PR \
+         NOT merged, before you end the turn.\n",
         head(FAST_PAIR_FINISH_MARKER, ctx, b, "developer"),
         approved = list(ctx, approved),
         own_list = own_list,

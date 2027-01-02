@@ -45,7 +45,9 @@ class FakeMcp:
     TREE = {
         "": [("html", True), ("screens", True), ("components", True),
              ("newprefix", True), ("docs", True), ("images", True),
-             ("other", True), ("tailwind.config.js", False)],
+             ("other", True), (".canvas", True), ("tailwind.config.js", False)],
+        ".canvas": [(".canvas/text", True)],
+        ".canvas/text": [(".canvas/text/text-abc.txt", False)],
         "html": [("html/CompactChat190.html", False),
                  ("html/old-variant.html", False)],
         "screens": [("screens/Y", True), ("screens/Old", True)],
@@ -141,6 +143,8 @@ class CollectPlanIgnoredAndMirroredTest(unittest.TestCase):
 
     def test_non_html_files_are_mirrored(self):
         _screens, downloads, _canvas = collect()
+        # uwuwu#3245: служебный каталог канваса в план загрузки не попадает
+        self.assertNotIn(".canvas/text/text-abc.txt", downloads)
         self.assertIn("tailwind.config.js", downloads)
         self.assertIn("docs/README.md", downloads)
 

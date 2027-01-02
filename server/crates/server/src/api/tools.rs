@@ -576,10 +576,16 @@ pub fn tool_descriptors() -> Value {
              verbatim-form when «дословно» stands next to a comment source \
              («комментарий», «коммент», «по записи») outside code — a record from a \
              task body or comment carries «по записи» with its address; text about \
-             the rule itself passes with confirm_verbatim: true and the receipt names it",
+             the rule itself passes with confirm_verbatim: true and the receipt names it. \
+             base_hash is REQUIRED (uwuwu#3149, owner's word 27.12.2026): the doc_hash40 \
+             (first 40 hex of sha256) of the snapshot you built this write from — a mismatch \
+             refuses without a write and names the current doc_hash; empty string expects \
+             an absent doc (creation). The receipt names doc_hash before→after",
             object(json!({
                 "slug": string("doc slug (without docs/ and .md); sanitized like docs_read"),
                 "content": string("full markdown"),
+                "base_hash": string("required: doc_hash40 of the snapshot this write is built from \
+                                      (first 40 hex of sha256 of the read content); empty string expects an absent doc"),
                 "content_blob": string("blob key holding the full doc as UTF-8 bytes (uploaded \
                                        via blob_put; the server reads it — no manual escaping). \
                                        Exactly one of content/content_blob; an empty or \
@@ -1469,11 +1475,34 @@ impl ToolHub {
         // `DocsWriteUseCase`; здесь — только форматирование квитанции
         // и прежние тексты отказов.
         let slug = sanitize_slug(&arg_str(args, "slug"));
+        // Обязательное предусловие снимка (#3149, слово владельца 27.12.2026):
+        // без base_hash запись не идёт; отказ называет текущий живой хеш.
+        let Some(base_hash) = args.get("base_hash").and_then(Value::as_str) else {
+            let live = self
+                .wiki
+                .read_doc_snapshot(&slug)
+                .await
+                .ok()
+                .flatten()
+                .map(|d| d.blob_sha)
+                .filter(|h| !h.is_empty());
+            return Err(format!(
+                "refused: base-hash-required — docs_write requires base_hash (doc_hash40 of the \
+                 snapshot this write is built from; empty string expects an absent doc); \
+                 current doc_hash: {}; nothing was written",
+                live.as_deref().unwrap_or("absent")
+            ));
+        };
+        let expected = if base_hash.is_empty() {
+            ExpectedSha::Absent
+        } else {
+            ExpectedSha::Sha(base_hash.to_string())
+        };
         let request = WriteRequest {
             slug: slug.clone(),
             content,
             message: message_or(args, format!("write: {slug}")),
-            expected: ExpectedSha::FromSnapshot,
+            expected,
         };
         let now = jst_stamp(crate::clock::SystemClock.now_ms());
         let usecase = DocsWriteUseCase::new(self.wiki.clone());
@@ -1488,7 +1517,16 @@ impl ToolHub {
             DocsWriteError::SuffixCollision { slug, candidates } => {
                 suffix_collision_error(&slug, &candidates)
             }
-            DocsWriteError::Conflict { slug } => format!("refused: conflict — «{slug}» changed"),
+            DocsWriteError::Conflict { slug, current } => format!(
+                "refused: conflict — «{slug}» changed since base_hash {}; current doc_hash: {}; \
+                 nothing was written — re-read, rebuild, retry (#3149)",
+                if base_hash.is_empty() {
+                    "(absent expected)"
+                } else {
+                    base_hash
+                },
+                current.as_deref().unwrap_or("absent")
+            ),
             DocsWriteError::DuplicateId {
                 slug,
                 id,
@@ -1512,7 +1550,11 @@ impl ToolHub {
             }
         };
         fact.push_str(&degraded_clause(outcome.degraded));
-        fact.push_str(&format!("; {bytes} bytes written"));
+        fact.push_str(&format!(
+            "; {bytes} bytes written; doc_hash {}→{}",
+            outcome.hash_before.as_deref().unwrap_or("absent"),
+            outcome.hash_after
+        ));
         if verbatim_confirmed {
             fact.push_str("; verbatim-form hits confirmed");
         }

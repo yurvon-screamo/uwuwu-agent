@@ -669,3 +669,29 @@ fn tester_def_pins_duplicate_guard_before_review_2751() {
         ],
     );
 }
+
+/// uwuwu#3143: агентский shell экспортирует NO_COLOR=1 — clap-инструменты,
+/// читающие её как значение флага (trunk, serve), падают на разборе флага;
+/// лечение — env -u NO_COLOR в дефах девелопера и тестера.
+#[test]
+fn no_color_env_clause_3143() {
+    for agent in ["developer", "tester"] {
+        let doc = agent_doc(agent);
+        assert_clauses(&doc, agent, &["NO_COLOR=1", "env -u NO_COLOR"]);
+    }
+}
+
+/// uwuwu#3208: UI-фикс markdown/таблиц без зелёного пина на реальном теле
+/// карточки (не-ASCII) — замечание ревью в том же раунде.
+#[test]
+fn reviewer_def_pins_real_body_pin_clause_3208() {
+    let doc = agent_doc("code-quality-reviewer");
+    assert_clauses(
+        &doc,
+        "code-quality-reviewer",
+        &[
+            "real card body with non-ASCII (Cyrillic) text",
+            "uwuwu#3208",
+        ],
+    );
+}

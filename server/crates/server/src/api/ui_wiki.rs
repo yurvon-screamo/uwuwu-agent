@@ -142,9 +142,15 @@ pub(crate) async fn read_doc(
 
 pub(crate) fn write_error(e: &DocsWriteError) -> axum::response::Response {
     match e {
-        DocsWriteError::Conflict { slug } => super::ui::err(
+        DocsWriteError::Conflict { slug, current } => super::ui::err(
             StatusCode::CONFLICT,
-            &format!("doc «{slug}» изменился с момента открытия; перечитайте и повторите"),
+            &format!(
+                "doc «{slug}» изменился с момента открытия{}; перечитайте и повторите",
+                match &current {
+                    Some(h) => format!(" (текущий doc_hash: {h})"),
+                    None => String::new(),
+                }
+            ),
         ),
         DocsWriteError::EmptySlug => {
             super::ui::err(StatusCode::UNPROCESSABLE_ENTITY, "slug is required")

@@ -1092,9 +1092,6 @@ pub(super) struct MemStateInner {
     /// потерянные доставки: (number, статус раунда) — счёт по журналу (#1288)
     pub(super) lost: Vec<(u64, Status)>,
 
-    /// объяснение классовой пары доставлено (#1933): number-журнал
-    pub(super) class_explained: Vec<u64>,
-
     /// Маркер эпизода отказа автомерж-пробы (#2382): «board:number» → ключ.
     pub(super) probe_episodes: BTreeMap<String, String>,
 
@@ -1359,16 +1356,6 @@ impl TickStateStore for MemState {
     }
     fn clear_lost_session(&self, _b: &str, n: u64) {
         self.0.lock().unwrap().lost.retain(|(num, _)| *num != n);
-    }
-    fn class_conflict_explained(&self, _b: &str, n: u64) -> bool {
-        self.0.lock().unwrap().class_explained.contains(&n)
-    }
-    fn set_class_conflict_explained(&self, _b: &str, n: u64, explained: bool) {
-        let mut g = self.0.lock().unwrap();
-        g.class_explained.retain(|num| *num != n);
-        if explained {
-            g.class_explained.push(n);
-        }
     }
     fn tester_fail_state(&self, _b: &str, n: u64) -> Option<(String, u32)> {
         self.0

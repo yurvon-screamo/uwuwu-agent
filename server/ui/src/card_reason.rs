@@ -138,12 +138,9 @@ impl App {
             // гард #2497 отказывает с рецептом «Close with a reason»:
             // причина из поля экшен-блока, потом POST /close с ней.
             // Непустым строкам — сразу с пустой причиной (#2373).
-            let empty_row = card.branch.as_deref().is_none_or(|b| b.trim().is_empty())
-                && card.pr.as_deref().is_none_or(|p| p.trim().is_empty())
-                && card.result.trim().is_empty();
-            // Директ-строку из Review закрывает сам владелец (uwuwu#3572):
-            // его нажатие — объяснение, причина не требуется.
-            let empty_row = empty_row && !card.direct;
+            // Причина нужна ровно когда серверный предикат молчаливого Done
+            // отказывает (#3594): флаг считает домен, UI его только читает.
+            let empty_row = card.close_needs_reason;
             if empty_row {
                 self.submit_reason_post(card, "close", field);
             } else {

@@ -76,6 +76,17 @@ pub(crate) async fn task_card(
         "depth": r.get::<_, String>("depth"),
         "automerge": r.get::<_, bool>("automerge"),
         "direct": r.get::<_, bool>("direct"),
+        // Единый предикат причины закрытия (#3594): считает сервер (домен),
+        // UI читает флаг — второй копии в UI нет.
+        "close_needs_reason": uwuwu_domain::Status::close_needs_reason(
+            uwuwu_usecase::parse_status(&r.get::<_, String>("status")),
+            r.get::<_, Option<String>>("pr_url")
+                .is_some_and(|u| !u.trim().is_empty()),
+            r.get::<_, Option<String>>("branch")
+                .is_some_and(|b| !b.trim().is_empty()),
+            r.get::<_, String>("result").trim().is_empty(),
+            r.get::<_, bool>("direct"),
+        ),
         "branch": r.get::<_, Option<String>>("branch"),
         "pr": r.get::<_, Option<String>>("pr_url"),
         "prev_status": r.get::<_, Option<String>>("prev_status"),

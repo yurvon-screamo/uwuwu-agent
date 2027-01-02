@@ -733,6 +733,7 @@ mod tests {
             depth: depth.into(),
             automerge: false,
             direct,
+            close_needs_reason: !(direct && status == Status::UserReview),
             branch: None,
             pr: None,
             prev_status: prev_status.map(str::to_string),
