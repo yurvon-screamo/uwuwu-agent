@@ -51,19 +51,9 @@ impl TickUseCase {
         b: &mut FastBatch,
         work: &[u64],
     ) -> UsecaseResult<()> {
-        let (session, fresh) = self.pair_session(ctx, gateway, DEV_ROLE).await?;
-        if !self.pair_env_ready(ctx, gateway, b).await? {
+        let Some(session) = self.pair_dev_preamble(ctx, gateway, b, work[0]).await? else {
             return Ok(());
-        }
-        self.pair_pin_dev(ctx, gateway, &session).await;
-        if self.pair_turn_blocked(ctx, gateway, &session, fresh).await {
-            return Ok(());
-        }
-        if let Some(first) = ctx.rows.iter().find(|t| t.number() == work[0]) {
-            if self.pair_gate_held(ctx, first, DEV_ROLE) {
-                return Ok(());
-            }
-        }
+        };
         self.pair_dev_send(
             ctx,
             gateway,
