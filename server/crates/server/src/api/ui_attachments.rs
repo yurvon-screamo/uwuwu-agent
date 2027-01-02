@@ -9,9 +9,12 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
+use futures_core::Stream;
 use serde::Deserialize;
 use serde_json::json;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context as TaskContext, Poll};
 use uwuwu_domain::AttachmentId;
 use uwuwu_usecase::{AttachmentState, AttachmentUseCase, UsecaseError};
 
@@ -102,7 +105,23 @@ pub(crate) async fn serve_attachment(
     // Потоковая отдача (#2484): тело — стрим носителя, файл не
     // материализуется в память. Content-Length — из declared стрима.
     match att.open_ready(&id).await {
-        Ok((meta, declared, stream)) => {
+        Ok((meta, declared, mut stream)) => {
+            // Первая порция — до коммита 200 (#3183): ошибка хранилища,
+            // пришедшая внутри потока (InvalidAccessKeyId 25.12.2026),
+            // оформляется ответом сервера 503, а не XML хранилища в теле 200.
+            let first = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await;
+            if let Some(Err(e)) = &first {
+                tracing::warn!(
+                    event = "attachment.stream_failed",
+                    id = %meta.id.as_str(),
+                    error = %e,
+                    "Первая порция потока вложения отказала — хранилище недоступно"
+                );
+                return err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "attachment storage unavailable",
+                );
+            }
             let mut headers = serve_headers(&meta.content_type, &meta.filename);
             // Длина — из живого объекта (declared стрима), не из меты:
             // мета могла разойтись с объектом при перезаписи по ключу.
@@ -111,9 +130,31 @@ pub(crate) async fn serve_attachment(
                     headers.insert(header::CONTENT_LENGTH, v);
                 }
             }
-            (StatusCode::OK, headers, Body::from_stream(stream)).into_response()
+            let chained = FirstChunkStream {
+                first,
+                rest: stream,
+            };
+            (StatusCode::OK, headers, Body::from_stream(chained)).into_response()
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// Стрим отдачи с уже прочитанной первой порцией (#3183): peek до коммита
+/// статуса не теряет и не дублирует чанк.
+struct FirstChunkStream {
+    first: Option<uwuwu_usecase::UsecaseResult<bytes::Bytes>>,
+    rest: uwuwu_usecase::BlobStream,
+}
+
+impl Stream for FirstChunkStream {
+    type Item = uwuwu_usecase::UsecaseResult<bytes::Bytes>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
+        if let Some(first) = self.first.take() {
+            return Poll::Ready(Some(first));
+        }
+        Pin::new(&mut self.rest).poll_next(cx)
     }
 }
 
