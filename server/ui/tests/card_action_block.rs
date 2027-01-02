@@ -336,6 +336,42 @@ fn close_empty_row_empty_field_no_request_and_hint() {
     assert!(ui.has_label_contains("Напишите причину в поле выше"));
 }
 
+/// uwuwu#3572: директ-строку в «Проверке владельцем» без ветки, PR и
+/// «Итога» владелец закрывает сам — кнопка сразу шлёт close без причины,
+/// подсказки нет. Не-директ строка в том же статусе причину требует.
+#[test]
+fn direct_row_in_review_closes_without_reason_3572() {
+    let mut card = task_card(3572, "Директ-строка на приёмке");
+    card.status = "Review".into();
+    card.direct = true;
+    let mut ui = seeded(card);
+    ui.click_label("Закрыть");
+    ui.settle();
+    assert!(
+        ui.requests()
+            .iter()
+            .any(|r| r.method == "POST" && r.path.ends_with("/close")),
+        "close ушёл без причины: {:?}",
+        ui.request_paths()
+    );
+    assert!(!ui.has_label_contains("Напишите причину в поле выше"));
+
+    let mut plain = task_card(3573, "Фабричная строка на приёмке");
+    plain.status = "Review".into();
+    plain.direct = false;
+    let mut ui = seeded(plain);
+    ui.click_label("Закрыть");
+    ui.settle();
+    assert!(
+        !ui.requests()
+            .iter()
+            .any(|r| r.method == "POST" && r.path.ends_with("/close")),
+        "не-директ пустая строка: close не уходит: {:?}",
+        ui.request_paths()
+    );
+    assert!(ui.has_label_contains("Напишите причину в поле выше"));
+}
+
 /// Причина из одних пробелов запрос не отправляет (#2608).
 #[test]
 fn spaces_only_reason_no_request() {
