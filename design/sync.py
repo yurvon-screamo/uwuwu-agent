@@ -52,6 +52,9 @@ MCP_V2_URL = "https://stitch.googleapis.com/mcp/v2"
 DEFAULT_PROJECT_ID = "3911757777371676503"  # uwuwu.agent
 SCREEN_PREFIXES = ("screens/", "html/")
 HTML_SUFFIX = ".html"
+# Служебный каталог канваса Stitch (текстовые ноды диалогов) в зеркало не
+# попадает (uwuwu#3245): как в detector/foilcap, префикс режется из плана.
+DOWNLOAD_SKIP_PREFIXES = (".canvas/",)
 
 
 def api_key() -> str:
@@ -473,12 +476,15 @@ def collect_plan(mcp: Mcp, project_id: str, only: str):
             "height": node.get("height") or 1024,
             "canvasNode": True,
         })
+    canvas_skipped = [p for p in all_files if p.startswith(DOWNLOAD_SKIP_PREFIXES)]
     print(f"screen files to render: {len(screens)} "
-          f"({len(ignored)} non-canvas VFS files ignored)")
+          f"({len(ignored)} non-canvas VFS files ignored, "
+          f"{len(canvas_skipped)} .canvas/ files skipped)")
     if only:
         screens = [s for s in screens if only in str(s.get("sourceUri", ""))]
         print(f"--only {only!r}: {len(screens)} screens to render")
-    download_paths = [p for p in all_files if p not in ignored]
+    download_paths = [p for p in all_files
+                      if p not in ignored and p not in canvas_skipped]
     return screens, download_paths, set(canvas_by_uri)
 
 
