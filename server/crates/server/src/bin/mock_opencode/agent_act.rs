@@ -107,7 +107,8 @@ pub(super) async fn pair_actions(
         return false;
     };
     let is_dev = header == "do them now";
-    // финиш батча (uwuwu#3398): PR моком не мержится, строки закрываются
+    // финиш батча (uwuwu#3398, #3459): PR моком не мержится, строки
+    // остаются в Review владельца, финиш помечается automerge off
     let is_finish = header == "finish them now";
     let status = verdict_of_stage.status;
     let verdict = verdict_of_stage.verdict;
@@ -132,8 +133,8 @@ pub(super) async fn pair_actions(
             mcp_call(
                 &mcp.base,
                 &mcp.token,
-                "task_close",
-                mcp.project_of(json!({ "number": n })),
+                "task_edit",
+                mcp.project_of(json!({ "number": n, "automerge": false })),
             )
             .await;
             continue;

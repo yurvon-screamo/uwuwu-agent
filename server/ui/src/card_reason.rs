@@ -141,6 +141,9 @@ impl App {
             let empty_row = card.branch.as_deref().is_none_or(|b| b.trim().is_empty())
                 && card.pr.as_deref().is_none_or(|p| p.trim().is_empty())
                 && card.result.trim().is_empty();
+            // Директ-строку из Review закрывает сам владелец (uwuwu#3572):
+            // его нажатие — объяснение, причина не требуется.
+            let empty_row = empty_row && !card.direct;
             if empty_row {
                 self.submit_reason_post(card, "close", field);
             } else {

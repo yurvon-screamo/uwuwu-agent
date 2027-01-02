@@ -23,7 +23,11 @@ pub(crate) fn delivery_probe_needed(
     current: Status,
     has_branch: bool,
     pr_is_pull: bool,
+    docs_artifact: bool,
 ) -> bool {
+    if docs_artifact {
+        return false;
+    }
     target == Status::Done && current != Status::Done && has_branch && !pr_is_pull
 }
 
@@ -94,7 +98,7 @@ impl PostgresBoard {
             .map_err(db::map_err)?;
         let row = client
             .query_opt(
-                "SELECT project, status, branch, pr_url FROM tasks WHERE number = $1",
+                "SELECT project, status, branch, pr_url, kind FROM tasks WHERE number = $1",
                 &[&(number as i64)],
             )
             .await
@@ -117,7 +121,13 @@ impl PostgresBoard {
         let Some(branch) = branch_name else {
             return Ok(());
         };
-        if !delivery_probe_needed(target, current, true, pr_is_pull) {
+        // Docs-строка с http(s)-артефактом в ячейке — не судится (uwuwu#3570).
+        let docs_artifact = row
+            .get::<_, Option<String>>("kind")
+            .is_some_and(|k| k.trim().eq_ignore_ascii_case("docs"))
+            && pr_url.is_some()
+            && !pr_is_pull;
+        if !delivery_probe_needed(target, current, true, pr_is_pull, docs_artifact) {
             return Ok(());
         }
         let outcome = match self.delivery_probe_arc() {
@@ -171,11 +181,18 @@ mod tests {
         ];
         for (target, current, branch, pull, expected) in cases {
             assert_eq!(
-                delivery_probe_needed(target, current, branch, pull),
+                delivery_probe_needed(target, current, branch, pull, false),
                 expected,
                 "target={target:?} current={current:?} branch={branch} pull={pull}"
             );
         }
+        assert!(!delivery_probe_needed(
+            Status::Done,
+            Status::UserReview,
+            true,
+            false,
+            true
+        ));
         let undelivered = BranchDelivery::Undelivered {
             ahead: 1,
             form: "remote".to_string(),

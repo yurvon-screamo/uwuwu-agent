@@ -20,7 +20,7 @@ fn delivery_probe_needed_table() {
     ];
     for (explained, current, branch, pull, expected) in cases {
         assert_eq!(
-            delivery_probe_needed(explained, current, branch, pull),
+            delivery_probe_needed(explained, current, branch, pull, false),
             expected,
             "explained={explained} current={current:?} branch={branch} pull={pull}"
         );
@@ -72,4 +72,26 @@ fn delivery_refusal_texts_name_outcome_and_recipe() {
     assert!(text.contains("fetch"), "причина пробы названа: {text}");
     assert!(text.contains("fail-closed"), "fail-closed назван: {text}");
     assert!(text.contains("not_planned"), "объяснённый выход: {text}");
+}
+
+#[test]
+fn docs_artifact_rows_skip_the_delivery_probe_3570() {
+    // Слово владельца 02.01.2027 (uwuwu#3570): docs-строка с http(s)-артефактом
+    // в PR-ячейке закрывается «Закрыть» без причины — ahead общих веток не судится.
+    assert!(!delivery_probe_needed(
+        false,
+        S::UserReview,
+        true,
+        false,
+        true
+    ));
+    assert!(!delivery_probe_needed(false, S::Todo, true, false, true));
+    // Не docs или без артефакта — прежний гейт.
+    assert!(delivery_probe_needed(
+        false,
+        S::UserReview,
+        true,
+        false,
+        false
+    ));
 }

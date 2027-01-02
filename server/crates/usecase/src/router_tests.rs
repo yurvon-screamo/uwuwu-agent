@@ -378,6 +378,33 @@ async fn export_resolved_prefix_mixed_stays_session() {
     assert!(err.to_string().contains("ses_aaaaaaaa111"), "{err}");
 }
 
+/// #3019: отказной исполнитель и в веере, и в скане префикса — текст
+/// несёт причины веера, а не только «prefix scan incomplete».
+#[tokio::test]
+async fn export_scan_failure_keeps_exact_fan_reasons() {
+    let router = two(
+        FakeGw::failing("node-a"),
+        FakeGw::missing("node-b", MissKind::NotFound),
+    );
+    let err = router
+        .export_session_any("ses_aaaaaaaa")
+        .await
+        .expect_err("веер и скан отказали")
+        .to_string();
+    assert!(
+        err.contains("«node-a»") && err.contains("«node-b»"),
+        "{err}"
+    );
+    assert!(err.contains("prefix scan"), "{err}");
+    assert!(matches!(
+        crate::router::with_scan_failure(
+            crate::error::UsecaseError::SessionNotFound("fan".into()),
+            crate::error::UsecaseError::Session("scan".into())
+        ),
+        crate::error::UsecaseError::Session(_)
+    ));
+}
+
 fn two(a: FakeGw, b: FakeGw) -> SessionRouter {
     SessionRouter::new(
         a.name,

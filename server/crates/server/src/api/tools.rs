@@ -2,6 +2,7 @@
 //! юзкейсов (views) — никакой бизнес-логики в presentation.
 
 use super::docs_export;
+use super::session_compact::compact_export;
 use super::text_input::{blob_key_given, resolve_text, text_source_error};
 use super::verbatim_gate;
 use base64::Engine as _;
@@ -377,7 +378,12 @@ pub fn tool_descriptors() -> Value {
             "Returns a JSON object: {number, status, project, url, kind, text} \
              — number is the row id field, no regex over text; text carries \
              the human receipt «task #N created …» and task_get verifies the row. \
-             Create a task on the project board (Analys by default; draft — a Draft \
+             In Code Mode the result is an object: a bare `return r` prints \
+             `[object Object]` — that is NOT a failed call and the row IS created; \
+             never retry task_create after it (the retry birthed duplicates, #3089). \
+             Read it as `return JSON.stringify(r)` or `r.number` (the MCP JSON \
+             envelope). An existing title is refused with the number of the row \
+             that holds it (ADR-009). Create a task on the project board (Analys by default; draft — a Draft \
              row outside the pipeline until the owner promotes it; title unique; \
              direct — straight to In Progress; an owner order «here and now»/«сделай \
              сейчас» is a direct task — set direct, unsure → ask before create: a \
@@ -726,10 +732,14 @@ pub fn tool_descriptors() -> Value {
              claimed_at, cleared_at, snapshot: null, executors_404} (#2496) \
              — the session is gone, no dump snapshot exists; cleared_at is \
              the slot-clear fact, NOT the deletion time. An id unknown to \
-             every task keeps the loud not-found refusal",
+             every task keeps the loud not-found refusal. Any other error \
+             text (executor transport, empty listing page, prefix scan \
+             incomplete) means the session may be alive and a transport, a \
+             listing page or an executor failed (#3019): it is NOT \
+             session_gone — retry the call, do not probe executors by hand",
             object(json!({
                 "session": string("session id (ses_…) or unique prefix (ses_ + at least 8 chars after ses_): an ambiguous prefix is refused with the candidate id list"),
-                "compact": json!({"type":"boolean","description":"true — compact projection (#2270): reasoning parts dropped, tool outputs and long tool-argument strings truncated at 2000 chars with a [truncated: showing 2000 of <N> chars] marker; info, roles, user/assistant texts and tool names preserved. Default false — the full dump verbatim"})
+                "compact": json!({"type":"boolean","description":"true — compact projection (#2270): reasoning parts dropped, tool outputs (state.output and state.content[] text) and long tool-argument strings truncated at 2000 chars with a [truncated: showing 2000 of <N> chars] marker; file and inline-image bodies (data: URLs) replaced by an [omitted in compact: <mime> <name>, <bytes> bytes] marker; info, roles, user/assistant texts and tool names preserved. Default false — the full dump verbatim"})
             }))
         ),
         tool(
@@ -742,7 +752,10 @@ pub fn tool_descriptors() -> Value {
              bodies sectionally via task_body_section). Write, not read: without body \
              or body_blob — loud refusal; explicit empty string clears the body. \
              A radical shrink (new body under 70% of the current one) refuses — \
-             deliberate shrink repeats with confirm: true. For a large \
+             deliberate shrink repeats with confirm: true. A body that drops \
+             requirement record IDs present in the current one (US-n/UC-n/NFT-n) \
+             refuses listing them (#3112) — carry the records table over, or \
+             confirm: true once the records are in the Design Spec. For a large \
              body, body_blob names a blob_put object with the UTF-8 markdown: the server reads \
              it, so the agent never escapes a large literal (same channel as task_comment's \
              text_blob). Exactly one of body/body_blob: both are refused. An empty or \
@@ -773,7 +786,8 @@ pub fn tool_descriptors() -> Value {
              (large bodies — this path only; large section content via content_blob \
              — a blob_put key, same channel as task_body's body_blob); freshness — base_hash; radical shrink (a third \
              of the carrier or a big section cut) refuses — deliberate shrink repeats with \
-             confirm: true; a card copied into the content is refused — wrap \
+             confirm: true; dropping requirement record IDs (US-n/UC-n/NFT-n) present in the \
+             body refuses listing them (#3112) — carry them over or confirm: true; a card copied into the content is refused — wrap \
              quotes in a code fence",
             object(json!({
                 "number": integer("task number"),
@@ -989,10 +1003,12 @@ pub fn tool_descriptors() -> Value {
              with no ci_green. wait_secs \
              (integer 0..=300, default 0 = snapshot): re-probe within \
              the budget; deferred with reset beyond the budget returns \
-             immediately without wait_exhausted. Probes sit behind a \
-             per-state server cache (pending 5s, terminal 60s) and the \
-             shared quota defer gate, so re-asking is cheap and \
-             quota-aware",
+             immediately without wait_exhausted. The first probe of a \
+             call with wait_secs > 0 skips the cache (#3128: a push \
+             seconds ago must not get the previous head's verdict); \
+             later probes sit behind a per-state server cache (pending \
+             5s, terminal 60s) and the shared quota defer gate, so \
+             re-asking is cheap and quota-aware",
             object(json!({
                 "number": integer("task number (row-id)"),
                 "project": string("project; default uwuwu"),
@@ -1145,8 +1161,16 @@ impl ToolHub {
         let has_branch = branch.is_some();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
         let mut wait_exhausted = false;
+        // Первая проба с бюджетом — мимо кэша (#3128): после пуша новая
+        // голова не должна получать свежий вердикт прежней.
+        let mut first = wait_secs > 0;
         let (probe, cached, probed_at) = loop {
-            let (result, was_cached, at) = prs.probe_meta(&repo, pr_url, branch).await;
+            let (result, was_cached, at) = if first {
+                first = false;
+                prs.probe_fresh_meta(&repo, pr_url, branch).await
+            } else {
+                prs.probe_meta(&repo, pr_url, branch).await
+            };
             let probe = result.map_err(|e| {
                 if e.is_pr_transient() {
                     format!("pr_status: probe unavailable (transient): {e}")
@@ -3564,81 +3588,6 @@ fn parse_comments_args(
         ));
     }
     Ok((offset, limit, channel))
-}
-
-/// Компакт-проекция экспорта (#2270, п. 3): reasoning выбрасывается,
-/// выводы инструментов и длинные строковые аргументы урезаются с
-/// пометкой; info, роли, тексты пользователя/ассистента и имена
-/// инструментов сохраняются. Не-JSON экспорт отдаётся как есть —
-/// проекции нечего разбирать, молчаливой потери нет.
-const COMPACT_LIMIT_CHARS: usize = 2000;
-
-fn compact_export(export: &str) -> String {
-    let Ok(mut value) = serde_json::from_str::<Value>(export) else {
-        return export.to_string();
-    };
-    if value.get("messages").is_some() {
-        if let Some(messages) = value.get_mut("messages") {
-            *messages = compact_value(messages, false);
-        }
-    }
-    value.to_string()
-}
-
-/// Рекурсивная проекция одного значения. `in_args` — внутри аргументов
-/// инструмента: длинные строки урезаются там и в выводах (`output`).
-fn compact_value(value: &Value, in_args: bool) -> Value {
-    match value {
-        Value::Object(map) => {
-            if map.get("type").and_then(|t| t.as_str()) == Some("reasoning") {
-                return Value::Null;
-            }
-            let mut out = serde_json::Map::with_capacity(map.len());
-            for (key, val) in map {
-                if key == "reasoningEncryptedContent" {
-                    continue;
-                }
-                let next_in_args =
-                    in_args || matches!(key.as_str(), "input" | "args" | "arguments");
-                let projected = if key == "output" {
-                    compact_tool_output(val)
-                } else {
-                    compact_value(val, next_in_args)
-                };
-                out.insert(key.clone(), projected);
-            }
-            Value::Object(out)
-        }
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .filter(|item| item.get("type").and_then(|t| t.as_str()) != Some("reasoning"))
-                .map(|item| compact_value(item, in_args))
-                .collect(),
-        ),
-        Value::String(s) if in_args => Value::String(truncate_chars(s, COMPACT_LIMIT_CHARS)),
-        other => other.clone(),
-    }
-}
-
-/// Вывод инструмента: строка длиннее лимита урезается с пометкой;
-/// прочее содержимое (объекты/массивы) проходит общую проекцию.
-fn compact_tool_output(value: &Value) -> Value {
-    match value {
-        Value::String(s) => Value::String(truncate_chars(s, COMPACT_LIMIT_CHARS)),
-        other => compact_value(other, false),
-    }
-}
-
-/// Первые `limit` знаков + хвостовая пометка с полным размером;
-/// короткая строка возвращается дословно.
-fn truncate_chars(s: &str, limit: usize) -> String {
-    let total = s.chars().count();
-    if total <= limit {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(limit).collect();
-    format!("{head}[truncated: showing {limit} of {total} chars]")
 }
 
 /// Маркер деградированной квитанции (#1331): контрольное чтение носителя

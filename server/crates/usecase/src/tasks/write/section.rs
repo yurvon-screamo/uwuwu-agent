@@ -171,6 +171,9 @@ impl TaskWriteUseCase {
                 },
             )?
         };
+        // Потеря записей требований секционной правкой (#3112): судится и
+        // для явной очистки — пустая «Постановка» сносит таблицу так же.
+        records_lost_guard(number, &current.body, &next, confirm)?;
         Ok(SectionPrepared {
             next,
             edit,

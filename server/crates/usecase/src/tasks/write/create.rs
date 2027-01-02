@@ -179,9 +179,13 @@ impl TaskWriteUseCase {
     }
 
     pub(super) fn dup_check(&self, rows: &[Task], title: &str) -> UsecaseResult<()> {
-        if rows.iter().any(|t| t.title() == title) {
+        // ADR-009: отказ называет номер существующей строки — ретрай
+        // после нечитаемого ответа не рождает дубль (#3089).
+        if let Some(dup) = rows.iter().find(|t| t.title() == title) {
             return Err(UsecaseError::Board(format!(
-                "title «{title}» already exists on the board — duplicates forbidden"
+                "task_create refused (ADR-009): title «{title}» already exists on the board — \
+                 the row is #{}, duplicates forbidden; do not retry with a changed title",
+                dup.number()
             )));
         }
         Ok(())

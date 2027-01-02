@@ -728,6 +728,17 @@ async fn mcp_2270_paths_over_the_wire() {
             && compact.contains("[truncated: showing 2000 of 3000 chars]"),
         "compact урезает вывод и аргумент с пометкой: {compact}"
     );
+    // uwuwu#2977: вывод формы v2 урезан, тело файла заменено меткой.
+    assert!(
+        compact.contains("[truncated: showing 2000 of 2600 chars]")
+            && compact.contains("[omitted in compact: image/png pasted.png, 4 bytes]")
+            && !compact.contains("base64,"),
+        "compact урезает state.content и заменяет тело файла меткой: {compact}"
+    );
+    assert!(
+        full.contains("data:image/png;base64,c2NyZWVu") && full.contains(&"v".repeat(2600)),
+        "полный режим отдаёт тело файла и вывод v2 целиком: {full}"
+    );
     assert!(
         compact.contains("\"bash\"") && compact.contains("ответ-2270"),
         "compact сохраняет имя инструмента и тексты: {compact}"

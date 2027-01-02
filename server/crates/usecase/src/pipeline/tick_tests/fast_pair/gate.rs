@@ -6,7 +6,7 @@ use super::*;
 use crate::ports::PrState;
 use std::sync::atomic::Ordering;
 
-fn open_green() -> PrState {
+pub(super) fn open_green() -> PrState {
     PrState::Open {
         mergeable: true,
         ci_green: true,
@@ -25,8 +25,9 @@ pub(super) fn batch_row(n: u64, to: Status) -> Task {
 
 #[tokio::test]
 async fn daemon_never_merges_pair_rows_finish_goes_to_dev() {
-    // uwuwu#3398: approve ревьювера возвращает строки девелоперу — финиш-
-    // промпт (мерж PR + Done), плечо automerge демона не работает.
+    // uwuwu#3398/#3459: approve ревьювера возвращает строки девелоперу —
+    // финиш-промпт (мерж PR; строки остаются в Review владельца), плечо
+    // automerge демона не работает.
     // на приёме ветка строки 12 переписана на ветку батча work/task-11
     let mut moved = fast_with_pr(12, Status::InProgress);
     carrier(&mut moved, 11, true);
@@ -60,7 +61,7 @@ async fn daemon_never_merges_pair_rows_finish_goes_to_dev() {
     );
     assert!(
         !sessions.prompts.lock().unwrap().is_empty() && batch(&state).is_some(),
-        "батч открыт, пока девелопер не поставил Done"
+        "батч открыт, пока девелопер не смержил и не оставил строки в Review"
     );
     let text = sessions.prompts.lock().unwrap().last().unwrap().clone();
     assert!(
@@ -68,12 +69,14 @@ async fn daemon_never_merges_pair_rows_finish_goes_to_dev() {
         "одобренные строки в промпте финиша"
     );
     assert!(
-        text.contains("Batch PR: https://github.com/a/c/pull/11") && text.contains("task_close"),
-        "PR батча и рецепт Done в промпте финиша"
+        text.contains("Batch PR: https://github.com/a/c/pull/11")
+            && text.contains("automerge: false")
+            && !text.contains("task_close({number"),
+        "PR батча и рецепт «оставить в Review» в промпте финиша (#3459)"
     );
     assert!(
         !log(&board).iter().any(|l| l.starts_with("status#")),
-        "сервер сам Done не ставит — это ход девелопера"
+        "сервер сам статусы не ставит — это ход девелопера"
     );
 }
 
@@ -183,6 +186,6 @@ async fn batch_close_probe_ignores_pr_of_rows_on_their_own_branch() {
     u.run(&plan).await.unwrap();
     assert!(
         batch(&state).is_some(),
-        "чужой смёрженный PR не закрывает батч"
+        "чужой смёрженный PR не закрывает батч: у строк ветки батча PR нет"
     );
 }

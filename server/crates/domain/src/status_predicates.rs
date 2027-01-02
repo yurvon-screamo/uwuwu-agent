@@ -18,6 +18,13 @@ impl Status {
         )
     }
 
+    /// Явное отклонение (`not_planned`) из Analys (#3089, слово владельца
+    /// 27.12.2026): кнопка «Закрыть» — список `can_close`, плюс Analys
+    /// только для объяснённого закрытия. In Progress/Testing — по-прежнему нет.
+    pub fn can_close_rejected(from: Self) -> bool {
+        Self::can_close(from) || from == Self::Analys
+    }
+
     /// Возврат в работу из Done (ремонт): только Done и с причиной.
     /// Deleted→InProgress запрещён — у Deleted свой Restore.
     pub fn can_reopen(from: Self, reason_present: bool) -> bool {

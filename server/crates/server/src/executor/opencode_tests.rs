@@ -516,11 +516,36 @@ async fn export_fallback_rejects_broken_shapes_by_class() {
         .await
         .expect_err("Null info — отказ");
     assert!(matches!(err, UsecaseError::ExecutorTransport(_)), "{err:?}");
-    // Null страницы — транспортный класс.
-    let err = run(vec![drop(), info(), (EXPORT_OK, "null".into())])
-        .await
-        .expect_err("Null страницы — отказ");
+    // Null страницы — транспортный класс; держится после одного повтора
+    // (#3019), текст прямо говорит: сессия жива, это не session_gone.
+    let err = run(vec![
+        drop(),
+        info(),
+        (EXPORT_OK, "null".into()),
+        (EXPORT_OK, "null".into()),
+    ])
+    .await
+    .expect_err("Null страницы — отказ");
     assert!(matches!(err, UsecaseError::ExecutorTransport(_)), "{err:?}");
+    let text = err.to_string();
+    assert!(text.contains("NOT session_gone"), "{text}");
+    assert!(text.contains("page 1"), "{text}");
+    // Null страницы, повтор удался — сборка завершена, отказа нет.
+    let ok = run(vec![
+        drop(),
+        info(),
+        (EXPORT_OK, "null".into()),
+        (EXPORT_OK, export_page(0, 2, None)),
+    ])
+    .await
+    .expect("Null страницы после повтора — сборка");
+    assert_eq!(
+        serde_json::from_str::<Value>(&ok).unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     // Элемент без id.
     let err = run(vec![
         drop(),

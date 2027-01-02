@@ -26,6 +26,7 @@ mod expectations;
 mod fast_pair;
 mod guards;
 mod header;
+mod records;
 mod section;
 mod shrink;
 mod tail;
@@ -37,6 +38,7 @@ pub(crate) use body::render_create_body;
 pub(crate) use expectations::EditExpectations;
 pub(crate) use guards::{verifiable_current, GuardView};
 pub(crate) use header::strip_task_get_header;
+pub(crate) use records::records_lost_guard;
 #[cfg(test)]
 pub(crate) use shrink::{radical_shrink, section_guard_floor};
 pub(crate) use shrink::{shrink_guard, ShrinkMeasures};
@@ -174,10 +176,16 @@ impl TaskWriteUseCase {
                 // у Empty нет). Идемпотентное Done не судится; None
                 // (нечитаемый носитель) — прежняя ветка гарда.
                 if let Some(current) = self.board.row_status(board, number).await? {
-                    if current != Status::Done && !Status::can_close(current) {
+                    let allowed = if not_planned {
+                        Status::can_close_rejected(current)
+                    } else {
+                        Status::can_close(current)
+                    };
+                    if current != Status::Done && !allowed {
                         return Err(UsecaseError::Board(format!(
                             "close #{number} refused (#2608): status {} is not closable — \
                              «Закрыть» opens only from Todo/Wait/Needs attention/Review; \
+                             not_planned: true also closes from Analys (#3089); \
                              move the row to a closable status first, or delete it \
                              with a reason (task_edit status Deleted + owner_answer)",
                             naming::status_name(current)
@@ -193,6 +201,12 @@ impl TaskWriteUseCase {
         Err(UsecaseError::Board(format!(
             "row #{number} is not on the configured boards"
         )))
+    }
+
+    /// Владелец сам закрывает директ-строку из Review (uwuwu#3572): нажатие
+    /// владельца — его слово, гард молчаливого Done (защита от агента) не судит.
+    fn owner_closes_direct(task: &Task) -> bool {
+        task.direct() && task.status() == Status::UserReview
     }
 
     /// Гард молчаливого закрытия (#2497 UC-1): предикат
@@ -223,7 +237,8 @@ impl TaskWriteUseCase {
             has_pr,
             has_branch,
             result_empty: view.result.trim().is_empty(),
-        }) {
+        }) && !Self::owner_closes_direct(&view.task)
+        {
             return Err(UsecaseError::Board(guards::close_refusal_text(number)));
         }
         // Гейт доставки ветки (#2610): дальше того же чтения строки —
