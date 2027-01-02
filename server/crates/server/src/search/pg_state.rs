@@ -47,14 +47,64 @@ impl PgSemanticBackend {
         Ok(row.get(0))
     }
 
+    /// Запомнить последнюю ошибку синка слага (uwuwu#3185): отказ поиска
+    /// в холодное окно называет слаг и причину, а не только счётчик.
+    pub(super) fn record_sync_failure(&self, slug: &str, error: &uwuwu_usecase::UsecaseError) {
+        let reason: String = error.to_string().chars().take(200).collect();
+        self.sync_failures
+            .lock()
+            .expect("sync failures lock")
+            .insert(slug.to_string(), reason);
+    }
+
+    pub(super) fn clear_sync_failure(&self, slug: &str) {
+        self.sync_failures
+            .lock()
+            .expect("sync failures lock")
+            .remove(slug);
+    }
+
+    fn sync_failure_reason(&self, slug: &str) -> Option<String> {
+        self.sync_failures
+            .lock()
+            .expect("sync failures lock")
+            .get(slug)
+            .cloned()
+    }
+
+    /// Текст холодного отказа (uwuwu#3185): счётчик плюс слаги начисто —
+    /// вызывающий видит, какой документ держит поиск закрытым и почему
+    /// его последний синк упал; без записанной ошибки — честно «ещё не
+    /// пробовали» вместо выдуманной причины.
     pub(super) async fn ensure_warm(&self) -> UsecaseResult<()> {
         let uncovered = self.uncovered_docs().await?;
         if uncovered > 0 {
-            return Err(UsecaseError::State(format!(
-                "index is not built: search index warmup in progress ({uncovered} wiki docs not yet indexed)"
-            )));
+            let slugs = self.uncovered_slugs().await;
+            let named: Vec<String> = slugs
+                .iter()
+                .map(|slug| match self.sync_failure_reason(slug) {
+                    Some(reason) => format!("{slug} (last sync error: {reason})"),
+                    None => slug.clone(),
+                })
+                .collect();
+            return Err(UsecaseError::State(warmup_refusal_text(uncovered, &named)));
         }
         Ok(())
+    }
+
+    async fn uncovered_slugs(&self) -> Vec<String> {
+        let client = match crate::db::checkout(&self.pool, "search.pg_backend").await {
+            Ok(c) => c,
+            Err(_) => return Vec::new(),
+        };
+        client
+            .query(
+                "SELECT slug FROM wiki_docs w                  WHERE w.slug NOT IN (SELECT slug FROM search_meta)                  ORDER BY slug LIMIT 8",
+                &[],
+            )
+            .await
+            .map(|rows| rows.iter().map(|r| r.get::<_, String>(0)).collect())
+            .unwrap_or_default()
     }
 
     /// Числа индекса из SQL для события semantic.index_state;
@@ -83,5 +133,52 @@ impl PgSemanticBackend {
             chunks_est,
             comments,
         }
+    }
+}
+
+/// Текст отказа холодного окна: прежний префикс (пины UC-04) плюс поименованные
+/// слаги; хвост счётчика — когда слагов больше показанного лимита.
+pub(super) fn warmup_refusal_text(uncovered: i64, named: &[String]) -> String {
+    let head = format!(
+        "index is not built: search index warmup in progress ({uncovered} wiki docs not yet indexed)"
+    );
+    if named.is_empty() {
+        return head;
+    }
+    let shown = named.len() as i64;
+    let tail = if uncovered > shown {
+        format!("; … and {} more", uncovered - shown)
+    } else {
+        String::new()
+    };
+    format!("{head}: {}{tail}", named.join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::warmup_refusal_text;
+
+    #[test]
+    fn warmup_text_names_slugs_and_reasons_3185() {
+        let text = warmup_refusal_text(
+            1,
+            &[
+                "person/README (last sync error: canceling statement due to statement timeout)"
+                    .to_string(),
+            ],
+        );
+        assert!(text.contains("index is not built"), "{text}");
+        assert!(
+            text.contains("warmup in progress (1 wiki docs not yet indexed)"),
+            "{text}"
+        );
+        assert!(text.contains("person/README"), "{text}");
+        assert!(text.contains("statement timeout"), "{text}");
+        let more = warmup_refusal_text(12, &vec!["a".to_string(); 8]);
+        assert!(more.contains("… and 4 more"), "{more}");
+        assert_eq!(
+            warmup_refusal_text(3, &[]),
+            "index is not built: search index warmup in progress (3 wiki docs not yet indexed)"
+        );
     }
 }

@@ -63,7 +63,7 @@
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700
-"server/crates/server/src/search/pg_backend.rs" = 561
+"server/crates/server/src/search/pg_backend.rs" = 569
 "server/crates/server/src/search/semantic.rs" = 425
 "server/crates/server/src/secrets.rs" = 658
 "server/crates/server/src/state.rs" = 3079
@@ -92,7 +92,7 @@
 "server/crates/server/tests/ready_pool_exhaustion_tcp.rs" = 495
 "server/crates/server/tests/search/support.rs" = 350
 "server/crates/server/tests/semantic_comments.rs" = 723
-"server/crates/server/tests/semantic_contract.rs" = 1251
+"server/crates/server/tests/semantic_contract.rs" = 1258
 "server/crates/server/tests/semantic_live_probe.rs" = 413
 "server/crates/server/tests/size_limits.rs" = 972
 "server/crates/server/tests/stand_harness_contract.rs" = 340

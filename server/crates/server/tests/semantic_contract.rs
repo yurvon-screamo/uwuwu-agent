@@ -688,6 +688,13 @@ async fn cold_and_partial_index_answer_honestly_unavailable() {
             .contains("warmup in progress"),
         "частичный прогрев fulltext: {ft:?}"
     );
+    // uwuwu#3185: отказ называет непокрытый слаг, а не только счётчик
+    // (какой из двух остался — зависит от порядка синка, назван должен быть он).
+    let ft_text = ft.unwrap_err().to_string();
+    assert!(
+        ft_text.contains("Холодное окно A") || ft_text.contains("Холодное окно B"),
+        "отказ называет непокрытый слаг: {ft_text}"
+    );
 
     // Полный прогрев: обе секции работают.
     assert_eq!(backend.sync_index(10).await.expect("тик 2"), 1);

@@ -68,10 +68,39 @@ impl PgSemanticBackend {
             .await
             .map_err(db::map_err)?;
         }
-        if !changed.is_empty() {
-            let idxs: Vec<i32> = changed.iter().map(|&i| i as i32).collect();
-            let chunk_texts: Vec<String> = changed.iter().map(|&i| texts[i].clone()).collect();
-            let literals: Vec<String> = vectors
+        self.insert_changed(&tx, slug, &changed, &texts, &vectors)
+            .await?;
+        tx.execute(
+            "INSERT INTO search_meta (slug, doc_hash) VALUES ($1, $2) \
+             ON CONFLICT (slug) DO UPDATE SET doc_hash = EXCLUDED.doc_hash",
+            &[&slug, &hash],
+        )
+        .await
+        .map_err(db::map_err)?;
+        tx.commit().await.map_err(db::map_err)?;
+        Ok(())
+    }
+}
+
+impl PgSemanticBackend {
+    /// Вставка изменившихся чанков пакетами по 200 (uwuwu#3185): один
+    /// стейтмент на весь документ упирался в statement_timeout 5 с
+    /// (E57014 кластерами 23–29.12.2026); пакет — единица бюджета
+    /// стейтмента, транзакция и результат те же.
+    async fn insert_changed(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        slug: &str,
+        changed: &[usize],
+        texts: &[String],
+        vectors: &[Vec<f32>],
+    ) -> UsecaseResult<()> {
+        for (n, batch) in vectors.chunks(200).enumerate() {
+            let end = ((n + 1) * 200).min(changed.len());
+            let part = &changed[n * 200..end];
+            let idxs: Vec<i32> = part.iter().map(|&i| i as i32).collect();
+            let chunk_texts: Vec<String> = part.iter().map(|&i| texts[i].clone()).collect();
+            let literals: Vec<String> = batch
                 .iter()
                 .map(|v| {
                     format!(
@@ -96,14 +125,6 @@ impl PgSemanticBackend {
             .await
             .map_err(db::map_err)?;
         }
-        tx.execute(
-            "INSERT INTO search_meta (slug, doc_hash) VALUES ($1, $2) \
-             ON CONFLICT (slug) DO UPDATE SET doc_hash = EXCLUDED.doc_hash",
-            &[&slug, &hash],
-        )
-        .await
-        .map_err(db::map_err)?;
-        tx.commit().await.map_err(db::map_err)?;
         Ok(())
     }
 }

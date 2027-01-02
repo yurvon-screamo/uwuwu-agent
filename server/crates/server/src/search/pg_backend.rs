@@ -22,6 +22,9 @@ pub struct PgSemanticBackend {
     pub(super) embeddings: Arc<dyn Embedder>,
     // Кэш дайджестов задач (uwuwu#3297): тела читаются только изменившихся.
     pub(super) issue_cache: IssueCache,
+    // Последние ошибки синка по слагам (uwuwu#3185): текст отказа поиска в
+    // холодное окно называет слаг и причину, а не только счётчик.
+    pub(super) sync_failures: std::sync::Mutex<HashMap<String, String>>,
     // Прибор NFT-2a: события search.timing эмитит каждый метод о своей
     // части (fulltext — fulltext_ms; search — embed_ms и vector_ms);
     // сумма частей по двум событиям одного запроса — правило замера,
@@ -106,6 +109,7 @@ impl PgSemanticBackend {
             issues,
             embeddings,
             issue_cache: IssueCache::default(),
+            sync_failures: std::sync::Mutex::new(HashMap::new()),
         };
         backend.ensure_dims().await?;
         Ok(backend)
@@ -432,9 +436,13 @@ impl SemanticBackend for PgSemanticBackend {
                 Ok(DocSyncOutcome::Reindexed) => {
                     changed += 1;
                     guard.on_reindexed();
+                    self.clear_sync_failure(slug);
                 }
-                Ok(DocSyncOutcome::Unchanged) => {}
-                Err(e) => guard.on_failed(slug, &e)?,
+                Ok(DocSyncOutcome::Unchanged) => self.clear_sync_failure(slug),
+                Err(e) => {
+                    self.record_sync_failure(slug, &e);
+                    guard.on_failed(slug, &e)?;
+                }
             }
         }
         let wiki_slugs: std::collections::HashSet<String> =
