@@ -207,6 +207,57 @@ async fn old_job_trajectory_ping_then_escalation() {
     );
 }
 
+/// Срез 2 (uwuwu#3009): раунд считается от входа в статус, не от его
+/// имени. Исчерпанный раунд (2 пинга), парковка, возврат владельца в тот
+/// же статус: метка последнего пинга старше входа в статус — счётчик
+/// с нуля, уходит мягкий пинг №1, строка не паркуется повторно.
+#[tokio::test]
+async fn round_restarts_when_ping_older_than_status_entry() {
+    const NOW: u64 = 100_000_000;
+    let board = Arc::new(FakeBoard {
+        rows: std::sync::Mutex::new(vec![dev_task(64, "ses_dev_64")]),
+        log: Mutex::default(),
+        comments: Vec::default(),
+        fields_fails: AtomicBool::new(false),
+        set_session_fails: false,
+        set_pr_fails: AtomicBool::new(false),
+        clear_session_fails: AtomicBool::new(false),
+        status_fails: AtomicBool::new(false),
+        comments_fails: AtomicBool::new(false),
+        comment_fails: AtomicBool::new(false),
+    });
+    let sess = Arc::new(FakeSessions {
+        activity_ms: Some(NOW - 25 * 60_000),
+        idle_reply: true,
+        background_busy_age: None,
+        jobs_err_sessions: Mutex::default(),
+        ..FakeSessions::new()
+    });
+    // два пинга 50/40 мин назад; вход в статус 30 мин назад (после пингов);
+    // активность 25 мин назад — ход держателя в новом раунде был
+    let state = Arc::new(MemState(Mutex::new(MemStateInner {
+        stalls: vec![
+            (64, Status::InProgress, NOW - 50 * 60_000),
+            (64, Status::InProgress, NOW - 40 * 60_000),
+        ],
+        status_entries: vec![(64, NOW - 30 * 60_000)],
+        ..Default::default()
+    })));
+    let u = quota_stall_usecase(board.clone(), sess, state, None);
+    let out = u.run(&plan(Mode::Live, 7)).await.unwrap();
+    assert_eq!(out.soft_pings, 1, "новый раунд: мягкий пинг №1");
+    assert_eq!(out.stall_flagged, 0, "повторной парковки нет");
+    assert!(
+        !board
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("status#64=NeedsAttention")),
+        "строка остаётся на стадии"
+    );
+}
+
 /// Пин вызова пробы (#1823, ревью Common-1): свежая строка (тишина ниже
 /// гейтов) не дёргает пробу вовсе — даже при стоящем молодом джобе.
 /// Гейт, поднятый выше порогов тишины, красит тестом: лишний HTTP-зов
