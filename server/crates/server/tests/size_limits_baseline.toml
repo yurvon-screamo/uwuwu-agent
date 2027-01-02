@@ -70,6 +70,7 @@
 "server/crates/server/src/state_pg.rs" = 236
 "server/crates/server/src/task_env_sh_tests.rs" = 1577
 "server/crates/server/src/wiki/postgres_wiki.rs" = 382
+"server/crates/server/tests/background_job_suppress_stand_e2e.rs" = 224
 "server/crates/server/tests/board_pg_close_guard.rs" = 271
 "server/crates/server/tests/board_pg_contract.rs" = 1220
 "server/crates/server/tests/comments_window_stand_e2e.rs" = 294
