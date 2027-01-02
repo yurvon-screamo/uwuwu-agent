@@ -1648,23 +1648,24 @@ fn jobs_live_body(started_shell: u64, started_codemode: u64) -> String {
 }
 
 #[tokio::test]
-async fn background_busy_running_shell_and_codemode_returns_oldest_age() {
+async fn background_busy_running_shell_and_codemode_returns_youngest_age() {
     // вид джоба не фильтруется: shell + codemode — оба running;
-    // возраст — старейшего (min started)
+    // возраст — младшего (max started, uwuwu#3009): долгоживущий джоб
+    // рядом с молодым не отключает подавление сталла.
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     let (base, _hits) = stub_multi(vec![(
         "HTTP/1.1 200 OK",
-        jobs_live_body(now_ms - 20 * 60_000, now_ms - 5 * 60_000),
+        jobs_live_body(now_ms - 96 * 60_000, now_ms - 15 * 60_000),
     )]);
     let c = OpencodeClient::new(base, "p".into(), None);
     let age = c.background_busy("ses_x").await.unwrap();
     let age_ms = age.expect("running-джобы есть — Some");
     assert!(
-        (19 * 60_000..=21 * 60_000).contains(&age_ms),
-        "возраст старейшего ~20 мин: {age_ms}"
+        (14 * 60_000..=16 * 60_000).contains(&age_ms),
+        "возраст младшего ~15 мин: {age_ms}"
     );
 }
 
@@ -1750,8 +1751,8 @@ async fn background_busy_missing_started_is_err() {
 #[tokio::test]
 async fn background_busy_mixed_shape_is_err() {
     // #1823, ревью Low: смешанная выдача (один джоб со started,
-    // второй без) — Err целиком, а не min по валидным: джоб без
-    // started может быть старейшим, возраст был бы занижен
+    // второй без) — Err целиком, а не max по валидным: джоб без
+    // started может быть младшим, возраст был бы занижен
     let base = stub_server(
         "HTTP/1.1 200 OK",
         "application/json",

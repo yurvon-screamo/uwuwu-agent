@@ -429,7 +429,7 @@ pub(super) struct FakeSessions {
     /// каждый тик (прецедент FakeQuota.calls).
     pub(super) compaction_calls: std::sync::atomic::AtomicUsize,
 
-    /// Возраст старейшего running-джоба сессии, мс (#1823): None —
+    /// Возраст младшего running-джоба сессии, мс (#1823, #3009): None —
     /// джобов нет; Some(age) — живой фон. jobs_err_sessions — точечный
     /// Err пробы (деградация к прежней механике).
     pub(super) background_busy_age: Option<u64>,

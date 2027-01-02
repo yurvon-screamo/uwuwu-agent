@@ -1166,7 +1166,8 @@ pub trait AgentSessionGateway: Send + Sync {
         ))
     }
     /// Живые фоновые джобы сессии (#1823): Ok(None) — running-джобов
-    /// нет; Ok(Some(age_ms)) — есть, возраст старейшего running-джоба
+    /// нет; Ok(Some(age_ms)) — есть, возраст младшего running-джоба
+    /// (uwuwu#3009: max started)
     /// (now − Job.Time.started исполнителя). Дефолт Err — ручки нет
     /// (прецедент run_shell): тихий Ok(None) без ручки маскировал бы
     /// баг под «джобов нет», гейт молча возвращал бы старую механику.
