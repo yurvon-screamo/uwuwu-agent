@@ -1450,8 +1450,10 @@ grep -q '"event":"fast_pair.finish_prompt_delivered"' "$LOG_SRV_FP" \
   || fail "сессий пары не две (девелопер + ревьювер)"
 grep -q '"event":"spawn.done"' "$LOG_SRV_FP" \
   && fail "построчный спавн по fast-строкам пошёл мимо пары (spawn.done есть)"
-[ "$(grep -c '"event":"mock.session_moved"' "$LOG_MOCK" 2>/dev/null)" = "1" ] \
-  || fail "девелопер пары не перенесён в env батча (mock.session_moved)"
+# uwuwu#3425: сессия девелопера живёт в стабильном каталоге проекта и в env
+# батча НЕ переезжает (промпт называет env абсолютным путём) — переноса нет.
+[ "$(grep -c '"event":"mock.session_moved"' "$LOG_MOCK" 2>/dev/null)" = "0" ] \
+  || fail "девелопер пары перенесён вопреки #3425 (mock.session_moved есть)"
 python3 - "$STATE" <<'PY' || fail "батч мастер-пары не закрыт после финиша девелопера"
 import json, sys
 st = json.load(open(sys.argv[1]))
@@ -1471,8 +1473,8 @@ done
 # ревьювер: компакт перед промптом, сессия осталась в мастер-чекауте
 grep -q '"event":"mock.session_compacted"' "$LOG_MOCK" 2>/dev/null \
   || fail "компакт ревьювера перед промптом не выполнен (mock.session_compacted)"
-grep '"event":"mock.session_moved"' "$LOG_MOCK" | grep -q 'agents-env/2070/repo' \
-  || fail "девелопер перенесён не в env батча (ожидался agents-env/2070/repo)"
+grep -q 'agents-env/2070/repo' "$LOG_MOCK" \
+  || fail "промпт батча не называет env абсолютным путём (uwuwu#3425)"
 say "16f ок: батч 2070+2071 — дев → Result review, ревью один раз, финиш девелопером, обе строки в Review владельца"
 
 say "фаза 17: ответ владельца через агента снимает Needs attention (#1607/#1619)"

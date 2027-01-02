@@ -731,7 +731,7 @@ async fn mcp_2270_paths_over_the_wire() {
     // uwuwu#2977: вывод формы v2 урезан, тело файла заменено меткой.
     assert!(
         compact.contains("[truncated: showing 2000 of 2600 chars]")
-            && compact.contains("[omitted in compact: image/png pasted.png, 4 bytes]")
+            && compact.contains("[omitted in compact: image/png pasted.png, 6 bytes]")
             && !compact.contains("base64,"),
         "compact урезает state.content и заменяет тело файла меткой: {compact}"
     );
