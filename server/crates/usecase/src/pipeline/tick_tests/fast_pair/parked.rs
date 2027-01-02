@@ -2,7 +2,6 @@
 
 use super::gate::{batch_row, open_green};
 use super::*;
-use crate::ports::PrState;
 
 #[tokio::test]
 async fn parked_row_blocks_finish_and_daemon_3468() {

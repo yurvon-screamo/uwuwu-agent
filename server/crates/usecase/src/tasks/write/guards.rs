@@ -197,12 +197,6 @@ pub(crate) const CLOSE_REFUSAL_MARK: &str = uwuwu_domain::CLOSE_REFUSAL_MARK;
 /// закрытие уже Done строки не судится (идемпотентность close).
 /// Проба и предикат гарда молчаливого закрытия живут в домене
 /// (#2608): адаптер и usecase судят один `silent_close_refused`.
-pub(super) use uwuwu_domain::SilentCloseProbe;
-
-pub(super) fn silent_close_refused(probe: SilentCloseProbe) -> bool {
-    uwuwu_domain::Status::silent_close_refused(probe)
-}
-
 /// Текст отказа гарда закрытия (#2497) с рецептом трёх легальных путей.
 pub(super) fn close_refusal_text(number: u64) -> String {
     format!(
@@ -238,14 +232,15 @@ mod tests {
             (false, None, S::Done, false, false, true, false),
         ];
         for (np, reason, current, pr, branch, empty, expected) in cases {
-            let refused = silent_close_refused(SilentCloseProbe {
-                not_planned: np,
-                reason_present: reason.is_some_and(|r| !r.trim().is_empty()),
-                current,
-                has_pr: pr,
-                has_branch: branch,
-                result_empty: empty,
-            });
+            let refused =
+                uwuwu_domain::Status::silent_close_refused(uwuwu_domain::SilentCloseProbe {
+                    not_planned: np,
+                    reason_present: reason.is_some_and(|r| !r.trim().is_empty()),
+                    current,
+                    has_pr: pr,
+                    has_branch: branch,
+                    result_empty: empty,
+                });
             assert_eq!(
                 refused, expected,
                 "np={np} reason={reason:?} current={current:?} pr={pr} branch={branch} empty={empty}"
