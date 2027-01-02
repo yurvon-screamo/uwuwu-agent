@@ -20,13 +20,21 @@ pub(crate) const DELIVERY_REFUSAL_MARK: &str = "#2610";
 /// Нужна ли проба доставки: необъяснённое закрытие, текущая строка
 /// не Done (идемпотентность повтора), ветка заполнена, PR-ячейка
 /// отсутствует или не-PR-формы. Тип строки не судится — решает
-/// факт ahead (граница класса, санкция владельца 16.12.2026).
+/// факт ahead (граница класса, санкция владельца 16.12.2026). Одно
+/// исключение (слово владельца 02.01.2027, uwuwu#3570): docs-строка с
+/// http(s)-артефактом в PR-ячейке (docs-only финиш, вики-артефакт —
+/// носитель результата) — проба не нужна: ahead общих веток батча не
+/// дельта строки, «Закрыть» без причины должен работать.
 pub(super) fn delivery_probe_needed(
     explained: bool,
     current: Status,
     has_branch: bool,
     pr_is_pull: bool,
+    docs_artifact: bool,
 ) -> bool {
+    if docs_artifact {
+        return false;
+    }
     !explained && current != Status::Done && has_branch && !pr_is_pull
 }
 
@@ -80,7 +88,9 @@ impl TaskWriteUseCase {
         let Some(branch) = view.task.branch().map(|b| b.as_str().to_string()) else {
             return Ok(());
         };
-        if !delivery_probe_needed(false, view.task.status(), true, pr_is_pull) {
+        let docs_artifact = view.task.kind() == Some(uwuwu_domain::TaskType::Docs)
+            && view.task.pr().is_some_and(|u| !u.is_pull());
+        if !delivery_probe_needed(false, view.task.status(), true, pr_is_pull, docs_artifact) {
             return Ok(());
         }
         let outcome = match self.board.delivery_probe(board) {

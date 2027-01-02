@@ -34,6 +34,7 @@
 "server/crates/server/src/bin/mock_opencode/tail.rs" = 236
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 290
 "server/crates/server/src/board/attachments.rs" = 221
+"server/crates/server/src/board/delivery_guard.rs" = 209
 "server/crates/server/src/board/mod.rs" = 358
 "server/crates/server/src/board/repo.rs" = 266
 "server/crates/server/src/board/repo_read.rs" = 212
