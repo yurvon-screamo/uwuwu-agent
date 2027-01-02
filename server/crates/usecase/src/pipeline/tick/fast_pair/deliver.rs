@@ -6,7 +6,7 @@
 use super::life::{rows_in, snapshot};
 
 use super::finish::DevSend;
-use super::{prompt, PairCtx, DEV_ROLE, IDLE_ROUNDS_CAP, REVIEW_ROLE};
+use super::{prompt, PairCtx, IDLE_ROUNDS_CAP, REVIEW_ROLE};
 use crate::error::UsecaseResult;
 use crate::pipeline::tick::TickUseCase;
 use crate::ports_fast_pair::FastBatch;

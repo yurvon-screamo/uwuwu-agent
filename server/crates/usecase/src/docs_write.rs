@@ -19,6 +19,10 @@ pub struct WriteRequest {
 pub struct WriteOutcome {
     pub verdict: fm_guard::FmGuard,
     pub degraded: Option<&'static str>,
+    /// Хеш снимка до записи (None — дока не было) и после (uwuwu#3149):
+    /// квитанция называет doc_hash before→after, вызывающий ведёт цепочку.
+    pub hash_before: Option<String>,
+    pub hash_after: String,
 }
 #[derive(Debug)]
 pub enum DocsWriteError {
@@ -38,6 +42,9 @@ pub enum DocsWriteError {
     ReadFailed(String),
     Conflict {
         slug: String,
+        /// Текущий живой хеш на момент отказа (None — дока нет): отказ
+        /// называет его вызывающему (uwuwu#3149), перечитать и повторить.
+        current: Option<String>,
     },
     /// Дифф-гард дублирующихся глобальных ID (#2614, S5/NFT-1): запись
     /// отказана до носителя, счёт ID вырос и стал больше одного.
@@ -94,11 +101,18 @@ impl DocsWriteUseCase {
                 });
             }
         }
+        let hash_before = existing.as_ref().map(|d| d.blob_sha.clone());
+        let hash_after = crate::docs_ids::doc_hash40(&content);
         self.wiki
             .write_doc_checked(&slug, &content, &request.message, expected_sha.as_deref())
             .await
             .map_err(DocsWriteError::Wiki)?;
-        Ok(WriteOutcome { verdict, degraded })
+        Ok(WriteOutcome {
+            verdict,
+            degraded,
+            hash_before,
+            hash_after,
+        })
     }
     /// Снимок; сбой чтения при fm-входе — деградация, без — отказ.
     async fn snapshot(
@@ -160,6 +174,10 @@ fn expected_sha(
 ) -> Result<Option<String>, DocsWriteError> {
     let conflict = || DocsWriteError::Conflict {
         slug: slug.to_string(),
+        current: existing
+            .as_ref()
+            .map(|d| d.blob_sha.clone())
+            .filter(|h| !h.is_empty()),
     };
     match expected {
         ExpectedSha::FromSnapshot => Ok(existing

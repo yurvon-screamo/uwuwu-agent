@@ -41,6 +41,13 @@ async fn seed_blob(store: &MemoryBlobStore, text: &str) -> String {
 }
 
 async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
+    let mut args = args;
+    if name == "docs_write" {
+        if let Some(obj) = args.as_object_mut() {
+            obj.entry("base_hash".to_string())
+                .or_insert_with(|| Value::String(String::new()));
+        }
+    }
     let msg = json!({ "params": { "name": name, "arguments": args } });
     match tools.call(&msg).await {
         Ok(v) => Ok(v[0]["text"].as_str().unwrap_or_default().to_string()),

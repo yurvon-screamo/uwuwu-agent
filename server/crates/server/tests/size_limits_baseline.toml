@@ -8,7 +8,7 @@
 "server/crates/domain/src/status_tests.rs" = 609
 "server/crates/domain/src/task.rs" = 1480
 "server/crates/server/src/api/collision_tests.rs" = 344
-"server/crates/server/src/api/docs_blob_pins_tests.rs" = 309
+"server/crates/server/src/api/docs_blob_pins_tests.rs" = 316
 "server/crates/server/src/api/http.rs" = 594
 "server/crates/server/src/api/login.rs" = 271
 "server/crates/server/src/api/login_tests.rs" = 405
@@ -22,14 +22,15 @@
 "server/crates/server/src/api/public_docs_tests.rs" = 271
 "server/crates/server/src/api/questions_tests.rs" = 520
 "server/crates/server/src/api/secrets_tests.rs" = 940
-"server/crates/server/src/api/test_support.rs" = 1149
-"server/crates/server/src/api/tools.rs" = 4188
-"server/crates/server/src/api/tools_pins_tests.rs" = 5182
+"server/crates/server/src/api/test_support.rs" = 1158
+"server/crates/server/src/api/tools.rs" = 4230
+"server/crates/server/src/api/tools_pins_tests.rs" = 5283
 "server/crates/server/src/api/tools_tests.rs" = 8099
 "server/crates/server/src/api/ui.rs" = 406
 "server/crates/server/src/api/ui_attachments_tests.rs" = 368
 "server/crates/server/src/api/ui_repair.rs" = 353
 "server/crates/server/src/api/ui_repair_tests.rs" = 774
+"server/crates/server/src/api/ui_wiki.rs" = 204
 "server/crates/server/src/api/web_ui.rs" = 235
 "server/crates/server/src/bin/mock_opencode/tail.rs" = 236
 "server/crates/server/src/bin/mock_opencode/tests.rs" = 290
@@ -59,7 +60,7 @@
 "server/crates/server/src/github/prgate_tests.rs" = 951
 "server/crates/server/src/main.rs" = 1917
 "server/crates/server/src/mcp_surface_boot_tests.rs" = 289
-"server/crates/server/src/mockhub.rs" = 2426
+"server/crates/server/src/mockhub.rs" = 2433
 "server/crates/server/src/prgate.rs" = 326
 "server/crates/server/src/quota_tests.rs" = 270
 "server/crates/server/src/s3.rs" = 700
@@ -111,7 +112,7 @@
 "server/crates/usecase/src/crons_write.rs" = 309
 "server/crates/usecase/src/docs_delete_tests.rs" = 287
 "server/crates/usecase/src/docs_grep.rs" = 612
-"server/crates/usecase/src/docs_write.rs" = 209
+"server/crates/usecase/src/docs_write.rs" = 227
 "server/crates/usecase/src/docs_write_tests.rs" = 284
 "server/crates/usecase/src/error.rs" = 298
 "server/crates/usecase/src/fm_guard.rs" = 534
@@ -126,7 +127,7 @@
 "server/crates/usecase/src/pipeline/env_gc.rs" = 373
 "server/crates/usecase/src/pipeline/env_gc/row.rs" = 477
 "server/crates/usecase/src/pipeline/env_gc_tests.rs" = 1583
-"server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 671
+"server/crates/usecase/src/pipeline/prompt_carrier_tests/def_pins.rs" = 682
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/gate_pins.rs" = 447
 "server/crates/usecase/src/pipeline/prompt_carrier_tests/stage_carriers.rs" = 293
 "server/crates/usecase/src/pipeline/questions.rs" = 654
@@ -215,6 +216,12 @@ lines = 107
 
 [[functions]]
 file = "server/crates/server/src/api/tools.rs"
+name = "docs_write"
+ordinal = 1
+lines = 103
+
+[[functions]]
+file = "server/crates/server/src/api/tools.rs"
 name = "task_get"
 ordinal = 1
 lines = 104
@@ -223,7 +230,7 @@ lines = 104
 file = "server/crates/server/src/api/tools.rs"
 name = "tool_descriptors"
 ordinal = 1
-lines = 774
+lines = 780
 
 [[functions]]
 file = "server/crates/server/src/api/ui_card.rs"

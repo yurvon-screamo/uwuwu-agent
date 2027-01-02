@@ -1325,6 +1325,13 @@ impl uwuwu_usecase::WikiRepo for MemoryHub {
         })
     }
 
+    async fn read_doc_snapshot(
+        &self,
+        slug: &str,
+    ) -> UsecaseResult<Option<uwuwu_usecase::DocSnapshot>> {
+        self.read_doc_with_sha(slug).await
+    }
+
     async fn delete_doc(
         &self,
         slug: &str,

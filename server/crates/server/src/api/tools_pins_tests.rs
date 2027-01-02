@@ -23,7 +23,16 @@ fn hub() -> Arc<ToolHub> {
 }
 
 /// Живой вызов диспетчера: Ok — текст контента, Err — текст отказа.
+/// docs_write без явного base_hash получает пустой (ожидание отсутствующего
+/// дока, #3149) — пины формы отказов не про предусловие.
 async fn call(tools: &ToolHub, name: &str, args: Value) -> Result<String, String> {
+    let mut args = args;
+    if name == "docs_write" {
+        if let Some(obj) = args.as_object_mut() {
+            obj.entry("base_hash".to_string())
+                .or_insert_with(|| Value::String(String::new()));
+        }
+    }
     let msg = json!({ "params": { "name": name, "arguments": args } });
     match tools.call(&msg).await {
         Ok(v) => Ok(v[0]["text"].as_str().unwrap_or_default().to_string()),
@@ -1062,7 +1071,7 @@ async fn docs_insert_row_issues_id_and_duplicate_guards_refuse() {
     let err = call(
         &tools,
         "docs_write",
-        json!({ "slug": slug, "content": format!("{before}| UC-2 | дубль |\n") }),
+        json!({ "slug": slug, "content": format!("{before}| UC-2 | дубль |\n"), "base_hash": format!("{:x}", before.len()) }),
     )
     .await
     .expect_err("write дубль");
@@ -1729,10 +1738,13 @@ async fn docs_write_existing_doc_skips_tree() {
     .await
     .expect("seed");
     wiki.reset_lists();
+    let stored = call(&tools, "docs_read", json!({ "slug": "Experience/x" }))
+        .await
+        .expect("read seeded");
     let answer = call(
         &tools,
         "docs_write",
-        json!({ "slug": "Experience/x", "content": "# x2\n" }),
+        json!({ "slug": "Experience/x", "content": "# x2\n", "base_hash": format!("{:x}", stored.len()) }),
     )
     .await
     .expect("write");
@@ -1806,6 +1818,29 @@ impl uwuwu_usecase::WikiRepo for CountingWiki {
     }
     async fn read_doc(&self, slug: &str) -> uwuwu_usecase::UsecaseResult<Option<String>> {
         self.inner.read_doc(slug).await
+    }
+    async fn read_doc_snapshot(
+        &self,
+        slug: &str,
+    ) -> uwuwu_usecase::UsecaseResult<Option<uwuwu_usecase::DocSnapshot>> {
+        self.inner.read_doc_snapshot(slug).await
+    }
+    async fn read_doc_with_sha(
+        &self,
+        slug: &str,
+    ) -> uwuwu_usecase::UsecaseResult<Option<uwuwu_usecase::DocSnapshot>> {
+        self.inner.read_doc_with_sha(slug).await
+    }
+    async fn write_doc_checked(
+        &self,
+        slug: &str,
+        content: &str,
+        message: &str,
+        expected_sha: Option<&str>,
+    ) -> uwuwu_usecase::UsecaseResult<()> {
+        self.inner
+            .write_doc_checked(slug, content, message, expected_sha)
+            .await
     }
     async fn list_docs(&self, prefix: &str) -> uwuwu_usecase::UsecaseResult<Vec<String>> {
         self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2193,10 +2228,13 @@ async fn docs_write_carries_fm_header_of_existing_doc() {
     )
     .await
     .expect("seed: вход с fm пишется дословно");
+    let seeded_now = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read seeded");
     let answer = call(
         &tools,
         "docs_write",
-        json!({ "slug": slug, "content": "# ops-mechanics\n\nновое тело\n" }),
+        json!({ "slug": slug, "content": "# ops-mechanics\n\nновое тело\n", "base_hash": format!("{:x}", seeded_now.len()) }),
     )
     .await
     .expect("write");
@@ -2244,10 +2282,13 @@ async fn docs_write_appends_lastmod_to_fm_block_without_it() {
     )
     .await
     .expect("seed");
+    let seeded_now = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read seeded");
     let answer = call(
         &tools,
         "docs_write",
-        json!({ "slug": slug, "content": "## Инструкция\n\nновое тело\n" }),
+        json!({ "slug": slug, "content": "## Инструкция\n\nновое тело\n", "base_hash": format!("{:x}", seeded_now.len()) }),
     )
     .await
     .expect("write");
@@ -4055,6 +4096,66 @@ impl uwuwu_usecase::WikiRepo for SnapshotCapturingWiki {
 }
 
 #[tokio::test]
+async fn docs_write_requires_base_hash_and_names_current_on_conflict_3149() {
+    // uwuwu#3149 (слово владельца 27.12.2026): base_hash обязателен; без него —
+    // отказ до записи с текущим хешем; чужой хеш — conflict с текущим хешем;
+    // верный хеш — запись и квитанция doc_hash before→after.
+    let tools = hub();
+    let slug = "Experience/platform/base-hash-pin";
+    // seed через хелпер (пустой base_hash = ожидание отсутствующего дока)
+    call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": "# пин\n" }),
+    )
+    .await
+    .expect("seed с пустым base_hash");
+    // прямой вызов мимо хелпера: аргумента нет вовсе — отказ до записи
+    let msg = json!({ "params": { "name": "docs_write", "arguments": { "slug": slug, "content": "# чужой\n" } } });
+    let err = match tools.call(&msg).await {
+        Ok(_) => panic!("без base_hash запись не должна пройти"),
+        Err(e) => e,
+    };
+    assert!(err.contains("base-hash-required"), "{err}");
+    assert!(
+        err.contains("current doc_hash:"),
+        "отказ называет текущий хеш: {err}"
+    );
+    let stored = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read seeded");
+    let current = format!("{:x}", stored.len());
+    let err = call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": "# чужой\n", "base_hash": "deadbeef" }),
+    )
+    .await
+    .expect_err("чужой base_hash — conflict");
+    assert!(err.contains("conflict"), "{err}");
+    assert!(
+        err.contains(&current),
+        "отказ называет текущий хеш {current}: {err}"
+    );
+    assert!(err.contains("nothing was written"), "{err}");
+    let after = call(&tools, "docs_read", json!({ "slug": slug }))
+        .await
+        .expect("read after refused");
+    assert_eq!(after, stored, "отказ не записал тело");
+    let answer = call(
+        &tools,
+        "docs_write",
+        json!({ "slug": slug, "content": "# свой\n", "base_hash": current }),
+    )
+    .await
+    .expect("верный base_hash пишет");
+    assert!(
+        answer.contains(&format!("doc_hash {current}→")),
+        "квитанция называет before-хеш: {answer}"
+    );
+}
+
+#[tokio::test]
 async fn docs_write_carries_snapshot_sha_to_checked_write() {
     let wiki = Arc::new(SnapshotCapturingWiki::default());
     let (tools, _memory) = tool_hub(
@@ -4066,7 +4167,7 @@ async fn docs_write_carries_snapshot_sha_to_checked_write() {
     let error = call(
         &tools,
         "docs_write",
-        json!({ "slug": "Experience/rig1714/write", "content": "# новая.verсия\n" }),
+        json!({ "slug": "Experience/rig1714/write", "content": "# новая.verсия\n", "base_hash": "sha-A-1714" }),
     )
     .await
     .expect_err("RaceRef отказан");
